@@ -237,6 +237,33 @@ class QuoteAddress(BaseModel):
     pincode: Optional[str] = Field(default=None, max_length=10)
 
 
+MAX_EXTRA_CHARGE = 100000
+
+
+class ManagerQuickBookingRequest(QuickBookingRequest):
+    """A manager / admin booking on a customer's behalf. On top of the quick shape:
+    an optional variable amount for a request that isn't on the price list
+    ("x + distance + z") and what it is for. Public bookings never carry it."""
+    extra_charge: Optional[float] = Field(default=None, ge=0, le=MAX_EXTRA_CHARGE, allow_inf_nan=False)
+    extra_charge_note: Optional[str] = Field(default=None, max_length=120)
+
+    @field_validator("extra_charge")
+    @classmethod
+    def _whole_paise(cls, v: Optional[float]) -> Optional[float]:
+        return None if v is None or v <= 0 else round(v, 2)
+
+    @field_validator("extra_charge_note")
+    @classmethod
+    def _strip_note(cls, v: Optional[str]) -> Optional[str]:
+        return (v or "").strip() or None
+
+    @model_validator(mode="after")
+    def _note_needs_amount(self) -> "ManagerQuickBookingRequest":
+        if not self.extra_charge:
+            self.extra_charge_note = None
+        return self
+
+
 class BookingQuoteRequest(BaseModel):
     """What a booking WOULD cost, from the same code that prices it (see
     BookingService.quote_visit). Same lines as QuickBookingRequest; the
@@ -250,6 +277,8 @@ class BookingQuoteRequest(BaseModel):
     # "log" = a manager-logged done job (no distance charge / prepaid rule /
     # coupon); scheduled_date + service_time then say when it happened.
     mode: str = Field(default="book", pattern=r"^(book|log)$")
+    # Staff only (ignored for everyone else): the variable amount a manager adds on top.
+    extra_charge: Optional[float] = Field(default=None, ge=0, le=MAX_EXTRA_CHARGE, allow_inf_nan=False)
     scheduled_date: Optional[str] = Field(default=None, pattern=r"^\d{4}-\d{2}-\d{2}$")
     service_time: Optional[str] = Field(default=None, pattern=r"^([01]\d|2[0-3]):[0-5]\d$")
 
@@ -772,6 +801,11 @@ class AddServicesRequest(BaseModel):
     # Manager / admin only: was the added amount paid when it was added?
     # None = decided by the server (a finished, cash-paid job → paid in cash).
     payment: Optional[Literal["cash", "online", "unpaid"]] = None
+    # The captain's position when he adds it — optional, checked against the
+    # 200 m boundary only AFTER the add-on is saved (never blocks it).
+    latitude: Optional[float] = Field(default=None, ge=-90, le=90)
+    longitude: Optional[float] = Field(default=None, ge=-180, le=180)
+    accuracy_m: Optional[float] = Field(default=None, ge=0, le=100000)
 
     _services = field_validator("service_ids")(_unique_ids)
 

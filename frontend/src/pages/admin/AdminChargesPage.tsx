@@ -6,6 +6,7 @@ import { ChargesList } from "../../components/shared/CancellationCharges";
 import { PaybacksList } from "../../components/shared/CustomerWalletPanel";
 import { CustomerDetailDrawer } from "../../components/shared/CustomerDetailDrawer";
 import { centerLabel } from "../../lib/centerLabel";
+import { SegmentedTabs } from "../../components/ui";
 
 const TABS = [
   { key: "charges", label: "Charges" },
@@ -31,22 +32,7 @@ export default function AdminChargesPage() {
               : "Late cancellations across every center — charged to the customer's wallet, and what was reduced or waived, by whom."}
           </p>
         </div>
-        <div className="flex max-w-full gap-1 overflow-x-auto rounded-xl border border-[var(--color-card-border)] bg-white p-1" role="tablist">
-          {TABS.map((t) => (
-            <button
-              key={t.key}
-              type="button"
-              role="tab"
-              aria-selected={tab === t.key}
-              onClick={() => setParams(t.key === "charges" ? {} : { tab: t.key })}
-              className={`min-h-11 shrink-0 whitespace-nowrap rounded-lg px-3.5 text-sm font-semibold transition-colors sm:min-h-9 ${
-                tab === t.key ? "bg-[var(--color-primary)] text-white" : "text-[var(--color-text-secondary)] hover:bg-[var(--color-primary-light)]"
-              }`}
-            >
-              {t.label}
-            </button>
-          ))}
-        </div>
+        <SegmentedTabs label="Sections" tabs={TABS} value={tab} onChange={(k) => setParams(k === "charges" ? {} : { tab: k })} />
       </div>
       {tab === "payouts" ? <PaybacksList onOpenCustomer={setCustomerId} /> : <ChargesList centerNames={centerNames} />}
       <CustomerDetailDrawer customerId={customerId} onClose={() => setCustomerId(null)} />

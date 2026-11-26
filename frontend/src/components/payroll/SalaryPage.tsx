@@ -12,7 +12,7 @@ import { centerLabel } from "../../lib/centerLabel";
 import { rupeesText } from "../../lib/paise";
 import { CaptainPayDrawer, DRAWER_TABS, type DrawerTab } from "./CaptainPayDrawer";
 import { InvoicesSection } from "./InvoicesTab";
-import { Banner, BasisBadge, Dues, FRANCHISE_BANNER, MonthPicker, SkeletonRows, currentMonth, monthLabel, termsLine } from "./payrollUi";
+import { Banner, BasisBadge, Dues, FRANCHISE_BANNER, MonthPicker, SkeletonRows, TabStrip, currentMonth, monthLabel, termsLine } from "./payrollUi";
 
 const TAB_KEYS = DRAWER_TABS.map((t) => t.key as string);
 
@@ -100,20 +100,7 @@ export function SalaryPage({ scope }: { scope: "manager" | "admin" }) {
         </Button>
       </div>
 
-      <div role="tablist" aria-label="Salary views" className="flex gap-1 border-b border-gray-100">
-        {([["captains", "Captains"], ["invoices", "Invoices"]] as const).map(([k, label]) => (
-          <button
-            key={k}
-            type="button"
-            role="tab"
-            aria-selected={view === k}
-            onClick={() => setView(k)}
-            className={cn("border-b-2 px-4 py-2 text-sm font-medium", view === k ? "border-[#0A66F0] text-[#0A66F0]" : "border-transparent text-[var(--color-text-secondary)] hover:text-[var(--color-text-primary)]")}
-          >
-            {label}
-          </button>
-        ))}
-      </div>
+      <TabStrip tabs={[{ key: "captains", label: "Captains" }, { key: "invoices", label: "Invoices" }] as const} value={view} onChange={setView} />
 
       {view === "invoices" && <InvoicesSection admin={scope === "admin"} />}
 

@@ -1,5 +1,5 @@
 from datetime import datetime
-from typing import Literal
+from typing import Literal, Optional
 
 from fastapi import APIRouter, Depends, Query, Request
 from motor.motor_asyncio import AsyncIOMotorDatabase
@@ -191,6 +191,34 @@ async def captains_performance_for_center(
         perf = await service.captain_performance(captain["id"], date_from, date_to, service_center_id)
         results.append({"captain_id": captain["id"], "full_name": captain.get("full_name", ""), **perf})
     return success(results)
+
+
+class CaptainUnblockRequest(BaseModel):
+    """Which blocks to clear (the ids GET /captains/{id}/blocks listed); none = everything."""
+    block_ids: Optional[list[str]] = Field(default=None, max_length=100)
+    reason: Optional[str] = Field(default=None, max_length=200)
+
+
+@router.get("/captains/{captain_id}/blocks", dependencies=[Depends(require_manager_or_admin)])
+async def captain_blocks(captain_id: str, current_user: CurrentUser = Depends(get_current_user), db: AsyncIOMotorDatabase = Depends(get_db)):
+    """Everything holding this captain back (suspended, login locked, arrival
+    check locked, flagged jobs) — the manager's own center, any for an admin."""
+    from app.services.captain_unblock_service import CaptainUnblockService
+
+    return success(await CaptainUnblockService(db).blocks(captain_id, current_user))
+
+
+@router.post("/captains/{captain_id}/unblock", dependencies=[Depends(require_manager_or_admin)])
+async def unblock_captain(
+    captain_id: str, payload: CaptainUnblockRequest, current_user: CurrentUser = Depends(get_current_user), db: AsyncIOMotorDatabase = Depends(get_db),
+):
+    """One-click Unblock (§7.10): clears the chosen blocks, or all of them.
+    Audited; the captain's app is pinged. Idempotent — nothing blocked is a
+    calm 200."""
+    from app.services.captain_unblock_service import CaptainUnblockService
+
+    result = await CaptainUnblockService(db).unblock(captain_id, payload.block_ids, payload.reason, current_user)
+    return success(result, result["message"])
 
 
 class CaptainStatusRequest(BaseModel):

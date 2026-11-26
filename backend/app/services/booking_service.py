@@ -54,7 +54,7 @@ from app.services.capacity_policy_service import CapacityPolicyService
 from app.services import booking_money as bm
 from app.services.coupon_service import CouponService
 from app.services.customer_charge_service import CustomerChargeService, late_cancellation_quote
-from app.services.geo_integrity_service import Fix, GeoIntegrityService
+from app.services.geo_integrity_service import DEFAULT_BOUNDARY_M, Fix, GeoIntegrityService, GeoVerdict, boundary_check
 from app.services.holiday_service import HolidayException, HolidayService, overlaps as holiday_overlaps
 from app.services.money_service import MoneyService
 from app.services.payroll_hooks import after_booking_money_change, after_bookings_money_change
@@ -452,7 +452,7 @@ _CUSTOMER_HIDDEN_FIELDS = (
     # The arrival-check lockout, a missing arrival GPS and a too-quick
     # completion are between the captain and the manager.
     "arrival_code_failures", "arrival_code_locked", "arrival_code_locked_at", "arrival_code_unlocked_by", "arrival_code_unlocked_at",
-    "arrival_no_gps", "quick_completion_flagged",
+    "arrival_no_gps", "quick_completion_flagged", "start_lockout_lifted",
     # GPS-integrity evidence (geo_integrity_service): staff + the captain's own job screen only.
     "geo_checks", "geo_override", "geo_suspect", "geo_suspect_reasons", "geo_refusals", "geo_last_fix_at", "location_warning",
     # A manager acting for a stuck captain (Mark Arrived / Complete For Captain): between staff.
@@ -897,8 +897,15 @@ class BookingService:
         notify_background: bool = True,
         _completed_by: dict | None = None,
         apply_charges: bool | None = None,
+        extra_charge: float = 0.0,
+        extra_charge_note: str | None = None,
     ) -> dict:
-        """`apply_charges`: add the customer's open late-cancellation
+        """`extra_charge` / `extra_charge_note`: staff-set variable amount for a
+        request that is not on the price list ("x + distance + z"), added to this
+        car's total and shown in its price breakup with the note. Only staff booking
+        on a customer's behalf ever pass it; on a visit, the car that pays.
+
+        `apply_charges`: add the customer's open late-cancellation
         charges (CustomerChargeService) to this booking, claimed inside its
         create transaction. None = only a customer's own booking (source
         "app" — the app, the website, a resident's society premium wash);
@@ -1073,7 +1080,8 @@ class BookingService:
         travel_charge = float(travel["charge"]) if travel else 0.0
 
         tax_amount = 0.0
-        total_amount = round(max(0.0, subtotal - discount_amount) + tax_amount + travel_charge, 2)
+        extra_charge = round(max(0.0, float(extra_charge or 0)), 2)
+        total_amount = round(max(0.0, subtotal - discount_amount) + tax_amount + travel_charge + extra_charge, 2)
         # What this car costs on its own — a previous negative wallet balance
         # it may carry (decided inside the create transaction below) comes
         # on top; wallet credit spent on it is recorded beside it.
@@ -1248,6 +1256,8 @@ class BookingService:
             "travel_charge": travel_charge,
             "travel_charge_km": travel["distance_km"] if travel else None,
             "travel_charge_source": travel["source"] if travel else None,
+            "extra_charge": extra_charge,
+            "extra_charge_note": (extra_charge_note or "").strip()[:120] or None if extra_charge else None,
             "prepaid_only": prepaid,
             "total_amount": total_amount,
             # Legacy (before the wallet): late-cancellation charges a booking
@@ -1587,6 +1597,7 @@ class BookingService:
         reference = self._visit_numbers(cars) if len(cars) > 1 else booking["booking_number"]
         code = booking.get("service_code")
         code_line = f" Your service code is {code} — share it with the captain when they arrive." if code else ""
+        total_line = f" Total ₹{self._wa_money(cars)}." if any(float(c.get("total_amount") or 0) > 0 for c in cars) else ""
         # Worded like every other customer message — "12 Oct 2026", the car
         # type, the service once (audit NTF-07: it read "Star Wash booked,
         # Star Wash on 2026-10-08 at …", raw ISO date, no car).
@@ -1601,11 +1612,11 @@ class BookingService:
         await self.notifications.notify(
             booking["customer_id"],
             "Booking confirmed",
-            f"{wa_services} for your {wa_vehicle} on {wa_date}, {wa_slot} is confirmed. ({reference}){plan_line}{code_line}",
+            f"{wa_services} for your {wa_vehicle} on {wa_date}, {wa_slot} is confirmed. ({reference}){total_line}{plan_line}{code_line}",
             NotificationType.BOOKING,
             booking_id,
             wa_event="booking_confirmed",
-            wa_params=[wa_services, wa_reference, wa_date, wa_slot, wa_vehicle, wa_code],
+            wa_params=[wa_services, wa_reference, wa_date, wa_slot, wa_vehicle, wa_code, self._wa_money(cars)],
             background=background,
         )
         await self._notify_managers_of_new_booking(booking, cars, manager_id, reference, wa_services, wa_date, wa_slot, background)
@@ -1961,6 +1972,7 @@ class BookingService:
     async def create_booking_group(
         self, customer_id: str, payload: BookingGroupCreateRequest, source: str = "app", allow_pinless: bool = False,
         notify_background: bool = True, apply_charges: bool | None = None,
+        extra_charge: float = 0.0, extra_charge_note: str | None = None,
     ) -> dict:
         """Several of one customer's cars wash on ONE visit.
 
@@ -2052,6 +2064,8 @@ class BookingService:
                     single,
                     source=source,
                     _allow_pinless=allow_pinless,
+                    extra_charge=extra_charge if index == paying else 0.0,
+                    extra_charge_note=extra_charge_note if index == paying else None,
                     _group={
                         "id": group_id,
                         "offset_minutes": offset,
@@ -2148,7 +2162,10 @@ class BookingService:
             "confirmation_token": created[0].get("confirmation_token"),
         }
 
-    async def create_quick_booking(self, payload: QuickBookingRequest, *, customer: dict, source: str = "app", allow_pinless: bool = False, notify_background: bool = True) -> dict:
+    async def create_quick_booking(
+        self, payload: QuickBookingRequest, *, customer: dict, source: str = "app", allow_pinless: bool = False, notify_background: bool = True,
+        extra_charge: float = 0.0, extra_charge_note: str | None = None,
+    ) -> dict:
         """The 2026-09 quick-booking model, end to end: a customer profile
         (found or created by the caller from the phone — see
         AuthService.ensure_customer_by_phone), an address (saved or created
@@ -2183,7 +2200,7 @@ class BookingService:
             )
             preview = await self.quote_visit(
                 customer_id=customer_id, phone=customer.get("phone"), lines=payload.lines, address=preview_address,
-                coupon_code=payload.coupon_code, source=source, scheduled_date=payload.scheduled_date,
+                coupon_code=payload.coupon_code, source=source, scheduled_date=payload.scheduled_date, extra_charge=extra_charge,
             )
             self._ensure_expected_total(payload.expected_total, preview["total_amount"], preview.get("previous_balance_due"))
 
@@ -2255,6 +2272,7 @@ class BookingService:
                 # Every caller is an interactive booking for this customer
                 # (website/app, the WhatsApp bot, staff on their behalf).
                 apply_charges=True,
+                extra_charge=extra_charge, extra_charge_note=extra_charge_note,
             )
             raw_cars = [await self.repo.find_by_id(booking["id"])]
             service_code = booking.get("service_code")
@@ -2277,6 +2295,7 @@ class BookingService:
                 allow_pinless=allow_pinless,
                 notify_background=notify_background,
                 apply_charges=True,
+                extra_charge=extra_charge, extra_charge_note=extra_charge_note,
             )
             group_id = visit["booking_group_id"]
             raw_cars = [await self.repo.find_by_id(b["id"]) for b in visit["bookings"]]
@@ -3567,6 +3586,7 @@ class BookingService:
         anonymous: bool = False,
         scheduled_date=None,
         log_center_id: str | None = None,
+        extra_charge: float = 0.0,
     ) -> dict:
         """The bill a visit WILL get, before it is booked — every screen and
         the WhatsApp bot show this instead of doing their own maths. Mirrors
@@ -3743,7 +3763,8 @@ class BookingService:
         if not (anonymous or log_mode or not customer_id):
             wallet = await self.money.quote_lines(customer_id)
         carried = round(float(wallet.get("previous_balance_due") or 0), 2)
-        total = round(sum(r["total"] for r in line_rows) + travel_charge + carried, 2)
+        extra_charge = round(max(0.0, float(extra_charge or 0)), 2)
+        total = round(sum(r["total"] for r in line_rows) + travel_charge + extra_charge + carried, 2)
         wallet_applied = round(min(float(wallet.get("wallet_credit") or 0), total), 2) if carried <= 0 else 0.0
         payable = round(total - wallet_applied, 2)
         # Mirrors create_booking's AWAITING_PAYMENT rule: a prepaid service
@@ -3774,6 +3795,7 @@ class BookingService:
             "coupon_error": coupon_error,
             "travel": travel,
             "travel_charge": travel_charge,
+            "extra_charge": extra_charge,
             # The visit charges travel but no address was given to measure it.
             "travel_pending": bool(terms["charges_travel"]) and not address,
             # Deprecated (the old "added to your next booking" charge, now
@@ -3995,18 +4017,52 @@ class BookingService:
     ) -> tuple[bool, float | None]:
         """(outside the boundary?, distance in metres). Only ever FLAGS — the
         captain is never blocked; the manager gets the red location warning.
-        Same boundary as the GPS-integrity gate: the policy radius (500 m)
-        plus the phone's own accuracy up to the accuracy cap. No position or
-        no pin on the address -> (False, None)."""
+        The ONE boundary rule (geo_integrity_service.boundary_check): the
+        policy radius (200 m) plus the phone's accuracy, capped small. No
+        position or no pin on the address -> (False, None)."""
         if latitude is None or longitude is None:
             return False, None
         site = self._pin_of(await self._address_of(booking))
         if site is None:
             return False, None
-        policy = await self.policy_service.get_policy()
-        distance_m = round(haversine_km(latitude, longitude, site[0], site[1]) * 1000, 1)
-        slack = min(float(accuracy_m or 0.0), float(policy.get("geo_accuracy_cap_m", 100)))
-        return distance_m > float(policy["photo_geofence_radius_m"]) + slack, distance_m
+        distance_m, _allowed, outside = boundary_check(await self.policy_service.get_policy(), latitude, longitude, accuracy_m, site)
+        return outside, distance_m
+
+    async def captain_step_position(
+        self, booking_id: str, captain_id: str, step: str, latitude: float | None, longitude: float | None, accuracy_m: float | None = None,
+    ) -> None:
+        """Collect-cash and add-on steps (the captain at the door): the same
+        200 m rule as every other step. Inside it — or with no position, or no
+        pin — nothing happens at all. Beyond it the step has ALREADY gone
+        through; the manager gets the red warning (once, until Ignore)."""
+        try:
+            if latitude is None or longitude is None:
+                return
+            booking = await self.repo.find_by_id(booking_id)
+            if not booking or booking.get("captain_id") != captain_id:
+                return
+            distance_m, allowed_m, outside = boundary_check(
+                await self.policy_service.get_policy(), latitude, longitude, accuracy_m, await self._site_of(booking),
+            )
+            if not outside:
+                return
+            from app.services.geo_integrity_service import _reason
+
+            verdict = GeoVerdict(step=step, reasons=[_reason("outside_geofence", "")], distance_m=distance_m, allowed_m=allowed_m)
+            warning = self._build_location_warning(
+                step, verdict, has_gps=True, captain=await self.user_repo.find_by_id(captain_id), captain_id=captain_id,
+            )
+            if not warning:
+                return
+            done = await self.repo.collection.update_one(
+                {"_id": booking["_id"], "$or": [{"location_warning": None}, {"location_warning.resolved": True}]},
+                {"$set": {"location_warning": warning}},
+            )
+            if done.modified_count:
+                await self._notify_location_warning(booking, warning)
+                await self._broadcast_booking_changed(await self.repo.find_by_id(booking_id) or booking)
+        except Exception:  # noqa: BLE001 — a position check never fails the money / add-on step it follows
+            logger.exception("Could not check the captain's position for %s on booking %s", step, booking_id)
 
     async def _site_of(self, booking: dict) -> tuple[float, float] | None:
         """The customer's pin for the GPS-integrity checks (None = unpinned)."""
@@ -4017,6 +4073,8 @@ class BookingService:
         "arrival": "entered the service code",
         "start": "started the service",
         "complete": "completed the job",
+        "collect_cash": "collected the cash",
+        "add_services": "added services",
     }
 
     @staticmethod
@@ -4754,12 +4812,13 @@ class BookingService:
             for e in booking.get("added_services") or []
         ]
         travel = r2(booking.get("travel_charge"))
+        extra = r2(booking.get("extra_charge"))
         carried = r2(booking.get("wallet_due_carried"))
         cancellation = r2(booking.get("cancellation_charge"))
         tip = r2(booking.get("tip_amount"))
         total = r2(booking.get("total_amount"))
         expected = (
-            subtotal + 0.0 - main - manager_discount + r2(booking.get("tax_amount")) + travel + carried + cancellation
+            subtotal + 0.0 - main - manager_discount + r2(booking.get("tax_amount")) + travel + extra + carried + cancellation
             + sum(e["amount"] for e in on_site) + tip
         )
         other = r2(total - expected)
@@ -4770,6 +4829,7 @@ class BookingService:
             "manager_discount": manager_discount,
             "on_site": on_site,
             "travel": {"amount": travel, "km": booking.get("travel_charge_km")} if travel > 0 else None,
+            "extra": {"amount": extra, "note": booking.get("extra_charge_note")} if extra > 0 else None,
             "carried": carried,
             "cancellation": cancellation,
             "tip": {"amount": tip, "method": booking.get("tip_method") or "cash"} if tip > 0 else None,
@@ -5932,7 +5992,8 @@ class BookingService:
         # sweep-side flag that surfaces this in the manager queue.
         lockout_hours = policy.get("captain_start_lockout_hours", 4)
         lockout_at = window_end + timedelta(hours=lockout_hours)
-        if now > lockout_at:
+        # (a manager's / admin's Unblock lifts this lockout: start_lockout_lifted)
+        if now > lockout_at and not booking.get("start_lockout_lifted"):
             raise BadRequestException(
                 "This booking's scheduled window expired too long ago to start now — a manager needs to reschedule "
                 "or reassign it first."
@@ -8162,7 +8223,7 @@ class BookingService:
                 base = round(max(0.0, subtotal - discount) + new_travel, 2)
                 extras = round(
                     float(car.get("wallet_due_carried") or 0) + float(car.get("cancellation_charge") or 0)
-                    + float(car.get("added_services_total") or 0), 2,
+                    + float(car.get("added_services_total") or 0) + float(car.get("extra_charge") or 0), 2,
                 )
                 total = round(base + extras, 2)
                 # The captain's pay for the job as it now is — the same split
@@ -9249,7 +9310,7 @@ class BookingService:
                 lead["customer_id"], f"{label} restored", f"Your booking ({reference}) is back on — sorry for the mix-up.",
                 NotificationType.BOOKING, str(lead["_id"]),
                 wa_event="booking_confirmed",
-                wa_params=[wa_services, wa_reference, wa_date, wa_slot, wa_vehicle, wa_code],
+                wa_params=[wa_services, wa_reference, wa_date, wa_slot, wa_vehicle, wa_code, self._wa_money(live_cars)],
                 send_whatsapp=all(c["status"] != BookingStatus.AWAITING_PAYMENT.value for c in live_cars),
             )
         return {"restored_count": len(restored_ids), "booking_ids": restored_ids}
@@ -9891,7 +9952,7 @@ class BookingService:
         photo geofence so ordinary GPS wobble around the address never
         fires."""
         policy = await self.policy_service.get_policy()
-        radius_m = policy.get("photo_geofence_radius_m", 500) * 2
+        radius_m = float(policy.get("photo_geofence_radius_m") or DEFAULT_BOUNDARY_M) * 2
         candidates = await self.repo.find_all_no_paginate(
             {
                 "status": BookingStatus.SERVICE_STARTED.value,
@@ -10363,6 +10424,12 @@ class BookingService:
         except Exception:  # noqa: BLE001
             pass
         return "Vehicle"
+
+    @staticmethod
+    def _wa_money(cars: list[dict]) -> str:
+        """The visit total for a WhatsApp line: "799", or "799.50" — no ₹ (the template has it)."""
+        total = round(sum(float(c.get("total_amount") or 0) for c in cars or []), 2)
+        return f"{total:.0f}" if total == int(total) else f"{total:.2f}"
 
     async def _wa_details(self, booking: dict, cars: list[dict] | None = None) -> tuple[str, str, str, str, str, str]:
         """Shared compact fields for service WhatsApp templates.

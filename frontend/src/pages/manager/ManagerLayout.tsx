@@ -6,6 +6,9 @@ import { CustomerLookup } from "../../components/shared/CustomerLookup";
 import { useFranchisePaysCaptains } from "../../components/payroll/useFranchisePaysCaptains";
 import { bookingApi } from "../../api/booking";
 import { useAuth } from "../../context/AuthContext";
+import { useSocietyEnabled } from "../../hooks/useFeatures";
+
+const SOCIETY_PATHS = ["/manager/societies", "/manager/society-planner", "/manager/society-schedule-settings"];
 
 const navItems: NavItem[] = [
   { label: "Dashboard", to: "/manager", icon: LayoutDashboard, end: true },
@@ -42,7 +45,10 @@ export default function ManagerLayout() {
     select: (page) => page.meta.total,
     refetchInterval: 120_000,
   });
-  const items = navItems.map((i) => (i.to === "/manager/bookings" ? { ...i, badge: warned.data ?? 0 } : i));
+  const societyOn = useSocietyEnabled();
+  const items = navItems
+    .filter((i) => societyOn || !SOCIETY_PATHS.includes(i.to))
+    .map((i) => (i.to === "/manager/bookings" ? { ...i, badge: warned.data ?? 0 } : i));
   return (
     <DashboardShell navItems={franchisePays ? items.filter((i) => i.to !== "/manager/salary") : items} portalLabel="Manager" headerRight={<CustomerLookup />}>
       <Outlet />

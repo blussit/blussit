@@ -26,6 +26,17 @@ replayed fix, trail_*) is RECORDED and let through: the step's verdict is
 "unverified", a geo_events row + the geo_refusals counter are written, a
 fake-looking trail still sets geo_suspect, and the booking service raises a
 manager-facing `location_warning` (red, cleared by the manager's Ignore).
+
+200 M RULE (founder, 2026-11-27): the boundary is 200 m around the customer's
+pin and it is ONE rule (`boundary_check`) for every captain step that happens
+at the customer's door — arrival / service code, start + before photo,
+complete + after photo, collect cash, add-ons. Inside it NOTHING is raised:
+no red warning, no manager notification, no geo_suspect, no counter — weak
+accuracy, a repeated or stale fix, a missing trail are only written silently
+to geo_events ("quiet"). Beyond it (or, on arrival, with no position at all)
+the step still goes through and the manager gets the red warning with the
+distance. Heading out has no distance rule: the captain leaves from
+somewhere else by definition.
 The only things that still refuse are non-location rules — `too_quick` (a
 time rule), the status order, and the wrong service code itself.
 GEOFENCE_ENFORCE=false is the kill switch for that one remaining time rule:
@@ -68,7 +79,7 @@ OUTSIDE_MESSAGES = {
 }
 
 # Reasons that point at a fake / replayed trail rather than a weak signal.
-SUSPECT_CODES = frozenset({"trail_teleport", "trail_frozen", "trail_accuracy_constant", "replayed_fix"})
+SUSPECT_CODES = frozenset({"trail_teleport", "trail_frozen", "trail_accuracy_constant"})
 # The only reasons that still REFUSE a step: time rules, not location rules.
 HARD_CODES = frozenset({"too_quick"})
 
@@ -95,6 +106,34 @@ def _now() -> datetime:
 
 def _reason(code: str, message: str) -> dict:
     return {"code": code, "message": message}
+
+
+# The one boundary every on-site step uses (see "200 M RULE" above).
+DEFAULT_BOUNDARY_M = 200
+# The phone's own reported accuracy may widen the boundary by at most this much.
+BOUNDARY_SLACK_CAP_M = 50
+
+
+def boundary_m(policy: dict, accuracy_m: float | None) -> float:
+    """How far from the pin a step is still "at the door": the policy radius
+    (200 m) plus the phone's accuracy, capped small so a weak signal can't
+    hide a captain who really is far away."""
+    radius = float(policy.get("photo_geofence_radius_m") or DEFAULT_BOUNDARY_M)
+    slack = min(max(float(accuracy_m or 0.0), 0.0), float(policy.get("geo_boundary_slack_cap_m", BOUNDARY_SLACK_CAP_M)))
+    return round(radius + slack, 1)
+
+
+def boundary_check(
+    policy: dict, latitude: float | None, longitude: float | None, accuracy_m: float | None, site: tuple[float, float] | None,
+) -> tuple[float | None, float | None, bool]:
+    """(distance_m, allowed_m, outside?) — the single distance rule. No
+    position or no pin on the address -> (None, None, False): nothing to
+    judge, never a false alarm."""
+    if latitude is None or longitude is None or site is None:
+        return None, None, False
+    distance = round(haversine_km(latitude, longitude, site[0], site[1]) * 1000, 1)
+    allowed = boundary_m(policy, accuracy_m)
+    return distance, allowed, distance > allowed
 
 
 @dataclass
@@ -163,8 +202,22 @@ class GeoVerdict:
 
     @property
     def location_reasons(self) -> list[dict]:
-        """Reasons that are only flagged to the manager (never refuse)."""
-        return [r for r in self.reasons if r["code"] not in HARD_CODES]
+        """What the manager is told about (never refuses): ONLY being outside
+        the boundary — or, on arrival, sharing no position at all. Everything
+        else (weak accuracy, repeated / stale fix, thin trail, ...) is quiet."""
+        return self.flag_reasons
+
+    @property
+    def flag_reasons(self) -> list[dict]:
+        return [
+            r for r in self.reasons
+            if r["code"] == "outside_geofence" or (r["code"] == "no_fix" and self.step == "arrival")
+        ]
+
+    @property
+    def quiet_reasons(self) -> list[dict]:
+        """Soft signals kept as silent evidence only (geo_events / geo_checks.quiet)."""
+        return [r for r in self.reasons if r["code"] not in HARD_CODES and r not in self.flag_reasons]
 
     def record(self, status: str) -> dict:
         """The per-step evidence stored on the booking (geo_checks.<step>)."""
@@ -176,7 +229,8 @@ class GeoVerdict:
             "accuracy_m": fix.accuracy_m if fix else None,
             "fix_at": fix.fix_at if fix else None,
             "received_at": fix.received_at if fix else _now(),
-            "reasons": [r["code"] for r in self.reasons + self.notes],
+            "reasons": [r["code"] for r in self.flag_reasons],
+            "quiet": [r["code"] for r in self.quiet_reasons + self.notes],
             "trail_pings": self.trail_pings,
         }
         return data
@@ -188,15 +242,15 @@ class Gate:
 
     def fields(self, step: str, key_prefix: str = "geo_checks") -> dict:
         """What to $set on the booking with the step's own write."""
-        if self.verdict.ok:
+        if not self.verdict.flag_reasons:
             status = "verified" if self.verdict.pinned else "unpinned"
         else:
-            status = "unverified"  # failed a location check, let through and flagged
+            status = "unverified"  # outside the boundary: let through, the manager is warned
         out: dict[str, Any] = {f"{key_prefix}.{step}": self.verdict.record(status)}
         if self.verdict.fix and self.verdict.fix.present:
             out["geo_last_fix_at"] = self.verdict.fix.effective_at
-        if self.verdict.suspect_reasons:
-            out["geo_suspect"] = True
+        if self.verdict.flag_reasons and self.verdict.suspect_reasons:
+            out["geo_suspect"] = True  # a faked-looking trail only counts when he is also off site
         return out
 
 
@@ -305,11 +359,8 @@ class GeoIntegrityService:
             if fix.accuracy_m is not None and fix.accuracy_m > cap:
                 v.reasons.append(_reason("poor_accuracy", f"Your GPS Signal Is Too Weak ({int(fix.accuracy_m)} M) — Move To An Open Area And Try Again"))
             if site is not None:
-                radius = float(policy.get("photo_geofence_radius_m", 500))
-                slack = min(fix.accuracy_m or 0.0, cap)
-                v.allowed_m = round(radius + slack, 1)
-                v.distance_m = round(haversine_km(fix.latitude, fix.longitude, site[0], site[1]) * 1000, 1)
-                if v.distance_m > v.allowed_m:
+                v.distance_m, v.allowed_m, outside = boundary_check(policy, fix.latitude, fix.longitude, fix.accuracy_m, site)
+                if outside:
                     v.reasons.append(_reason("outside_geofence", OUTSIDE_MESSAGES[step]))
 
         # Trail + duration checks apply to the on-site steps.
@@ -375,7 +426,10 @@ class GeoIntegrityService:
                 "distance_m": verdict.distance_m, "allowed_m": verdict.allowed_m,
                 "can_request_approval": False, "approval": {"status": "none"},
             })
-        await self.record_refusal(booking, step, captain_id, verdict, enforced=False)
+        if verdict.flag_reasons:
+            await self.record_refusal(booking, step, captain_id, verdict, enforced=False)
+        else:
+            await self.record_quiet(booking, step, captain_id, verdict)
         return Gate(verdict)
 
     # -- evidence ----------------------------------------------------------------
@@ -396,7 +450,7 @@ class GeoIntegrityService:
                 "enforced": enforced, "overridden": overridden, "at": _now(),
             })
             update: dict[str, Any] = {"$inc": {"geo_refusals": 1}}
-            suspects = verdict.suspect_reasons
+            suspects = verdict.suspect_reasons if verdict.flag_reasons else []
             if suspects:
                 update["$addToSet"] = {"geo_suspect_reasons": {"$each": suspects}}
                 update["$set"] = {"geo_suspect": True}
@@ -415,6 +469,21 @@ class GeoIntegrityService:
                 )
         except Exception:  # noqa: BLE001 — evidence must never break the step's own answer
             logger.exception("geo evidence write failed for booking %s", booking_id)
+
+    async def record_quiet(self, booking: dict, step: str, captain_id: str, verdict: GeoVerdict) -> None:
+        """Soft signals inside the boundary: forensic row only — no counter on
+        the booking, no flag, no notification (nothing a manager ever sees)."""
+        fix = verdict.fix
+        try:
+            await self.db[GEO_EVENTS].insert_one({
+                "booking_id": str(booking["_id"]), "captain_id": captain_id, "step": step, "quiet": True,
+                "reasons": [r["code"] for r in verdict.reasons], "distance_m": verdict.distance_m, "allowed_m": verdict.allowed_m,
+                "latitude": fix.latitude if fix else None, "longitude": fix.longitude if fix else None,
+                "accuracy_m": fix.accuracy_m if fix else None, "fix_at": fix.fix_at if fix else None,
+                "enforced": False, "overridden": False, "at": _now(),
+            })
+        except Exception:  # noqa: BLE001
+            logger.exception("quiet geo evidence write failed for booking %s", booking.get("_id"))
 
     async def _notify_manager(self, booking: dict, title: str, text: str) -> None:
         from app.services.notification_service import NotificationService

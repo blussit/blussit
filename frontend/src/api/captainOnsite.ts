@@ -6,6 +6,7 @@
  */
 import { apiClient, type ApiSuccess } from "../lib/api-client";
 import { catalogApi } from "./catalog";
+import { quickPosition } from "../components/captain/photo";
 import type { Booking } from "../types";
 import type { PlanSplit } from "../lib/planSplit";
 
@@ -79,13 +80,13 @@ export const captainOnsiteApi = {
   /** The catalogue (active services), shared cache with the website. */
   services: () => catalogApi.services({ page_size: 100 }).then((r) => r.data),
   /** POST /bookings/{id}/add-services — refusals come back as plain 400 messages. */
-  addServices: (bookingId: string, payload: AddServicesPayload) =>
-    apiClient.post<ApiSuccess<AddServicesResult>>(`/bookings/${bookingId}/add-services`, payload).then((r) => r.data.data),
+  addServices: async (bookingId: string, payload: AddServicesPayload) =>
+    apiClient.post<ApiSuccess<AddServicesResult>>(`/bookings/${bookingId}/add-services`, { ...payload, ...(await quickPosition()) }).then((r) => r.data.data),
   /** Cash for the visit's amount_due. `expectedAmount` = the amount shown;
    *  409 AMOUNT_DUE_CHANGED (details.amount_due) when it moved. */
-  collectCash: (bookingId: string, expectedAmount: number) =>
+  collectCash: async (bookingId: string, expectedAmount: number) =>
     apiClient
-      .post<ApiSuccess<CollectState>>("/payments/collect/cash", { booking_id: bookingId, expected_amount: expectedAmount })
+      .post<ApiSuccess<CollectState>>("/payments/collect/cash", { booking_id: bookingId, expected_amount: expectedAmount, ...(await quickPosition()) })
       .then((r) => r.data.data),
   /** The QR's target: a Razorpay link for exactly what the visit owes (a pending one is reused). */
   collectLink: (bookingId: string) =>

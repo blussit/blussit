@@ -11,7 +11,7 @@ import {
 } from "../../api/customPlans";
 import { catalogApi, vehicleTypeApi } from "../../api/catalog";
 import { crmApi } from "../../api/crm";
-import { Button, EmptyState, ErrorState, Input, PageLoader, Select, Spinner } from "../../components/ui";
+import { Button, EmptyState, ErrorState, Input, PageLoader, SegmentedTabs, Select, Spinner } from "../../components/ui";
 import { CustomerNamePhoneFields } from "../../components/shared/CustomerNamePhoneFields";
 import { CustomerDetailDrawer } from "../../components/shared/CustomerDetailDrawer";
 import { Pager, useDebouncedValue } from "../../components/shared/ListControls";
@@ -117,27 +117,15 @@ export default function ManagerCustomPlansPage() {
           <h1 className="text-2xl font-bold text-[var(--color-text-primary)]">Custom Plans</h1>
           <p className="mt-1 max-w-2xl text-sm text-[var(--color-text-secondary)]">One plan for several cars — pick the washes per car. Valid 30 days from payment.</p>
         </div>
-        <div className="flex max-w-full gap-1 rounded-xl border border-[var(--color-card-border)] bg-white p-1" role="tablist">
-          {(
-            [
-              { key: "new", label: renewId ? "Renew Plan" : reviseId ? "Revise Plan" : "New Plan" },
-              { key: "all", label: "All Plans" },
-            ] as const
-          ).map((t) => (
-            <button
-              key={t.key}
-              type="button"
-              role="tab"
-              aria-selected={tab === t.key}
-              onClick={() => go(t.key === "all" ? { tab: "all" } : {})}
-              className={`min-h-11 shrink-0 whitespace-nowrap rounded-lg px-3.5 text-sm font-semibold transition-colors sm:min-h-9 ${
-                tab === t.key ? "bg-[var(--color-primary)] text-white" : "text-[var(--color-text-secondary)] hover:bg-[var(--color-primary-light)]"
-              }`}
-            >
-              {t.label}
-            </button>
-          ))}
-        </div>
+        <SegmentedTabs
+          label="Custom plan sections"
+          tabs={[
+            { key: "new", label: renewId ? "Renew Plan" : reviseId ? "Revise Plan" : "New Plan" },
+            { key: "all", label: "All Plans" },
+          ] as const}
+          value={tab}
+          onChange={(k) => go(k === "all" ? { tab: "all" } : {})}
+        />
       </div>
 
       {tab === "all" ? (

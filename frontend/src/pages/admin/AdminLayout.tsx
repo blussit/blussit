@@ -35,6 +35,7 @@ import {
 } from "lucide-react";
 import { DashboardShell, type NavEntry, type NavGroup, type NavItem } from "../../components/layout/DashboardShell";
 import { CustomerLookup } from "../../components/shared/CustomerLookup";
+import { useSocietyEnabled } from "../../hooks/useFeatures";
 
 // Dashboard, WhatsApp and Bookings stay on top as plain links; everything else
 // sits in a collapsible group (every page appears exactly once).
@@ -44,6 +45,8 @@ const bookings: NavItem = { label: "Bookings", to: "/admin/bookings", icon: List
 const contactMessages: NavItem = { label: "Contact Messages", to: "/admin/contact-messages", icon: Mail };
 const planRequests: NavItem = { label: "Custom Plan Requests", to: "/admin/plan-enquiries", icon: ClipboardList };
 const coverageRequests: NavItem = { label: "Coverage Requests", to: "/admin/coverage-requests", icon: MapPin };
+const societyRequests: NavItem = { label: "Society Requests", to: "/admin/society-requests", icon: Building };
+const SOCIETY_PATHS = ["/admin/societies", "/admin/society-planner", "/admin/society-schedule-settings", "/admin/society-plans"];
 
 const groups: NavGroup[] = [
   {
@@ -93,6 +96,7 @@ const groups: NavGroup[] = [
       contactMessages,
       planRequests,
       coverageRequests,
+      societyRequests,
     ],
   },
   {
@@ -140,12 +144,15 @@ export default function AdminLayout() {
     [contactMessages.to]: { dot: (inbox?.contact_messages || 0) > 0 },
     [planRequests.to]: { dot: (inbox?.plan_enquiries || 0) > 0 },
     [coverageRequests.to]: { dot: (inbox?.coverage_requests || 0) > 0 },
+    [societyRequests.to]: { dot: (inbox?.society_requests || 0) > 0 },
   };
+  // Society menus come back only while the Society Features switch is on.
+  const societyOn = useSocietyEnabled();
   const items: NavEntry[] = [
     dashboard,
     { ...whatsapp, badge: waBadge?.unread_conversations || 0 },
     bookings,
-    ...groups.map((g) => withMarkers(g, markers)),
+    ...groups.map((g) => withMarkers({ ...g, children: g.children.filter((c) => societyOn || !SOCIETY_PATHS.includes(c.to)) }, markers)),
   ];
   return (
     <DashboardShell navItems={items} portalLabel="Super Admin" headerRight={<CustomerLookup />}>

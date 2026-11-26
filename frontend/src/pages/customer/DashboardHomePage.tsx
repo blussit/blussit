@@ -33,6 +33,7 @@ import { useAuth } from "../../context/AuthContext";
 import { format, formatDay, formatSlot } from "../../lib/date";
 import { toSlabs, type BookingSlab } from "../../lib/bookingGroups";
 import { passHeadlinePrice } from "../../lib/passPricing";
+import { useSocietyEnabled } from "../../hooks/useFeatures";
 import { buyAgainCandidates, isCustomPlanPass, isLivePass, isSocietyPass, passState, societyPassPath } from "../../lib/passState";
 import type { ApiPaginated } from "../../lib/api-client";
 import type { GarageCar } from "../../api/profile";
@@ -104,6 +105,9 @@ function LoadFailedLine({ what, onRetry, busy }: { what: string; onRetry: () => 
 }
 
 export default function CustomerDashboardPage() {
+  // The society hub is hidden while Society Features are off — the pass itself still books normally.
+  const societyOn = useSocietyEnabled();
+  const passSocietyPath = (sub: Parameters<typeof societyPassPath>[0]) => (societyOn ? societyPassPath(sub) : null);
   const { user } = useAuth();
   const navigate = useNavigate();
   const queryClient = useQueryClient();
@@ -180,7 +184,7 @@ export default function CustomerDashboardPage() {
       setPlanWashSub(sub);
       return;
     }
-    navigate((isSocietyPass(sub) && societyPassPath(sub)) || `/app/book?subscription=${sub.id}`);
+    navigate((isSocietyPass(sub) && passSocietyPath(sub)) || `/app/book?subscription=${sub.id}`);
   };
   const coversLine = (sub: UserSubscription): ReactNode =>
     isSocietyPass(sub) ? (
@@ -272,7 +276,7 @@ export default function CustomerDashboardPage() {
               {sub.auto_renew && <RefreshCw className="h-4 w-4 shrink-0" />}
               {renewLine(sub)}
             </p>
-            {isSocietyPass(sub) && societyPassPath(sub) && (
+            {isSocietyPass(sub) && passSocietyPath(sub) && (
               <button type="button" className={btn("outline", "md", "mt-3 w-full")} onClick={() => bookWithPass(sub)}>
                 Open My Society <ArrowRight className="h-4 w-4" />
               </button>
@@ -299,7 +303,7 @@ export default function CustomerDashboardPage() {
             <p className="truncate text-sm font-semibold text-[#0E1A33]">{planNameOf(sub)}</p>
             <p className="truncate text-xs text-[#5F6878]">{coversLine(sub)}</p>
           </div>
-          {active || (isSocietyPass(sub) && societyPassPath(sub)) ? (
+          {active || (isSocietyPass(sub) && passSocietyPath(sub)) ? (
             <button type="button" className={btn(active ? "primary" : "outline", "sm")} onPointerEnter={warmBooking} onFocus={warmBooking} onClick={() => bookWithPass(sub)}>
               {active ? "Book Now" : "My Society"}
             </button>

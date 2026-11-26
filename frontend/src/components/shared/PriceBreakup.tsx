@@ -43,6 +43,7 @@ export function PriceBreakup({ cars, staff = false }: { cars: BillCar[]; staff?:
   const tip = billed.find((c) => c.bill.tip)?.bill.tip ?? null;
   const travel = billed.find((c) => c.bill.travel)?.bill.travel ?? null;
   const travelAmount = sum((b) => b.travel?.amount || 0);
+  const extras = billed.flatMap((c) => (c.bill.extra && c.bill.extra.amount > 0 ? [c.bill.extra] : []));
   const managerDiscount = sum((b) => b.manager_discount);
   const carried = sum((b) => b.carried);
   const cancellation = sum((b) => b.cancellation);
@@ -90,6 +91,9 @@ export function PriceBreakup({ cars, staff = false }: { cars: BillCar[]; staff?:
       {managerDiscount > 0 && <BillRow tone="green" label={staff ? "Manager Discount" : "Discount"} value={`−${money(managerDiscount)}`} />}
       {onSite.map((e, i) => (
         <BillRow key={`site-${i}`} label={`Added On Site · ${toTitle(e.name) || "Extra Service"}${e.qty > 1 ? ` ×${e.qty}` : ""}`} value={money(e.amount)} />
+      ))}
+      {extras.map((x, i) => (
+        <BillRow key={`extra-${i}`} label={x.note ? `Extra — ${x.note}` : "Extra Amount"} value={money(x.amount)} />
       ))}
       {travelAmount > 0 && (
         <BillRow label={`Distance Charge${travel?.km ? ` · ${Math.round(travel.km * 10) / 10} km` : ""}`} value={money(travelAmount)} />

@@ -58,7 +58,7 @@ export function DataTable<T extends { id: string }>({
           {data.map((row) => (
             <tr
               key={row.id}
-              className={`border-b border-[var(--ui-row-line,#EEF2F7)] last:border-0 transition-colors ${onRowClick ? "cursor-pointer hover:bg-[var(--ui-row-hover,#F7F9FC)]" : ""}`}
+              className={`border-b border-[var(--ui-row-line,#EEF2F7)] last:border-0 transition-colors ${onRowClick ? "cursor-pointer hover:bg-[var(--ui-row-hover,#F7F9FC)] active:bg-[var(--ui-icon-bg,#EEF3FA)]" : ""}`}
               onClick={onRowClick ? () => onRowClick(row) : undefined}
             >
               {columns.map((col) => (

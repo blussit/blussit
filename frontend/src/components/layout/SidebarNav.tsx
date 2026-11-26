@@ -33,8 +33,8 @@ const matches = (item: NavItem, pathname: string) =>
   item.end ? pathname === item.to : pathname === item.to || pathname.startsWith(`${item.to}/`);
 
 const linkClass = (isActive: boolean, nested: boolean) =>
-  `flex items-center gap-3 rounded-[10px] ${nested ? "px-3 py-2 text-[13.5px]" : "px-3.5 py-2.5 text-[14px]"} font-medium transition-colors ${
-    isActive ? "bg-[#E8F0FE] font-semibold text-[#0A66F0]" : "text-[#5F6878] hover:bg-[#F3F6FA] hover:text-[#0E1A33]"
+  `flex items-center gap-3 rounded-[10px] ${nested ? "px-3 py-2 text-[13.5px] max-sm:py-3" : "px-3.5 py-2.5 text-[14px]"} font-medium transition-colors ${
+    isActive ? "bg-[#E8F0FE] font-semibold text-[#0A66F0]" : "text-[#5F6878] hover:bg-[#F3F6FA] hover:text-[#0E1A33] active:bg-[#EEF3FA]"
   }`;
 
 const Dot = ({ label }: { label: string }) => (
@@ -119,7 +119,7 @@ export function SidebarNav({ entries, storageKey, onNavigate }: { entries: NavEn
               aria-expanded={isOpen}
               aria-controls={panelId}
               onClick={() => setOpen((o) => ({ ...o, [entry.label]: !o[entry.label] }))}
-              className={`flex w-full items-center gap-3 rounded-[10px] px-3.5 py-2.5 text-left text-[14px] font-medium transition-colors hover:bg-[#F3F6FA] hover:text-[#0E1A33] ${
+              className={`flex w-full items-center gap-3 rounded-[10px] px-3.5 py-2.5 text-left text-[14px] font-medium transition-colors hover:bg-[#F3F6FA] hover:text-[#0E1A33] active:bg-[#EEF3FA] ${
                 holdsPage ? "text-[#0A66F0]" : "text-[#5F6878]"
               }`}
             >

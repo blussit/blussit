@@ -11,6 +11,7 @@ import { kycApi } from "../../api/staffOps";
 import { useAuth } from "../../context/AuthContext";
 import { useCaptainTranslation } from "../../context/i18n/CaptainI18nContext";
 import { todayIST } from "../../lib/date";
+import { useSocietyEnabled } from "../../hooks/useFeatures";
 import { CaptainSocietiesToday } from "../../components/captain/society/CaptainSocietiesToday";
 import { CaptainSocietyVisits } from "../../components/captain/society/CaptainSocietyVisits";
 import { useActiveJobs, useUnreadNotifications } from "../../components/captain/CaptainShell";
@@ -130,6 +131,7 @@ function NextBookingCard({ slab }: { slab: BookingSlab }) {
 
 export default function CaptainTodayPage() {
   const { t, language } = useCaptainTranslation();
+  const societyOn = useSocietyEnabled();
   const { user } = useAuth();
   const active = useActiveJobs();
   const recent = useQuery({
@@ -256,8 +258,8 @@ export default function CaptainTodayPage() {
         </Link>
       )}
 
-      <CaptainSocietyVisits language={language === "hi" ? "hi" : "en"} hideWhenEmpty />
-      <CaptainSocietiesToday language={language === "hi" ? "hi" : "en"} hideWhenEmpty />
+      {societyOn && <CaptainSocietyVisits language={language === "hi" ? "hi" : "en"} hideWhenEmpty />}
+      {societyOn && <CaptainSocietiesToday language={language === "hi" ? "hi" : "en"} hideWhenEmpty />}
     </div>
   );
 }

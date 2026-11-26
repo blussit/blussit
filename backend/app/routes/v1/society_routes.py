@@ -44,13 +44,14 @@ from app.schemas.society_schema import (
 )
 from app.services.audit_service import AuditService
 from app.services.payment_service import PaymentService
+from app.services.society_switch import society_must_be_on
 from app.services.society_service import OPEN_STATUSES, SocietyService
 from app.utils.response_text import plural
 
-form_router = APIRouter(prefix="/society-forms", tags=["Society form (public)"])
-society_router = APIRouter(prefix="/societies", tags=["Societies"])
-enrollment_router = APIRouter(prefix="/society-enrollments", tags=["Society enrollments"], dependencies=[Depends(require_manager_or_admin)])
-plan_router = APIRouter(prefix="/society-plans", tags=["Society plans"], dependencies=[Depends(require_admin)])
+form_router = APIRouter(prefix="/society-forms", tags=["Society form (public)"], dependencies=[Depends(society_must_be_on)])
+society_router = APIRouter(prefix="/societies", tags=["Societies"], dependencies=[Depends(society_must_be_on)])
+enrollment_router = APIRouter(prefix="/society-enrollments", tags=["Society enrollments"], dependencies=[Depends(society_must_be_on), Depends(require_manager_or_admin)])
+plan_router = APIRouter(prefix="/society-plans", tags=["Society plans"], dependencies=[Depends(society_must_be_on), Depends(require_admin)])
 
 
 async def _audit(db, user: CurrentUser, action: str, collection: str, ref: str, details: dict | None = None) -> None:

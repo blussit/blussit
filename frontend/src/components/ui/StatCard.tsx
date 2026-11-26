@@ -55,7 +55,7 @@ export function StatCard({
     <div
       className={cn(
         "group relative flex h-full min-w-0 flex-col rounded-2xl border border-[var(--color-card-border)] bg-white p-5 transition-colors",
-        clickable && "hover:border-[var(--ui-hover-line,#0A66F0)]",
+        clickable && "hover:border-[var(--ui-hover-line,#0A66F0)] active:bg-[var(--ui-row-hover,#F7F9FC)]",
         className
       )}
     >

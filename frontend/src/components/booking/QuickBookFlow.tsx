@@ -315,6 +315,9 @@ export function QuickBookFlow({ mode, layout }: { mode: Mode; layout?: "page" | 
   const payCaptains = useCenterPayCaptains(isLog && commissionOn);
   const [sendWhatsApp, setSendWhatsApp] = useState(true);
   const [discount, setDiscount] = useState("");
+  // manager (not log) only: a variable amount for a request that isn't on the price list, and what it is for.
+  const [extraAmount, setExtraAmount] = useState("");
+  const [extraNote, setExtraNote] = useState("");
   // Log mode: the tip the customer gave — added to the job's total and revenue.
   const [tip, setTip] = useState("");
   // How the tip itself was handed over (MONEY-2) — independent of the job's payment.
@@ -376,6 +379,8 @@ export function QuickBookFlow({ mode, layout }: { mode: Mode; layout?: "page" | 
         setLogTime(typeof saved.logTime === "string" ? saved.logTime : "");
         setSendWhatsApp(saved.sendWhatsApp !== false);
         setDiscount(typeof saved.discount === "string" ? saved.discount : "");
+        setExtraAmount(typeof saved.extraAmount === "string" ? saved.extraAmount : "");
+        setExtraNote(typeof saved.extraNote === "string" ? saved.extraNote : "");
         setTip(typeof saved.tip === "string" ? saved.tip : "");
         setTipMethod(saved.tipMethod === "online" ? "online" : "cash");
         setAltName(saved.altName || "");
@@ -408,7 +413,7 @@ export function QuickBookFlow({ mode, layout }: { mode: Mode; layout?: "page" | 
     } catch {
       // storage unavailable — nothing to keep
     }
-  }, [restored, repeatId, storageKey, step, added, draft, planIntro, name, phone, pickedCustomerId, savedAddressId, pinned, typedAddress, line1, pincode, date, slot, confirmSlots, paymentMethod, couponCode, notes, altName, altPhone, logTime, sendWhatsApp, discount, tip, tipMethod]);
+  }, [restored, repeatId, storageKey, step, added, draft, planIntro, name, phone, pickedCustomerId, savedAddressId, pinned, typedAddress, line1, pincode, date, slot, confirmSlots, paymentMethod, couponCode, notes, altName, altPhone, logTime, sendWhatsApp, discount, tip, tipMethod, extraAmount, extraNote]);
 
   useEffect(() => {
     if (!restored || !dateParam || !/^\d{4}-\d{2}-\d{2}$/.test(dateParam) || dateParam < todayIST()) return;
@@ -912,6 +917,7 @@ export function QuickBookFlow({ mode, layout }: { mode: Mode; layout?: "page" | 
   // (first-wash price by phone, plans, coupon, distance charge, prepaid), so
   // what this screen shows is what gets charged, in every mode. The local
   // maths below is only the placeholder until the first quote lands.
+  const extraNum = isManager && !isLog ? Math.min(100000, Math.round(Number(extraAmount) || 0)) : 0;
   const quoteLines = lines.length > 0 && lines.every((l) => !!l.payload) ? linesForPayload() : [];
   const quotePhone = isCustomer ? undefined : validateIndianMobile(phone) || undefined;
   const quoteAddress: Pick<BookingQuotePayload, "address_id" | "address"> =
@@ -930,6 +936,7 @@ export function QuickBookFlow({ mode, layout }: { mode: Mode; layout?: "page" | 
         customer_phone: quotePhone,
         ...quoteAddress,
         coupon_code: !isLog && couponCode.trim() ? couponCode.trim().toUpperCase() : undefined,
+        ...(isManager && !isLog && extraNum > 0 ? { extra_charge: extraNum } : {}),
         ...(isLog ? { mode: "log" as const, scheduled_date: date, service_time: logTime || undefined } : {}),
       }
     : null;
@@ -1448,6 +1455,7 @@ export function QuickBookFlow({ mode, layout }: { mode: Mode; layout?: "page" | 
         alternate_contact_phone: altPhone.trim() ? validateIndianMobile(altPhone) || undefined : undefined,
         hold_key: getSlotHolderKey(),
         expected_total: expectedTotal,
+        ...(extraNum > 0 ? { extra_charge: extraNum, extra_charge_note: extraNote.trim() || undefined } : {}),
       };
       if (savedAddressId) payload.address_id = savedAddressId;
       else
@@ -1617,6 +1625,7 @@ export function QuickBookFlow({ mode, layout }: { mode: Mode; layout?: "page" | 
         ? { label: `Distance Charge · ${travelBeyondKm} km`, value: `₹${travelQuote.charge}` }
         : { label: "Distance Charge", value: `Free — within ${travelQuote.free_km} km` }
     );
+  if (extraNum > 0 && liveQuote) billRows.push({ label: extraNote.trim() ? `Extra · ${extraNote.trim()}` : "Extra Amount", value: `₹${extraNum}` });
   if (carriedCharge > 0) billRows.push({ label: carriedLabel, value: `₹${Math.round(carriedCharge)}` });
   if (walletApplied > 0) billRows.push({ label: "Wallet Credit", value: `−₹${Math.round(walletApplied)}` });
   if (discountNum > 0 && discountNum <= displayTotal) billRows.push({ label: "Discount", value: `−₹${discountNum}` });
@@ -2808,6 +2817,22 @@ export function QuickBookFlow({ mode, layout }: { mode: Mode; layout?: "page" | 
                   )}
 
                   {couponNode}
+
+                  {isManager && !isLog && (
+                    <div className="space-y-3" data-testid="extra-amount">
+                      <Input
+                        label="Extra Amount (₹, Optional)"
+                        inputMode="numeric"
+                        value={extraAmount}
+                        onChange={(e) => setExtraAmount(e.target.value.split(".")[0].replace(/\D/g, "").slice(0, 6))}
+                        placeholder="0"
+                        hint="For a special request that isn't on the price list. It is added to the bill."
+                      />
+                      {extraNum > 0 && (
+                        <Input label="What Is It For? (Optional)" maxLength={120} value={extraNote} onChange={(e) => setExtraNote(e.target.value)} placeholder="Engine bay cleaning" hint="Shown to the customer on the bill." />
+                      )}
+                    </div>
+                  )}
 
                   {/* Optional extras */}
                   <div>

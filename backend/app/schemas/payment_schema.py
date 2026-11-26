@@ -44,6 +44,11 @@ class CollectPaymentRequest(BaseModel):
     (never trusted as the amount itself: the server collects amount_due)."""
     booking_id: str = Field(min_length=1, max_length=50)
     expected_amount: Optional[float] = Field(default=None, ge=0, le=1_000_000)
+    # The captain's position when he takes the cash — optional, only ever
+    # checked against the 200 m boundary AFTER the cash is recorded.
+    latitude: Optional[float] = Field(default=None, ge=-90, le=90)
+    longitude: Optional[float] = Field(default=None, ge=-180, le=180)
+    accuracy_m: Optional[float] = Field(default=None, ge=0, le=100000)
 
 
 class VerifyPaymentRequest(BaseModel):

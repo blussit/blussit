@@ -1,3 +1,4 @@
+import { UnblockCaptainButton } from "../../components/shared/CaptainUnblockDialog";
 import { useEffect, useRef, useState } from "react";
 import { useMutation, useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "react-router-dom";
@@ -571,6 +572,7 @@ export default function ManagerCaptainsPage() {
                   </div>
                 </div>
                 <div className="flex flex-wrap justify-end gap-2">
+                  <UnblockCaptainButton captainId={live.id} captainName={live.full_name} />
                   <Button size="sm" variant="outline" onClick={() => setResetFor(live)}>
                     <KeyRound className="h-3.5 w-3.5" /> Reset Password
                   </Button>

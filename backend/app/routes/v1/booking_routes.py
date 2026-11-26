@@ -33,6 +33,7 @@ from app.schemas.booking_schema import (
     BookingCreateRequest,
     BookingPhoneOtpRequest,
     BookingQuoteRequest,
+    ManagerQuickBookingRequest,
     BookingRescheduleRequest,
     BookingTipRequest,
     BookingUpdateDetailsRequest,
@@ -125,7 +126,7 @@ async def quote_booking(
 
 @router.post("/manager-quick", dependencies=[Depends(require_manager_or_admin)])
 async def manager_quick_create_booking(
-    payload: QuickBookingRequest, current_user: CurrentUser = Depends(get_current_user), db: AsyncIOMotorDatabase = Depends(get_db)
+    payload: ManagerQuickBookingRequest, current_user: CurrentUser = Depends(get_current_user), db: AsyncIOMotorDatabase = Depends(get_db)
 ):
     return await BookingController(db).manager_quick_create(current_user, payload)
 

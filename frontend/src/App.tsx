@@ -32,6 +32,7 @@ import CancellationPolicyPage from "./pages/public/CancellationPolicyPage";
 import PrivacyPolicyPage from "./pages/public/PrivacyPolicyPage";
 import TermsPage from "./pages/public/TermsPage";
 import { loadBookPage, loadLoginPage } from "./routes/prefetch";
+import { SocietyGate } from "./components/society/SocietyGate";
 
 // Only the landing page ships in the first download; everything else loads
 // on demand (the booking wizard and login are also prefetched while idle —
@@ -110,6 +111,7 @@ const AdminCouponBundleDetailPage = lazy(() => import("./pages/admin/AdminCoupon
 const AdminComplaintsPage = lazy(() => import("./pages/admin/AdminComplaintsPage"));
 const AdminReviewsPage = lazy(() => import("./pages/admin/AdminReviewsPage"));
 const AdminAuditLogsPage = lazy(() => import("./pages/admin/AdminAuditLogsPage"));
+const AdminSocietyRequestsPage = lazy(() => import("./pages/admin/AdminSocietyRequestsPage"));
 const AdminSocietiesPage = lazy(() => import("./pages/admin/AdminSocietiesPage"));
 const AdminSocietyDetailPage = lazy(() => import("./pages/admin/AdminSocietyDetailPage"));
 const AdminSocietyPlansPage = lazy(() => import("./pages/admin/AdminSocietyPlansPage"));
@@ -197,7 +199,7 @@ export default function App() {
             <Route path="/terms" element={<TermsPage />} />
             <Route path="/book" element={<BookPage />} />
             {/* Society resident form + hub — public, keyed by the society's link token. */}
-            <Route path="/society/:token" element={<SocietyFormPage />} />
+            <Route path="/society/:token" element={<SocietyGate><SocietyFormPage /></SocietyGate>} />
 
             <Route element={<GuestOnlyRoute />}>
               <Route path="/login" element={<LoginPage />} />
@@ -222,7 +224,7 @@ export default function App() {
                 <Route path="bookings" element={<MyBookingsPage />} />
                 <Route path="bookings/:id" element={<BookingDetailPage />} />
                 <Route path="subscriptions" element={<SubscriptionsPage />} />
-                <Route path="society/:token" element={<SocietyFormPage embedded />} />
+                <Route path="society/:token" element={<SocietyGate><SocietyFormPage embedded /></SocietyGate>} />
                 <Route path="addresses" element={<AddressesPage />} />
                 <Route path="support" element={<SupportPage />} />
                 <Route path="profile" element={<CustomerProfilePage />} />
@@ -241,7 +243,7 @@ export default function App() {
                 <Route path="jobs" element={<CaptainJobsPage />} />
                 <Route path="jobs/:id" element={<CaptainJobPage />} />
                 <Route path="attendance" element={<CaptainAttendancePage />} />
-                <Route path="societies" element={<CaptainSocietiesPage />} />
+                <Route path="societies" element={<SocietyGate><CaptainSocietiesPage /></SocietyGate>} />
                 <Route path="earnings" element={<CaptainEarningsPage />} />
                 <Route path="earnings/invoice/:id" element={<PayrollInvoicePage />} />
                 <Route path="profile" element={<CaptainProfilePage />} />
@@ -270,10 +272,10 @@ export default function App() {
                 <Route path="inventory" element={<ManagerInventoryPage />} />
                 <Route path="complaints" element={<ManagerComplaintsPage />} />
                 <Route path="reviews" element={<ManagerReviewsPage />} />
-                <Route path="societies" element={<ManagerSocietiesPage />} />
-                <Route path="societies/:id" element={<ManagerSocietyDetailPage />} />
-                <Route path="society-planner" element={<ManagerSocietyPlannerPage />} />
-                <Route path="society-schedule-settings" element={<ManagerSocietyScheduleSettingsPage />} />
+                <Route path="societies" element={<SocietyGate><ManagerSocietiesPage /></SocietyGate>} />
+                <Route path="societies/:id" element={<SocietyGate><ManagerSocietyDetailPage /></SocietyGate>} />
+                <Route path="society-planner" element={<SocietyGate><ManagerSocietyPlannerPage /></SocietyGate>} />
+                <Route path="society-schedule-settings" element={<SocietyGate><ManagerSocietyScheduleSettingsPage /></SocietyGate>} />
                 <Route path="charges" element={<ManagerChargesPage />} />
                 <Route path="profile" element={<ProfilePage />} />
                 <Route path="notifications" element={<NotificationsPage />} />
@@ -311,11 +313,12 @@ export default function App() {
                 <Route path="reviews" element={<AdminReviewsPage />} />
                 <Route path="website-content" element={<AdminContentPage />} />
                 <Route path="audit-logs" element={<AdminAuditLogsPage />} />
-                <Route path="societies" element={<AdminSocietiesPage />} />
-                <Route path="societies/:id" element={<AdminSocietyDetailPage />} />
-                <Route path="society-plans" element={<AdminSocietyPlansPage />} />
-                <Route path="society-planner" element={<AdminSocietyPlannerPage />} />
-                <Route path="society-schedule-settings" element={<AdminSocietyScheduleSettingsPage />} />
+                <Route path="societies" element={<SocietyGate><AdminSocietiesPage /></SocietyGate>} />
+                <Route path="societies/:id" element={<SocietyGate><AdminSocietyDetailPage /></SocietyGate>} />
+                <Route path="society-plans" element={<SocietyGate><AdminSocietyPlansPage /></SocietyGate>} />
+                <Route path="society-planner" element={<SocietyGate><AdminSocietyPlannerPage /></SocietyGate>} />
+                <Route path="society-schedule-settings" element={<SocietyGate><AdminSocietyScheduleSettingsPage /></SocietyGate>} />
+                <Route path="society-requests" element={<AdminSocietyRequestsPage />} />
                 <Route path="charges" element={<AdminChargesPage />} />
                 <Route path="holidays" element={<AdminHolidaysPage />} />
                 <Route path="finance" element={<AdminFinancePage />} />

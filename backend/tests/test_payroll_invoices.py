@@ -142,7 +142,7 @@ async def test_commission_invoice_settles_each_booking_once_and_a_second_pay_fin
         again = await pay_commission(c, s)
         assert again.status_code == 400 and "no unpaid commission" in again.json()["message"].lower()
         assert await dues(db, s["cap"]["id"]) == 0
-        assert await db.payroll_settlements.count_documents({"kind": "settle"}) == 3
+        assert await db.payroll_settlements.count_documents({"kind": "settle", "captain_id": s["cap"]["id"]}) == 3
         # the finance debit equals what was handed over
         assert await finance_total(db, s) == sum(amounts)
         rec = await reconcile(c, s)

@@ -16,6 +16,7 @@ from app.schemas.booking_schema import (
     BookingCancelRequest,
     BookingCreateRequest,
     BookingQuoteRequest,
+    ManagerQuickBookingRequest,
     BookingRescheduleRequest,
     BookingTipRequest,
     BookingUpdateDetailsRequest,
@@ -174,14 +175,18 @@ class BookingController:
         if center_id is not None and center_id != current_user.service_center_id:
             raise ForbiddenException("This address is served by another service center — ask an admin to book it there.")
 
-    async def manager_quick_create(self, current_user: CurrentUser, payload: QuickBookingRequest):
+    async def manager_quick_create(self, current_user: CurrentUser, payload: ManagerQuickBookingRequest):
         """Same quick shape, on a customer's behalf — the phone-in booking."""
         await self._ensure_manager_books_own_center(current_user, address_id=payload.address_id, address=payload.address)
         customer = await AuthService(self.db).ensure_customer_by_phone(payload.customer_phone, payload.customer_name)
-        result = await self.service.create_quick_booking(payload, customer=customer, source="staff", allow_pinless=True)
+        result = await self.service.create_quick_booking(
+            payload, customer=customer, source="staff", allow_pinless=True,
+            extra_charge=payload.extra_charge or 0.0, extra_charge_note=payload.extra_charge_note,
+        )
         for b in result.get("bookings") or []:
             await self.audit.log_action(
-                current_user.id, current_user.role, "MANAGER_CREATE_BOOKING", "bookings", b["id"], {"customer_id": str(customer["_id"])}
+                current_user.id, current_user.role, "MANAGER_CREATE_BOOKING", "bookings", b["id"],
+                {"customer_id": str(customer["_id"]), **({"extra_charge": payload.extra_charge, "extra_charge_note": payload.extra_charge_note} if payload.extra_charge else {})},
             )
         if not result.get("awaiting_payment"):
             return success(result, "Booking created")
@@ -310,6 +315,7 @@ class BookingController:
             scheduled_date=payload.scheduled_date,
             # A logged job spends only the passes the log will (MGR-01).
             log_center_id=current_user.service_center_id if log_mode else None,
+            extra_charge=(payload.extra_charge or 0.0) if staff and not log_mode else 0.0,
         )
         return success(quote)
 
@@ -683,4 +689,6 @@ class BookingController:
             booking_id, payload.service_ids, payload.quantities, current_user.id, current_user.role, current_user.service_center_id,
             note=payload.note, payment=payload.payment,
         )
+        if current_user.role == "captain":
+            await self.service.captain_step_position(booking_id, current_user.id, "add_services", payload.latitude, payload.longitude, payload.accuracy_m)
         return success(result, "Services added")

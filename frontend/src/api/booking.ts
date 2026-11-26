@@ -49,6 +49,9 @@ export interface QuickBookingPayload {
   customer_notes?: string;
   alternate_contact_name?: string;
   alternate_contact_phone?: string;
+  /** Manager booking only: a variable amount for a request that isn't on the price list, and what it is for. */
+  extra_charge?: number;
+  extra_charge_note?: string;
   hold_key?: string;
   /** Proof of the phone, same kinds login uses — required for anonymous
    *  website bookings: our own OTP code, or the MSG91 widget access token. */
@@ -126,6 +129,8 @@ export interface BookingQuotePayload {
   coupon_code?: string;
   /** "log" = a manager-logged done job (no distance charge / prepaid rule / coupon). */
   mode?: "book" | "log";
+  /** Staff only: the extra amount the manager is adding, so the total includes it. */
+  extra_charge?: number;
   scheduled_date?: string;
   service_time?: string;
 }
@@ -171,6 +176,8 @@ export interface BookingQuote {
   coupon_error: string | null;
   travel: TravelQuote | null;
   travel_charge: number;
+  /** The manager's extra amount (inside total_amount). */
+  extra_charge?: number;
   /** The visit charges travel but no address was given yet. */
   travel_pending: boolean;
   /** A previous late-cancellation charge on the customer's account —

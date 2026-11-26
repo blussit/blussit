@@ -96,8 +96,8 @@ const POLICY_GROUPS: { title: string; appliesTo: string; fields: PolicyField[] }
     title: "Checks & Reminders",
     appliesTo: "Captain App · WhatsApp · Customer Notifications",
     fields: [
-      { key: "photo_geofence_radius_m", label: "Location Boundary", unit: "Metres", effect: "How far from the customer a captain may be when he enters the service code, starts and finishes (plus the phone's own accuracy, up to the cap below). Never blocks him — a step outside it, or without GPS, shows the manager a red warning to Ignore. Standard: 500.", min: 10 },
-      { key: "geo_accuracy_cap_m", label: "Weak GPS Limit", unit: "Metres", effect: "A fix less accurate than this is flagged to the manager (never refused); accuracy up to this widens the boundary.", min: 10, max: 1000 },
+      { key: "photo_geofence_radius_m", label: "Location Boundary", unit: "Metres", effect: "How far from the customer a captain may be at ANY step at the door — service code, start, photos, finish, cash, add-ons (plus the phone's own accuracy, up to 50 m). Inside it nothing is flagged or notified. Beyond it the step still goes through and the manager sees a red warning to Ignore. Standard: 200.", min: 10 },
+      { key: "geo_accuracy_cap_m", label: "Weak GPS Limit", unit: "Metres", effect: "A fix less accurate than this is only noted quietly in the evidence log — it is never flagged to the manager and never refused.", min: 10, max: 1000 },
       { key: "geo_max_fix_age_s", label: "Oldest Allowed Location", unit: "Seconds", effect: "A location older than this (by the phone's own clock) is flagged as stale — the step still goes through.", min: 10, max: 900 },
       { key: "geo_trail_grace_s", label: "Trip Trail Grace", unit: "Seconds", effect: "No trip trail is needed this long after 'heading out' (bad network, short trips).", min: 0, max: 1800 },
       { key: "geo_min_trail_pings", label: "Trip Pings Before 'Reached'", unit: "Pings", effect: "How many spaced location pings should exist from the trip before 'reached'; fewer is flagged to the manager. 0 turns it off.", min: 0, max: 20 },

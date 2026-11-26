@@ -44,7 +44,7 @@ const PLANS = [
 const WALLET = ["my-wallet", "customer-wallet", "wallet-payouts", "customer-360", "charges", "my-withdrawals", "pending-withdrawals"] as const;
 const NOTIFICATIONS = ["notifications"] as const;
 // New contact messages / custom-plan requests / coverage requests (the admin sidebar dots + those lists).
-const INBOX = ["admin-nav-badges", "admin-contact-messages", "admin-plan-enquiries", "coverage-leads", "coverage-leads-summary"] as const;
+const INBOX = ["admin-nav-badges", "admin-contact-messages", "admin-plan-enquiries", "coverage-leads", "coverage-leads-summary", "society-leads"] as const;
 // Tickets move with a message too (a customer's complaint, a manager's reply).
 const TICKETS = ["my-complaints", "center-complaints-page", "admin-complaints", "complaint", "complaint-booking"] as const;
 // Aggregates that cost the server real work: refreshed at most every few seconds.

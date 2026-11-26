@@ -25,6 +25,7 @@ from app.core.authz import ensure_own_center
 from app.core.exceptions import BadRequestException, ConflictException, ForbiddenException, NotFoundException
 from app.models.enums import ComplaintStatus, NotificationType
 from app.schemas.society_schema import LEAD_STATUSES, SOCIETY_ISSUE_TYPES
+from app.services.admin_inbox_service import announce
 from app.utils.money import round_rupees
 
 logger = logging.getLogger(__name__)
@@ -225,9 +226,10 @@ class SocietyLeadService:
         }
         existing = await self.collection.find_one_and_update(
             {"phone": payload.phone, "name_key": key, "created_at": {"$gte": now - LEAD_DEDUPE_WINDOW}, "is_deleted": {"$ne": True}},
-            {"$set": fields, "$inc": {"requests_count": 1}},
+            {"$set": {**fields, "seen_at": None}, "$inc": {"requests_count": 1}},  # a repeat ask is a fresh red dot
         )
         if existing:
+            await announce(self.db, "society_requests")
             return False
         center = await self._center_for(payload.pincode)
         center_id = str(center["_id"]) if center else None
@@ -240,10 +242,12 @@ class SocietyLeadService:
             "requests_count": 1,
             "society_id": None,
             "history": [],
+            "seen_at": None,
             "created_at": now,
             "is_deleted": False,
         }
         result = await self.collection.insert_one(doc)
+        await announce(self.db, "society_requests")
         recipients = await _center_managers(self.db, center_id) if center_id else []
         if not recipients:
             recipients = await _admins(self.db)
@@ -318,6 +322,7 @@ class SocietyLeadService:
             "service_center_id": r.get("service_center_id"),
             "service_center_name": centers.get(r.get("service_center_id") or ""),
             "society_id": r.get("society_id"),
+            "seen_at": _iso(r.get("seen_at")),
             "created_at": _iso(r.get("created_at")),
             "updated_at": _iso(r.get("updated_at")),
         }

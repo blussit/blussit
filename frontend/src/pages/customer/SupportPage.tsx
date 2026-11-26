@@ -11,6 +11,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Building2, ChevronRight, LifeBuoy, MessageSquare, Plus } from "lucide-react";
 import { complaintApi, subscriptionApi } from "../../api/engagement";
 import { vehicleApi } from "../../api/profile";
+import { useSocietyEnabled } from "../../hooks/useFeatures";
 import { SocietyIssueModal, type IssueSociety } from "../../components/society/SocietyIssueModal";
 import { bookingApi } from "../../api/booking";
 import { Button, EmptyState, ErrorState, Input, Modal, PageLoader, Select, StatusBadge } from "../../components/ui";
@@ -44,6 +45,7 @@ export default function SupportPage() {
   // Society residents report society-service issues (missed daily wash,
   // captain no-show…) without a booking — routed to the society's manager.
   const [societyIssueOpen, setSocietyIssueOpen] = useState(false);
+  const societyOn = useSocietyEnabled();
   const { data: subs } = useQuery({ queryKey: ["my-subscriptions"], queryFn: subscriptionApi.mySubscriptions });
   const societySubs = (subs || []).filter((s) => s.society_id && s.status === "active");
   const { data: vehicles } = useQuery({ queryKey: ["vehicles"], queryFn: vehicleApi.list, enabled: societySubs.length > 0 });
@@ -132,7 +134,7 @@ export default function SupportPage() {
         <ChevronRight className="h-4 w-4 shrink-0 text-[#A3ADBD]" />
       </button>
 
-      {issueSocieties.length > 0 && (
+      {societyOn && issueSocieties.length > 0 && (
         <button
           type="button"
           onClick={() => setSocietyIssueOpen(true)}

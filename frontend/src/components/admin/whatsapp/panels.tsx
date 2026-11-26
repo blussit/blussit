@@ -5,7 +5,7 @@
 import { useMemo, useState } from "react";
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { AlertCircle, AlertTriangle, Info, Plus, RefreshCw, Rocket, Search, Send } from "lucide-react";
-import { Badge, Button, Card, CardBody, CardHeader, DataTable, ErrorState, Input, Modal, Select, Spinner, type Column } from "../../ui";
+import { Badge, Button, Card, CardBody, CardHeader, DataTable, ErrorState, Input, Modal, Select, SegmentedTabs, Spinner, type Column } from "../../ui";
 import { whatsappCrmApi, type WaCatalogueTemplate, type WaConfigWarning } from "../../../api/admin";
 import { useToast } from "../../../context/ToastContext";
 import { getErrorMessage } from "../../../lib/api-client";
@@ -27,27 +27,15 @@ export function TemplatesView() {
   const [view, setView] = useState<"catalogue" | "live">("catalogue");
   return (
     <div className="space-y-4">
-      <div className="inline-flex rounded-xl border border-[var(--color-card-border)] bg-white p-1" role="tablist">
-        {(
-          [
-            { key: "catalogue", label: "App Templates" },
-            { key: "live", label: "On WhatsApp" },
-          ] as const
-        ).map((t) => (
-          <button
-            key={t.key}
-            type="button"
-            role="tab"
-            aria-selected={view === t.key}
-            onClick={() => setView(t.key)}
-            className={`min-h-11 rounded-lg px-3.5 text-sm font-semibold transition-colors sm:min-h-9 ${
-              view === t.key ? "bg-[var(--color-primary)] text-white" : "text-[var(--color-text-secondary)] hover:bg-[var(--color-primary-light)]"
-            }`}
-          >
-            {t.label}
-          </button>
-        ))}
-      </div>
+      <SegmentedTabs
+        label="Templates"
+        tabs={[
+          { key: "catalogue", label: "App Templates" },
+          { key: "live", label: "On WhatsApp" },
+        ] as const}
+        value={view}
+        onChange={setView}
+      />
       {view === "catalogue" ? <TemplateCatalogue /> : <LiveTemplatesView />}
     </div>
   );

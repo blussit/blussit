@@ -263,7 +263,7 @@ export function DashboardShell({
           <Link to="/" className="flex min-h-10 w-full flex-col items-start justify-center" aria-label="Blussit home">
             <img src="/img/blussit-logo-480.webp" alt="BLUSSIT" className="h-auto w-[158px] object-contain object-left" />
           </Link>
-          <button className="-m-2.5 p-2.5 lg:hidden" aria-label="Close menu" onClick={() => setSidebarOpen(false)}>
+          <button className="-m-2.5 rounded-lg p-2.5 hover:bg-gray-100 active:bg-gray-200 lg:hidden" aria-label="Close menu" onClick={() => setSidebarOpen(false)}>
             <X className="h-5 w-5" />
           </button>
         </div>
@@ -282,7 +282,7 @@ export function DashboardShell({
         <div className="mt-auto w-full shrink-0 border-t border-[#E4E9F1] p-4">
           <button
             onClick={logout}
-            className="flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-sm font-medium text-[#5F6878] hover:bg-red-50 hover:text-[var(--color-error)]"
+            className="flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-sm font-medium text-[#5F6878] transition-colors hover:bg-red-50 hover:text-[var(--color-error)] active:bg-red-100"
           >
             <LogOut className="h-[18px] w-[18px]" />
             Log Out
@@ -302,7 +302,7 @@ export function DashboardShell({
         <header
           className="sticky top-0 z-20 flex h-16 items-center justify-between gap-3 border-b border-[#E4E9F1] bg-white px-4 sm:px-6 md:px-8"
         >
-          <button className="-m-1 shrink-0 rounded-lg p-2.5 lg:hidden" aria-label="Open menu" onClick={() => setSidebarOpen(true)}>
+          <button className="-m-1 shrink-0 rounded-lg p-2.5 hover:bg-gray-100 active:bg-gray-200 lg:hidden" aria-label="Open menu" onClick={() => setSidebarOpen(true)}>
             <Menu className="h-5 w-5" />
           </button>
           <div className="hidden lg:block" />
@@ -312,7 +312,7 @@ export function DashboardShell({
               <button
                 type="button"
                 onClick={requestNotificationPermission}
-                className="hidden items-center gap-1.5 rounded-full border border-gray-200 px-3 py-1.5 text-xs font-semibold text-gray-700 hover:border-gray-400 sm:inline-flex"
+                className="hidden items-center gap-1.5 rounded-full border border-gray-200 px-3 py-1.5 text-xs font-semibold text-gray-700 hover:border-gray-400 active:bg-gray-100 sm:inline-flex"
               >
                 <Bell className="h-3.5 w-3.5" /> Enable Alerts
               </button>
@@ -323,7 +323,7 @@ export function DashboardShell({
                   requestNotificationPermission();
                   navigate("notifications");
                 }}
-                className="relative rounded-full p-2.5 text-gray-500 hover:bg-gray-100"
+                className="relative rounded-full p-2.5 text-gray-500 hover:bg-gray-100 active:bg-gray-200"
                 aria-label="Notifications"
               >
                 {notifPermission === "denied" ? (

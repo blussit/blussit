@@ -18,6 +18,7 @@ from app.services.purchase_confirmation_service import PurchaseConfirmationServi
 
 class PaymentController:
     def __init__(self, db: AsyncIOMotorDatabase):
+        self.db = db
         self.service = PaymentService(db)
         self.audit = AuditService(db)
         self.confirmations = PurchaseConfirmationService(db)
@@ -27,6 +28,9 @@ class PaymentController:
 
     async def collect_cash(self, current_user: CurrentUser, payload: CollectPaymentRequest):
         result = await self.service.captain_collect_cash(payload.booking_id, current_user.id, payload.expected_amount)
+        from app.services.booking_service import BookingService
+
+        await BookingService(self.db).captain_step_position(payload.booking_id, current_user.id, "collect_cash", payload.latitude, payload.longitude, payload.accuracy_m)
         await self.audit.log_action(
             current_user.id, current_user.role, "CASH_COLLECTED", "bookings", payload.booking_id,
             {"amount": result.get("amount"), "wallet_credit": result.get("wallet_credit")},

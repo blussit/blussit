@@ -24,6 +24,7 @@ from app.models.enums import NotificationType
 from app.routes.v1 import (
     admin_booking_routes,
     admin_inbox_routes,
+    feature_routes,
     analytics_routes,
     audit_log_routes,
     auth_routes,
@@ -683,6 +684,7 @@ async def _sweep_once(db, holder: str) -> None:
         renewal_lined_up,
     )
     from app.services.society_service import SocietyService
+    from app.services.society_switch import society_enabled
     from app.utils.timezone import from_stored
 
     p = _SweepPass(db, holder)
@@ -1173,10 +1175,13 @@ async def _sweep_once(db, holder: str) -> None:
         await p.run("left site", flag_left_site)
         await p.run("pass expiring soon", warn_passes_ending)
         await p.run("pass expired", expire_passes)
-        await p.run("society attendance alerts", lambda: SocietyService(db).alert_missing_attendance())
-        # Society premium-wash schedule: materialize repeat rules a plan month
-        # ahead and book visit days N days out (docs/SOCIETY_PLANS.md §9).
-        await p.run("society schedule", lambda: _society_schedule_sweep(db, p))
+        # Society jobs sleep while the platform's Society Features switch is off
+        # (default): nothing below touches the database in that case (§7.17).
+        if await society_enabled(db):
+            await p.run("society attendance alerts", lambda: SocietyService(db).alert_missing_attendance())
+            # Society premium-wash schedule: materialize repeat rules a plan month
+            # ahead and book visit days N days out (docs/SOCIETY_PLANS.md §9).
+            await p.run("society schedule", lambda: _society_schedule_sweep(db, p))
         await p.run("recycle-bin purge", purge_recycle_bin)
         await p.run("seat counter check", check_seat_counters)
         await p.run("review requests", request_reviews)
@@ -1409,10 +1414,11 @@ _OPTIONAL_BOOT_TASKS: tuple[tuple[str, tuple[tuple[str, str], ...]], ...] = (
         (("app.services.admin_inbox_service", "backfill_inbox_seen"),),
     ),
     (
-        # SETTINGS: the captain location boundary default moved 300 m -> 500 m
-        # (2026-11-24); a stored 300 that no admin ever edited becomes 500.
-        "location boundary 300 -> 500 m",
-        (("app.services.booking_policy_service", "migrate_geofence_radius_to_500"),),
+        # SETTINGS: the captain location boundary default is now 200 m
+        # (2026-11-27; it was 300, then 500): a stored 300 / 500 that no admin
+        # ever edited becomes 200.
+        "location boundary -> 200 m",
+        (("app.services.booking_policy_service", "migrate_geofence_radius_to_200"),),
     ),
     (
         # Account emails stored lower-case (login is case-insensitive).
@@ -1846,6 +1852,7 @@ def include_business_routers(target: FastAPI) -> None:
     target.include_router(booking_routes.charge_router, prefix=api_prefix)
     target.include_router(admin_booking_routes.router, prefix=api_prefix)
     target.include_router(admin_inbox_routes.router, prefix=api_prefix)
+    target.include_router(feature_routes.router, prefix=api_prefix)
     target.include_router(subscription_routes.plan_router, prefix=api_prefix)
     target.include_router(subscription_routes.subscription_router, prefix=api_prefix)
     target.include_router(coupon_routes.router, prefix=api_prefix)

@@ -90,6 +90,13 @@ async def db():
 
     await seed()
     await connect_to_mongo()
+    # Society Features are OFF on a real platform (§7.17); the society suites
+    # test the society product, so the suite runs with the switch ON. The
+    # switch's own tests (test_society_switch.py) flip it explicitly.
+    from app.services.society_switch import SETTING_KEY, reset_cache
+
+    await mongodb.db["settings"].update_one({"key": SETTING_KEY}, {"$set": {"key": SETTING_KEY, "value": {"society_enabled": True}}}, upsert=True)
+    reset_cache()
     yield mongodb.db
     await close_mongo_connection()
 

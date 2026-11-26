@@ -2,11 +2,13 @@
 Captain GPS integrity (app/services/geo_integrity_service.py).
 
 FOUNDER RULE 2026-11-24: LOCATION NEVER BLOCKS THE CAPTAIN. Arrived / start /
-complete are ACCEPTED when the position is outside the boundary (500 m),
-missing, stale, inaccurate, replayed, or when the server-held breadcrumb trail
-does not agree with the claim — the verdict is recorded as "unverified" with
-its evidence (geo_events, geo_refusals, geo_suspect for a fake-looking trail)
-and the manager gets a red location warning (tests/test_location_warning.py).
+complete are ACCEPTED whatever the fix looks like. 200 m RULE (2026-11-27):
+only being OUTSIDE the boundary (200 m + at most 50 m of accuracy) — or sharing
+no position at all on arrival — is recorded as "unverified" (geo_events,
+geo_refusals, geo_suspect for a fake-looking trail) and warned in red to the
+manager (tests/test_location_warning.py). Weak accuracy, stale / future /
+repeated fixes, a thin trail, no position on a later step: silent evidence
+only (geo_events "quiet" rows) — tests/test_captain_200m_rule.py.
 Only the wrong service code itself and the `too_quick` time rule still refuse.
 """
 import inspect
@@ -193,17 +195,17 @@ async def test_far_arrival_is_accepted_and_flagged_not_refused(rig, db):
 
 @pytest.mark.asyncio
 async def test_arrival_distance_is_accuracy_aware(rig, db):
-    # (He heads out from where he stands: a 550 m hop in seconds would read as a teleport.)
-    booking = await _on_the_way(rig, db, at=_north(550))
-    # 550 m out with 80 m accuracy: allowed = 500 + 80 -> verified, no warning.
-    await _arrive(rig, db, booking, at=_north(550), accuracy_m=80)
+    # (He heads out from where he stands: a 220 m hop in seconds would read as a teleport.)
+    booking = await _on_the_way(rig, db, at=_north(220))
+    # 220 m out with 40 m accuracy: allowed = 200 + 40 -> verified, no warning.
+    await _arrive(rig, db, booking, at=_north(220), accuracy_m=40)
     done = await db.bookings.find_one({"_id": booking["_id"]})
     assert done["vehicle_verified"] is True and done["geo_checks"]["arrival"]["status"] == "verified"
     assert not done.get("location_warning")
 
-    # 650 m out with 80 m accuracy is beyond 580 -> still accepted, but unverified + warned.
-    b2 = await _on_the_way(rig, db, at=_north(650))
-    await _arrive(rig, db, b2, at=_north(650), accuracy_m=80)
+    # 280 m out with 40 m accuracy is beyond 240 -> still accepted, but unverified + warned.
+    b2 = await _on_the_way(rig, db, at=_north(280))
+    await _arrive(rig, db, b2, at=_north(280), accuracy_m=40)
     after = await db.bookings.find_one({"_id": b2["_id"]})
     assert after["vehicle_verified"] is True and after["geo_checks"]["arrival"]["status"] == "unverified"
     assert "outside_geofence" in after["geo_checks"]["arrival"]["reasons"]
@@ -212,35 +214,46 @@ async def test_arrival_distance_is_accuracy_aware(rig, db):
 
 @pytest.mark.asyncio
 async def test_accuracy_slack_is_capped(rig, db):
-    booking = await _on_the_way(rig, db, at=_north(620))
-    # 99 m accuracy buys at most 99 m; 620 m out is beyond 500 + 99 -> warned.
-    await _arrive(rig, db, booking, at=_north(620), accuracy_m=99)
+    booking = await _on_the_way(rig, db, at=_north(320))
+    # 99 m accuracy buys at most 50 m; 320 m out is beyond 200 + 50 -> warned.
+    await _arrive(rig, db, booking, at=_north(320), accuracy_m=99)
     after = await db.bookings.find_one({"_id": booking["_id"]})
     assert after["vehicle_verified"] is True and "outside_geofence" in after["geo_checks"]["arrival"]["reasons"]
+    assert after["location_warning"]["allowed_m"] == 250
+
+
+async def _quiet(db, booking, step: str) -> set[str]:
+    rows = await db.geo_events.find({"booking_id": str(booking["_id"]), "step": step, "quiet": True}).to_list(None)
+    return {c for r in rows for c in r["reasons"]}
 
 
 @pytest.mark.asyncio
-async def test_poor_accuracy_is_accepted_and_flagged(rig, db):
+async def test_poor_accuracy_is_accepted_and_only_noted_quietly(rig, db):
     booking = await _on_the_way(rig, db)
     await _arrive(rig, db, booking, at=NEAR, accuracy_m=180)
     after = await db.bookings.find_one({"_id": booking["_id"]})
     assert after["vehicle_verified"] is True
-    assert "poor_accuracy" in after["geo_checks"]["arrival"]["reasons"]
-    assert after["location_warning"]["reasons"] == ["poor_accuracy"]
+    assert after["geo_checks"]["arrival"]["status"] == "verified" and after["geo_checks"]["arrival"]["reasons"] == []
+    assert "poor_accuracy" in after["geo_checks"]["arrival"]["quiet"] and "poor_accuracy" in await _quiet(db, booking, "arrival")
+    assert not after.get("location_warning") and not after.get("geo_refusals")
 
 
 @pytest.mark.asyncio
-async def test_stale_and_future_fixes_are_accepted_and_flagged(rig, db):
+async def test_stale_and_future_fixes_are_accepted_and_only_noted_quietly(rig, db):
     b1 = await _on_the_way(rig, db, fix_at=_utc_now() - timedelta(seconds=60))
     await _arrive(rig, db, b1, fix_at=_utc_now() - timedelta(minutes=10))
-    assert "stale_fix" in (await db.bookings.find_one({"_id": b1["_id"]}))["geo_checks"]["arrival"]["reasons"]
+    assert "stale_fix" in await _quiet(db, b1, "arrival")
     b2 = await _on_the_way(rig, db, fix_at=_utc_now() - timedelta(seconds=60))
     await _arrive(rig, db, b2, fix_at=_utc_now() + timedelta(minutes=10))
-    assert "future_fix" in (await db.bookings.find_one({"_id": b2["_id"]}))["geo_checks"]["arrival"]["reasons"]
-    # A fresh device timestamp is verified.
+    assert "future_fix" in await _quiet(db, b2, "arrival")
+    for b in (b1, b2):
+        d = await db.bookings.find_one({"_id": b["_id"]})
+        assert d["vehicle_verified"] is True and d["geo_checks"]["arrival"]["status"] == "verified" and not d.get("location_warning")
+    # A fresh device timestamp leaves no note at all.
     b3 = await _on_the_way(rig, db, fix_at=_utc_now() - timedelta(seconds=60))
     await _arrive(rig, db, b3, fix_at=_utc_now() - timedelta(seconds=5))
     assert (await db.bookings.find_one({"_id": b3["_id"]}))["geo_checks"]["arrival"]["status"] == "verified"
+    assert not await _quiet(db, b3, "arrival")
 
 
 @pytest.mark.asyncio
@@ -285,7 +298,7 @@ async def test_a_wrong_code_is_still_counted_and_locks_after_five(rig, db):
 
 
 @pytest.mark.asyncio
-async def test_a_reused_fix_is_flagged_suspect_but_the_step_goes_through(rig, db):
+async def test_a_reused_fix_is_only_noted_quietly_and_the_step_goes_through(rig, db):
     booking = await _on_the_way(rig, db, fix_at=_utc_now() - timedelta(seconds=60))
     stamp = _utc_now() - timedelta(seconds=3)
     await _arrive(rig, db, booking, fix_at=stamp)
@@ -295,8 +308,9 @@ async def test_a_reused_fix_is_flagged_suspect_but_the_step_goes_through(rig, db
     )
     after = await db.bookings.find_one({"_id": booking["_id"]})
     assert after["status"] == "service_started"
-    assert "replayed_fix" in after["geo_checks"]["start"]["reasons"]
-    assert after["geo_suspect"] is True
+    assert "replayed_fix" in await _quiet(db, booking, "start")  # a browser's cached fix: evidence, never a flag
+    assert not after.get("geo_suspect") and not after.get("location_warning")
+    assert await db.notifications.count_documents({"user_id": rig["manager_id"], "title": {"$regex": "Suspicious Location"}}) == 0
 
 
 async def _upload(db, rig, label: str) -> str:
@@ -311,32 +325,39 @@ async def _upload(db, rig, label: str) -> str:
 
 
 @pytest.mark.asyncio
-async def test_teleporting_trail_is_accepted_but_marks_the_job_suspect(rig, db):
+async def test_a_teleporting_trail_is_silent_at_the_door_and_suspect_when_he_is_also_off_site(rig, db):
     booking = await _on_the_way(rig, db, at=FAR)  # heading out from 33 km away
     await _arrive(rig, db, booking, at=NEAR)
     after = await db.bookings.find_one({"_id": booking["_id"]})
     assert after["vehicle_verified"] is True
+    assert not after.get("geo_suspect") and "trail_teleport" in await _quiet(db, booking, "arrival")
+    assert await db.notifications.count_documents({"user_id": rig["manager_id"], "title": {"$regex": "Suspicious Location"}}) == 0
+    # Off site as well: the existing suspect flag + manager alert.
+    far = await _on_the_way(rig, db, at=FAR)
+    await _arrive(rig, db, far, at=_north(2000))
+    after = await db.bookings.find_one({"_id": far["_id"]})
     assert after["geo_suspect"] is True and "trail_teleport" in after["geo_suspect_reasons"]
     alert = await db.notifications.find_one({"user_id": rig["manager_id"], "title": {"$regex": "Suspicious Location"}})
     assert alert is not None
 
 
 @pytest.mark.asyncio
-async def test_missing_trail_is_flagged_after_the_grace_period_only(rig, db):
+async def test_missing_trail_is_only_noted_quietly(rig, db):
     # Inside the 2-minute grace: no pings needed (bad network, short trip).
     b2 = await _on_the_way(rig, db)
     await _arrive(rig, db, b2)
     assert (await db.bookings.find_one({"_id": b2["_id"]}))["geo_checks"]["arrival"]["status"] == "verified"
+    assert not await _quiet(db, b2, "arrival")
 
-    # 10 minutes after heading out with nothing but the heading point: accepted, flagged ...
+    # 10 minutes after heading out with nothing but the heading point: accepted, noted, NOT flagged ...
     booking = await _on_the_way(rig, db)
     await _backdate_heading(db, booking, 10)
     await _arrive(rig, db, booking)
     after = await db.bookings.find_one({"_id": booking["_id"]})
-    assert after["vehicle_verified"] is True and "trail_missing" in after["geo_checks"]["arrival"]["reasons"]
-    assert "trail_missing" not in after.get("geo_suspect_reasons", [])
+    assert after["vehicle_verified"] is True and after["geo_checks"]["arrival"]["status"] == "verified"
+    assert "trail_missing" in await _quiet(db, booking, "arrival") and not after.get("location_warning")
 
-    # ... two spaced pings on the way (one is the late, offline kind) and it is verified.
+    # ... two spaced pings on the way (one is the late, offline kind) and there is nothing to note.
     b3 = await _on_the_way(rig, db)
     await _backdate_heading(db, b3, 10)
     await _ping(db, rig, _north(2000), 240)
@@ -346,15 +367,22 @@ async def test_missing_trail_is_flagged_after_the_grace_period_only(rig, db):
 
 
 @pytest.mark.asyncio
-async def test_frozen_moving_pings_are_suspect(rig, db):
+async def test_frozen_moving_pings_are_quiet_at_the_door_and_suspect_off_site(rig, db):
     booking = await _on_the_way(rig, db)
     await _backdate_heading(db, booking, 10)
     for i in range(6):
         await _ping(db, rig, _north(1500), 300 - i * 25, speed=7.0)
     await _arrive(rig, db, booking)
     after = await db.bookings.find_one({"_id": booking["_id"]})
-    assert after["vehicle_verified"] is True and "trail_frozen" in after["geo_checks"]["arrival"]["reasons"]
-    assert after["geo_suspect"] is True
+    assert after["vehicle_verified"] is True and "trail_frozen" in await _quiet(db, booking, "arrival")
+    assert not after.get("geo_suspect")
+    far = await _on_the_way(rig, db)
+    await _backdate_heading(db, far, 10)
+    for i in range(6):
+        await _ping(db, rig, _north(1500), 300 - i * 25, speed=7.0)
+    await _arrive(rig, db, far, at=_north(1500))
+    after = await db.bookings.find_one({"_id": far["_id"]})
+    assert after["geo_suspect"] is True and "trail_frozen" in after["geo_suspect_reasons"]
 
 
 @pytest.mark.asyncio
@@ -531,7 +559,7 @@ async def test_geo_status_and_flag_counts(rig, db):
 
     bs = BookingService(db)
     booking = await _on_the_way(rig, db, at=FAR)
-    await _arrive(rig, db, booking, at=NEAR)
+    await _arrive(rig, db, booking, at=_north(2000))
     status = await bs.geo_status(str(booking["_id"]), rig["manager_id"], "manager", rig["center_id"])
     assert status["suspect"] is True and "trail_teleport" in status["suspect_reasons"]
     assert status["refusals"] == 1 and status["waiting_step"] is None

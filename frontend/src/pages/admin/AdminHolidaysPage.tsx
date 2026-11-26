@@ -3,7 +3,7 @@ import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tansta
 import { AlertTriangle, CalendarOff, Pencil, Plus, Power } from "lucide-react";
 import { adminHolidayApi, type AdminHoliday, type HolidayInput, type HolidaySaveResult } from "../../api/holidays";
 import { adminServiceCenterApi } from "../../api/admin";
-import { Badge, Button, DataTable, Input, Modal } from "../../components/ui";
+import { Badge, Button, DataTable, Input, Modal, SegmentedTabs } from "../../components/ui";
 import { HolidayCard } from "../../components/public/HolidayPopup";
 import { Pager } from "../../components/shared/ListControls";
 import { useConfirm } from "../../context/ConfirmContext";
@@ -197,23 +197,15 @@ export default function AdminHolidaysPage() {
         </Button>
       </div>
 
-      <div className="inline-flex rounded-[12px] border border-[var(--color-card-border)] bg-white p-1" role="tablist" aria-label="Holiday status">
-        {TABS.map((t) => (
-          <button
-            key={t.key}
-            type="button"
-            role="tab"
-            aria-selected={tab === t.key}
-            onClick={() => {
-              setTab(t.key);
-              setPage(1);
-            }}
-            className={`rounded-[9px] px-4 py-1.5 text-sm font-medium transition ${tab === t.key ? "bg-[#FFF4CD] text-[#0E1A33] ring-1 ring-[#0E1A33]" : "text-[#5F6878] hover:text-[#0E1A33]"}`}
-          >
-            {t.label}
-          </button>
-        ))}
-      </div>
+      <SegmentedTabs
+        label="Holiday status"
+        tabs={TABS}
+        value={tab}
+        onChange={(k) => {
+          setTab(k);
+          setPage(1);
+        }}
+      />
 
       <DataTable<AdminHoliday>
         isLoading={isLoading}

@@ -49,7 +49,7 @@ export default function CaptainJobsPage() {
             aria-selected={tab === key}
             onClick={() => setTab(key)}
             className={cn(
-              "min-h-[44px] rounded-xl text-[15px] font-bold",
+              "min-h-[44px] rounded-xl text-[15px] font-bold transition-colors active:scale-[0.98]",
               tab === key ? "bg-white text-[#0A66F0] shadow-sm" : "text-[#5F6878]",
             )}
           >

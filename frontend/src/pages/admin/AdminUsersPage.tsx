@@ -1,3 +1,4 @@
+import { UnblockCaptainButton } from "../../components/shared/CaptainUnblockDialog";
 import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -310,6 +311,7 @@ export default function AdminUsersPage() {
                     <Banknote className="h-3.5 w-3.5" /> Pay Terms
                   </Link>
                 )}
+                {u.role === "captain" && <UnblockCaptainButton captainId={u.id} captainName={u.full_name} />}
                 {u.role !== "customer" && u.id !== me?.id && (
                   <Button size="sm" variant="outline" onClick={() => setResetFor(u)}>
                     <KeyRound className="h-3.5 w-3.5" /> Reset Password

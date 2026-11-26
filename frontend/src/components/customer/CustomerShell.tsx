@@ -17,6 +17,7 @@ import { Bell, Building2, CalendarDays, CarFront, Gift, Home, LifeBuoy, LogOut, 
 import { MandatoryGates } from "../shared/MandatoryGates";
 import { notificationApi, subscriptionApi } from "../../api/engagement";
 import { isSocietyPass, societyPassPath } from "../../lib/passState";
+import { useSocietyEnabled } from "../../hooks/useFeatures";
 import { useAuth } from "../../context/AuthContext";
 import { useLiveRefresh } from "../../hooks/useLiveRefresh";
 import { useConfirm } from "../../context/ConfirmContext";
@@ -146,7 +147,9 @@ export function CustomerShell({ children }: { children: ReactNode }) {
   // manager's edit or discount, a payment settling, a plan bought or used).
   useLiveRefresh();
   const { data: subs } = useQuery({ queryKey: ["my-subscriptions"], queryFn: subscriptionApi.mySubscriptions, staleTime: 60_000 });
-  const societySub = (subs || [])
+  // Society features off: no Society tab, whatever passes the customer holds.
+  const societyOn = useSocietyEnabled();
+  const societySub = (societyOn ? subs || [] : [])
     .filter((s) => isSocietyPass(s) && societyPassPath(s))
     .sort((a, b) => new Date(b.end_date || 0).getTime() - new Date(a.end_date || 0).getTime())[0];
   const societyPath = societySub ? societyPassPath(societySub) : null;

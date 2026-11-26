@@ -13,7 +13,7 @@ from app.services.admin_inbox_service import AdminInboxService, backfill_inbox_s
 
 pytestmark = pytest.mark.asyncio
 BADGES = "/api/v1/admin/nav-badges"
-SECTIONS = ("contact_messages", "plan_enquiries", "coverage_requests")
+SECTIONS = ("contact_messages", "plan_enquiries", "coverage_requests", "society_requests")
 
 
 def _auth(user_id: str, role: str, tv: int = 0) -> dict:
@@ -89,6 +89,15 @@ async def _submit_lead(c, cleanup, phone=None, pincode="999001") -> str:
     return phone
 
 
+async def _submit_society_request(c, cleanup, phone=None) -> str:
+    phone = phone or _phone()
+    res = await c.post("/api/v1/society-leads", json={
+        "society_name": "Dot Heights", "area": "Vijay Nagar", "pincode": "452010", "contact_name": "Asha", "phone": phone, "approx_cars": 40})
+    assert res.status_code == 200, res.text
+    cleanup.append(("society_leads", {"phone": phone}))
+    return phone
+
+
 async def test_badges_are_admin_only(db, admin):
     cust = await db.users.find_one({"role": "customer"})
     async with _client() as c:
@@ -109,13 +118,14 @@ async def test_new_submissions_bump_counts_and_ping_admin(db, cleanup, admin, pi
         await _submit_contact(c, db, cleanup)
         await _submit_enquiry(c, cleanup)
         await _submit_lead(c, cleanup)
+        await _submit_society_request(c, cleanup)
         after = await _badges(c, admin)
     for s in SECTIONS:
         assert after[s] == before[s] + 1, s
     # One "inbox" ping per creation, each carrying its section (data never travels).
     assert [(k, kw["section"]) for k, kw in pings if k == "inbox"] == [
-        ("inbox", "contact_messages"), ("inbox", "plan_enquiries"), ("inbox", "coverage_requests")]
-    assert all(kw.get("admin", True) and not kw.get("users") for _k, kw in pings)
+        ("inbox", "contact_messages"), ("inbox", "plan_enquiries"), ("inbox", "coverage_requests"), ("inbox", "society_requests")]
+    assert all(kw.get("admin", True) and not kw.get("users") for k, kw in pings if k == "inbox")  # (the society request also notifies staff on their own channels)
 
 
 async def test_mark_seen_by_ids_then_all(db, cleanup, admin, pings):

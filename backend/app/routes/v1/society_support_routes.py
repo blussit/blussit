@@ -22,8 +22,9 @@ from app.schemas.society_schema import SocietyIssueRequest, SocietyLeadRequest, 
 from app.services.audit_service import AuditService
 from app.services.society_service import SocietyService
 from app.services.society_support_service import SocietyIssueService, SocietyLeadService
+from app.services.society_switch import society_must_be_on
 
-issue_router = APIRouter(prefix="/society-issues", tags=["Society issues"])
+issue_router = APIRouter(prefix="/society-issues", tags=["Society issues"], dependencies=[Depends(society_must_be_on)])
 lead_router = APIRouter(prefix="/society-leads", tags=["Society requests"])
 
 

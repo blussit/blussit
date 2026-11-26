@@ -11,7 +11,7 @@ import {
 } from "../../api/content";
 import { uploadApi } from "../../api/upload";
 import { FAQS as BUILT_IN_FAQS } from "../../data/faqs";
-import { Badge, Button, EmptyState, ErrorState, Input, Modal, PageLoader, StatCard } from "../../components/ui";
+import { Badge, Button, EmptyState, ErrorState, Input, Modal, PageLoader, SegmentedTabs, StatCard } from "../../components/ui";
 import { useConfirm } from "../../context/ConfirmContext";
 import { useToast } from "../../context/ToastContext";
 import { getErrorMessage } from "../../lib/api-client";
@@ -65,20 +65,7 @@ export default function AdminContentPage() {
         </p>
       </div>
 
-      <div className="inline-flex rounded-[12px] border border-[var(--color-card-border)] bg-white p-1" role="tablist" aria-label="Content type">
-        {TABS.map((t) => (
-          <button
-            key={t.key}
-            type="button"
-            role="tab"
-            aria-selected={tab === t.key}
-            onClick={() => setParams(t.key === "testimonials" ? {} : { tab: t.key }, { replace: true })}
-            className={`rounded-[9px] px-4 py-1.5 text-sm font-medium transition ${tab === t.key ? "bg-[#FFF4CD] text-[#0E1A33] ring-1 ring-[#0E1A33]" : "text-[#5F6878] hover:text-[#0E1A33]"}`}
-          >
-            {t.label}
-          </button>
-        ))}
-      </div>
+      <SegmentedTabs label="Content type" tabs={TABS} value={tab} onChange={(k) => setParams(k === "testimonials" ? {} : { tab: k }, { replace: true })} />
 
       {tab === "testimonials" ? <TestimonialsTab /> : <FaqsTab />}
     </div>

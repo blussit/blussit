@@ -37,8 +37,9 @@ from app.schemas.society_schedule_schema import (
 )
 from app.services.audit_service import AuditService
 from app.services.society_schedule_service import SocietyScheduleService
+from app.services.society_switch import society_must_be_on
 
-router = APIRouter(prefix="/society-schedule", tags=["Society schedule"])
+router = APIRouter(prefix="/society-schedule", tags=["Society schedule"], dependencies=[Depends(society_must_be_on)])
 
 DATE = r"^\d{4}-\d{2}-\d{2}$"
 

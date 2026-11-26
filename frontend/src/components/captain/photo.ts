@@ -189,3 +189,11 @@ export async function getJobPosition(): Promise<Position> {
 export function tryPosition(): Promise<GeoPayload> {
   return getJobPosition().then((p) => (hasFix(p) ? { latitude: p.latitude, longitude: p.longitude, accuracy_m: p.accuracy_m } : {}));
 }
+
+/** The captain's position for the cash / add-on steps (the same 200 m rule as
+ * every step at the door). Never makes him wait: a few seconds at most, then
+ * the step goes without one — the server only ever warns the manager. */
+export function quickPosition(maxWaitMs = 3000): Promise<GeoPayload> {
+  const none: GeoPayload = {};
+  return Promise.race([tryPosition(), new Promise<GeoPayload>((resolve) => setTimeout(() => resolve(none), maxWaitMs))]).catch(() => none);
+}

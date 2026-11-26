@@ -1318,7 +1318,31 @@ refuses a location reason — only `HARD_CODES = {too_quick}`), hooks in
 schemas `GpsFixMeta` / `ManagerStepRequest` / `CompleteForCaptainRequest`.
 Tests: `tests/test_gps_integrity.py` (evidence matrix),
 `tests/test_location_warning.py` (warning, Ignore, manager actions, broadcast
-regression, 500 m, migration).
+regression, 200 m, migration), `tests/test_captain_200m_rule.py` (every step at 199 m /
+201 m, the 60 m incident), `tests/test_captain_unblock.py` (Unblock).
+
+**THE 200 m RULE (founder 2026-11-27).** ONE boundary — `boundary_check` /
+`boundary_m` in `geo_integrity_service`: `photo_geofence_radius_m` (**200 m**)
++ the phone's accuracy capped at **50 m** — judges every step the captain takes
+at the customer's door: arrival / service code, start + before photo, complete +
+after photo, **collect cash** and **add-ons** (`BookingService.captain_step_position`,
+position optional in `/payments/collect/cash` and `/bookings/{id}/add-services`,
+sent by the captain app via `quickPosition()` — 3 s at most, never makes him wait).
+Heading out has no distance rule (he leaves from elsewhere). **Inside it nothing
+is raised** — no red warning, no manager notification, no `geo_suspect`, no
+`geo_refusals`, no `*_flagged`. Weak accuracy (`poor_accuracy`), stale / future /
+repeated fixes (`replayed_fix` is a browser's cached fix, no longer a "suspect"
+code), a thin trail (`trail_missing`), a faked-looking trail and no position on
+a later step are **quiet**: only `geo_events` rows with `quiet: true` (and
+`geo_checks.<step>.quiet`). **Beyond it** (or, on arrival only, no position at
+all) the step still goes through and the manager gets the single red warning with
+the distance (Ignore clears; a far cash / add-on step warns once until Ignored);
+a fake-looking trail then also sets `geo_suspect` + the alert. Root cause of the
+"flagged at 60 m" reports: `_build_location_warning` raised the red warning for
+EVERY non-hard reason — `poor_accuracy` (> 100 m accuracy, common indoors),
+`stale_fix` / `future_fix` (phone clock), `replayed_fix` (cached browser fix, also a
+"Suspicious Location" alert), `trail_missing` (app not open while travelling) and
+`no_fix` on start / complete — not only distance.
 
 **Layers (all server-side).**
 
@@ -1329,9 +1353,10 @@ regression, 500 m, migration).
    (older than `geo_max_fix_age_s`), `future_fix` (clock ahead by more than
    `geo_future_tolerance_s`), `replayed_fix` (not newer than the previous
    accepted step's fix — a fix is never reusable), `poor_accuracy` (> cap),
-   `outside_geofence` (distance > `photo_geofence_radius_m` — **500 m**, was
-   300 — + min(accuracy, `geo_accuracy_cap_m`)). Each of these is now a
-   *reason that is recorded and flagged*, not a refusal. The server's own
+   `outside_geofence` (distance > `photo_geofence_radius_m` — **200 m**, was
+   500 and before that 300 — + min(accuracy, 50 m)). Each of these is *recorded*;
+   only `outside_geofence` (and no position on arrival) is shown to the manager —
+   see "THE 200 m RULE" above. Nothing is a refusal. The server's own
    receive time is stored with each. An address without a real map pin (no
    coordinates, or the (0, 0) a bad client writes — `BookingService._pin_of`)
    cannot be geofenced: no distance, no warning; a 'reached' press with no
@@ -1439,11 +1464,26 @@ Job" (`/manager-log-completed`, manager only) and "Mark Done"
 endpoints take the captain from the token (a captain cannot step another
 captain's job: `_ensure_captain_job`).
 
+**Unblock (2026-11-27).** `GET /staff/captains/{id}/blocks` and
+`POST /staff/captains/{id}/unblock {block_ids?, reason?}` (`services/captain_unblock_service.py`;
+manager = own center's captains, admin = any; captain / customer 403) list and clear
+EVERYTHING that holds a captain back: **account suspended** (reactivate — a suspension
+made by an *admin* can only be lifted by an admin, the one deliberate limit, as before),
+**login locked** (wrong passwords; `rate_counters` buckets now carry `acct`), **arrival
+check locked** (5 wrong codes — the same unlock as "Unlock Arrival Check") and a
+**flagged job** (open `issue_flag`: delay, overrun, idle, left site, …; a missed start
+window also sets `start_lockout_lifted` so `start_heading` stops refusing it). Audited
+(`UNBLOCK_CAPTAIN`), the captain gets an in-app note and a `user:{id}` / `admin:live`
+ping (the per-booking helpers broadcast the booking too). Location never blocks, so it
+is not in the list. UI: an **Unblock** button on the manager's captain page and the
+admin's Users page (`CaptainUnblockDialog`): one tap per block or **Unblock Everything**.
+
 **Tunables** (Business Settings → Checks & Reminders; defaults in
-`DEFAULT_BOOKING_POLICY`): `photo_geofence_radius_m` **500** (labelled "Location
-Boundary"; boot task `migrate_geofence_radius_to_500` moves a stored 300 to 500
-once, only when `settings_history` shows no admin ever changed the radius —
-saving any other policy field had written the old default 300 next to it),
+`DEFAULT_BOOKING_POLICY`): `photo_geofence_radius_m` **200** (labelled "Location
+Boundary"; boot task `migrate_geofence_radius_to_200` moves a stored 300 or 500 to 200
+once, only when `settings_history` shows no person ever changed the radius —
+saving any other policy field had written the old default next to it; the earlier
+system 300→500 move doesn't count as an edit),
 `geo_accuracy_cap_m` 100, `geo_max_fix_age_s` 120, `geo_future_tolerance_s` 60,
 `geo_ping_max_age_s` 600, `geo_trail_grace_s` 120, `geo_min_trail_pings` 2,
 `geo_max_speed_kmh` 150, `geo_min_service_seconds` 120. Env: `GEOFENCE_ENFORCE`
@@ -1893,6 +1933,22 @@ Founder asks: a commission shown **Unpaid** though the captain was paid; no way 
 
 Tests: `backend/tests/test_payroll_cash_marks.py` (mark paid/unpaid incl. no-money-moves, reconcile, scoping; cash received FIFO / idempotency / over-receipt / undo / one booking / offset+void; the per-booking view).
 
+### 7.16 Manager's extra amount, and what the confirmation message says (2026-11-27)
+
+**Extra amount.** A manager booking for a customer (`POST /bookings/manager-quick`, body `ManagerQuickBookingRequest`) may add `extra_charge` (₹0–1,00,000, paise-rounded) and `extra_charge_note` (what it is for, ≤ 120 chars; dropped when there is no amount) for a request that isn't on the price list: the bill is **services (− discounts) + distance charge + extra**. It rides on the visit's paying car like the distance charge (`create_booking(extra_charge=…)`, `create_booking_group` → paying car), is stored as `extra_charge` / `extra_charge_note` inside `total_amount`, counts in the platform earning and the commission base, and is shown in the price breakup (`bill.extra` → "Extra — Engine bay cleaning"). Later edits work on totals as deltas, and the address/distance re-price adds `extra_charge` back, so it persists. `POST /bookings/quote` honours `extra_charge` for staff only (ignored for customers / anonymous / log mode); the public `/bookings/quick` never reads it. The manager's wizard (QuickBookFlow, manager mode, not Log A Done Job) has an "Extra Amount (₹, Optional)" field (+ "What Is It For?") above the note, a bill row, and the audit row records both. Tests: `test_manager_extra_amount.py`.
+
+**Confirmation message.** `booking_confirmed` now points at `blussit_booking_confirmed_v6` — the v5 text plus `🔑 Service code: {{6}}` and `💰 Total: ₹{{7}}` (`wa_params` = services, reference, date, slot, vehicle, code, total; visit total for a multi-car visit). **Meta must approve v6** (Admin → WhatsApp → Templates → Submit): the earlier `Code: {{n}}` wording was rejected as INCORRECT_CATEGORY, and if v6 is rejected too the system bumps to the next version and keeps sending v5 (no code / total) in the meantime (`EVENT_TEMPLATE_FALLBACKS`). The in-app text and the free-text fallback already say "Total ₹… Your service code is …". The manager's success toast shows the code.
+
+### 7.17 Society Features switch — society on permanent sleep until the admin wakes it (2026-11-27)
+
+Founder: the society product is unused and its background jobs cost cloud money, so it is **off by default**; customers can only *ask* for a society plan, and the admin switches society on when one is agreed.
+
+* **Switch.** Admin setting `platform_features.society_enabled` (collection `settings`, written through `SettingRepository` so `settings_history` shows who flipped it; audit `SOCIETY_FEATURES_ON` / `_OFF`). No document = **off**. `society_switch.society_enabled(db)` is cached per process for 30 s and **fails closed** (any read error = off). `PUT /admin/features/society {enabled}` (admin only; builds the society indexes on switch-on); public `GET /features` → `{society_enabled}` is what the apps read (`useSocietyEnabled`).
+* **Asleep when off.** The worker's two society jobs (`society attendance alerts`, `society schedule`) are skipped before they run — the flag read (one cached query per 30 s) is the only society database work. Every society router (`/societies`, `/society-enrollments`, `/society-plans`, `/society-schedule`, `/society-forms`, `/society-issues`) carries the `society_must_be_on` dependency and answers **403 `SOCIETY_OFF`**. Nothing is deleted or migrated; switching on restores everything. Left running on purpose: paying an already-created society payment link / order (money in flight), redeeming an existing society pass for a booking, revenue figures in reports, boot index builds (one-off, idempotent).
+* **The request path stays open.** The landing page's "bring Blussit to our society" request (`POST /society-leads`, rate-limited 6/min, deduped per phone + society for 24 h, routed by pincode) is the customer's way in. It now carries `seen_at` and is the fourth admin inbox section **`society_requests`** (red dot in the sidebar via `/admin/nav-badges`, live `inbox` ping, a repeat ask lights it again, `POST /admin/inbox/society_requests/seen`, boot backfill leaves untriaged `new` requests unseen). The admin's **Society Requests** page (Customer Care group, `/admin/society-requests`) holds the request list ("Mark Contacted" / status) **and the On / Off switch** with a one-line cost explanation.
+* **UI while off.** Admin: the Societies / Planner / Schedule Settings / Society Plans menu items and routes disappear (routes show a "Society Features Are Off" note via `SocietyGate`); Manager: the same three; Customer: no Society tab, no "Open My Society" buttons (a society pass still books normally), no "Society Plan Issue"; Captain: no society blocks on Today. Switch on and they all return.
+* Tests: `backend/tests/test_society_switch.py`. The test suite itself runs with the switch ON (`tests/conftest.py`), because the society suites test the society product.
+
 ## 8. Frontend (blussit.com)
 
 ### 8.1 Stack and build
@@ -1949,7 +2005,7 @@ try/catch); the group holding the current route opens by itself; it works in the
 mobile drawer (same `aside`); a group shows the summed count or a red dot while
 any link in it has one, also when collapsed. The manager shell still passes a
 flat `NavItem[]`. Red dots: `GET /admin/nav-badges` (admin only; counts of NEW =
-`seen_at` null rows of `contact_messages`, `plan_enquiries`, `coverage_leads`,
+`seen_at` null rows of `contact_messages`, `plan_enquiries`, `coverage_leads`, `society_leads` (§7.17),
 cached 15 s per instance in the `admin_nav` report-cache namespace, which every
 admin-feed ping expires on every instance; indexed on `seen_at`). A new public
 contact message / custom-plan request / coverage request (a repeat request from
@@ -1959,7 +2015,7 @@ the same phone is new again) writes `seen_at: null`, then
 new `inbox` kind refetches `admin-nav-badges` and the three lists
 (`hooks/useLiveRefresh.ts`); the sidebar query also refetches on window focus and
 every 30 s. Opening one of the three pages marks the rows it shows as seen
-(`POST /admin/inbox/{contact_messages|plan_enquiries|coverage_requests}/seen`
+(`POST /admin/inbox/{contact_messages|plan_enquiries|coverage_requests|society_requests}/seen`
 with `{ids}`, or no body = all), rows stay marked "New" (bold + pill) for that
 visit (`hooks/useInboxSeen.ts`), "Mark All As Read" clears all pages; setting a
 custom-plan request's status also marks it seen. A boot task
@@ -1984,6 +2040,8 @@ backend shapes. Request timeout 30 s (uploads 120 s).
 **Admin content and society settings (2026-10-29):** `/admin/website-content` manages website Reviews (testimonials: name, 1–5 stars, comment, photo, show/hide, order) and FAQs (question/answer, show/hide, order, "Import Built-In FAQs"). Landing Reviews and FAQs are fetched live (public cache ≤ 30 s); prerender also fetches `public-faqs`/`public-testimonials` at build; the landing FAQ falls back to `data/faqs.ts` when none are showing (hiding every FAQ shows the built-in list). The Services page keeps its own 4 fixed answers. Limits live in `content_schema.py` (FAQ question 5–200, answer 5–1500; review name 2–80, comment 5–600; photo link http(s) or `/uploads/`); only admins write; edits are audited with before/after. `/admin/society-schedule-settings` (editable) and `/manager/society-schedule-settings` (read-only) show the global society schedule settings (`society_settings` doc `_id: "schedule"`: `generate_days_ahead` 1–5 capped at `max_advance_days - 1`, `default_washes_per_captain` 1–20); only admin PUTs, with an audited before/after.
 
 ### 8.3 Realtime
+
+(Captain **Unblock** (§7.10) pings `user:{captain}` and `admin:live`, and each unlocked / resolved booking announces itself through `_broadcast_booking_changed` as usual; a far cash / add-on step that raises the red location warning broadcasts the booking too.)
 
 `lib/socket.ts` opens one shared socket to `wss://api.blussit.com/api/v1/ws?token=…`
 only while a screen subscribes (`useLiveChannel`), reconnects with backoff,
@@ -2354,6 +2412,9 @@ system and is updated with every change.** When you change the project:
 
 | Date | Change |
 |---|---|
+| 2026-11-27 | **Society Features switch (§7.17):** default OFF — society routes answer 403 `SOCIETY_OFF`, the worker skips the two society jobs, society menus / pages / customer hub hidden; customers keep the "bring Blussit to our society" request, which is now the 4th admin red-dot inbox (`society_requests`) next to the admin On/Off switch (Customer Care → Society Requests). Nothing deleted; switching on restores everything. Tests: `test_society_switch.py`. |
+| 2026-11-27 | **Manager extra amount + confirmation with code and total (§7.16):** `extra_charge` / `extra_charge_note` on manager bookings (quote, total, breakup, wizard field), `blussit_booking_confirmed_v6` (service code + total; v5 fallback until Meta approves). Tests: `test_manager_extra_amount.py`. |
+| 2026-11-27 | **Captain location: one 200 m rule + Unblock (§7.10):** (1) boundary default 500 -> **200 m** (+ accuracy up to 50 m), boot migration `migrate_geofence_radius_to_200`, the SAME `boundary_check` for arrival, start, complete, collect-cash and add-ons (cash / add-on requests carry an optional position); (2) inside it nothing at all — weak accuracy, stale / repeated fix, thin trail, faked-looking trail, no position on start / complete are silent `geo_events` only; beyond it the step goes through and the manager gets the red warning (Ignore); (3) one **Unblock** (`/staff/captains/{id}/blocks`, `/unblock`) for suspended account, login lock, arrival-code lock and flagged jobs, manager (own center) or admin. Tests: `test_captain_200m_rule.py`, `test_captain_unblock.py`, `test_location_warning.py`, `test_gps_integrity.py`. |
 | 2026-11-24 | **Captain money, simplified (§7.15):** (1) commissions paid by a plain payment no longer sit at "Unpaid" — `mark-paid` / `mark-unpaid` settle bookings with no money moved (reconcile-safe), dues-≤-0 warnings on the Commissions tab and the Pay wizard; (2) **cash received from a captain** — per-booking `captain_cash_returned`, `captain_cash_receipts`, wallet lift, undo, and the pay-time cash offset shares the helper; (3) **Captain Money** on every booking (drawer + Edit Booking (Admin)): set commission, mark paid, cash received, add / take money; (4) Captain Pay dialog cut to five tabs with one "To Pay Now" number. Tests: `test_payroll_cash_marks.py`. |
 | 2026-11-24 | **Location never blocks the captain:** (1) arrival / start / complete accept any fix (outside, weak, missing, stale, replayed, suspicious trail) — `GeoIntegrityService.gate` refuses only `too_quick`; evidence + `geo_suspect` kept; old geo-approval endpoints answer `not_needed`, the captain's "Ask Manager To Approve" sheet is gone, heading/photo schemas take no coordinates; (2) boundary 300 -> **500 m** (`photo_geofence_radius_m`, boot migration only for an unedited 300, admin label "Location Boundary"); (3) booking-level red `location_warning` (cleared by manager/admin **Ignore**, `POST /bookings/{id}/location-warning/ignore`), in-app note to the center's managers, red in the queue (section + `scope=location_warnings`), drawer and a sidebar count; unpinned / (0, 0) address = no distance; (4) captain app `getJobPosition` (fresh fix, retry/listen for a weak one, never throws); (5) manager **Mark Arrived** and **Complete For Captain** (captain stays the earner, shared `_complete_for_captain_money`, payment choice cash / online / captain); (6) stale "on the way": `verify_vehicle` never broadcast — fixed + wrong-code ping + broadcast regression tests + refresh keys / drawer poll (§7.10, §8.3). Tests: `test_location_warning.py` (37), `test_gps_integrity.py` and `test_arrival_geofence_and_sweeps.py` rewritten. |
 | 2026-11-23 | **Admin console round:** (1) **coupon status** — the admin list derives Expired / Used Up / Inactive / Scheduled / Active on the server (`status`, `status_label`, `?status=` filter; an expired coupon that is still switched on reads Expired) (§7.11); (2) **admin sidebar groups** — Dashboard, WhatsApp, Bookings on top, everything else in collapsible dropdowns with persisted state, auto-open on the active route, red dot / count roll-up (`components/layout/SidebarNav.tsx`, §8.2); (3) **red dots for new requests** — `GET /admin/nav-badges`, `seen_at` on contact messages / custom-plan requests / coverage requests, `POST /admin/inbox/{section}/seen`, live `inbox` ping, "New" rows, "Mark All As Read", boot backfill (§8.2/§8.3); (4) **pausing or archiving a service center never hides records** — Archive (soft delete + off, restorable) vs Pause, `status` on every center row, archived centers still resolve in names / Franchise / statements / settlements / Bookings-by-center, "(Paused)" / "(Archived)" labels in history filters, new-work pickers active-only; the self-operated ↔ franchise switch is a full timestamp (`effective_at`) so only jobs completed at/after the switch use the new terms (§7.13); (5) a completed booking can never be moved to another center (admin edit refuses it and any visit holding a completed car). Tests: `test_coupon_status.py`, `test_admin_inbox_badges.py`, `test_center_archive_records.py`. |

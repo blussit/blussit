@@ -28,6 +28,9 @@ SECTIONS: dict[str, str] = {
     "contact_messages": "contact_messages",
     "plan_enquiries": "plan_enquiries",
     "coverage_requests": "coverage_leads",
+    # "Bring Blussit to our society" requests — what a customer sends while the
+    # Society Features switch is off (§7.17).
+    "society_requests": "society_leads",
 }
 CACHE_NAMESPACE = "admin_nav"
 MAX_IDS = 200
@@ -86,15 +89,15 @@ async def announce(db: AsyncIOMotorDatabase | None, section: str) -> None:
 async def backfill_inbox_seen(db: AsyncIOMotorDatabase) -> dict:
     """One-off (idempotent) boot step: rows that predate `seen_at` count as
     seen, so the first deploy does not light every dot — except custom-plan
-    requests still in status "new", which really are untriaged."""
+    and society requests still in status "new", which really are untriaged."""
     now = datetime.now(timezone.utc)
     done: dict[str, int] = {}
     for section, name in SECTIONS.items():
         collection = db[name]
         missing: dict = {"seen_at": {"$exists": False}}
-        if section == "plan_enquiries":
+        if section in ("plan_enquiries", "society_requests"):
             r = await collection.update_many({**missing, "status": "new"}, {"$set": {"seen_at": None}})
-            done["plan_enquiries_new"] = r.modified_count
+            done[f"{section}_new"] = r.modified_count
         r = await collection.update_many(missing, [{"$set": {"seen_at": {"$ifNull": ["$created_at", now]}}}])
         done[section] = r.modified_count
     return done

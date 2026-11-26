@@ -9,7 +9,8 @@ LOCATION NEVER BLOCKS THE CAPTAIN (founder rule 2026-11-24) — the new half.
     (the captain stays the earner);
   * every captain / manager step announces itself over the websocket (the
     "captain on the way" that never changed on the manager's screen);
-  * the 500 m boundary, its default, and the boot migration 300 -> 500.
+  * the 200 m boundary, its default, and the boot migration 300 / 500 -> 200
+    (the every-step 200 m rule lives in tests/test_captain_200m_rule.py).
 
 The older evidence matrix lives in tests/test_gps_integrity.py.
 """
@@ -22,7 +23,7 @@ from bson import ObjectId
 from app.core.exceptions import BadRequestException, ForbiddenException
 from app.schemas.booking_schema import PhotoCaptureRequest, VerifyVehicleRequest
 from app.services.booking_policy_service import (
-    DEFAULT_BOOKING_POLICY, BookingPolicyService, migrate_geofence_radius_to_500,
+    DEFAULT_BOOKING_POLICY, BookingPolicyService, migrate_geofence_radius_to_200,
 )
 from app.services.booking_service import BookingService, redact_for_captain
 from app.services.geo_integrity_service import Fix, GeoIntegrityService
@@ -66,7 +67,7 @@ async def test_captain_two_km_away_enters_the_right_code_and_finishes_the_job(ri
     warning = doc["location_warning"]
     assert warning["resolved"] is False and warning["step"] == "arrival"
     assert warning["reasons"] == ["outside_geofence"]
-    assert 1990 < warning["distance_m"] < 2010 and warning["allowed_m"] == 500
+    assert 1990 < warning["distance_m"] < 2010 and warning["allowed_m"] == 200
     assert warning["captain_id"] == rig["captain_id"]
     assert warning["message"].endswith("entered the service code 2.0 km away from the customer's address")
     assert warning["message"].startswith("Captain ")
@@ -89,7 +90,7 @@ async def test_captain_two_km_away_enters_the_right_code_and_finishes_the_job(ri
 
 
 @pytest.mark.asyncio
-async def test_no_gps_at_all_is_accepted_and_warned_at_every_step(rig, db):
+async def test_no_gps_at_all_is_accepted_and_warned_once_on_arrival(rig, db):
     bs = BookingService(db)
     booking = await _on_the_way(rig, db)
     bid = str(booking["_id"])
@@ -97,13 +98,13 @@ async def test_no_gps_at_all_is_accepted_and_warned_at_every_step(rig, db):
     doc = await db.bookings.find_one({"_id": booking["_id"]})
     assert doc["vehicle_verified"] is True and doc["location_warning"]["reasons"] == ["no_fix"]
     assert doc["location_warning"]["message"].endswith("entered the service code without sharing a location")
-    # Photos without any coordinates (denied / timed-out browser) are accepted too.
+    # Photos without any coordinates (denied / timed-out browser) are accepted too — and quiet: arrival already said it.
     await bs.capture_before_photo(bid, PhotoCaptureRequest(image_url=await _upload(db, rig, "b")), rig["captain_id"])
     await db.bookings.update_one({"_id": booking["_id"]}, {"$set": {"service_started_at": now_ist() - timedelta(minutes=30)}})
     await bs.capture_after_photo_and_complete(bid, PhotoCaptureRequest(image_url=await _upload(db, rig, "a")), rig["captain_id"])
     final = await db.bookings.find_one({"_id": booking["_id"]})
-    assert final["status"] == "completed" and final["location_warning"]["step"] == "complete"
-    assert "no_fix" in final["geo_checks"]["complete"]["reasons"]
+    assert final["status"] == "completed" and final["location_warning"]["step"] == "arrival"
+    assert "no_fix" in final["geo_checks"]["complete"]["quiet"] and final["geo_checks"]["complete"]["reasons"] == []
     assert final["after_photo"]["latitude"] is None
 
 
@@ -217,12 +218,12 @@ def test_ignore_route_is_manager_or_admin_only():
     assert seen == wanted
 
 
-# ------------------------------------------- the boundary: 500 m exactly
+# ------------------------------------------- the boundary: 200 m exactly
 
 
-def test_the_default_boundary_is_500_metres():
-    assert DEFAULT_BOOKING_POLICY["photo_geofence_radius_m"] == 500
-    assert "300" not in inspect.getsource(GeoIntegrityService.evaluate)
+def test_the_default_boundary_is_200_metres():
+    assert DEFAULT_BOOKING_POLICY["photo_geofence_radius_m"] == 200
+    assert "500" not in inspect.getsource(GeoIntegrityService.evaluate)
 
 
 def _offset_for(metres: float) -> tuple[float, float]:
@@ -230,10 +231,10 @@ def _offset_for(metres: float) -> tuple[float, float]:
 
 
 @pytest.mark.asyncio
-async def test_exactly_500_m_is_inside_and_500_1_m_is_outside(rig, db):
+async def test_exactly_200_m_is_inside_and_200_1_m_is_outside(rig, db):
     geo = GeoIntegrityService(db)
     policy = await BookingPolicyService(db).get_policy()
-    assert policy["photo_geofence_radius_m"] == 500
+    assert policy["photo_geofence_radius_m"] == 200
     booking = {"_id": ObjectId(), "heading_at": None}
 
     async def verdict(metres: float):
@@ -241,22 +242,24 @@ async def test_exactly_500_m_is_inside_and_500_1_m_is_outside(rig, db):
         fix = Fix(latitude=at[0], longitude=at[1], received_at=_utc_now(), accuracy_m=None)
         return await geo.evaluate("arrival", booking, rig["captain_id"], fix, NEAR, policy)
 
-    on_the_line = await verdict(500.0)
-    assert on_the_line.distance_m == 500.0 and on_the_line.ok
-    just_out = await verdict(500.1)
-    assert just_out.distance_m == 500.1 and {r["code"] for r in just_out.reasons} == {"outside_geofence"}
-    # The phone's own accuracy widens it (capped at 100 m).
-    fix = Fix(latitude=_offset_for(560)[0], longitude=NEAR[1], received_at=_utc_now(), accuracy_m=80)
+    on_the_line = await verdict(200.0)
+    assert on_the_line.distance_m == 200.0 and on_the_line.ok
+    just_out = await verdict(200.1)
+    assert just_out.distance_m == 200.1 and {r["code"] for r in just_out.reasons} == {"outside_geofence"}
+    # The phone's own accuracy widens it, but by 50 m at most.
+    fix = Fix(latitude=_offset_for(240)[0], longitude=NEAR[1], received_at=_utc_now(), accuracy_m=80)
     assert (await geo.evaluate("arrival", booking, rig["captain_id"], fix, NEAR, policy)).ok
+    fix = Fix(latitude=_offset_for(260)[0], longitude=NEAR[1], received_at=_utc_now(), accuracy_m=80)
+    assert not (await geo.evaluate("arrival", booking, rig["captain_id"], fix, NEAR, policy)).ok
 
 
 @pytest.mark.asyncio
 async def test_the_legacy_photo_flag_uses_the_same_boundary(rig, db):
     bs = BookingService(db)
     booking = await _on_the_way(rig, db)
-    assert await bs._check_geofence(booking, *_offset_for(499.0)) == (False, 499.0)
-    flagged, distance = await bs._check_geofence(booking, *_offset_for(500.4))
-    assert flagged is True and distance == 500.4
+    assert await bs._check_geofence(booking, *_offset_for(199.0)) == (False, 199.0)
+    flagged, distance = await bs._check_geofence(booking, *_offset_for(200.4))
+    assert flagged is True and distance == 200.4
     assert await bs._check_geofence(booking, None, None) == (False, None)  # no fix, no distance
 
 
@@ -594,7 +597,7 @@ def test_every_captain_and_manager_step_function_announces_itself():
         assert "_broadcast_booking_changed" in source, name
 
 
-# ----------------------------------------------- boot migration 300 -> 500
+# ----------------------------------------------- boot migration 300 / 500 -> 200
 
 
 async def _store_policy(db, value: dict, history: list[dict] | None = None):
@@ -609,21 +612,21 @@ async def _store_policy(db, value: dict, history: list[dict] | None = None):
 
 
 @pytest.mark.asyncio
-async def test_migration_moves_an_untouched_300_to_500_once(db):
+async def test_migration_moves_an_untouched_300_to_200_once(db):
     try:
         # An admin saved some OTHER field once: the save materialised the old default 300.
         await _store_policy(db, {"photo_geofence_radius_m": 300, "max_advance_days": 9}, [
             {"changes": {"photo_geofence_radius_m": {"from": None, "to": 300}, "max_advance_days": {"from": None, "to": 9}}},
         ])
-        first = await migrate_geofence_radius_to_500(db)
+        first = await migrate_geofence_radius_to_200(db)
         assert first == {"migrated": True}
         stored = (await db.settings.find_one({"key": "booking_policy"}))["value"]
-        assert stored["photo_geofence_radius_m"] == 500 and stored["max_advance_days"] == 9
-        assert (await BookingPolicyService(db).get_policy())["photo_geofence_radius_m"] == 500
-        assert await db.settings_history.count_documents({"key": "booking_policy", "changed_by": "system:geofence-500"}) == 1
-        again = await migrate_geofence_radius_to_500(db)  # idempotent
+        assert stored["photo_geofence_radius_m"] == 200 and stored["max_advance_days"] == 9
+        assert (await BookingPolicyService(db).get_policy())["photo_geofence_radius_m"] == 200
+        assert await db.settings_history.count_documents({"key": "booking_policy", "changed_by": "system:geofence-200"}) == 1
+        again = await migrate_geofence_radius_to_200(db)  # idempotent
         assert again["migrated"] is False
-        assert await db.settings_history.count_documents({"key": "booking_policy", "changed_by": "system:geofence-500"}) == 1
+        assert await db.settings_history.count_documents({"key": "booking_policy", "changed_by": "system:geofence-200"}) == 1
     finally:
         await db.settings.delete_many({"key": "booking_policy"})
         await db.settings_history.delete_many({"key": "booking_policy"})
@@ -633,7 +636,7 @@ async def test_migration_moves_an_untouched_300_to_500_once(db):
 async def test_migration_without_any_history_also_moves_300(db):
     try:
         await _store_policy(db, {"photo_geofence_radius_m": 300})
-        assert (await migrate_geofence_radius_to_500(db))["migrated"] is True
+        assert (await migrate_geofence_radius_to_200(db))["migrated"] is True
     finally:
         await db.settings.delete_many({"key": "booking_policy"})
         await db.settings_history.delete_many({"key": "booking_policy"})
@@ -647,15 +650,15 @@ async def test_migration_leaves_an_admins_choice_alone(db):
             {"changes": {"photo_geofence_radius_m": {"from": 300, "to": 400}}},
             {"changes": {"photo_geofence_radius_m": {"from": 400, "to": 300}}},
         ])
-        assert (await migrate_geofence_radius_to_500(db))["migrated"] is False
+        assert (await migrate_geofence_radius_to_200(db))["migrated"] is False
         assert (await db.settings.find_one({"key": "booking_policy"}))["value"]["photo_geofence_radius_m"] == 300
         # Any other stored value is never touched either.
         await _store_policy(db, {"photo_geofence_radius_m": 250})
-        assert (await migrate_geofence_radius_to_500(db))["migrated"] is False
+        assert (await migrate_geofence_radius_to_200(db))["migrated"] is False
         assert (await db.settings.find_one({"key": "booking_policy"}))["value"]["photo_geofence_radius_m"] == 250
-        # No stored policy: nothing to do, the code default (500) applies.
+        # No stored policy: nothing to do, the code default (200) applies.
         await db.settings.delete_many({"key": "booking_policy"})
-        assert (await migrate_geofence_radius_to_500(db))["migrated"] is False
+        assert (await migrate_geofence_radius_to_200(db))["migrated"] is False
     finally:
         await db.settings.delete_many({"key": "booking_policy"})
         await db.settings_history.delete_many({"key": "booking_policy"})
@@ -665,7 +668,28 @@ def test_the_migration_is_registered_as_a_boot_task():
     from app import main
 
     names = [candidates[0][1] for _label, candidates in main._OPTIONAL_BOOT_TASKS]
-    assert "migrate_geofence_radius_to_500" in names
+    assert "migrate_geofence_radius_to_200" in names
+
+
+
+@pytest.mark.asyncio
+async def test_migration_moves_the_500_the_last_migration_wrote_but_not_an_admins_500(db):
+    try:
+        # The earlier 300 -> 500 move was the system's own: 500 -> 200 follows.
+        await _store_policy(db, {"photo_geofence_radius_m": 500}, [
+            {"changes": {"photo_geofence_radius_m": {"from": 300, "to": 500}}, "changed_by": "system:geofence-500"},
+        ])
+        assert (await migrate_geofence_radius_to_200(db))["migrated"] is True
+        assert (await db.settings.find_one({"key": "booking_policy"}))["value"]["photo_geofence_radius_m"] == 200
+        # An admin who chose 500 himself keeps it.
+        await _store_policy(db, {"photo_geofence_radius_m": 500}, [
+            {"changes": {"photo_geofence_radius_m": {"from": 300, "to": 500}}, "changed_by": "an-admin"},
+        ])
+        assert (await migrate_geofence_radius_to_200(db))["migrated"] is False
+        assert (await db.settings.find_one({"key": "booking_policy"}))["value"]["photo_geofence_radius_m"] == 500
+    finally:
+        await db.settings.delete_many({"key": "booking_policy"})
+        await db.settings_history.delete_many({"key": "booking_policy"})
 
 
 # ------------------------------------------------------------ over HTTP

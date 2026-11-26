@@ -148,6 +148,9 @@ class BookingModel(BusinessRecordBase):
     travel_charge: float = 0
     travel_charge_km: Optional[float] = None
     travel_charge_source: Optional[str] = None
+    # Staff-set variable amount for a request that isn't on the price list; inside total_amount.
+    extra_charge: float = 0
+    extra_charge_note: Optional[str] = None
     # A prepaid_only service (not plan-covered) is on this visit: online only.
     prepaid_only: bool = False
     total_amount: float = 0

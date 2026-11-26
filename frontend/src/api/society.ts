@@ -597,6 +597,7 @@ export interface SocietyLead {
   service_center_id?: string | null;
   service_center_name?: string | null;
   society_id?: string | null;
+  seen_at?: string | null;
   created_at: string | null;
   updated_at: string | null;
 }

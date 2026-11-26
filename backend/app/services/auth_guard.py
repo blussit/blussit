@@ -277,7 +277,7 @@ async def login_failed(
     window = timedelta(minutes=settings.LOGIN_FAIL_WINDOW_MINUTES)
     bucket_id = login_bucket_id(account, device, ip)
     doc = await db[COUNTERS].find_one_and_update(
-        {"_id": bucket_id}, {"$inc": {"fails": 1}, "$set": {"expires_at": now + window}}, upsert=True, return_document=ReturnDocument.AFTER
+        {"_id": bucket_id}, {"$inc": {"fails": 1}, "$set": {"expires_at": now + window, "acct": key_hash(account)}}, upsert=True, return_document=ReturnDocument.AFTER
     )
     fails = int(doc.get("fails", 1))
     seconds = 0

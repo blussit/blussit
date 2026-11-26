@@ -250,37 +250,8 @@ export function BookingDetailDrawer({
       {booking && car && (
         <div className="space-y-5">
           {(onEdit || onDelete || (onCancel && editableCar) || (isStaff && lockedCar) || stuckArrive || stuckComplete || (isStaff && car.status !== "cancelled") || (isStaff && paybackChoices.length > 0) || isAdmin) && (
-            <div className="flex flex-wrap justify-end gap-2 border-b border-gray-100 pb-3">
-              {isStaff && paybackChoices.length > 0 && booking.customer_id && (
-                <Button size="sm" variant="outline" className="min-h-11 sm:min-h-0" onClick={() => setPaybackOpen(true)} data-testid="drawer-payback">
-                  <HandCoins className="h-3.5 w-3.5" /> Pay Back To Customer
-                </Button>
-              )}
-              {discountable && (
-                <Button size="sm" variant="outline" className="min-h-11 sm:min-h-0" onClick={() => setDiscountOpen(true)} data-testid="drawer-discount">
-                  <BadgePercent className="h-3.5 w-3.5" /> {managerDiscount > 0 ? "Change Discount" : "Give Discount"}
-                </Button>
-              )}
-              {reschedulable && (
-                <Button size="sm" variant="outline" className="min-h-11 sm:min-h-0" onClick={() => setRescheduleOpen(true)} data-testid="drawer-reschedule">
-                  <CalendarClock className="h-3.5 w-3.5" /> Reschedule
-                </Button>
-              )}
-              {isAdmin && (
-                <Button size="sm" variant="outline" className="min-h-11 sm:min-h-0" onClick={() => setAdminEditOpen(true)} data-testid="drawer-admin-edit">
-                  <ShieldCheck className="h-3.5 w-3.5" /> Edit Booking (Admin)
-                </Button>
-              )}
-              {isStaff && (!!car.captain_id || car.completed_by_role === "manager") && car.status !== "cancelled" && (
-                <Button size="sm" variant="outline" className="min-h-11 sm:min-h-0" onClick={() => setCaptainMoneyOpen(true)} data-testid="drawer-captain-money">
-                  <Coins className="h-3.5 w-3.5" /> Captain Money
-                </Button>
-              )}
-              {isStaff && car.status !== "cancelled" && (
-                <Button size="sm" variant="outline" className="min-h-11 sm:min-h-0" onClick={() => setAddFor(car)}>
-                  <Plus className="h-3.5 w-3.5" /> Add Service{isVisit ? ` · Car ${cars.indexOf(car) + 1}` : ""}
-                </Button>
-              )}
+            <div className="space-y-2 border-b border-gray-100 pb-3" data-testid="drawer-actions">
+            <div className="flex flex-wrap gap-2 empty:hidden">
               {isStaff && lockedCar && (
                 <Button size="sm" isLoading={unlock.isPending} onClick={() => unlock.mutate(lockedCar.id)} data-testid="drawer-unlock-arrival">
                   <LockOpen className="h-3.5 w-3.5" /> Unlock Arrival Check
@@ -296,9 +267,33 @@ export function BookingDetailDrawer({
                   <CheckCheck className="h-3.5 w-3.5" /> Complete For Captain{isVisit ? ` · Car ${cars.indexOf(car) + 1}` : ""}
                 </Button>
               )}
-              {onCancel && editableCar && (
-                <Button size="sm" variant="outline" onClick={() => onCancel(editableCar)}>
-                  <Ban className="h-3.5 w-3.5 text-[var(--color-error)]" /> {isVisit ? "Cancel Visit" : "Cancel Booking"}
+              {isStaff && (!!car.captain_id || car.completed_by_role === "manager") && car.status !== "cancelled" && (
+                <Button size="sm" variant="outline" className="min-h-11 sm:min-h-0" onClick={() => setCaptainMoneyOpen(true)} data-testid="drawer-captain-money">
+                  <Coins className="h-3.5 w-3.5" /> Captain Money
+                </Button>
+              )}
+            </div>
+            <div className="flex flex-wrap gap-2 empty:hidden">
+              {isStaff && paybackChoices.length > 0 && booking.customer_id && (
+                <Button size="sm" variant="outline" className="min-h-11 sm:min-h-0" onClick={() => setPaybackOpen(true)} data-testid="drawer-payback">
+                  <HandCoins className="h-3.5 w-3.5" /> Pay Back To Customer
+                </Button>
+              )}
+              {discountable && (
+                <Button size="sm" variant="outline" className="min-h-11 sm:min-h-0" onClick={() => setDiscountOpen(true)} data-testid="drawer-discount">
+                  <BadgePercent className="h-3.5 w-3.5" /> {managerDiscount > 0 ? "Change Discount" : "Give Discount"}
+                </Button>
+              )}
+              {isStaff && car.status !== "cancelled" && (
+                <Button size="sm" variant="outline" className="min-h-11 sm:min-h-0" onClick={() => setAddFor(car)}>
+                  <Plus className="h-3.5 w-3.5" /> Add Service{isVisit ? ` · Car ${cars.indexOf(car) + 1}` : ""}
+                </Button>
+              )}
+            </div>
+            <div className="flex flex-wrap gap-2 empty:hidden">
+              {reschedulable && (
+                <Button size="sm" variant="outline" className="min-h-11 sm:min-h-0" onClick={() => setRescheduleOpen(true)} data-testid="drawer-reschedule">
+                  <CalendarClock className="h-3.5 w-3.5" /> Reschedule
                 </Button>
               )}
               {onEdit && (
@@ -312,11 +307,25 @@ export function BookingDetailDrawer({
                   <Pencil className="h-3.5 w-3.5" /> Edit Details
                 </Button>
               )}
+              {isAdmin && (
+                <Button size="sm" variant="outline" className="min-h-11 sm:min-h-0" onClick={() => setAdminEditOpen(true)} data-testid="drawer-admin-edit">
+                  <ShieldCheck className="h-3.5 w-3.5" /> Edit Everything (Admin)
+                </Button>
+              )}
+            </div>
+            <div className="flex flex-wrap gap-2 border-t border-gray-100 pt-2 empty:hidden">
+              {onCancel && editableCar && (
+                <Button size="sm" variant="outline" className="border-red-200 text-[var(--color-error)] hover:bg-red-50" onClick={() => onCancel(editableCar)}>
+                  <Ban className="h-3.5 w-3.5 text-[var(--color-error)]" /> {isVisit ? "Cancel Visit" : "Cancel Booking"}
+                </Button>
+              )}
               {onDelete && (
-                <Button size="sm" variant="outline" onClick={() => onDelete(booking)}>
+                <Button size="sm" variant="outline" className="border-red-200 text-[var(--color-error)] hover:bg-red-50" onClick={() => onDelete(booking)}>
                   <Trash2 className="h-3.5 w-3.5 text-[var(--color-error)]" /> Delete
                 </Button>
               )}
+
+            </div>
             </div>
           )}
           {visitFailed && (

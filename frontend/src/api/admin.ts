@@ -34,6 +34,7 @@ export interface NavBadges {
   contact_messages: number;
   plan_enquiries: number;
   coverage_requests: number;
+  society_requests: number;
 }
 export type InboxSection = keyof NavBadges;
 
@@ -212,7 +213,28 @@ export interface CaptainPerformance {
   jobs_per_slot: number | null;
 }
 
+export interface CaptainBlock {
+  id: string;
+  kind: "account" | "login" | "arrival_lock" | "issue";
+  label: string;
+  detail: string;
+  booking_id?: string;
+  booking_number?: string;
+  can_unblock: boolean;
+  note?: string | null;
+}
+export interface CaptainBlocks {
+  captain_id: string;
+  captain_name?: string | null;
+  blocks: CaptainBlock[];
+  blocked: boolean;
+}
+
 export const staffDirectoryApi = {
+  /** Everything holding a captain back, and the one-click Unblock (manager: own center, admin: any). */
+  captainBlocks: (captainId: string) => apiClient.get<ApiSuccess<CaptainBlocks>>(`/staff/captains/${captainId}/blocks`).then((r) => r.data.data),
+  unblockCaptain: (captainId: string, payload: { block_ids?: string[]; reason?: string }) =>
+    apiClient.post<ApiSuccess<{ unblocked: CaptainBlock[]; remaining: CaptainBlock[]; message: string }>>(`/staff/captains/${captainId}/unblock`, payload).then((r) => ({ ...r.data.data, message: r.data.message })),
   /** Suspend / reactivate one of the manager's own captains (manager or admin). */
   setCaptainStatus: (captainId: string, status: "active" | "suspended") =>
     apiClient.post<ApiSuccess<User>>(`/staff/captains/${captainId}/status`, { status }).then((r) => r.data.data),

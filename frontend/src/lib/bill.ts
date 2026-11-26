@@ -22,6 +22,8 @@ export interface Bill {
   manager_discount: number;
   on_site: { name?: string | null; qty: number; amount: number }[];
   travel: { amount: number; km?: number | null } | null;
+  /** A manager's own amount for a request that isn't on the price list, with what it is for. */
+  extra?: { amount: number; note?: string | null } | null;
   carried: number;
   cancellation: number;
   tip: { amount: number; method: string } | null;

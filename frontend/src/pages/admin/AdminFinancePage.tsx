@@ -3,7 +3,7 @@ import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tansta
 import { Download, Lock, Pencil, Plus, Wallet, Ban } from "lucide-react";
 import { adminServiceCenterApi } from "../../api/admin";
 import { financeApi, type FinanceEntry, type FinanceEntryInput, type FinanceType } from "../../api/finance";
-import { Badge, Button, Input, Modal, Panel, Select, StatCard } from "../../components/ui";
+import { Badge, Button, Input, Modal, Panel, SegmentedTabs, Select, StatCard } from "../../components/ui";
 import { Pager, SearchBox, useDebouncedValue } from "../../components/shared/ListControls";
 import { useAuth } from "../../context/AuthContext";
 import { useToast } from "../../context/ToastContext";
@@ -295,20 +295,7 @@ export default function AdminFinancePage() {
       </div>
 
       <div className="flex flex-wrap items-end gap-2">
-        <div className="inline-flex max-w-full flex-wrap rounded-[12px] border border-[var(--color-card-border)] bg-white p-1" role="tablist" aria-label="Period">
-          {PRESETS.map((p) => (
-            <button
-              key={p.key}
-              type="button"
-              role="tab"
-              aria-selected={preset === p.key}
-              onClick={() => setPreset(p.key)}
-              className={`rounded-[9px] px-3 py-1.5 text-sm font-medium transition ${preset === p.key ? "bg-[#FFF4CD] text-[#0E1A33] ring-1 ring-[#0E1A33]" : "text-[#5F6878] hover:text-[#0E1A33]"}`}
-            >
-              {p.label}
-            </button>
-          ))}
-        </div>
+        <SegmentedTabs label="Period" tabs={PRESETS} value={preset} onChange={setPreset} />
         {preset === "custom" && (
           <div className="flex gap-2">
             <Input label="From" type="date" value={custom.from} max={todayIST()} onChange={(e) => setCustom((c) => ({ ...c, from: e.target.value }))} />

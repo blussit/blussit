@@ -35,7 +35,7 @@ export function Btn({
       type="button"
       disabled={disabled || loading}
       className={cn(
-        "inline-flex min-h-[52px] items-center justify-center gap-2 rounded-2xl px-4 text-[15px] font-bold transition-colors disabled:cursor-not-allowed",
+        "inline-flex min-h-[52px] items-center justify-center gap-2 rounded-2xl px-4 text-[15px] font-bold transition-[colors,transform] active:scale-[0.98] disabled:cursor-not-allowed disabled:active:scale-100",
         BTN[variant],
         className,
       )}

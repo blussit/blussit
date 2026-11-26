@@ -14,6 +14,7 @@ import { useConfirm } from "../../context/ConfirmContext";
 import { getErrorMessage } from "../../lib/api-client";
 import { format } from "../../lib/date";
 import { passHeadlinePrice, passPriceFor } from "../../lib/passPricing";
+import { useSocietyEnabled } from "../../hooks/useFeatures";
 import { buyAgainCandidates, isCustomPlanPass, isSocietyPass, passPlanName, passState, societyPassPath } from "../../lib/passState";
 import { customPlansMeApi, MY_CUSTOM_PLANS_QUERY_KEY } from "../../api/customPlansMe";
 import { arrangeCustomPlans, CustomPlanCard } from "../../components/customer/CustomPlanCard";
@@ -43,6 +44,9 @@ function washesPerCycle(plan: { total_service_count: number; billing_cycle?: str
 }
 
 export default function SubscriptionsPage() {
+  // The society hub is hidden while Society Features are off — the pass itself still books normally.
+  const societyOn = useSocietyEnabled();
+  const passSocietyPath = (sub: Parameters<typeof societyPassPath>[0]) => (societyOn ? societyPassPath(sub) : null);
   const navigate = useNavigate();
   const { user } = useAuth();
   const confirm = useConfirm();
@@ -168,7 +172,7 @@ export default function SubscriptionsPage() {
    *  wash, and the way in (the Society tab). Daily washes simply run. */
   const renderSocietyGroup = (cars: UserSubscription[]) => {
     const first = cars[0];
-    const path = cars.map(societyPassPath).find(Boolean) || null;
+    const path = cars.map(passSocietyPath).find(Boolean) || null;
     const paused = cars.every((c) => passState(c) === "paused");
     // The latest last booking day across the society's cars.
     const latest = [...cars].sort((a, b) => String(a.last_bookable_day || a.end_date).localeCompare(String(b.last_bookable_day || b.end_date))).slice(-1)[0];
@@ -236,7 +240,7 @@ export default function SubscriptionsPage() {
     // A society pass is run by the society manager: no upgrade, auto-pay or
     // cancel here — it books (a day ahead) and renews on its society page.
     const society = isSocietyPass(sub);
-    const societyPath = society ? societyPassPath(sub) : null;
+    const societyPath = society ? passSocietyPath(sub) : null;
     const canUpgrade = !society && isActive && !!plan && upgradeTargetsFor(plan.id).length > 0;
     const left = sub.remaining_service_count ?? 0;
     const pct = sub.total_service_count ? Math.round((left / sub.total_service_count) * 100) : 0;
