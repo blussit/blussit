@@ -306,6 +306,7 @@ function Steps({ step }: { step: number }) {
 }
 
 function Wizard({ draft, onClose, onSent }: { draft?: Campaign; onClose: () => void; onSent: (id: string) => void }) {
+  const qc = useQueryClient();
   const [step, setStep] = useState(1);
   // A draft opens with everything it already had, and saving updates it instead of making a second one.
   const [campaign, setCampaign] = useState<Campaign | null>(draft ?? null);
@@ -324,7 +325,7 @@ function Wizard({ draft, onClose, onSent }: { draft?: Campaign; onClose: () => v
         <DetailsStep
           name={name} setName={setName} templateName={templateName} setTemplateName={setTemplateName} params={params} setParams={setParams}
           imageUrl={imageUrl} setImageUrl={setImageUrl}
-          existing={campaign} onSaved={(c) => { setCampaign(c); setStep(2); }}
+          existing={campaign} onSaved={(c) => { setCampaign(c); setStep(2); void qc.invalidateQueries({ queryKey: ["wa-campaigns"] }); }}
         />
       )}
       {step === 2 && (
@@ -360,8 +361,8 @@ function DetailsStep(props: {
   };
   const upload = async (file: File | undefined) => {
     if (!file) return;
-    if (!["image/jpeg", "image/png"].includes(file.type)) { push({ tone: "error", title: "Choose a JPG or PNG image." }); return; }
-    if (file.size > 5 * 1024 * 1024) { push({ tone: "error", title: "The image must be under 5 MB." }); return; }
+    if (!["image/jpeg", "image/png"].includes(file.type)) { push({ tone: "error", title: "Choose A JPG Or PNG Image" }); return; }
+    if (file.size > 5 * 1024 * 1024) { push({ tone: "error", title: "The Image Must Be Under 5 MB" }); return; }
     setUploading(true);
     try { setImageUrl(await campaignApi.uploadImage(file)); } catch (e) { push({ tone: "error", title: getErrorMessage(e) }); } finally { setUploading(false); }
   };
@@ -530,7 +531,7 @@ function AudienceStep({ selection, setSelection, onBack, onNext }: {
           <EmptyState title="No Customers Match" description="Loosen a filter." />
         ) : (
           <div className="overflow-x-auto">
-            <table className="w-full min-w-[40rem] text-left text-sm">
+            <table className="w-full min-w-[44rem] text-left text-sm [&_td]:whitespace-nowrap [&_td]:pr-4 [&_th]:whitespace-nowrap [&_th]:pr-4">
               <thead className="text-xs uppercase tracking-wide text-[var(--color-text-secondary)]">
                 <tr>
                   <th className="w-10 py-2"><input type="checkbox" aria-label="Select this page" checked={allOnPage} onChange={(e) => togglePage(e.target.checked)} className="h-4 w-4 accent-black" /></th>
@@ -582,12 +583,12 @@ function ReviewStep({ campaign, selection, onBack, onSent }: { campaign: Campaig
   });
   const test = useMutation({
     mutationFn: () => campaignApi.test(campaign.id),
-    onSuccess: (r) => push({ tone: "success", title: `Test message sent to ${r.sent_to}.` }),
+    onSuccess: (r) => push({ tone: "success", title: `Test Message Sent To ${r.sent_to}` }),
     onError: (e) => push({ tone: "error", title: getErrorMessage(e) }),
   });
   const send = useMutation({
     mutationFn: () => campaignApi.send(campaign.id, selection, q!.recipient_count),
-    onSuccess: (c) => { void qc.invalidateQueries({ queryKey: ["wa-campaigns"] }); push({ tone: "success", title: "Campaign queued. Sending has started." }); onSent(c.id); },
+    onSuccess: (c) => { void qc.invalidateQueries({ queryKey: ["wa-campaigns"] }); push({ tone: "success", title: "Campaign Queued - Sending Has Started" }); onSent(c.id); },
     onError: (e) => { push({ tone: "error", title: getErrorMessage(e) }); void refetch(); },
   });
   if (isLoading) return <div className="flex justify-center py-16"><Spinner /></div>;
@@ -604,7 +605,7 @@ function ReviewStep({ campaign, selection, onBack, onSent }: { campaign: Campaig
         </div>
         <Panel title="Before You Send">
           <ul className="space-y-2 text-sm text-[var(--color-text-primary)]">
-            <li>Template: <span className="font-mono-num">{q.template.name}</span> <Badge tone={q.template.ready ? "success" : "error"}>{toTitle(q.template.status.toLowerCase())}</Badge></li>
+            <li>Template: <span className="font-medium">{campaign.template_title || q.template.name}</span> <Badge tone={q.template.ready ? "success" : "error"}>{q.template.status === "LOG_PROVIDER" ? "Test Mode" : toTitle(q.template.status.toLowerCase())}</Badge></li>
             <li className="text-[var(--color-text-secondary)]">{q.consent_note}</li>
             <li className="text-[var(--color-text-secondary)]">Meta bills each marketing message and may skip people who have received too many promotions.</li>
           </ul>
@@ -675,7 +676,7 @@ function Progress({ id, onBack }: { id: string; onBack: () => void }) {
   const rec = useQuery({ queryKey: ["wa-campaign-recipients", id, failFilter, c?.counts.failed, c?.counts.skipped], queryFn: () => campaignApi.recipients(id, failFilter), enabled: !!c && c.status !== "draft" });
   const cancel = useMutation({
     mutationFn: () => campaignApi.cancel(id),
-    onSuccess: () => { push({ tone: "success", title: "Campaign cancelled. Unsent messages will not go out." }); void qc.invalidateQueries({ queryKey: ["wa-campaign", id] }); void qc.invalidateQueries({ queryKey: ["wa-campaigns"] }); },
+    onSuccess: () => { push({ tone: "success", title: "Campaign Cancelled - Unsent Messages Will Not Go Out" }); void qc.invalidateQueries({ queryKey: ["wa-campaign", id] }); void qc.invalidateQueries({ queryKey: ["wa-campaigns"] }); },
     onError: (e) => push({ tone: "error", title: getErrorMessage(e) }),
   });
   const retry = useMutation({
