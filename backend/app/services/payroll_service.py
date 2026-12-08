@@ -24,6 +24,7 @@ from app.services.payroll_months import _utc_bounds, check_month
 from app.services.payroll_salary import month_bounds
 from app.utils.csv_safe_finance import build_csv
 
+_REVERSIBLE = ("payout", "advance", "bonus", "deduction", "allowance", "commission_adjust")
 MAX_CAPTAINS = 500
 LEDGER_PAGE_MAX = 100
 
@@ -32,8 +33,8 @@ class PayrollService(CashMixin):
     # ---------- shapes ----------
 
     async def entry_view(self, row: dict, voided: bool | None = None) -> dict:
-        if voided is None and row.get("kind") in ("payout", "advance"):
-            voided = bool(await self.ledger.count_documents({"key": f"void:{row['_id']}"}, limit=1))
+        if voided is None and row.get("kind") in _REVERSIBLE:
+            voided = bool(await self.ledger.count_documents({"voids": str(row["_id"])}, limit=1))
         return self._entry(row, bool(voided))
 
     @staticmethod
@@ -44,13 +45,13 @@ class PayrollService(CashMixin):
             "booking_id": row.get("booking_id"), "booking_number": row.get("booking_number"), "period": row.get("period"),
             "method": row.get("method"), "note": row.get("note"), "finance_impact": bool(row.get("finance_impact")),
             "finance_entry_id": row.get("finance_entry_id"), "cash_offset_paise": int(row.get("cash_offset_paise") or 0),
-            "voided": voided, "voids": row.get("voids"), "actor_name": row.get("actor_name"), "actor_role": row.get("actor_role"),
+            "voided": voided, "voids": row.get("voids"), "replaces": row.get("replaces"), "manual": bool(row.get("adjustment_kind")), "actor_name": row.get("actor_name"), "actor_role": row.get("actor_role"),
             "entry_date": row.get("entry_date"), "created_at": iso(row.get("created_at")),
             "invoice_id": row.get("invoice_id"), "invoice_number": row.get("invoice_number"),
         }
 
     async def _entries(self, rows: list[dict]) -> list[dict]:
-        ids = [str(r["_id"]) for r in rows if r.get("kind") in ("payout", "advance")]
+        ids = [str(r["_id"]) for r in rows if r.get("kind") in _REVERSIBLE]
         voided = set()
         if ids:
             voided = {r["voids"] for r in await self.ledger.find({"voids": {"$in": ids}}, {"voids": 1}).to_list(length=len(ids))}
@@ -252,6 +253,17 @@ class PayrollService(CashMixin):
         bookings = await self.bookings.find(
             {"commission_captain_id": cid, "completed_at": {"$gte": lo, "$lt": hi}, "is_deleted": {"$ne": True}, "commission_state": {"$in": ["accrued", "pending"]}},
         ).sort([("completed_at", -1)]).limit(500).to_list(length=500)
+        # A wash this captain did that never got its commission posting (a plan wash completed or edited
+        # by a path that missed the sync) still shows on his board as "Commission Not Set", so the manager can set it.
+        if pt.basis_of(captain) == "commission":
+            have = {b["_id"] for b in bookings}
+            for b in await self.bookings.find({
+                "captain_id": cid, "status": "completed", "completed_at": {"$gte": lo, "$lt": hi}, "is_deleted": {"$ne": True},
+                "completed_by_role": {"$ne": "manager"}, "commission_captain_id": {"$in": [None, ""]},
+                "subscription_id": {"$nin": [None, ""]}, "payment_status": {"$nin": ["refunded", "refund_due"]}, "captain_pay_mode": {"$ne": "legacy"},
+            }).sort([("completed_at", -1)]).limit(100).to_list(length=100):
+                if b["_id"] not in have:
+                    bookings.append({**b, "commission_state": "pending", "commission_captain_id": cid})
         cfg = await self.settings()
         customers = {}
         cust_ids = {ObjectId(b["customer_id"]) for b in bookings if b.get("customer_id") and ObjectId.is_valid(str(b["customer_id"]))}

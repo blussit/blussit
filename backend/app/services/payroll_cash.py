@@ -345,3 +345,119 @@ class CashMixin(InvoiceMixin):
         out["adjustments"] = [self._entry(r) for r in adj]
         out["today"] = today_ist()
         return out
+
+    # ================= edit / delete a previous entry (admin) =================
+
+    _MANUAL_KINDS = ("bonus", "deduction", "allowance", "commission_adjust")
+
+    async def _manual_entry(self, ledger_id: str, actor, session=None) -> tuple[dict, dict]:
+        if not ObjectId.is_valid(ledger_id or ""):
+            raise NotFoundException("Entry not found")
+        orig = await self.ledger.find_one({"_id": ObjectId(ledger_id)}, session=session)
+        if not orig:
+            raise NotFoundException("Entry not found")
+        captain = await self.captain_or_404(orig["captain_id"], actor.role, actor.service_center_id, session=session)
+        if orig.get("kind") not in self._MANUAL_KINDS or not orig.get("adjustment_kind") or orig.get("voids"):
+            raise BadRequestException(
+                "Only a bonus, deduction, allowance or commission extra / cut you added by hand can be changed here. "
+                "A payment is deleted from its own row; a booking's commission is changed with Edit on that booking."
+            )
+        return orig, captain
+
+    async def delete_entry(self, ledger_id: str, reason: str, actor) -> dict:
+        """Take a hand-made entry off the books: a reversing row (same kind, opposite amount) keeps the
+        trail; dues move by exactly the entry's amount."""
+        return await self._change_entry(ledger_id, None, None, reason, actor)
+
+    async def edit_entry(self, ledger_id: str, amount_paise: int | None, note: str | None, reason: str, actor) -> dict:
+        """Change a hand-made entry's amount and / or note: the old row is reversed and a new one written, together."""
+        if amount_paise is None and note is None:
+            raise BadRequestException("Change the amount or the note.")
+        return await self._change_entry(ledger_id, amount_paise, note, reason, actor)
+
+    async def _change_entry(self, ledger_id: str, amount_paise: int | None, note: str | None, reason: str, actor) -> dict:
+        who = await self.actor_info(actor)
+        delete = amount_paise is None and note is None
+        key_rev = f"rev:{ledger_id}"
+        if await self.by_key(key_rev):
+            raise BadRequestException("This entry was already changed or deleted — reload the page.")
+        cfg = await self.settings()
+
+        async def _do(s):
+            orig, captain = await self._manual_entry(ledger_id, actor, s)
+            cid = orig["captain_id"]
+            sign = 1 if int(orig["amount_paise"]) >= 0 else -1
+            new_amount = int(orig["amount_paise"]) if amount_paise is None else sign * int(amount_paise)
+            if orig["kind"] == "commission_adjust" and not delete and orig.get("booking_id"):
+                fresh = await self.bookings.find_one({"_id": ObjectId(orig["booking_id"])}, session=s)
+                base = bm.commission_base_paise(fresh or {})
+                cap = int(base * cfg["max_commission_percent"] / 100 + 1e-9)
+                adj = await self.ledger.aggregate([
+                    {"$match": {"booking_id": orig["booking_id"], "kind": "commission_adjust", "captain_id": cid}},
+                    {"$group": {"_id": None, "paise": {"$sum": "$amount_paise"}}},
+                ], session=s).to_list(length=1)
+                total = int((fresh or {}).get("commission_posted_paise") or 0) + int((adj or [{"paise": 0}])[0]["paise"] or 0) - int(orig["amount_paise"]) + new_amount
+                if total > cap:
+                    raise BadRequestException(f"A booking's commission can't be more than {cfg['max_commission_percent']:g}% of its value ({rupees_text(cap)}).")
+                if total < 0:
+                    raise BadRequestException("That would take this booking's commission below ₹0.")
+            common = {
+                "captain_id": cid, "service_center_id": orig.get("service_center_id"), "kind": orig["kind"], "adjustment_kind": orig.get("adjustment_kind"),
+                "booking_id": orig.get("booking_id"), "booking_number": orig.get("booking_number"), "actor_id": who["id"], "actor_name": who["name"], "actor_role": who["role"],
+            }
+            await self.post({**common, "amount_paise": -int(orig["amount_paise"]), "voids": ledger_id, "key": key_rev,
+                             "note": f"{'Deleted' if delete else 'Replaced'}: {reason}"[:300]}, session=s)
+            new_row = None
+            if not delete:
+                new_row = await self.post({**common, "amount_paise": new_amount, "replaces": ledger_id, "key": f"new:{ledger_id}",
+                                           "note": (note if note is not None else orig.get("note")) or None}, session=s)
+            return orig, captain, new_row, new_amount
+
+        try:
+            orig, captain, new_row, new_amount = await in_transaction(self.db, _do, None)
+        except DuplicateKeyError:
+            raise BadRequestException("This entry was already changed or deleted — reload the page.") from None
+        was = int(orig["amount_paise"])
+        await self.audit(who, "PAYROLL_ENTRY_DELETED" if delete else "PAYROLL_ENTRY_EDITED", ledger_id, {
+            "captain_id": orig["captain_id"], "kind": orig["kind"], "from_paise": was, "to_paise": None if delete else new_amount, "reason": reason,
+            "note_from": orig.get("note"), "note_to": None if delete else (note if note is not None else orig.get("note")),
+        }, orig.get("service_center_id"))
+        what = f"{rupees_text(abs(was))} {orig.get('adjustment_kind', 'entry').replace('_', ' ')}"
+        await self.notify(
+            orig["captain_id"], "An entry on your account was corrected",
+            f"{who['name']} {'removed' if delete else 'changed'} the {what}" + ("" if delete else f" to {rupees_text(abs(new_amount))}") + f": {reason}", ledger_id, whatsapp=False,
+        )
+        dues = (await self.repo.dues(orig["captain_id"]))["dues_paise"]
+        return {"deleted": delete, "dues_paise": dues, "entry": await self.entry_view(new_row) if new_row else None}
+
+    # ================= what makes up the amount owed =================
+
+    async def owed_breakdown(self, captain_id: str, actor) -> dict:
+        """Dues explained, with no second calculation: dues is still the ledger's sum; this lists the
+        bookings whose commission is not settled yet, and what is left (advances, deductions, salary)."""
+        captain = await self.captain_or_404(captain_id, actor.role, actor.service_center_id)
+        cid = str(captain["_id"])
+        dues = (await self.repo.dues(cid))["dues_paise"]
+        totals = {
+            r["_id"]: int(r["p"] or 0) for r in await self.ledger.aggregate([
+                {"$match": {"captain_id": cid, "kind": {"$in": ["commission", "commission_adjust"]}, "booking_id": {"$type": "string"}}},
+                {"$group": {"_id": "$booking_id", "p": {"$sum": "$amount_paise"}}},
+            ]).to_list(length=None)
+        }
+        ids = [ObjectId(b) for b in totals if ObjectId.is_valid(b)]
+        rows, unsettled_sum = [], 0
+        if ids:
+            for b in await self.bookings.find({"_id": {"$in": ids}}, {"booking_number": 1, "completed_at": 1, "commission_settled_by": 1}).to_list(length=len(ids)):
+                bid = str(b["_id"])
+                settled = int(((b.get("commission_settled_by") or {}).get(cid)) or 0)
+                left = totals.get(bid, 0) - settled
+                if left == 0:
+                    continue
+                unsettled_sum += left
+                rows.append({"booking_id": bid, "booking_number": b.get("booking_number"), "day": ist_day(b.get("completed_at")),
+                             "commission_paise": totals.get(bid, 0), "unsettled_paise": left})
+        rows.sort(key=lambda r: r["day"] or "", reverse=True)
+        return {
+            "dues_paise": dues, "unsettled_paise": unsettled_sum, "other_paise": dues - unsettled_sum, "bookings": rows[:60],
+            "truncated": len(rows) > 60,
+        }

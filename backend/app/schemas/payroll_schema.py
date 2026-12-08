@@ -233,3 +233,11 @@ class CashReceived(_Strip):
     booking_id: Optional[str] = Field(default=None, max_length=40)
     note: Optional[str] = Field(default=None, max_length=200)
     idempotency_key: str = Field(min_length=8, max_length=80, pattern=r"^[A-Za-z0-9._:\-]+$")
+
+
+class EntryEdit(_Strip):
+    """PUT /payroll/entries/{id} — change a hand-made entry (admin). The amount is positive; the entry's own sign stays."""
+
+    amount_paise: Optional[int] = Field(default=None, gt=0, le=MAX_PAYMENT_PAISE)
+    note: Optional[str] = Field(default=None, min_length=3, max_length=300)
+    reason: str = Field(min_length=3, max_length=200)

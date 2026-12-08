@@ -70,6 +70,20 @@ async def audience_page_with_selection(
     return success(data)
 
 
+@router.get("/template")
+async def template_status(admin: CurrentUser = Depends(require_admin), db: AsyncIOMotorDatabase = Depends(get_db)):
+    """Is the festival template usable? Asks Meta for the latest review result first."""
+    return success(await svc.refresh_template_state(db))
+
+
+@router.post("/template/submit")
+async def submit_template(admin: CurrentUser = Depends(require_admin), db: AsyncIOMotorDatabase = Depends(get_db)):
+    """Submit the festival template to Meta (it mints its own sample-image handle)."""
+    result = await svc.submit_template(db)
+    await _audit(db).log_action(admin.id, admin.role, "SUBMIT_CAMPAIGN_TEMPLATE", "whatsapp", result.get("name"), {"status": result.get("status"), "submitted": result.get("submitted")})
+    return success(result, result["message"])
+
+
 @router.post("/image")
 async def upload_image(file: UploadFile = File(...), admin: CurrentUser = Depends(require_admin), db: AsyncIOMotorDatabase = Depends(get_db)):
     """The festival picture: JPEG or PNG, up to 5 MB, stored on the public

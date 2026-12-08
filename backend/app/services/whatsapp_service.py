@@ -29,6 +29,7 @@ import httpx
 from motor.motor_asyncio import AsyncIOMotorDatabase
 
 from app.core.config import settings
+from app.core.exceptions import BadRequestException
 from app.core.http_client import shared_client
 from app.utils.phone import is_business_whatsapp_number, to_whatsapp_e164
 
@@ -311,6 +312,11 @@ class WhatsAppProvider(ABC):
         """An inbound message's media. None = unavailable (the log provider
         stores none) — the CRM route answers "Media unavailable", not a 500."""
         return None
+
+    async def mint_header_handle(self, content: bytes, mime_type: str, filename: str) -> str:
+        """A Meta "header_handle" (Resumable Upload API) for a template's sample picture.
+        Raises BadRequestException with the reason when it can't be made."""
+        raise BadRequestException("WhatsApp is in log-only mode — a sample-image handle can only be made with the Meta Cloud provider")
 
     async def create_template(self, payload: dict) -> dict:
         """Template creation needs a Meta account. The log provider has none:
@@ -667,6 +673,45 @@ class MetaCloudWhatsAppProvider(WhatsAppProvider):
             logger.error("WhatsApp template list raised %s", exc)
         return None
 
+    async def _app_id(self) -> str:
+        if settings.WHATSAPP_APP_ID:
+            return settings.WHATSAPP_APP_ID
+        url = f"https://graph.facebook.com/{self.api_version}/debug_token"
+        try:
+            r = await _meta_http().get(url, params={"input_token": self.access_token, "access_token": self.access_token}, timeout=30)
+            body = r.json()
+        except (httpx.HTTPError, ValueError) as exc:
+            raise BadRequestException(f"Could not read the Meta app id from the access token ({exc})") from exc
+        app_id = str(((body or {}).get("data") or {}).get("app_id") or "")
+        if r.status_code >= 300 or not app_id:
+            raise BadRequestException(f"Could not read the Meta app id from the access token: {_meta_error(r, body)} — set WHATSAPP_APP_ID")
+        return app_id
+
+    async def mint_header_handle(self, content: bytes, mime_type: str, filename: str) -> str:
+        """Meta's Resumable Upload API: open an upload session on the app, send the bytes,
+        get the handle a template's IMAGE header example needs."""
+        app_id = await self._app_id()
+        base = f"https://graph.facebook.com/{self.api_version}"
+        try:
+            start = await _meta_http().post(
+                f"{base}/{app_id}/uploads", params={"file_length": len(content), "file_type": mime_type, "file_name": filename},
+                headers={"Authorization": f"Bearer {self.access_token}"}, timeout=30,
+            )
+            started = start.json()
+            session = (started or {}).get("id")
+            if start.status_code >= 300 or not session:
+                raise BadRequestException(f"Meta would not open an upload: {_meta_error(start, started)}")
+            sent = await _meta_http().post(
+                f"{base}/{session}", content=content, headers={"Authorization": f"OAuth {self.access_token}", "file_offset": "0"}, timeout=60,
+            )
+            done = sent.json()
+            handle = (done or {}).get("h")
+            if sent.status_code >= 300 or not handle:
+                raise BadRequestException(f"Meta did not accept the sample picture: {_meta_error(sent, done)}")
+            return str(handle)
+        except (httpx.HTTPError, ValueError) as exc:
+            raise BadRequestException(f"Could not reach Meta to upload the sample picture ({exc})") from exc
+
     async def create_template(self, payload: dict) -> dict:
         if not settings.WHATSAPP_BUSINESS_ACCOUNT_ID:
             return {"error": "WHATSAPP_BUSINESS_ACCOUNT_ID not configured"}
@@ -776,6 +821,13 @@ class MetaCloudWhatsAppProvider(WhatsAppProvider):
 
 def _meta_http() -> httpx.AsyncClient:
     return shared_client("meta_whatsapp", 10)
+
+
+def _meta_error(response, body) -> str:
+    err = (body or {}).get("error") if isinstance(body, dict) else None
+    if isinstance(err, dict):
+        return str(err.get("error_user_msg") or err.get("message") or response.text[:200])
+    return response.text[:200] or f"HTTP {response.status_code}"
 
 
 def _flatten_param(text: str) -> str:
@@ -1089,6 +1141,9 @@ class WhatsAppService:
 
     async def upload_media(self, content: bytes, mime_type: str, filename: str) -> str | None:
         return await self.provider.upload_media(content, mime_type, filename)
+
+    async def mint_header_handle(self, content: bytes, mime_type: str, filename: str) -> str:
+        return await self.provider.mint_header_handle(content, mime_type, filename)
 
     async def fetch_media(self, media_id: str) -> tuple[bytes, str] | None:
         return await self.provider.fetch_media(media_id)

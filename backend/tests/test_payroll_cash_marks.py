@@ -215,3 +215,92 @@ async def test_the_same_cash_receipt_sent_twice_at_once_lands_once_and_neither_c
         assert sorted([a.status_code, d.status_code]) == [200, 200], (a.text, d.text)
         assert await db.captain_cash_receipts.count_documents({"captain_id": s["cap"]["id"]}) == 1
         assert await wallet(db, s["cap"]["id"]) == 0.0
+
+
+# ------------------------------------------------------------------ edit / delete an entry, and what is owed
+
+
+async def _bonus(c, s, amount=5000, kind="bonus", note="Festival bonus", **extra):
+    r = await c.post(f"{API}/captains/{s['cap']['id']}/adjustments", json={"kind": kind, "amount_paise": amount, "note": note, "idempotency_key": key(), **extra}, headers=s["mgr"]["h"])
+    assert r.status_code == 200, r.text
+    return r.json()["data"]["id"]
+
+
+async def test_admin_can_edit_or_delete_a_hand_made_entry_and_dues_follow_with_one_calculation(db):
+    s = await rig(db)
+    async with h.client() as c:
+        await make_payroll(c, s, "commission", commission={"mode": "percent", "percent": 40})
+        bonus = await _bonus(c, s, 5000)
+        ded = await _bonus(c, s, 1100, kind="deduction", note="taken off")
+        assert await dues(db, s["cap"]["id"]) == 5000 - 1100
+        # Delete the deduction that was only a workaround: dues go back up by exactly its amount.
+        r = await c.post(f"{API}/entries/{ded}/delete", json={"reason": "It was a workaround"}, headers=s["admin"]["h"])
+        assert r.status_code == 200, r.text
+        assert r.json()["data"]["dues_paise"] == 5000 == await dues(db, s["cap"]["id"])
+        # Edit the bonus: amount and note change, the old row stays as a reversed trail.
+        r = await c.put(f"{API}/entries/{bonus}", json={"amount_paise": 7000, "note": "Diwali bonus", "reason": "Wrong amount"}, headers=s["admin"]["h"])
+        assert r.status_code == 200, r.text
+        assert r.json()["data"]["dues_paise"] == 7000 == await dues(db, s["cap"]["id"])
+        assert r.json()["data"]["entry"]["amount_paise"] == 7000 and r.json()["data"]["entry"]["note"] == "Diwali bonus"
+        rows = (await c.get(f"{API}/captains/{s['cap']['id']}/ledger", params={"page_size": 50}, headers=s["admin"]["h"])).json()["data"]
+        by_id = {x["id"]: x for x in rows}
+        assert by_id[bonus]["voided"] is True and by_id[ded]["voided"] is True
+        assert sum(1 for x in rows if x["kind"] in ("bonus", "deduction") and not x["voided"] and not x["voids"]) == 1
+        # Twice is refused, and the books still reconcile.
+        assert (await c.post(f"{API}/entries/{ded}/delete", json={"reason": "Again"}, headers=s["admin"]["h"])).status_code == 400
+        assert (await c.put(f"{API}/entries/{bonus}", json={"amount_paise": 1, "reason": "Again"}, headers=s["admin"]["h"])).status_code == 400
+        assert (await reconcile(c, s))["ok"] is True
+
+
+async def test_entry_changes_are_admin_only_and_only_for_hand_made_entries(db):
+    s = await rig(db)
+    other = await second_center(db)
+    async with h.client() as c:
+        await make_payroll(c, s, "commission", commission={"mode": "percent", "percent": 40})
+        bonus = await _bonus(c, s)
+        b = (await jobs(db, s, 1))[0]
+        pay = await c.post(f"{API}/captains/{s['cap']['id']}/payments", json={"kind": "advance", "method": "cash", "amount_paise": 1000, "idempotency_key": key()}, headers=s["mgr"]["h"])
+        body = {"reason": "Because"}
+        for who in ("mgr", "cap", "cu"):
+            assert (await c.post(f"{API}/entries/{bonus}/delete", json=body, headers=s[who]["h"])).status_code == 403, who
+        assert (await c.post(f"{API}/entries/{bonus}/delete", json=body)).status_code == 401
+        assert (await c.post(f"{API}/entries/{bonus}/delete", json={"reason": "x"}, headers=s["admin"]["h"])).status_code == 422
+        # A payment, a commission row and an unknown id can't be changed here.
+        com = (await ledger(db, s["cap"]["id"], kind="commission"))[0]
+        for bad in (pay.json()["data"]["id"], str(com["_id"])):
+            assert (await c.post(f"{API}/entries/{bad}/delete", json=body, headers=s["admin"]["h"])).status_code == 400
+        assert (await c.post(f"{API}/entries/{ObjectId()}/delete", json=body, headers=s["admin"]["h"])).status_code == 404
+        assert (await c.put(f"{API}/entries/{bonus}", json={"reason": "Nothing to change"}, headers=s["admin"]["h"])).status_code == 400
+        assert (await c.put(f"{API}/entries/{bonus}", json={"amount_paise": 0, "reason": "Zero"}, headers=s["admin"]["h"])).status_code == 422
+    assert b is not None and other is not None
+
+
+async def test_owed_breakdown_lists_unsettled_bookings_and_the_rest_so_it_always_adds_up(db):
+    s = await rig(db)
+    async with h.client() as c:
+        await make_payroll(c, s, "commission", commission={"mode": "percent", "percent": 40})
+        b1, b2 = await jobs(db, s, 2)
+        await _bonus(c, s, 3000)
+        r = await c.post(f"{API}/captains/{s['cap']['id']}/payments", json={"kind": "advance", "method": "cash", "amount_paise": 1000, "idempotency_key": key()}, headers=s["mgr"]["h"])
+        assert r.status_code == 200
+        o = (await c.get(f"{API}/captains/{s['cap']['id']}/owed", headers=s["mgr"]["h"])).json()["data"]
+        assert {x["booking_number"] for x in o["bookings"]} == {b1["booking_number"], b2["booking_number"]}
+        assert o["dues_paise"] == await dues(db, s["cap"]["id"]) and o["unsettled_paise"] + o["other_paise"] == o["dues_paise"]
+        assert o["other_paise"] == 3000 - 1000  # the bonus and the advance are "the rest"
+        # Mark them paid: the list empties, dues don't move (no money moved).
+        await c.post(f"{API}/captains/{s['cap']['id']}/commissions/mark-paid", json={"month": today()[:7]}, headers=s["mgr"]["h"])
+        o2 = (await c.get(f"{API}/captains/{s['cap']['id']}/owed", headers=s["mgr"]["h"])).json()["data"]
+        assert o2["bookings"] == [] and o2["dues_paise"] == o["dues_paise"] and o2["other_paise"] == o2["dues_paise"]
+        assert (await c.get(f"{API}/captains/{s['cap']['id']}/owed", headers=s["cu"]["h"])).status_code == 403
+
+
+async def test_a_commission_edited_after_it_posted_says_so_in_its_note(db):
+    s = await rig(db)
+    async with h.client() as c:
+        await make_payroll(c, s, "commission", commission={"mode": "percent", "percent": 40})
+        b = (await jobs(db, s, 1))[0]
+        first = (await ledger(db, s["cap"]["id"], kind="commission"))[0]
+        assert "40% of" in first["note"] and b["booking_number"] in first["note"]
+        assert (await c.put(f"{API}/bookings/{b['_id']}/commission", json={"amount_paise": 9000, "reason": "Heavy"}, headers=s["mgr"]["h"])).status_code == 200
+        rows = await ledger(db, s["cap"]["id"], kind="commission")
+        assert len(rows) == 2 and "was edited" in rows[1]["note"] and "→" in rows[1]["note"]

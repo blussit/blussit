@@ -10,7 +10,7 @@ import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tansta
 import { ArrowLeft, ImagePlus, Megaphone, Plus, Send, TriangleAlert } from "lucide-react";
 import { Badge, Button, EmptyState, ErrorState, Input, Panel, Select, Spinner, StatCard } from "../../ui";
 import { adminServiceCenterApi } from "../../../api/admin";
-import { campaignApi, type AudienceFilter, type Campaign, type CampaignStatus, type Selection } from "../../../api/campaigns";
+import { campaignApi, type AudienceFilter, type Campaign, type CampaignStatus, type Selection, type TemplateState } from "../../../api/campaigns";
 import { useToast } from "../../../context/ToastContext";
 import { getErrorMessage } from "../../../lib/api-client";
 import { toTitle } from "../../../lib/titleCase";
@@ -47,6 +47,61 @@ export function CampaignsView() {
 /* ------------------------------------------------------------------ */
 /* List                                                                */
 /* ------------------------------------------------------------------ */
+const TEMPLATE_TONE: Record<string, "success" | "warning" | "error" | "neutral"> = {
+  APPROVED: "success", LOG_PROVIDER: "neutral", PENDING: "warning", IN_APPEAL: "warning", PAUSED: "warning", NOT_SUBMITTED: "error", REJECTED: "error",
+};
+const TEMPLATE_LABEL: Record<string, string> = { NOT_SUBMITTED: "Not Submitted", LOG_PROVIDER: "Test Mode", IN_APPEAL: "In Appeal" };
+
+/**
+ * The festival template is the thing Meta must approve before any campaign can
+ * go out. This card says where it stands and offers the one button that moves
+ * it: Submit Template To Meta (first time, or after a rejection) or Check Status.
+ */
+function TemplateCard() {
+  const { push } = useToast();
+  const qc = useQueryClient();
+  const { data, isLoading, isError, refetch, isFetching } = useQuery({ queryKey: ["wa-campaign-template"], queryFn: () => campaignApi.template(), staleTime: 15_000 });
+  const done = (t: TemplateState, title?: string) => {
+    qc.setQueryData(["wa-campaign-template"], t);
+    void qc.invalidateQueries({ queryKey: ["wa-campaign-preview"] });
+    if (title) push({ tone: "success", title, message: t.message });
+  };
+  const submit = useMutation({
+    mutationFn: () => campaignApi.submitTemplate(),
+    onSuccess: (t) => done(t, t.submitted ? "Template Submitted To Meta" : "Already With Meta"),
+    onError: (e) => push({ tone: "error", title: "Couldn't Submit The Template", message: getErrorMessage(e) }),
+  });
+  if (isLoading) return null;
+  if (isError || !data) return <ErrorState message="Couldn't read the template status." onRetry={() => void refetch()} busy={isFetching} />;
+  if (data.status === "LOG_PROVIDER") return null;
+  const label = TEMPLATE_LABEL[data.status] || toTitle(data.status.toLowerCase());
+  return (
+    <Panel title="Message Template" description="Meta must approve one template before any campaign can be sent. This is done once.">
+      <div className="flex flex-wrap items-center justify-between gap-3" data-testid="campaign-template-card">
+        <div className="min-w-0 space-y-1">
+          <p className="flex flex-wrap items-center gap-2 text-sm text-[var(--color-text-primary)]">
+            <span className="font-mono-num">{data.name}</span>
+            <Badge tone={TEMPLATE_TONE[data.status] || "neutral"}>{label}</Badge>
+          </p>
+          {data.note && <p className={`text-xs ${data.status === "REJECTED" ? "text-[var(--color-error)]" : "text-[var(--color-text-secondary)]"}`}>{data.note}</p>}
+        </div>
+        <div className="flex flex-wrap gap-2">
+          {data.can_submit && (
+            <Button size="sm" isLoading={submit.isPending} onClick={() => submit.mutate()}>
+              {data.status === "REJECTED" ? "Submit Again To Meta" : "Submit Template To Meta"}
+            </Button>
+          )}
+          {!data.ready && !data.can_submit && (
+            <Button size="sm" variant="outline" isLoading={isFetching} onClick={() => void qc.fetchQuery({ queryKey: ["wa-campaign-template"], queryFn: () => campaignApi.template(), staleTime: 0 }).then((t) => done(t))}>
+              Check Status
+            </Button>
+          )}
+        </div>
+      </div>
+    </Panel>
+  );
+}
+
 function CampaignList({ onNew, onOpen }: { onNew: () => void; onOpen: (id: string) => void }) {
   const { data, isLoading, isError, isFetching, refetch } = useQuery({
     queryKey: ["wa-campaigns"],
@@ -56,6 +111,7 @@ function CampaignList({ onNew, onOpen }: { onNew: () => void; onOpen: (id: strin
   const items = data?.items ?? [];
   return (
     <div className="space-y-4">
+      <TemplateCard />
       <Panel
         title="Campaigns"
         description="Send a festival image and message to many customers in one go. Customers who replied STOP are never included."
@@ -421,6 +477,11 @@ function ReviewStep({ campaign, selection, onBack, onSent }: { campaign: Campaig
           )}
           <div className="mt-4 flex flex-wrap items-center gap-2">
             <Button variant="outline" size="sm" isLoading={test.isPending} disabled={!q.template.ready} onClick={() => test.mutate()}>Send Test To My Number</Button>
+            {!q.template.ready && (
+              <p className="text-xs text-[var(--color-text-secondary)]" data-testid="template-not-ready">
+                Sending is paused until Meta approves the template ({toTitle(q.template.status.toLowerCase().replace(/_/g, " "))}). {q.template.note} Go back to Campaigns to submit it or check its status.
+              </p>
+            )}
           </div>
           <div className="mt-5 border-t border-[var(--color-card-border)] pt-4">
             <Input

@@ -46,6 +46,7 @@ from app.schemas.whatsapp_campaign_schema import AudienceFilter, Selection
 from app.services.whatsapp_campaign_template import (
     FESTIVAL_TEMPLATE_LANGUAGE,
     festival_template_name,
+    resolve_festival_template,
     render_message,
     sanitize_message,
 )
@@ -446,16 +447,53 @@ async def list_recipients(db: AsyncIOMotorDatabase, campaign_id: str, status: st
 
 async def template_state(db: AsyncIOMotorDatabase) -> dict:
     """Is the festival template usable now? The log provider needs no
-    approval; with Meta the row must be APPROVED and not switched off."""
-    name = festival_template_name()
+    approval; with Meta the newest version of the template must be APPROVED
+    and not switched off (`resolve_festival_template` follows a rejected name's
+    resubmitted versions). `name` / `language` are what a send uses."""
+    base = festival_template_name()
     if settings.WHATSAPP_PROVIDER != "meta_cloud":
-        return {"name": name, "ready": True, "status": "LOG_PROVIDER", "note": "Dev mode - messages are only logged"}
-    row = await db.whatsapp_templates.find_one({"name": name}, {"status": 1, "disabled": 1, "language": 1, "rejected_reason": 1})
+        return {"name": base, "ready": True, "status": "LOG_PROVIDER", "language": FESTIVAL_TEMPLATE_LANGUAGE,
+                "note": "Dev mode - messages are only logged", "can_submit": False}
+    row = await resolve_festival_template(db)
     if not row:
-        return {"name": name, "ready": False, "status": "NOT_SUBMITTED", "note": "Submit the template to Meta first"}
-    ready = row.get("status") == "APPROVED" and not row.get("disabled")
-    return {"name": name, "ready": ready, "status": row.get("status") or "UNKNOWN", "language": row.get("language"),
-            "note": "" if ready else (row.get("rejected_reason") or f"Template is {row.get('status')}")}
+        return {"name": base, "ready": False, "status": "NOT_SUBMITTED", "language": None, "can_submit": True,
+                "note": "Submit the template to Meta first"}
+    status = row.get("status") or "UNKNOWN"
+    ready = status == "APPROVED" and not row.get("disabled")
+    note = "" if ready else (
+        (f"Meta rejected it: {row.get('rejected_reason')}" if row.get("rejected_reason") and status == "REJECTED" else None)
+        or ("Switched off by an admin" if row.get("disabled") else None)
+        or ("Waiting for Meta's review - usually minutes to a few hours" if status in ("PENDING", "IN_APPEAL") else f"Template is {status}")
+    )
+    return {"name": row["name"], "ready": ready, "status": status, "language": row.get("language") or FESTIVAL_TEMPLATE_LANGUAGE,
+            "note": note, "can_submit": status not in ("APPROVED", "PENDING", "IN_APPEAL", "PAUSED")}
+
+
+async def refresh_template_state(db: AsyncIOMotorDatabase) -> dict:
+    """Template state after asking Meta for the latest review result (at most about once every
+    20 seconds across all instances, so a button can't hammer Meta)."""
+    if settings.WHATSAPP_PROVIDER == "meta_cloud":
+        from app.services.whatsapp_crm_service import WhatsAppCrmService
+
+        await WhatsAppCrmService(db).sync_templates_if_due(max_age_minutes=0.33)
+    return await template_state(db)
+
+
+async def submit_template(db: AsyncIOMotorDatabase) -> dict:
+    """Admin pressed "Submit Template To Meta". Returns the state plus a plain-words note."""
+    from app.services.whatsapp_campaign_template import submit_festival_template
+
+    if settings.WHATSAPP_PROVIDER != "meta_cloud":
+        raise BadRequestException("WhatsApp is in log-only mode here - templates can only be submitted with the Meta Cloud provider")
+    result = await submit_festival_template(db)
+    if result.get("status") == "ERROR":
+        raise BadRequestException(result.get("note") or "Meta did not accept the template")
+    state = await template_state(db)
+    note = (
+        "Already submitted - press Check Status for Meta's answer" if result.get("note") == "already exists"
+        else "Submitted - Meta usually answers within minutes to a few hours. Press Check Status to refresh."
+    )
+    return {**state, "submitted": result.get("note") != "already exists", "message": note}
 
 
 async def _sent_last_24h(db: AsyncIOMotorDatabase) -> int:
@@ -512,7 +550,7 @@ async def send_test(db: AsyncIOMotorDatabase, actor, campaign_id: str) -> dict:
     if recent >= 10:
         raise BadRequestException("Too many test messages this hour - try again later")
     outcome = await get_whatsapp_provider(db).send_header_image_template_outcome(
-        phone, c["template_name"], c.get("template_language") or FESTIVAL_TEMPLATE_LANGUAGE, c["image_url"], [c["message"]],
+        phone, tpl["name"], tpl.get("language") or FESTIVAL_TEMPLATE_LANGUAGE, c["image_url"], [c["message"]],
         extra={"kind": "campaign_test", "campaign_id": str(c["_id"]), "tester_id": actor.id},
     )
     if not outcome.ok:
@@ -861,6 +899,8 @@ async def run_pass(db: AsyncIOMotorDatabase, budget_seconds: float = 20.0, bucke
         if not tpl["ready"]:
             await stop_campaign(db, c["_id"], f"The template stopped being usable ({tpl['status']})")
             break
+        # The draft was written before any resubmitted version existed: send with the live one.
+        c["template_name"], c["template_language"] = tpl["name"], tpl.get("language") or FESTIVAL_TEMPLATE_LANGUAGE
         if not c.get("materialized"):
             stats["materialized"] += await materialize_batch(db, c)
         n = SEND_BATCH

@@ -221,6 +221,9 @@ class Settings(BaseSettings):
     # Meta "header_handle" for the template's sample image (Resumable Upload
     # API). Needed only when submitting the template through the pipeline.
     WHATSAPP_FESTIVAL_HEADER_HANDLE: str = ""
+    # Optional: the Meta app id used for the Resumable Upload API when the pipeline mints that
+    # handle itself. Left blank it is read from the access token (GET /debug_token).
+    WHATSAPP_APP_ID: str = ""
     # Once you've created and gotten Meta's approval for a real
     # "authentication"-category template (its body should have exactly one
     # {{1}} placeholder for the code), set this and OTPs switch from plain

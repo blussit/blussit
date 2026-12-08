@@ -88,6 +88,7 @@ class CommissionMixin(PayrollBase):
         target = 0
         state = "none"
         mode, rate = b.get("commission_mode_snapshot"), b.get("commission_rate_snapshot")
+        plan_base, decided = 0, False
         set_fields: dict = {}
         unset_fields: dict = {}
         if eligible:
@@ -129,7 +130,12 @@ class CommissionMixin(PayrollBase):
             ops.append((old_cid, -posted, f"Commission reversed — booking {number}"))
             posted = 0
         if eligible and target - posted != 0:
-            ops.append((cid, target - posted, f"Commission for booking {number}" if target - posted > 0 else f"Commission changed — booking {number}"))
+            if posted == 0:
+                how = f" ({float(rate):g}% of {rupees_text(base)})" if (mode == "percent" and not decided and plan_base <= 0 and rate) else (" (set by hand)" if decided else "")
+                note = f"Commission for booking {number}{how}"
+            else:
+                note = f"Booking {number} was edited — commission {rupees_text(posted)} → {rupees_text(target)}"
+            ops.append((cid, target - posted, note))
             posted = target
 
         # Extra / cut rows set by hand on this booking go with it when it stops earning.

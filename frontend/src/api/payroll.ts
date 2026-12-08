@@ -150,6 +150,10 @@ export interface LedgerEntry {
   finance_impact: boolean;
   voided?: boolean;
   voids?: string | null;
+  /** The entry this one replaced (an edit). */
+  replaces?: string | null;
+  /** Added by hand (bonus / deduction / allowance / commission extra or cut) — the only kind an admin edits here. */
+  manual?: boolean;
   actor_name?: string | null;
   actor_role?: string | null;
   /** IST day of the payment / entry. */
@@ -250,6 +254,15 @@ export interface CommissionRow {
   invoice_ids?: string[];
   /** Part of what is settled that was marked paid by hand (no invoice). */
   marked_paise?: number;
+}
+
+export interface OwedBreakdown {
+  dues_paise: number;
+  unsettled_paise: number;
+  /** What is left of dues after the unsettled bookings: advances, deductions, bonuses, salary. */
+  other_paise: number;
+  bookings: { booking_id: string; booking_number: string; day?: string | null; commission_paise: number; unsettled_paise: number }[];
+  truncated?: boolean;
 }
 
 export interface CashBooking {
@@ -589,6 +602,11 @@ export const payrollApi = {
     apiClient.post<ApiSuccess<{ count: number; amount_paise: number }>>(`/payroll/captains/${id}/commissions/mark-paid`, payload).then(withMessage),
   markUnpaid: (id: string, payload: { booking_ids: string[]; reason: string }) =>
     apiClient.post<ApiSuccess<{ count: number; amount_paise: number }>>(`/payroll/captains/${id}/commissions/mark-unpaid`, payload).then(withMessage),
+  owed: (id: string) => apiClient.get<ApiSuccess<OwedBreakdown>>(`/payroll/captains/${id}/owed`).then((r) => r.data.data),
+  editEntry: (ledgerId: string, payload: { amount_paise?: number; note?: string; reason: string }) =>
+    apiClient.put<ApiSuccess<{ deleted: boolean; dues_paise: number; entry: LedgerEntry | null }>>(`/payroll/entries/${ledgerId}`, payload).then(withMessage),
+  deleteEntry: (ledgerId: string, reason: string) =>
+    apiClient.post<ApiSuccess<{ deleted: boolean; dues_paise: number }>>(`/payroll/entries/${ledgerId}/delete`, { reason }).then(withMessage),
   cash: (id: string) => apiClient.get<ApiSuccess<CashPosition>>(`/payroll/captains/${id}/cash`).then((r) => r.data.data),
   cashReceived: (id: string, payload: { amount_paise: number; booking_id?: string; note?: string; idempotency_key: string }) =>
     apiClient.post<ApiSuccess<CashReceipt>>(`/payroll/captains/${id}/cash-received`, payload).then(withMessage),

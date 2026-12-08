@@ -1033,8 +1033,20 @@ extend ≤ 10 days. Full design: [SOCIETY_PLANS.md](SOCIETY_PLANS.md).
   is the opt-out). The message is sanitised to one line (whitespace runs → one
   space, control chars dropped, ≤ 600 chars, emoji kept). Template JSON:
   `python -m app.scripts.print_festival_template [--header-handle H]` (no
-  network; Meta needs a sample-image handle); the bootstrap submits it only
-  when `WHATSAPP_FESTIVAL_HEADER_HANDLE` is set. Providers gained
+  network). **Submitting it (2026-12-08):** Campaigns opens with a *Message
+  Template* card (Not Submitted / Pending / Approved / Rejected + Meta's
+  reason) with **Submit Template To Meta** and **Check Status**
+  (`POST /whatsapp/campaigns/template/submit`, `GET /whatsapp/campaigns/template`
+  — admin only; the GET asks Meta for the review result at most every ~20 s).
+  Meta needs a sample-image handle for an IMAGE header; with
+  `WHATSAPP_FESTIVAL_HEADER_HANDLE` empty the server mints one itself through
+  Meta's Resumable Upload API (`MetaCloudWhatsAppProvider.mint_header_handle`:
+  app id from `GET /debug_token` or the optional `WHATSAPP_APP_ID`, a generated
+  800x418 PNG, `POST /{app}/uploads` then `POST /{upload id}` with `OAuth`
+  token + `file_offset: 0`) and then creates the template. A live version
+  (approved / pending) is never resubmitted; a rejected one is resubmitted as
+  `<name>_v2`, `_v3` ... and `template_state` / every send follow the newest
+  APPROVED version (a draft made earlier is sent with it). Providers gained
   `send_header_image_template_outcome` and `SendOutcome` now carries
   `wamid`/`error_code`/`error`.
   *Audience* = customers who are `active`, not deleted, have a valid
@@ -1933,6 +1945,8 @@ Founder asks: a commission shown **Unpaid** though the captain was paid; no way 
 
 Tests: `backend/tests/test_payroll_cash_marks.py` (mark paid/unpaid incl. no-money-moves, reconcile, scoping; cash received FIFO / idempotency / over-receipt / undo / one booking / offset+void; the per-booking view).
 
+**E. Fix an entry, and see what makes up the amount (2026-12-08).** The ledger stays append-only, but an admin can now **Edit** or **Delete** a hand-made entry (bonus, deduction, allowance, commission extra / cut): `PUT /payroll/entries/{id}` `{amount_paise?, note?, reason}` and `POST /payroll/entries/{id}/delete {reason}` write a reversing row (same kind, opposite amount, `voids`, key `rev:{id}`) and, for an edit, a new row (`replaces`, key `new:{id}`) in ONE transaction; dues move by exactly the difference, the captain is told, the audit row keeps before / after. Payments are deleted with *Delete Payment* (the existing void; it un-settles invoice lines); a booking's commission is changed with *Edit* on that booking (the commission editor), never by deleting its row (the sync would re-post it). Entries that came from an invoice adjustment, a reversal or a salary accrual can't be edited here. The Payments tab shows replaced / deleted rows struck through and hides the reversing half. `GET /payroll/captains/{id}/owed` explains the single dues number: the bookings whose commission is not settled, plus "everything else" (advances, bonuses, deductions, salary) — `unsettled + other = dues`, no second calculation; the Summary shows it as *What Makes Up This Amount*. Commission postings now say what they are (`40% of ₹2,200`, `set by hand`, and `Booking BK… was edited — commission ₹1,100 → ₹1,101` for a later change), so a ₹1 row is explained. A completed plan wash done by a captain on commission whose posting is missing still appears on his board (Commissions tab and My Pay) as *Commission Not Set* so it can be set. Tests: `test_payroll_cash_marks.py` (entries, owed, notes), `test_payroll_plan_wash_board.py`.
+
 ### 7.16 Manager's extra amount, and what the confirmation message says (2026-11-27)
 
 **Extra amount.** A manager booking for a customer (`POST /bookings/manager-quick`, body `ManagerQuickBookingRequest`) may add `extra_charge` (₹0–1,00,000, paise-rounded) and `extra_charge_note` (what it is for, ≤ 120 chars; dropped when there is no amount) for a request that isn't on the price list: the bill is **services (− discounts) + distance charge + extra**. It rides on the visit's paying car like the distance charge (`create_booking(extra_charge=…)`, `create_booking_group` → paying car), is stored as `extra_charge` / `extra_charge_note` inside `total_amount`, counts in the platform earning and the commission base, and is shown in the price breakup (`bill.extra` → "Extra — Engine bay cleaning"). Later edits work on totals as deltas, and the address/distance re-price adds `extra_charge` back, so it persists. `POST /bookings/quote` honours `extra_charge` for staff only (ignored for customers / anonymous / log mode); the public `/bookings/quick` never reads it. The manager's wizard (QuickBookFlow, manager mode, not Log A Done Job) has an "Extra Amount (₹, Optional)" field (+ "What Is It For?") above the note, a bill row, and the audit row records both. Tests: `test_manager_extra_amount.py`.
@@ -2412,6 +2426,8 @@ system and is updated with every change.** When you change the project:
 
 | Date | Change |
 |---|---|
+| 2026-12-08 | **Captain pay: fix an entry, explain the amount (§7.15 E):** admin Edit / Delete of hand-made ledger entries (reversing rows, one transaction, audited), `GET /payroll/captains/{id}/owed` + *What Makes Up This Amount*, self-explaining commission notes, plan washes always on the captain's board. Tests: `test_payroll_cash_marks.py`, `test_payroll_plan_wash_board.py`. |
+| 2026-12-08 | **WhatsApp campaign usable from the admin screen:** the festival template was never submitted (it needed a Meta header handle only the Resumable Upload API can mint) — the Campaigns screen now has a template status card with Submit Template To Meta / Check Status, the server mints its own sample-image handle (`mint_header_handle`, optional `WHATSAPP_APP_ID`), a rejected template is resubmitted as the next version and campaigns follow the approved one. Tests: `test_whatsapp_campaign_template.py` (mocked Meta). |
 | 2026-11-27 | **Society Features switch (§7.17):** default OFF — society routes answer 403 `SOCIETY_OFF`, the worker skips the two society jobs, society menus / pages / customer hub hidden; customers keep the "bring Blussit to our society" request, which is now the 4th admin red-dot inbox (`society_requests`) next to the admin On/Off switch (Customer Care → Society Requests). Nothing deleted; switching on restores everything. Tests: `test_society_switch.py`. |
 | 2026-11-27 | **Manager extra amount + confirmation with code and total (§7.16):** `extra_charge` / `extra_charge_note` on manager bookings (quote, total, breakup, wizard field), `blussit_booking_confirmed_v6` (service code + total; v5 fallback until Meta approves). Tests: `test_manager_extra_amount.py`. |
 | 2026-11-27 | **Captain location: one 200 m rule + Unblock (§7.10):** (1) boundary default 500 -> **200 m** (+ accuracy up to 50 m), boot migration `migrate_geofence_radius_to_200`, the SAME `boundary_check` for arrival, start, complete, collect-cash and add-ons (cash / add-on requests carry an optional position); (2) inside it nothing at all — weak accuracy, stale / repeated fix, thin trail, faked-looking trail, no position on start / complete are silent `geo_events` only; beyond it the step goes through and the manager gets the red warning (Ignore); (3) one **Unblock** (`/staff/captains/{id}/blocks`, `/unblock`) for suspended account, login lock, arrival-code lock and flagged jobs, manager (own center) or admin. Tests: `test_captain_200m_rule.py`, `test_captain_unblock.py`, `test_location_warning.py`, `test_gps_integrity.py`. |

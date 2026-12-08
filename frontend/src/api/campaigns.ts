@@ -82,7 +82,7 @@ export interface CampaignQuote {
   max_recipients: number;
   daily_cap: number;
   sent_last_24h: number;
-  template: { name: string; ready: boolean; status: string; note: string };
+  template: TemplateState;
   problems: string[];
   can_send: boolean;
   image_url: string;
@@ -100,11 +100,26 @@ export interface CampaignRecipient {
   error: string | null;
 }
 
+/** The festival template's state with Meta (NOT_SUBMITTED / PENDING / APPROVED / REJECTED / PAUSED / LOG_PROVIDER). */
+export interface TemplateState {
+  name: string;
+  ready: boolean;
+  status: string;
+  note: string;
+  language?: string | null;
+  can_submit?: boolean;
+  /** Only on the submit result: true when this press sent it to Meta. */
+  submitted?: boolean;
+  message?: string;
+}
+
 const BASE = "/whatsapp/campaigns";
 
 export const campaignApi = {
   list: (page = 1) => apiClient.get<ApiSuccess<{ items: Campaign[]; total: number }>>(BASE, { params: { page } }).then((r) => r.data.data),
   get: (id: string) => apiClient.get<ApiSuccess<Campaign>>(`${BASE}/${id}`).then((r) => r.data.data),
+  template: () => apiClient.get<ApiSuccess<TemplateState>>(`${BASE}/template`).then((r) => r.data.data),
+  submitTemplate: () => apiClient.post<ApiSuccess<TemplateState>>(`${BASE}/template/submit`).then((r) => r.data.data),
   uploadImage: async (file: File): Promise<string> => {
     const form = new FormData();
     form.append("file", file);

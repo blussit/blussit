@@ -10,6 +10,7 @@ import { CommissionsTab } from "./CommissionsTab";
 import { DepositKitTab } from "./DepositKitTab";
 import { AdjustmentModal, RecordPaymentModal } from "./PaymentModals";
 import { CashFromCaptainCard } from "./CashFromCaptain";
+import { OwedBreakdownCard } from "./OwedBreakdown";
 import { PayWizard } from "./PayWizard";
 import { PaymentsTab } from "./PaymentsTab";
 import { TermsTab } from "./TermsTab";
@@ -136,6 +137,8 @@ function SummaryTab({ detail, month, statement, onGo }: { detail: PayrollCaptain
           </Button>
         </div>
       </div>
+
+      <OwedBreakdownCard captainId={detail.id} />
 
       <CashFromCaptainCard captainId={detail.id} />
 

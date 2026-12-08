@@ -12,7 +12,7 @@ from motor.motor_asyncio import AsyncIOMotorDatabase
 from app.core.dependencies import CurrentUser, get_db, require_admin, require_captain, require_manager_or_admin, require_staff
 from app.core.responses import paginated, success
 from app.schemas.payroll_schema import (
-    AdjustmentCreate, AttendanceOverride, CashReceived, CommissionSet, DepositAction, FinalizeRequest, InvoicePay, KitReturn, KitUpdate, MarkPaidRequest, MarkUnpaidRequest, PaymentCreate,
+    AdjustmentCreate, AttendanceOverride, CashReceived, CommissionSet, EntryEdit, DepositAction, FinalizeRequest, InvoicePay, KitReturn, KitUpdate, MarkPaidRequest, MarkUnpaidRequest, PaymentCreate,
     PayTermsUpdate, ReasonRequest,
 )
 from app.services.payroll_service import PayrollService
@@ -316,3 +316,23 @@ async def void_cash_receipt(
 @router.get("/bookings/{booking_id}/captain-money")
 async def booking_captain_money(booking_id: str, current_user: CurrentUser = Depends(require_manager_or_admin), db: AsyncIOMotorDatabase = Depends(get_db)):
     return success(await _svc(db).booking_captain_money(booking_id, current_user))
+
+
+# ---------------------------------------------------------------- change / delete a previous entry, what is owed (§7.15)
+
+
+@router.put("/entries/{ledger_id}")
+async def edit_entry(ledger_id: str, payload: EntryEdit, current_user: CurrentUser = Depends(require_admin), db: AsyncIOMotorDatabase = Depends(get_db)):
+    result = await _svc(db).edit_entry(ledger_id, payload.amount_paise, payload.note, payload.reason, current_user)
+    return success(result, "Entry changed")
+
+
+@router.post("/entries/{ledger_id}/delete")
+async def delete_entry(ledger_id: str, payload: ReasonRequest, current_user: CurrentUser = Depends(require_admin), db: AsyncIOMotorDatabase = Depends(get_db)):
+    result = await _svc(db).delete_entry(ledger_id, payload.reason, current_user)
+    return success(result, "Entry deleted")
+
+
+@router.get("/captains/{captain_id}/owed")
+async def captain_owed(captain_id: str, current_user: CurrentUser = Depends(require_manager_or_admin), db: AsyncIOMotorDatabase = Depends(get_db)):
+    return success(await _svc(db).owed_breakdown(captain_id, current_user))

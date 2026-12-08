@@ -164,10 +164,12 @@ def test_template_definition_and_script():
 
 
 @pytest.mark.asyncio
-async def test_bootstrap_submits_with_handle_and_skips_without(db, monkeypatch):
-    await db.whatsapp_templates.delete_many({"name": "blussit_festival_greeting"})
+async def test_bootstrap_submits_with_handle_and_reports_log_mode_without(db, monkeypatch):
+    await db.whatsapp_templates.delete_many({"name": {"$regex": "^blussit_festival_greeting"}})
     monkeypatch.setattr(settings, "WHATSAPP_FESTIVAL_HEADER_HANDLE", "")
-    assert (await submit_festival_template(db))["status"] == "SKIPPED"
+    # No configured handle: it asks the provider to mint one — the log provider can't, and says so.
+    res = await submit_festival_template(db)
+    assert res["status"] == "ERROR" and "log-only" in res["note"]
     sent = []
 
     class Fake:
@@ -180,7 +182,7 @@ async def test_bootstrap_submits_with_handle_and_skips_without(db, monkeypatch):
     res = await submit_festival_template(db)
     assert res["status"] == "PENDING" and sent[0]["components"][0]["example"]["header_handle"] == ["H123"]
     assert (await submit_festival_template(db))["note"] == "already exists"
-    await db.whatsapp_templates.delete_many({"name": "blussit_festival_greeting"})
+    await db.whatsapp_templates.delete_many({"name": {"$regex": "^blussit_festival_greeting"}})
 
 
 @pytest.mark.asyncio
