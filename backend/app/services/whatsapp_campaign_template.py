@@ -113,6 +113,12 @@ def render_message(message: str) -> str:
     return FESTIVAL_BODY.replace("{{1}}", message)
 
 
+def render_body(body: str, params: list[str] | None) -> str:
+    """A template body with its {{n}} filled in (the preview, and what a customer reads)."""
+    values = list(params or [])
+    return re.sub(r"\{\{(\d+)\}\}", lambda m: values[int(m.group(1)) - 1] if 0 < int(m.group(1)) <= len(values) else m.group(0), body or "")
+
+
 def festival_template_payload(header_handle: str | None = None, name: str | None = None) -> dict:
     """The exact body of Meta's create-template call
     (POST /{WABA_ID}/message_templates)."""
@@ -170,3 +176,133 @@ async def submit_festival_template(db) -> dict:
     )
     return {"name": name, "status": result.get("status", "PENDING"), "category": result.get("category", "MARKETING"),
             "note": "festival campaign template submitted"}
+
+
+# ----------------------------------------------------------------------
+# Templates the admin writes (Admin -> WhatsApp -> Campaigns -> Message Templates)
+# ----------------------------------------------------------------------
+# Nothing is pre-written: the admin types the WHOLE body (and, if they want one,
+# a footer). The only fixed part is the image header, sent per campaign. A
+# {{1}}, {{2}} ... variable is optional - a fully written template needs no
+# values at send time.
+
+MAX_BODY_CHARS = 1024      # Meta's limit for a template body
+MAX_FOOTER_CHARS = 60      # Meta's limit for a footer
+MAX_VARIABLES = 5
+CAMPAIGN_TEMPLATE_PREFIX = "blussit_cmp_"
+_VAR = re.compile(r"\{\{(\d+)\}\}")
+
+
+def validate_template_text(title: str | None, body: str | None, footer: str | None, examples: list[str] | None) -> dict:
+    """The admin's template as clean, Meta-acceptable text. Raises BadRequestException
+    with a plain sentence for every rule Meta would refuse it for."""
+    title = re.sub(r"\s+", " ", str(title or "")).strip()
+    if len(title) < 2:
+        raise BadRequestException("Give the template a name (at least 2 characters)")
+    if len(title) > 60:
+        raise BadRequestException("The template name must be 60 characters or fewer")
+    text = unicodedata.normalize("NFC", str(body or "")).replace("\r\n", "\n").replace("\r", "\n").replace("\t", " ")
+    text = "".join(ch for ch in text if ch == "\n" or unicodedata.category(ch) not in ("Cc", "Zl", "Zp") and (unicodedata.category(ch) != "Cf" or ch in _KEEP_FORMAT))
+    text = "\n".join(re.sub(r" {2,}", " ", line).strip() for line in text.split("\n"))
+    text = re.sub(r"\n{3,}", "\n\n", text).strip()
+    if not text:
+        raise BadRequestException("Write the message first")
+    if len(text) > MAX_BODY_CHARS:
+        raise BadRequestException(f"The message is {len(text)} characters - keep it to {MAX_BODY_CHARS} or fewer")
+    found = [int(n) for n in _VAR.findall(text)]
+    if text.count("{{") != len(found) or text.count("}}") != len(found):
+        raise BadRequestException("A value must be written exactly like {{1}} - check the double brackets")
+    if found != list(range(1, len(found) + 1)):
+        raise BadRequestException("Values must be numbered in order, each once: {{1}}, then {{2}}, and so on")
+    if len(found) > MAX_VARIABLES:
+        raise BadRequestException(f"Use at most {MAX_VARIABLES} values in one template")
+    if found and (_VAR.match(text) or re.search(r"\{\{\d+\}\}$", text)):
+        raise BadRequestException("A value cannot be the very first or last thing in the message - add a word before and after it")
+    cleaned_footer = re.sub(r"\s+", " ", str(footer or "")).strip()
+    if len(cleaned_footer) > MAX_FOOTER_CHARS:
+        raise BadRequestException(f"The footer must be {MAX_FOOTER_CHARS} characters or fewer")
+    if "{{" in cleaned_footer:
+        raise BadRequestException("The footer cannot contain values")
+    values = [re.sub(r"\s+", " ", str(e or "")).strip() for e in (examples or [])][: len(found)]
+    if len(found) and (len(values) < len(found) or not all(values)):
+        raise BadRequestException("Type a sample for every value - Meta reads them when it reviews the template")
+    return {"title": title, "body": text, "footer": cleaned_footer or None, "examples": values, "param_count": len(found)}
+
+
+def template_slug(title: str) -> str:
+    ascii_title = unicodedata.normalize("NFKD", title).encode("ascii", "ignore").decode()
+    slug = re.sub(r"[^a-z0-9]+", "_", ascii_title.lower()).strip("_")[:30].strip("_")
+    return slug or "message"
+
+
+def campaign_template_payload(name: str, clean: dict, header_handle: str | None) -> dict:
+    components: list[dict] = [{"type": "HEADER", "format": "IMAGE", "example": {"header_handle": [header_handle or HEADER_HANDLE_PLACEHOLDER]}}]
+    body: dict = {"type": "BODY", "text": clean["body"]}
+    if clean["param_count"]:
+        body["example"] = {"body_text": [clean["examples"]]}
+    components.append(body)
+    if clean["footer"]:
+        components.append({"type": "FOOTER", "text": clean["footer"]})
+    return {"name": name, "language": FESTIVAL_TEMPLATE_LANGUAGE, "category": "MARKETING", "components": components}
+
+
+def _template_view(r: dict) -> dict:
+    return {
+        "name": r["name"], "title": r.get("title") or r["name"], "status": r.get("status") or "UNKNOWN", "body": r.get("body") or "",
+        "footer": r.get("footer"), "param_count": int(r.get("param_count") or 0), "examples": r.get("examples") or [],
+        "language": r.get("language") or FESTIVAL_TEMPLATE_LANGUAGE, "rejected_reason": r.get("rejected_reason"),
+        "ready": r.get("status") == "APPROVED" and not r.get("disabled"), "legacy": r.get("kind") != "campaign",
+        "created_at": r["created_at"].isoformat() if r.get("created_at") else None,
+    }
+
+
+async def list_campaign_templates(db) -> list[dict]:
+    """Every picture-header marketing template the admin can use for a campaign, newest first:
+    the ones written here plus the old fixed-wrapper festival template (if it was ever submitted)."""
+    from app.services.whatsapp_crm_service import split_version
+
+    base, _ = split_version(festival_template_name())
+    rows = await db.whatsapp_templates.find({"$or": [
+        {"kind": "campaign"}, {"header_format": "IMAGE"}, {"name": {"$regex": f"^{re.escape(base)}(_v[0-9]+)?$"}},
+    ], "disabled": {"$ne": True}}).to_list(length=200)
+    rows.sort(key=lambda r: r.get("created_at") or r.get("synced_at") or 0, reverse=True)
+    rows = [r for r in rows if r.get("category") in (None, "MARKETING")]
+    return [_template_view(r) for r in rows]
+
+
+async def get_campaign_template(db, name: str) -> dict | None:
+    r = await db.whatsapp_templates.find_one({"name": name, "disabled": {"$ne": True}})
+    return _template_view(r) if r else None
+
+
+async def submit_campaign_template(db, actor_id: str | None, title: str, body: str, footer: str | None, examples: list[str] | None) -> dict:
+    """Send a template the admin wrote to Meta. Never touches the old festival template.
+    Returns the stored view; raises BadRequestException with Meta's reason when it refuses."""
+    import secrets
+    from datetime import datetime, timezone
+
+    from app.services.whatsapp_service import get_whatsapp_provider
+
+    clean = validate_template_text(title, body, footer, examples)
+    name = f"{CAMPAIGN_TEMPLATE_PREFIX}{template_slug(clean['title'])}_{secrets.token_hex(2)}"
+    now = datetime.now(timezone.utc)
+    status = "PENDING"
+    if settings.WHATSAPP_PROVIDER == "meta_cloud":
+        provider = get_whatsapp_provider(db)
+        handle = settings.WHATSAPP_FESTIVAL_HEADER_HANDLE or await provider.mint_header_handle(sample_header_png(), "image/png", "blussit-campaign-sample.png")
+        result = await provider.create_template(campaign_template_payload(name, clean, handle))
+        if result.get("error"):
+            raise BadRequestException(f"Meta did not accept the template: {result['error']}")
+        status = result.get("status", "PENDING")
+    else:
+        status = "APPROVED"  # log-only mode: nothing to review, messages are only logged
+    await db.whatsapp_templates.update_one(
+        {"name": name},
+        {"$set": {"name": name, "kind": "campaign", "title": clean["title"], "status": status, "category": "MARKETING",
+                  "language": FESTIVAL_TEMPLATE_LANGUAGE, "body": clean["body"], "footer": clean["footer"], "examples": clean["examples"],
+                  "param_count": clean["param_count"], "header_format": "IMAGE", "has_url_param": False, "disabled": False,
+                  "rejected_reason": None, "created_by": actor_id, "synced_at": now},
+         "$setOnInsert": {"created_at": now}},
+        upsert=True,
+    )
+    return _template_view(await db.whatsapp_templates.find_one({"name": name}))

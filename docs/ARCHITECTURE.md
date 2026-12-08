@@ -1077,6 +1077,41 @@ extend ≤ 10 days. Full design: [SOCIETY_PLANS.md](SOCIETY_PLANS.md).
   CREATE/UPDATE/DELETE/TEST/SEND/CANCEL_CAMPAIGN, UPDATE_CAMPAIGN_SETTINGS.
   Collections: `wa_campaigns`, `wa_campaign_recipients` (TTL 400 d),
   `wa_campaign_state`. Tests `test_whatsapp_campaigns.py`.
+  **Templates the admin writes, picked per campaign (2026-12-08, round 2):** the
+  fixed `Greetings from Blussit! … Warm wishes` wrapper is no longer the way in.
+  Campaigns → *Message Templates* → **New Template**: the admin types the WHOLE
+  body (≤ 1024, nothing added around it), an optional footer (pre-filled
+  "Reply STOP to opt out", clearable) and optionally `{{1}}…{{5}}` blanks (a
+  sample per blank is required — Meta reads them). `validate_template_text`
+  mirrors Meta's rules (blanks numbered in order, never first/last, no
+  malformed braces). `POST /whatsapp/campaigns/templates` submits it
+  (MARKETING, en, IMAGE header with a minted/sample handle) as
+  `blussit_cmp_<slug>_<4 hex>` and stores a `whatsapp_templates` row
+  (`kind: campaign`, `title`, `footer`, `examples`, `header_format: IMAGE`);
+  log mode saves it APPROVED. `GET /whatsapp/campaigns/templates?refresh=1`
+  syncs Meta's review result first; `POST …/templates/{name}/hide` removes a
+  rejected/old one from the list. The template sync now records `header_format`
+  and `footer`, and `agent_sendable_templates` excludes any picture-header
+  template (an inbox send can't add the image). A campaign stores
+  `template_name/_language/_title/_body/_footer` + `params` (values for the
+  blanks; `[]` for a fully written template) — `POST /whatsapp/campaigns` takes
+  `template_name` + `params`; without a template the old festival one is used
+  with `message` (older campaigns keep working through `_params_of`).
+  `template_state(db, name)` checks the CHOSEN template (the old festival name
+  still follows its newest approved version). **Drafts:** the list opens a draft
+  back in the wizard (prefilled; saving `PUT`s the same draft) and a trash button
+  `DELETE`s it. **Retries for held-back people:** recipients that failed with
+  `not_delivered_by_meta` (131049) or `experiment_holdout` (130472) — numbers
+  that ARE on WhatsApp — are retried at most `MAX_RETRY_ROUNDS` = 2 times,
+  `RETRY_GAP` 24 h after their failure (Meta advises waiting a day), never
+  `not_on_whatsapp` / invalid / opted-out. `retry_failed` (button *Retry Now*,
+  `POST /whatsapp/campaigns/{id}/retry`) and the worker's `auto_retry_sweep`
+  (every 10 min, 10:00–19:00 IST only, campaigns finished in the last 6 days,
+  one at a time, only while nothing else runs) flip due rows back to `queued`
+  (`retry_round` +1, `last_reason`/`last_error` kept, old wamid cleared) and the
+  campaign `done → sending`; `progress.retry` reports waiting / due / next_at /
+  given_up. The crash-recovery outbox lookup ignores sends from before the
+  retry (`retry_at`). Tests `test_whatsapp_campaign_templates_retry.py`.
 - **Outbound — `NotificationService.notify(user, title, body, type, ref,
   wa_event=…, wa_params=…)`:** always writes the in-app notification; then
   WhatsApp unless the user opted out of marketing (marketing templates),
@@ -2427,6 +2462,7 @@ system and is updated with every change.** When you change the project:
 | Date | Change |
 |---|---|
 | 2026-12-08 | **Captain pay: fix an entry, explain the amount (§7.15 E):** admin Edit / Delete of hand-made ledger entries (reversing rows, one transaction, audited), `GET /payroll/captains/{id}/owed` + *What Makes Up This Amount*, self-explaining commission notes, plan washes always on the captain's board. Tests: `test_payroll_cash_marks.py`, `test_payroll_plan_wash_board.py`. |
+| 2026-12-08 | **Campaign templates you write, a picker, 2 retries, resumable drafts:** Campaigns → Message Templates → New Template (the whole message typed by the admin, optional blanks and footer, nothing pre-written) is submitted to Meta; a campaign picks any approved template and fills its blanks; held-back people (Meta 131049 / 130472, on WhatsApp) are retried at most twice, a day apart, automatically 10 AM–7 PM IST or by Retry Now; drafts reopen in the wizard and can be deleted. Tests: `test_whatsapp_campaign_templates_retry.py`. |
 | 2026-12-08 | **WhatsApp campaign usable from the admin screen:** the festival template was never submitted (it needed a Meta header handle only the Resumable Upload API can mint) — the Campaigns screen now has a template status card with Submit Template To Meta / Check Status, the server mints its own sample-image handle (`mint_header_handle`, optional `WHATSAPP_APP_ID`), a rejected template is resubmitted as the next version and campaigns follow the approved one. Tests: `test_whatsapp_campaign_template.py` (mocked Meta). |
 | 2026-11-27 | **Society Features switch (§7.17):** default OFF — society routes answer 403 `SOCIETY_OFF`, the worker skips the two society jobs, society menus / pages / customer hub hidden; customers keep the "bring Blussit to our society" request, which is now the 4th admin red-dot inbox (`society_requests`) next to the admin On/Off switch (Customer Care → Society Requests). Nothing deleted; switching on restores everything. Tests: `test_society_switch.py`. |
 | 2026-11-27 | **Manager extra amount + confirmation with code and total (§7.16):** `extra_charge` / `extra_charge_note` on manager bookings (quote, total, breakup, wizard field), `blussit_booking_confirmed_v6` (service code + total; v5 fallback until Meta approves). Tests: `test_manager_extra_amount.py`. |

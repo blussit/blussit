@@ -31,15 +31,29 @@ class Selection(BaseModel):
 
 
 class CampaignCreate(BaseModel):
+    """`template_name` + `params` pick one of the admin's written templates and fill its {{n}};
+    without a template the old fixed festival template is used with `message`."""
     name: str = Field(min_length=2, max_length=80)
-    message: str = Field(min_length=1, max_length=2000)
     image_url: str = Field(min_length=10, max_length=500)
+    template_name: str | None = Field(default=None, max_length=200)
+    params: list[str] | None = Field(default=None, max_length=10)
+    message: str | None = Field(default=None, min_length=1, max_length=2000)
 
 
 class CampaignUpdate(BaseModel):
     name: str | None = Field(default=None, min_length=2, max_length=80)
-    message: str | None = Field(default=None, min_length=1, max_length=2000)
     image_url: str | None = Field(default=None, min_length=10, max_length=500)
+    template_name: str | None = Field(default=None, max_length=200)
+    params: list[str] | None = Field(default=None, max_length=10)
+    message: str | None = Field(default=None, min_length=1, max_length=2000)
+
+
+class TemplateCreate(BaseModel):
+    """A message template the admin writes themselves (sent to Meta for review)."""
+    title: str = Field(min_length=2, max_length=60)
+    body: str = Field(min_length=1, max_length=3000)
+    footer: str | None = Field(default=None, max_length=200)
+    examples: list[str] = Field(default_factory=list, max_length=10)
 
 
 class SelectionBody(BaseModel):

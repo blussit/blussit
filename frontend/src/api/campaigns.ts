@@ -19,7 +19,12 @@ export interface Campaign {
   template_name: string;
   image_url: string;
   message: string;
+  /** What the customer reads under the picture (the template with its values filled in). */
   rendered_message: string;
+  footer?: string | null;
+  /** The values for the template's {{1}}, {{2}} ... (empty for a template that is fully written). */
+  params?: string[] | null;
+  template_title?: string | null;
   status: CampaignStatus;
   created_at: string | null;
   started_at: string | null;
@@ -31,6 +36,37 @@ export interface Campaign {
   counts: CampaignCounts;
   failure_reasons?: Record<string, number>;
   materialized_count?: number;
+  retry?: RetryState;
+}
+
+/** The two retries for people Meta held back (never numbers that are not on WhatsApp). */
+export interface RetryState {
+  max_rounds: number;
+  gap_hours: number;
+  /** Held-back people who still have a retry left. */
+  waiting: number;
+  /** Of those, how many can be retried right now. */
+  due: number;
+  next_at: string | null;
+  /** Held-back people who used both retries. */
+  given_up: number;
+  retried: number;
+  can_retry: boolean;
+}
+
+/** A picture-header template: written by the admin, reviewed by Meta, chosen per campaign. */
+export interface CampaignTemplate {
+  name: string;
+  title: string;
+  status: string;
+  body: string;
+  footer: string | null;
+  param_count: number;
+  examples: string[];
+  rejected_reason: string | null;
+  ready: boolean;
+  legacy: boolean;
+  created_at: string | null;
 }
 
 export interface AudienceFilter {
@@ -88,6 +124,7 @@ export interface CampaignQuote {
   image_url: string;
   message: string;
   rendered_message: string;
+  footer?: string | null;
   consent_note: string;
 }
 
@@ -98,9 +135,17 @@ export interface CampaignRecipient {
   delivery_status: string | null;
   reason: string | null;
   error: string | null;
+  retry_round?: number;
 }
 
-/** The festival template's state with Meta (NOT_SUBMITTED / PENDING / APPROVED / REJECTED / PAUSED / LOG_PROVIDER). */
+export interface CampaignPayload {
+  name: string;
+  image_url: string;
+  template_name: string;
+  params: string[];
+}
+
+/** The chosen template's state with Meta (NOT_SUBMITTED / PENDING / APPROVED / REJECTED / PAUSED / LOG_PROVIDER). */
 export interface TemplateState {
   name: string;
   ready: boolean;
@@ -118,17 +163,21 @@ const BASE = "/whatsapp/campaigns";
 export const campaignApi = {
   list: (page = 1) => apiClient.get<ApiSuccess<{ items: Campaign[]; total: number }>>(BASE, { params: { page } }).then((r) => r.data.data),
   get: (id: string) => apiClient.get<ApiSuccess<Campaign>>(`${BASE}/${id}`).then((r) => r.data.data),
-  template: () => apiClient.get<ApiSuccess<TemplateState>>(`${BASE}/template`).then((r) => r.data.data),
-  submitTemplate: () => apiClient.post<ApiSuccess<TemplateState>>(`${BASE}/template/submit`).then((r) => r.data.data),
   uploadImage: async (file: File): Promise<string> => {
     const form = new FormData();
     form.append("file", file);
     const { data } = await apiClient.post<ApiSuccess<{ url: string }>>(`${BASE}/image`, form, { headers: { "Content-Type": undefined }, timeout: UPLOAD_TIMEOUT_MS });
     return data.data.url;
   },
-  create: (payload: { name: string; message: string; image_url: string }) => apiClient.post<ApiSuccess<Campaign>>(BASE, payload).then((r) => r.data.data),
-  update: (id: string, payload: Partial<{ name: string; message: string; image_url: string }>) =>
-    apiClient.put<ApiSuccess<Campaign>>(`${BASE}/${id}`, payload).then((r) => r.data.data),
+  templates: (refresh = false) =>
+    apiClient.get<ApiSuccess<{ items: CampaignTemplate[]; log_mode: boolean }>>(`${BASE}/templates`, { params: { refresh } }).then((r) => r.data.data),
+  createTemplate: (payload: { title: string; body: string; footer: string; examples: string[] }) =>
+    apiClient.post<ApiSuccess<CampaignTemplate>>(`${BASE}/templates`, payload).then((r) => r.data.data),
+  hideTemplate: (name: string) => apiClient.post<ApiSuccess<null>>(`${BASE}/templates/${name}/hide`).then((r) => r.data.data),
+  create: (payload: CampaignPayload) => apiClient.post<ApiSuccess<Campaign>>(BASE, payload).then((r) => r.data.data),
+  update: (id: string, payload: Partial<CampaignPayload>) => apiClient.put<ApiSuccess<Campaign>>(`${BASE}/${id}`, payload).then((r) => r.data.data),
+  remove: (id: string) => apiClient.delete<ApiSuccess<null>>(`${BASE}/${id}`).then((r) => r.data.data),
+  retry: (id: string) => apiClient.post<ApiSuccess<Campaign & { requeued: number }>>(`${BASE}/${id}/retry`).then((r) => r.data.data),
   audience: (selection: Selection, page: number, pageSize = 25) =>
     apiClient.post<ApiSuccess<AudiencePage>>(`${BASE}/audience/selection`, { selection }, { params: { page, page_size: pageSize } }).then((r) => r.data.data),
   preview: (id: string, selection: Selection) => apiClient.post<ApiSuccess<CampaignQuote>>(`${BASE}/${id}/preview`, { selection }).then((r) => r.data.data),

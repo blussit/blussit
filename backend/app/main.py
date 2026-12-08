@@ -1308,13 +1308,26 @@ async def _campaign_pass(db) -> dict:
     return out
 
 
+_CAMPAIGN_RETRY_EVERY_SECONDS = 600
+
+
+async def _campaign_retry_pass(db) -> None:
+    from app.services.whatsapp_campaign_service import auto_retry_sweep
+
+    await _boxed("WhatsApp campaign retry", _CAMPAIGN_SLICE_TIMEOUT_SECONDS, lambda: auto_retry_sweep(db))
+
+
 async def _campaign_loop() -> None:
+    next_retry = 0.0
     while not _stopping():
         db = mongodb.db
         busy = False
         if db is not None:
             stats = await _campaign_pass(db)
             busy = stats.get("status") in ("sending", "queued")
+            if not busy and time.monotonic() >= next_retry:
+                next_retry = time.monotonic() + _CAMPAIGN_RETRY_EVERY_SECONDS
+                await _campaign_retry_pass(db)
         await _sleep_unless_stopping(1 if busy else _CAMPAIGN_IDLE_SECONDS)
 
 

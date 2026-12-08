@@ -758,9 +758,12 @@ class WhatsAppCrmService:
                 buttons_component
                 and any(b.get("type") == "URL" and "{{" in (b.get("url") or "") for b in buttons_component.get("buttons", []))
             )
+            header = next((c for c in t.get("components", []) if c.get("type") == "HEADER"), None)
+            footer = next((c.get("text") for c in t.get("components", []) if c.get("type") == "FOOTER"), None)
             await self.db.whatsapp_templates.update_one(
                 {"name": t["name"]},
                 {"$set": {
+                    "header_format": (header or {}).get("format"), "footer": footer,
                     "name": t["name"], "status": t.get("status"), "category": t.get("category"),
                     "language": t.get("language"), "body": body,
                     "rejected_reason": None if t.get("rejected_reason") in (None, "NONE") else t.get("rejected_reason"),
@@ -856,17 +859,20 @@ class WhatsAppCrmService:
             "name": r["name"], "status": r.get("status", "DRAFT"), "category": r.get("category"),
             "language": r.get("language"), "body": r.get("body", ""), "param_count": r.get("param_count", 0),
             "rejected_reason": r.get("rejected_reason"), "disabled": r.get("disabled", False),
+            "header_format": r.get("header_format"),
             "usage": usage.get(r["name"], 0), "synced_at": _iso(r.get("synced_at")),
         } for r in rows]
 
     async def agent_sendable_templates(self) -> list[dict]:
         """What an agent can actually send from the inbox: approved, not
-        switched off, no URL-button parameter and not an OTP template — the
-        agent send never fills those, so Meta rejects every such attempt."""
+        switched off, no URL-button parameter, not an OTP template and no
+        picture header — the agent send never fills those, so Meta rejects
+        every such attempt."""
         blocked = set(await self.db.whatsapp_templates.distinct("name", {"has_url_param": True}))
         return [
             t for t in await self.list_local_templates()
             if t["status"] == "APPROVED" and not t["disabled"] and t["name"] not in blocked and t.get("category") != "AUTHENTICATION"
+            and not t.get("header_format")  # a picture-header (campaign) template needs the image the inbox send never adds
         ]
 
     async def create_template(

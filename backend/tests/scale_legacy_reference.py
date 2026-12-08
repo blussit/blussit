@@ -1051,6 +1051,7 @@ class LegacyCrm(WhatsAppCrmService):
             "name": r["name"], "status": r.get("status", "DRAFT"), "category": r.get("category"),
             "language": r.get("language"), "body": r.get("body", ""), "param_count": r.get("param_count", 0),
             "rejected_reason": r.get("rejected_reason"), "disabled": r.get("disabled", False),
+            "header_format": r.get("header_format"),
             "usage": usage.get(r["name"], 0), "synced_at": _iso(r.get("synced_at")),
         } for r in rows]
 

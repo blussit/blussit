@@ -44,9 +44,12 @@ from app.core.config import settings
 from app.core.exceptions import BadRequestException, ConflictException, NotFoundException
 from app.schemas.whatsapp_campaign_schema import AudienceFilter, Selection
 from app.services.whatsapp_campaign_template import (
+    FESTIVAL_BODY,
     FESTIVAL_TEMPLATE_LANGUAGE,
+    FOOTER_TEXT,
     festival_template_name,
     resolve_festival_template,
+    render_body,
     render_message,
     sanitize_message,
 )
@@ -68,6 +71,14 @@ MATERIALIZE_BATCH = 1000
 SEND_BATCH = 20
 MAX_ATTEMPTS = 3
 QUERY_MS = 20000
+
+# Retrying people Meta held back. Only for numbers that ARE on WhatsApp (so never
+# "not on WhatsApp", invalid, opted-out), at most twice, a day apart - Meta
+# advises waiting a day, so an immediate retry would just burn the two tries.
+RETRYABLE_REASONS = ("not_delivered_by_meta", "experiment_holdout")
+MAX_RETRY_ROUNDS = 2
+RETRY_GAP = timedelta(hours=24)
+RETRY_WINDOW_IST = (10, 19)  # automatic retries go out between 10:00 and 19:00 IST only
 
 # Meta error codes (Cloud API error reference).
 # This person can't be messaged - the campaign carries on without them.
@@ -299,13 +310,26 @@ def _public(c: dict) -> dict:
 
     return {
         "id": str(c["_id"]), "name": c.get("name"), "template_name": c.get("template_name"), "image_url": c.get("image_url"),
-        "message": c.get("message"), "rendered_message": render_message(c.get("message") or ""), "status": c.get("status"),
+        "message": c.get("message"), "rendered_message": render_campaign(c), "footer": _footer_of(c), "params": c.get("params"),
+        "template_title": c.get("template_title"), "status": c.get("status"),
         "created_by": c.get("created_by"), "created_by_name": c.get("created_by_name"), "created_at": iso(c.get("created_at")),
         "started_at": iso(c.get("started_at")), "finished_at": iso(c.get("finished_at")), "cancelled_at": iso(c.get("cancelled_at")),
         "stop_reason": c.get("stop_reason"), "waiting_reason": c.get("waiting_reason"),
         "total_recipients": int(c.get("total_recipients") or 0), "cost_estimate_paise": int(c.get("cost_estimate_paise") or 0),
         "counts": c.get("counts") or _empty_counts(), "selection_summary": c.get("selection_summary"),
     }
+
+
+def render_campaign(c: dict) -> str:
+    """What the customer reads under the picture: the chosen template with its values filled in
+    (a campaign made before templates were selectable used the fixed festival wrapper)."""
+    if c.get("template_body"):
+        return render_body(c["template_body"], c.get("params") or [])
+    return render_message(c.get("message") or "")
+
+
+def _footer_of(c: dict) -> str | None:
+    return c.get("template_footer") if c.get("template_body") else FOOTER_TEXT
 
 
 def _empty_counts() -> dict:
@@ -328,10 +352,51 @@ async def validate_image_url(db: AsyncIOMotorDatabase, url: str) -> str:
     return url
 
 
-async def create_draft(db: AsyncIOMotorDatabase, actor, name: str, message: str, image_url: str) -> dict:
+async def _resolve_template(db: AsyncIOMotorDatabase, template_name: str | None) -> dict:
+    """The template a campaign will use: {name, language, title, body, footer, param_count}.
+    No name = the original fixed-wrapper festival template (older campaigns / API callers)."""
+    from app.services.whatsapp_campaign_template import get_campaign_template
+    from app.services.whatsapp_crm_service import split_version
+
+    base = festival_template_name()
+    if not template_name or split_version(template_name)[0] == split_version(base)[0]:
+        return {"name": base, "language": FESTIVAL_TEMPLATE_LANGUAGE, "title": "Festival Greeting", "body": FESTIVAL_BODY,
+                "footer": FOOTER_TEXT, "param_count": 1}
+    row = await get_campaign_template(db, template_name)
+    if not row:
+        raise BadRequestException("That template does not exist - pick one from the list")
+    return {"name": row["name"], "language": row["language"], "title": row["title"], "body": row["body"], "footer": row["footer"],
+            "param_count": row["param_count"]}
+
+
+def _clean_params(tpl: dict, params: list[str] | None, message: str | None = None) -> list[str]:
+    values = list(params) if params is not None else ([message] if message is not None and tpl["param_count"] == 1 else [])
+    if len(values) != tpl["param_count"]:
+        n = tpl["param_count"]
+        raise BadRequestException("This template needs no values" if n == 0 else f"This template needs {n} value{'s' if n > 1 else ''} filled in")
+    out = []
+    for i, v in enumerate(values, 1):
+        try:
+            out.append(sanitize_message(v))
+        except BadRequestException as exc:
+            raise BadRequestException(f"Fill in value {i}" if tpl["param_count"] > 1 else exc.message) from exc
+    return out
+
+
+def _template_fields(tpl: dict, params: list[str]) -> dict:
+    return {"template_name": tpl["name"], "template_language": tpl["language"], "template_title": tpl["title"],
+            "template_body": tpl["body"], "template_footer": tpl["footer"], "params": params, "message": params[0] if params else ""}
+
+
+async def create_draft(
+    db: AsyncIOMotorDatabase, actor, name: str, message: str | None, image_url: str,
+    template_name: str | None = None, params: list[str] | None = None,
+) -> dict:
+    tpl = await _resolve_template(db, template_name)
+    values = _clean_params(tpl, params, message)
     doc = {
-        "name": name.strip(), "template_name": festival_template_name(), "template_language": FESTIVAL_TEMPLATE_LANGUAGE,
-        "image_url": await validate_image_url(db, image_url), "message": sanitize_message(message), "status": "draft",
+        "name": name.strip(), **_template_fields(tpl, values),
+        "image_url": await validate_image_url(db, image_url), "status": "draft",
         "created_by": actor.id, "created_by_name": getattr(actor, "full_name", None) or getattr(actor, "name", None),
         "created_at": _utcnow(), "counts": _empty_counts(), "total_recipients": 0,
     }
@@ -355,8 +420,11 @@ async def update_draft(db: AsyncIOMotorDatabase, campaign_id: str, changes: dict
     sets: dict = {}
     if changes.get("name") is not None:
         sets["name"] = changes["name"].strip()
-    if changes.get("message") is not None:
-        sets["message"] = sanitize_message(changes["message"])
+    if any(changes.get(k) is not None for k in ("template_name", "params", "message")):
+        tpl = await _resolve_template(db, changes.get("template_name") or c.get("template_name"))
+        values = _clean_params(tpl, changes.get("params") if changes.get("params") is not None else (
+            None if changes.get("message") is not None or changes.get("template_name") else c.get("params")), changes.get("message"))
+        sets.update(_template_fields(tpl, values))
     if changes.get("image_url") is not None:
         sets["image_url"] = await validate_image_url(db, changes["image_url"])
     if sets:
@@ -413,6 +481,7 @@ async def progress(db: AsyncIOMotorDatabase, campaign_id: str) -> dict:
     c["counts"] = await recount(db, c["_id"], persist=c["status"] not in ACTIVE_STATUSES and c["status"] != "draft")
     out = _public(c)
     out["materialized_count"] = int(c.get("materialized_count") or 0)
+    out["retry"] = await retry_state(db, c)
     out["failure_reasons"] = {
         g["_id"] or "unknown": g["n"]
         async for g in db[RECIPIENTS].aggregate([
@@ -435,7 +504,7 @@ async def list_recipients(db: AsyncIOMotorDatabase, campaign_id: str, status: st
         "items": [{
             "id": str(r["_id"]), "user_id": r.get("user_id"), "phone": mask_phone(r.get("phone")), "status": r.get("status"),
             "delivery_status": r.get("delivery_status"), "reason": r.get("reason"), "error": r.get("error"),
-            "attempts": r.get("attempts", 0),
+            "attempts": r.get("attempts", 0), "retry_round": int(r.get("retry_round") or 0),
         } for r in rows],
         "total": total, "page": page, "page_size": page_size,
     }
@@ -445,19 +514,24 @@ async def list_recipients(db: AsyncIOMotorDatabase, campaign_id: str, status: st
 # Template readiness, quote, test, send, cancel
 # ----------------------------------------------------------------------
 
-async def template_state(db: AsyncIOMotorDatabase) -> dict:
-    """Is the festival template usable now? The log provider needs no
-    approval; with Meta the newest version of the template must be APPROVED
-    and not switched off (`resolve_festival_template` follows a rejected name's
-    resubmitted versions). `name` / `language` are what a send uses."""
+async def template_state(db: AsyncIOMotorDatabase, name: str | None = None) -> dict:
+    """Is the campaign's template usable now? The log provider needs no approval; with
+    Meta the template must be APPROVED and not switched off. `name` is the template the
+    campaign chose; none (or the original festival template) follows its newest
+    resubmitted version (`resolve_festival_template`). `name` / `language` are what a
+    send uses."""
+    from app.services.whatsapp_crm_service import split_version
+
     base = festival_template_name()
+    legacy = not name or split_version(name)[0] == split_version(base)[0]
+    shown = base if legacy else name
     if settings.WHATSAPP_PROVIDER != "meta_cloud":
-        return {"name": base, "ready": True, "status": "LOG_PROVIDER", "language": FESTIVAL_TEMPLATE_LANGUAGE,
+        return {"name": shown, "ready": True, "status": "LOG_PROVIDER", "language": FESTIVAL_TEMPLATE_LANGUAGE,
                 "note": "Dev mode - messages are only logged", "can_submit": False}
-    row = await resolve_festival_template(db)
+    row = await resolve_festival_template(db) if legacy else await db.whatsapp_templates.find_one({"name": name})
     if not row:
-        return {"name": base, "ready": False, "status": "NOT_SUBMITTED", "language": None, "can_submit": True,
-                "note": "Submit the template to Meta first"}
+        return {"name": shown, "ready": False, "status": "NOT_SUBMITTED", "language": None, "can_submit": legacy,
+                "note": "Submit the template to Meta first" if legacy else "This template no longer exists"}
     status = row.get("status") or "UNKNOWN"
     ready = status == "APPROVED" and not row.get("disabled")
     note = "" if ready else (
@@ -466,7 +540,7 @@ async def template_state(db: AsyncIOMotorDatabase) -> dict:
         or ("Waiting for Meta's review - usually minutes to a few hours" if status in ("PENDING", "IN_APPEAL") else f"Template is {status}")
     )
     return {"name": row["name"], "ready": ready, "status": status, "language": row.get("language") or FESTIVAL_TEMPLATE_LANGUAGE,
-            "note": note, "can_submit": status not in ("APPROVED", "PENDING", "IN_APPEAL", "PAUSED")}
+            "note": note, "can_submit": legacy and status not in ("APPROVED", "PENDING", "IN_APPEAL", "PAUSED")}
 
 
 async def refresh_template_state(db: AsyncIOMotorDatabase) -> dict:
@@ -504,7 +578,7 @@ async def quote(db: AsyncIOMotorDatabase, campaign: dict, sel: Selection) -> dic
     limits = await get_limits(db)
     count = await count_selection(db, sel)
     sent_24h = await _sent_last_24h(db)
-    tpl = await template_state(db)
+    tpl = await template_state(db, campaign.get("template_name"))
     problems = []
     if count == 0:
         problems.append("Nobody is selected")
@@ -523,7 +597,8 @@ async def quote(db: AsyncIOMotorDatabase, campaign: dict, sel: Selection) -> dic
         "eta_seconds": int(count / limits["rate_per_second"]) + (1 if count else 0), "rate_per_second": limits["rate_per_second"],
         "max_recipients": limits["max_recipients"], "daily_cap": limits["daily_cap"], "sent_last_24h": sent_24h,
         "template": tpl, "problems": problems, "can_send": not problems,
-        "image_url": campaign["image_url"], "message": campaign["message"], "rendered_message": render_message(campaign["message"]),
+        "image_url": campaign["image_url"], "message": campaign.get("message"), "rendered_message": render_campaign(campaign),
+        "footer": _footer_of(campaign),
         "consent_note": "Marketing goes to customers who have not opted out (STOP). Staff, invalid and inactive numbers are always left out.",
     }
 
@@ -541,7 +616,7 @@ async def send_test(db: AsyncIOMotorDatabase, actor, campaign_id: str) -> dict:
     phone = validate_indian_mobile((me or {}).get("phone") or "")
     if not phone:
         raise BadRequestException("Add your own mobile number to your profile first")
-    tpl = await template_state(db)
+    tpl = await template_state(db, c.get("template_name"))
     if not tpl["ready"]:
         raise BadRequestException(f"The template is not ready ({tpl['status']}) - Meta must approve it first")
     recent = await db.whatsapp_outbox.count_documents(
@@ -550,7 +625,7 @@ async def send_test(db: AsyncIOMotorDatabase, actor, campaign_id: str) -> dict:
     if recent >= 10:
         raise BadRequestException("Too many test messages this hour - try again later")
     outcome = await get_whatsapp_provider(db).send_header_image_template_outcome(
-        phone, tpl["name"], tpl.get("language") or FESTIVAL_TEMPLATE_LANGUAGE, c["image_url"], [c["message"]],
+        phone, tpl["name"], tpl.get("language") or FESTIVAL_TEMPLATE_LANGUAGE, c["image_url"], _params_of(c),
         extra={"kind": "campaign_test", "campaign_id": str(c["_id"]), "tester_id": actor.id},
     )
     if not outcome.ok:
@@ -639,6 +714,103 @@ async def cancel_campaign(db: AsyncIOMotorDatabase, actor, campaign_id: str) -> 
     await _release_running_slot(db, c["_id"])
     await recount(db, c["_id"])
     return _public(await get_campaign(db, campaign_id))
+
+
+# ----------------------------------------------------------------------
+# Retrying the people Meta held back
+# ----------------------------------------------------------------------
+
+def _retryable_query(campaign_oid: ObjectId, due_before: datetime | None = None) -> dict:
+    q: dict = {"campaign_id": campaign_oid, "status": "failed", "reason": {"$in": list(RETRYABLE_REASONS)},
+               "retry_round": {"$not": {"$gte": MAX_RETRY_ROUNDS}}}
+    if due_before is not None:
+        q["failed_at"] = {"$lte": due_before}
+    return q
+
+
+async def retry_state(db: AsyncIOMotorDatabase, c: dict) -> dict:
+    """What a retry would do for this campaign: how many held-back people are still within their
+    two retries, how many are due now, when the next ones become due, how many used both."""
+    now = _utcnow()
+    base = {"max_rounds": MAX_RETRY_ROUNDS, "gap_hours": int(RETRY_GAP.total_seconds() // 3600)}
+    if c.get("status") != "done":
+        return {**base, "waiting": 0, "due": 0, "next_at": None, "given_up": 0, "retried": 0, "can_retry": False}
+    col = db[RECIPIENTS]
+    waiting = await col.count_documents(_retryable_query(c["_id"]), maxTimeMS=QUERY_MS)
+    due = await col.count_documents(_retryable_query(c["_id"], now - RETRY_GAP), maxTimeMS=QUERY_MS)
+    given_up = await col.count_documents(
+        {"campaign_id": c["_id"], "status": "failed", "reason": {"$in": list(RETRYABLE_REASONS)}, "retry_round": {"$gte": MAX_RETRY_ROUNDS}}, maxTimeMS=QUERY_MS)
+    retried = await col.count_documents({"campaign_id": c["_id"], "retry_round": {"$gte": 1}}, maxTimeMS=QUERY_MS)
+    next_at = None
+    if waiting and not due:
+        first = await col.find(_retryable_query(c["_id"]), {"failed_at": 1}).sort("failed_at", 1).limit(1).to_list(1)
+        if first and first[0].get("failed_at"):
+            next_at = (_aware(first[0]["failed_at"]) + RETRY_GAP).isoformat()
+    return {**base, "waiting": waiting, "due": due, "next_at": next_at, "given_up": given_up, "retried": retried, "can_retry": due > 0}
+
+
+async def retry_failed(db: AsyncIOMotorDatabase, campaign_id: str, actor=None) -> dict:
+    """Put the due held-back people back in the queue (the worker sends them). Each person gets at
+    most MAX_RETRY_ROUNDS retries; only people Meta held back are retried - never numbers that are
+    not on WhatsApp. Safe to call twice: rows that already moved are not matched again."""
+    c = await get_campaign(db, campaign_id)
+    if c["status"] != "done":
+        raise ConflictException("Only a finished campaign can be retried")
+    tpl = await template_state(db, c.get("template_name"))
+    if not tpl["ready"]:
+        raise BadRequestException(f"The template is not ready ({tpl['status']}) - Meta must approve it first")
+    now = _utcnow()
+    if not await db[RECIPIENTS].count_documents(_retryable_query(c["_id"], now - RETRY_GAP), limit=1):
+        state = await retry_state(db, c)
+        if state["waiting"]:
+            raise BadRequestException("Meta asks for about a day between tries - the next retry opens later")
+        raise BadRequestException("Nobody is left to retry")
+    if not await _claim_running_slot(db, c["_id"]):
+        raise ConflictException("Another campaign is running - try again when it finishes")
+    res = await db[RECIPIENTS].update_many(
+        _retryable_query(c["_id"], now - RETRY_GAP),
+        [{"$set": {
+            "status": "queued", "next_at": now, "attempts": 0, "updated_at": now, "retry_at": now,
+            "retry_round": {"$add": [{"$ifNull": ["$retry_round", 0]}, 1]},
+            "last_reason": "$reason", "last_error": "$error",
+        }}, {"$unset": ["reason", "error", "error_code", "wamid", "delivery_status", "delivery_rank", "failed_at", "lease_until", "lease_owner"]}],
+    )
+    if not res.modified_count:
+        await _release_running_slot(db, c["_id"])
+        raise BadRequestException("Nobody is left to retry")
+    await db[CAMPAIGNS].update_one(
+        {"_id": c["_id"], "status": "done"},
+        {"$set": {"status": "sending", "last_retry_at": now, "last_retry_by": getattr(actor, "id", None) or "auto", "waiting_reason": None},
+         "$unset": {"finished_at": ""}, "$inc": {"retry_runs": 1}},
+    )
+    await recount(db, c["_id"])
+    return {"requeued": res.modified_count, **_public(await get_campaign(db, campaign_id))}
+
+
+def _inside_retry_window(now: datetime) -> bool:
+    hour = now.astimezone(IST).hour
+    return RETRY_WINDOW_IST[0] <= hour < RETRY_WINDOW_IST[1]
+
+
+async def auto_retry_sweep(db: AsyncIOMotorDatabase) -> int:
+    """Worker: a day after a campaign finished, retry the held-back people on its own - at most
+    twice per person, only between 10:00 and 19:00 IST, only while nothing else is running.
+    Returns how many people were put back in the queue."""
+    now = _utcnow()
+    if not _inside_retry_window(now):
+        return 0
+    if await db[CAMPAIGNS].find_one({"status": {"$in": [*ACTIVE_STATUSES, "enqueuing"]}}, {"_id": 1}):
+        return 0
+    queued = 0
+    recent = db[CAMPAIGNS].find({"status": "done", "finished_at": {"$gte": now - timedelta(days=6)}}, {"_id": 1}).sort("finished_at", 1)
+    async for c in recent:
+        if await db[RECIPIENTS].count_documents(_retryable_query(c["_id"], now - RETRY_GAP), limit=1):
+            try:
+                queued += int((await retry_failed(db, str(c["_id"])))["requeued"])
+            except (BadRequestException, ConflictException):
+                continue  # template not ready / another campaign took the slot: look again next sweep
+            break  # one campaign at a time
+    return queued
 
 
 # ----------------------------------------------------------------------
@@ -737,6 +909,11 @@ async def _claim_batch(db: AsyncIOMotorDatabase, campaign_oid: ObjectId, owner: 
     return rows
 
 
+def _params_of(c: dict) -> list[str]:
+    """The values for the template's {{n}} (campaigns from before templates were selectable have the one `message`)."""
+    return list(c["params"]) if c.get("params") is not None else [c["message"]]
+
+
 def classify(outcome: SendOutcome) -> tuple[str, str | None]:
     """(kind, reason): ok | retry | failed | skip | stop."""
     if outcome.ok:
@@ -759,7 +936,7 @@ async def _send_one(provider, c: dict, rec: dict, phone: str) -> tuple[SendOutco
     extra = {"kind": "campaign", "campaign_id": str(c["_id"]), "campaign_recipient_id": str(rec["_id"])}
     try:
         outcome = await provider.send_header_image_template_outcome(
-            phone, c["template_name"], c.get("template_language") or FESTIVAL_TEMPLATE_LANGUAGE, c["image_url"], [c["message"]], extra=extra,
+            phone, c["template_name"], c.get("template_language") or FESTIVAL_TEMPLATE_LANGUAGE, c["image_url"], _params_of(c), extra=extra,
         )
     except Exception as exc:  # noqa: BLE001 - one bad send never kills the pass
         logger.exception("Campaign send raised for %s", mask_phone(phone))
@@ -797,7 +974,8 @@ async def _drain_batch(db: AsyncIOMotorDatabase, provider, c: dict, rows: list[d
         elif phone in staff or f"91{phone}" in staff or is_business_whatsapp_number(phone):
             finish(rec, {"status": "skipped", "reason": "staff_number"})
         elif rec.get("_recovered") and (prev := await db.whatsapp_outbox.find_one(
-                {"campaign_recipient_id": str(rec["_id"]), "ok": {"$ne": False}}, {"wamid": 1})):
+                {"campaign_recipient_id": str(rec["_id"]), "ok": {"$ne": False},
+                 **({"created_at": {"$gte": rec["retry_at"]}} if rec.get("retry_at") else {})}, {"wamid": 1})):
             # The previous owner died after Meta took the message: never send twice.
             finish(rec, {"status": "sent", "sent_at": now, "wamid": prev.get("wamid"), "recovered": True})
             sent += 1
@@ -895,7 +1073,7 @@ async def run_pass(db: AsyncIOMotorDatabase, budget_seconds: float = 20.0, bucke
         await db[CAMPAIGNS].update_one(
             {"_id": c["_id"]}, {"$set": {"drain_lease_until": _utcnow() + timedelta(seconds=DRAIN_LEASE_SECONDS)}}
         )
-        tpl = await template_state(db)
+        tpl = await template_state(db, c.get("template_name"))
         if not tpl["ready"]:
             await stop_campaign(db, c["_id"], f"The template stopped being usable ({tpl['status']})")
             break

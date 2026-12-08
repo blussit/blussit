@@ -10,7 +10,8 @@ from motor.motor_asyncio import AsyncIOMotorDatabase
 
 from app.controllers.upload_controller import UploadController
 from app.core.dependencies import CurrentUser, get_db, require_admin
-from app.core.exceptions import BadRequestException
+from app.core.config import settings
+from app.core.exceptions import BadRequestException, NotFoundException
 from app.core.responses import success
 from app.core.storage import record_photo_upload, save_photo_upload
 from app.schemas.whatsapp_campaign_schema import (
@@ -19,8 +20,10 @@ from app.schemas.whatsapp_campaign_schema import (
     CampaignUpdate,
     SelectionBody,
     SendBody,
+    TemplateCreate,
 )
 from app.services import whatsapp_campaign_service as svc
+from app.services.whatsapp_campaign_template import list_campaign_templates, submit_campaign_template
 from app.services.audit_service import AuditService
 
 router = APIRouter(prefix="/whatsapp/campaigns", tags=["WhatsApp Campaigns"])
@@ -84,6 +87,37 @@ async def submit_template(admin: CurrentUser = Depends(require_admin), db: Async
     return success(result, result["message"])
 
 
+@router.get("/templates")
+async def list_templates(refresh: bool = False, admin: CurrentUser = Depends(require_admin), db: AsyncIOMotorDatabase = Depends(get_db)):
+    """The picture-header templates a campaign can use. `refresh` first asks Meta for the latest
+    review results (at most about once every 20 seconds, so a button can't hammer Meta)."""
+    if refresh and settings.WHATSAPP_PROVIDER == "meta_cloud":
+        from app.services.whatsapp_crm_service import WhatsAppCrmService
+
+        await WhatsAppCrmService(db).sync_templates_if_due(max_age_minutes=0.33)
+    return success({"items": await list_campaign_templates(db), "log_mode": settings.WHATSAPP_PROVIDER != "meta_cloud"})
+
+
+@router.post("/templates")
+async def create_template(body: TemplateCreate, admin: CurrentUser = Depends(require_admin), db: AsyncIOMotorDatabase = Depends(get_db)):
+    """Write a new template and send it to Meta. Nothing is pre-filled: the message is exactly what the admin typed."""
+    view = await submit_campaign_template(db, admin.id, body.title, body.body, body.footer, body.examples)
+    await _audit(db).log_action(admin.id, admin.role, "CREATE_CAMPAIGN_TEMPLATE", "whatsapp", view["name"], {"status": view["status"]})
+    return success(view, "Template sent to Meta - usually approved within minutes to a few hours" if view["status"] != "APPROVED" else "Template saved")
+
+
+@router.post("/templates/{name}/hide")
+async def hide_template(name: str, admin: CurrentUser = Depends(require_admin), db: AsyncIOMotorDatabase = Depends(get_db)):
+    """Take a template off the list (it stays on Meta; a rejected or old one just clutters the picker)."""
+    res = await db.whatsapp_templates.update_one(
+        {"name": name, "$or": [{"kind": "campaign"}, {"header_format": "IMAGE"}]}, {"$set": {"disabled": True}}
+    )
+    if not res.matched_count:
+        raise NotFoundException("Template not found")
+    await _audit(db).log_action(admin.id, admin.role, "HIDE_CAMPAIGN_TEMPLATE", "whatsapp", name, {})
+    return success(None, "Template removed from the list")
+
+
 @router.post("/image")
 async def upload_image(file: UploadFile = File(...), admin: CurrentUser = Depends(require_admin), db: AsyncIOMotorDatabase = Depends(get_db)):
     """The festival picture: JPEG or PNG, up to 5 MB, stored on the public
@@ -111,7 +145,7 @@ async def upload_image(file: UploadFile = File(...), admin: CurrentUser = Depend
 
 @router.post("")
 async def create_campaign(body: CampaignCreate, admin: CurrentUser = Depends(require_admin), db: AsyncIOMotorDatabase = Depends(get_db)):
-    c = await svc.create_draft(db, admin, body.name, body.message, body.image_url)
+    c = await svc.create_draft(db, admin, body.name, body.message, body.image_url, body.template_name, body.params)
     await _audit(db).log_action(admin.id, admin.role, "CREATE_CAMPAIGN", "whatsapp", str(c["_id"]), {"name": c["name"]})
     return success(svc._public(c), "Campaign saved")
 
@@ -156,6 +190,14 @@ async def send(campaign_id: str, body: SendBody, admin: CurrentUser = Depends(re
             {"recipients": result["total_recipients"], "cost_estimate_paise": result["cost_estimate_paise"], "selection": result["selection_summary"]},
         )
     return success(result, "Campaign queued - sending has started")
+
+
+@router.post("/{campaign_id}/retry")
+async def retry(campaign_id: str, admin: CurrentUser = Depends(require_admin), db: AsyncIOMotorDatabase = Depends(get_db)):
+    """Try the held-back people again (at most twice each, a day apart, never numbers that are not on WhatsApp)."""
+    result = await svc.retry_failed(db, campaign_id, admin)
+    await _audit(db).log_action(admin.id, admin.role, "RETRY_CAMPAIGN", "whatsapp", campaign_id, {"requeued": result["requeued"]})
+    return success(result, f"{result['requeued']} messages are being sent again")
 
 
 @router.post("/{campaign_id}/cancel")
