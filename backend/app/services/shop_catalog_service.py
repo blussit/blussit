@@ -18,6 +18,7 @@ from app.schemas.shop_schema import (
     AdminReviewCreate, OfferCreate, OfferUpdate, ProductCreate, ProductUpdate, ReviewCreate, ReviewModerate,
     ShopCategoryCreate, ShopCategoryUpdate, ShopSettingsUpdate, StockAdjust,
 )
+from app.services.shop_geo import STATES, effective_states
 from app.utils.serializers import serialize_doc, serialize_list
 from app.utils.text import slugify
 
@@ -34,6 +35,7 @@ DEFAULT_SETTINGS: dict[str, Any] = {
     "cod_fee": 0,
     "returns_note": "",
     "default_low_stock_threshold": 5,
+    "delivery_states": [],  # only used once a GSTIN is saved; empty = all of India
 }
 LOW_STOCK_HINT = 5  # "Only N left" shows on the storefront at or below this many
 
@@ -444,6 +446,8 @@ class ShopCatalogService:
             data["gstin"] = None
         if "invoice_prefix" in data and data["invoice_prefix"]:
             data["invoice_prefix"] = re.sub(r"[^A-Z0-9]", "", data["invoice_prefix"].upper()) or "BLS"
+        if data.get("delivery_states") is not None:
+            data["delivery_states"] = [x for x in dict.fromkeys(data["delivery_states"]) if x in STATES]
         data = {k: v for k, v in data.items() if v is not None or k == "gstin"}
         data["updated_at"] = now()
         await self.db.shop_settings.update_one({"_id": "main"}, {"$set": data}, upsert=True)
@@ -451,4 +455,6 @@ class ShopCatalogService:
 
     async def public_settings(self) -> dict:
         s = await self.get_settings()
-        return {k: s[k] for k in ("shipping_fee", "free_shipping_above", "cod_enabled", "cod_fee", "returns_note")}
+        out = {k: s[k] for k in ("shipping_fee", "free_shipping_above", "cod_enabled", "cod_fee", "returns_note")}
+        out["delivery_states"] = effective_states(s.get("gstin"), s.get("delivery_states"))
+        return out

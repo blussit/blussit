@@ -1,0 +1,408 @@
+"""Shop orders: server-side pricing, stock held while payment is pending, Razorpay or COD, cancel + refund, status flow, sales.
+
+Prices always come from the database (a cart from the browser only says WHAT and HOW MANY). Stock is taken atomically when the
+order is created and put back if it is cancelled, expires unpaid, or is returned. A combo line is expanded into its component
+products for stock. Online orders wait for payment (held for HOLD_MINUTES); COD orders are confirmed straight away.
+"""
+import hashlib
+import hmac
+import logging
+from datetime import timedelta
+from typing import Any, Optional
+
+from bson import ObjectId
+from motor.motor_asyncio import AsyncIOMotorDatabase
+from pymongo import ReturnDocument
+
+from app.core.config import settings
+from app.core.exceptions import BadRequestException, ConflictException, ForbiddenException, NotFoundException
+from app.schemas.shop_schema import CartLine, OrderCancel, OrderCreate, OrderStatusChange, QuoteRequest, VerifyShopPayment
+from app.services.payment_service import _expected_signature, _razorpay_client, _rzp
+from app.services.shop_bundle_service import ShopBundleService
+from app.services.shop_catalog_service import ShopCatalogService, best_offer, now, offer_covers, offer_discount, offer_is_live
+from app.services.shop_geo import check_destination, effective_states
+from app.utils.serializers import serialize_doc, serialize_list
+
+logger = logging.getLogger(__name__)
+
+HOLD_MINUTES = 30
+COUNTED = ("confirmed", "packed", "shipped", "delivered")  # orders that count as sales
+NEXT_STATUS = {"confirmed": {"packed", "shipped"}, "packed": {"shipped"}, "shipped": {"delivered", "returned"}, "delivered": {"returned"}}
+STATUS_LABEL = {"pending_payment": "Waiting For Payment", "confirmed": "Confirmed", "packed": "Packed", "shipped": "Shipped", "delivered": "Delivered", "cancelled": "Cancelled", "returned": "Returned"}
+
+
+def _oid(value: str, what: str = "Order") -> ObjectId:
+    if not isinstance(value, str) or not ObjectId.is_valid(value):
+        raise NotFoundException(f"{what} not found")
+    return ObjectId(value)
+
+
+class ShopOrderService:
+    def __init__(self, db: AsyncIOMotorDatabase):
+        self.db = db
+        self.catalog = ShopCatalogService(db)
+        self.bundles = ShopBundleService(db)
+
+    # ───────────── pricing ─────────────
+    async def price_cart(self, items: list[CartLine], payment_method: str = "online", state: Optional[str] = None, pincode: Optional[str] = None) -> dict:
+        merged: dict[tuple[str, str], int] = {}
+        for it in items:
+            merged[(it.kind, it.id)] = merged.get((it.kind, it.id), 0) + it.qty
+        if any(q > 10 for q in merged.values()):
+            raise BadRequestException("You can order at most 10 of one item at a time")
+        cfg = await self.catalog.get_settings()
+        offers = await self.catalog._live_offers()
+        lines: list[dict] = []
+        issues: list[dict] = []
+        stock: dict[str, int] = {}
+        names: dict[str, str] = {}
+        for (kind, ident), qty in merged.items():
+            if not ObjectId.is_valid(ident):
+                raise BadRequestException("An item in your cart is no longer available")
+            if kind == "product":
+                p = await self.db.shop_products.find_one({"_id": ObjectId(ident), "is_deleted": {"$ne": True}, "is_active": True})
+                if not p:
+                    raise BadRequestException("An item in your cart is no longer available")
+                _, unit = best_offer(p, offers)
+                lines.append({"kind": "product", "id": ident, "name": p["name"], "size_label": p.get("size_label", ""), "image": (p.get("images") or [None])[0], "qty": qty, "unit_price": unit, "mrp": round(float(p["mrp"])) if p.get("mrp") else None, "line_total": unit * qty, "category_id": p.get("category_id")})
+                names[ident] = p["name"]
+                if p.get("track_stock", True):
+                    stock[ident] = stock.get(ident, 0) + qty
+            else:
+                c = await self.db.shop_combos.find_one({"_id": ObjectId(ident), "is_deleted": {"$ne": True}, "is_active": True})
+                if not c:
+                    raise BadRequestException("A combo in your cart is no longer available")
+                view = (await self.bundles._combo_views([c]))[0]
+                if not view["items"] or len(view["items"]) < len(c["items"]):
+                    raise BadRequestException(f"{c['title']} is not available right now")
+                lines.append({"kind": "combo", "id": ident, "name": c["title"], "size_label": f"{len(c['items'])} products", "image": c.get("image") or (view["items"][0].get("image")), "qty": qty, "unit_price": view["price"], "mrp": view["regular_total"], "line_total": view["price"] * qty, "category_id": None, "components": [{"product_id": i["product_id"], "name": i["name"], "qty": i["qty"]} for i in view["items"]]})
+                for comp in c["items"]:
+                    prod = await self.db.shop_products.find_one({"_id": ObjectId(comp["product_id"])})
+                    names[comp["product_id"]] = prod["name"] if prod else "an item"
+                    if prod and prod.get("track_stock", True):
+                        stock[comp["product_id"]] = stock.get(comp["product_id"], 0) + comp["qty"] * qty
+        for pid, need in stock.items():
+            row = await self.db.shop_products.find_one({"_id": ObjectId(pid)}, {"stock_qty": 1})
+            have = int((row or {}).get("stock_qty") or 0)
+            if have < need:
+                issues.append({"id": pid, "message": f"{names.get(pid, 'An item')}: only {have} left" if have > 0 else f"{names.get(pid, 'An item')} is out of stock"})
+
+        subtotal = sum(l["line_total"] for l in lines)
+        discount, discount_label = 0, None
+        for o in offers:
+            need = float(o.get("min_cart_value") or 0)
+            if need <= 0 or not offer_is_live(o) or subtotal < need:
+                continue
+            base = sum(l["line_total"] for l in lines if l["kind"] == "product" and offer_covers(o, {"_id": ObjectId(l["id"]), "category_id": l["category_id"]}))
+            d = round(offer_discount(o, base)) if base else 0
+            if d > discount:
+                discount, discount_label = d, o.get("badge_text") or o.get("title")
+        after = subtotal - discount
+        free_at = float(cfg.get("free_shipping_above") or 0)
+        shipping = 0 if (free_at > 0 and after >= free_at) else round(float(cfg.get("shipping_fee") or 0))
+        cod_fee = 0
+        if payment_method == "cod":
+            if not cfg.get("cod_enabled"):
+                raise BadRequestException("Cash on delivery is not available")
+            cod_fee = round(float(cfg.get("cod_fee") or 0))
+        allowed = effective_states(cfg.get("gstin"), cfg.get("delivery_states"))
+        delivery_error = check_destination(state, pincode, allowed) if state and pincode else None
+        for l in lines:
+            l.pop("category_id", None)
+        return {"lines": lines, "stock_lines": stock, "subtotal": subtotal, "discount": discount, "discount_label": discount_label, "shipping_fee": shipping, "cod_fee": cod_fee,
+                "total": after + shipping + cod_fee, "free_shipping_above": free_at, "payment_method": payment_method, "allowed_states": allowed, "delivery_error": delivery_error, "issues": issues, "can_order": not issues and not delivery_error}
+
+    async def quote(self, p: QuoteRequest) -> dict:
+        q = await self.price_cart(p.items, p.payment_method, p.state, p.pincode)
+        q.pop("stock_lines", None)
+        return q
+
+    # ───────────── stock ─────────────
+    async def _move(self, pid: str, delta: int, reason: str, note: str, qty_after: int, ref: str) -> None:
+        await self.db.shop_stock_moves.insert_one({"product_id": pid, "delta": delta, "reason": reason, "note": note, "by": None, "qty_after": qty_after, "ref": ref, "created_at": now()})
+
+    async def _take_stock(self, lines: dict[str, int], order_no: str) -> None:
+        taken: list[tuple[str, int]] = []
+        try:
+            for pid, qty in lines.items():
+                row = await self.db.shop_products.find_one_and_update({"_id": ObjectId(pid), "is_deleted": {"$ne": True}, "is_active": True, "stock_qty": {"$gte": qty}}, {"$inc": {"stock_qty": -qty}, "$set": {"updated_at": now()}}, return_document=ReturnDocument.AFTER)
+                if not row:
+                    cur = await self.db.shop_products.find_one({"_id": ObjectId(pid)}, {"name": 1, "stock_qty": 1})
+                    raise ConflictException(f"{(cur or {}).get('name', 'An item')} just sold out or has fewer units left - please update your cart")
+                taken.append((pid, qty))
+                await self._move(pid, -qty, "sale", f"Order {order_no}", int(row["stock_qty"]), order_no)
+        except Exception:
+            await self._give_back(dict(taken), order_no, "Order could not be placed")
+            raise
+
+    async def _give_back(self, lines: dict[str, int], order_no: str, why: str) -> None:
+        for pid, qty in lines.items():
+            row = await self.db.shop_products.find_one_and_update({"_id": ObjectId(pid)}, {"$inc": {"stock_qty": qty}, "$set": {"updated_at": now()}}, return_document=ReturnDocument.AFTER)
+            if row:
+                await self._move(pid, qty, "order_cancel", f"{why} ({order_no})", int(row["stock_qty"]), order_no)
+
+    # ───────────── create ─────────────
+    async def _next_number(self) -> str:
+        row = await self.db.shop_counters.find_one_and_update({"_id": "order"}, {"$inc": {"seq": 1}}, upsert=True, return_document=ReturnDocument.AFTER)
+        return f"ORD-{int(row['seq']):06d}"
+
+    def _view(self, doc: dict, admin: bool = False) -> dict:
+        out = serialize_doc(doc)
+        out["status_label"] = STATUS_LABEL.get(doc["status"], doc["status"])
+        for k in ("razorpay_signature",):
+            out.pop(k, None)
+        out["payment"] = {k: v for k, v in (out.get("payment") or {}).items() if admin or k in ("method", "status", "paid_at", "refund_status")}
+        if not admin:
+            for k in ("stock_lines", "stock_held", "customer_id", "events"):
+                out.pop(k, None)
+            out["timeline"] = [{"status": e["status"], "label": STATUS_LABEL.get(e["status"], e["status"]), "at": e["at"]} for e in out.get("timeline", [])]
+        return out
+
+    async def create(self, user: dict, p: OrderCreate) -> dict:
+        if user.get("role") != "customer":
+            raise ForbiddenException("Please sign in with a customer account to order")
+        a = p.address
+        q = await self.price_cart(p.items, p.payment_method, a.state, a.pincode)
+        if q["delivery_error"]:
+            raise BadRequestException(q["delivery_error"])
+        if q["issues"]:
+            raise ConflictException(q["issues"][0]["message"])
+        order_no = await self._next_number()
+        await self._take_stock(q["stock_lines"], order_no)
+        online = p.payment_method == "online"
+        ts = now()
+        doc: dict[str, Any] = {
+            "order_no": order_no, "customer_id": str(user["_id"]), "customer_name": user.get("full_name"), "items": q["lines"], "stock_lines": q["stock_lines"], "stock_held": True,
+            "subtotal": q["subtotal"], "discount": q["discount"], "discount_label": q["discount_label"], "shipping_fee": q["shipping_fee"], "cod_fee": q["cod_fee"], "total": q["total"],
+            "address": {**a.model_dump(), "name": a.name.strip()}, "status": "pending_payment" if online else "confirmed",
+            "payment": {"method": p.payment_method, "status": "pending" if online else "cod_pending"},
+            "held_until": ts + timedelta(minutes=HOLD_MINUTES) if online else None,
+            "timeline": [{"status": "pending_payment" if online else "confirmed", "at": ts, "by": "customer", "note": ""}],
+            "is_deleted": False, "created_at": ts, "updated_at": ts,
+        }
+        res = await self.db.shop_orders.insert_one(doc)
+        oid = res.inserted_id
+        checkout = None
+        if online:
+            try:
+                rz = await _rzp(_razorpay_client().order.create, {"amount": q["total"] * 100, "currency": "INR", "receipt": order_no, "notes": {"purpose": "shop", "order_no": order_no}})
+            except Exception as exc:  # noqa: BLE001 - never leave stock held for an order that can't be paid
+                await self._give_back(q["stock_lines"], order_no, "Payment could not be started")
+                await self.db.shop_orders.update_one({"_id": oid}, {"$set": {"status": "cancelled", "stock_held": False, "updated_at": now()}, "$push": {"timeline": {"status": "cancelled", "at": now(), "by": "system", "note": "Payment could not be started"}}})
+                if isinstance(exc, BadRequestException):
+                    raise
+                raise BadRequestException(f"Couldn't start the payment - please try again. ({type(exc).__name__})") from exc
+            await self.db.shop_orders.update_one({"_id": oid}, {"$set": {"payment.razorpay_order_id": rz["id"]}})
+            checkout = {"order_id": rz["id"], "amount": q["total"] * 100, "currency": "INR", "key_id": settings.RAZORPAY_KEY_ID, "mode": settings.razorpay_mode, "description": f"Blussit order {order_no}"}
+        fresh = await self.db.shop_orders.find_one({"_id": oid})
+        return {"order": self._view(fresh), "checkout": checkout}
+
+    # ───────────── payment ─────────────
+    async def verify_payment(self, user: dict, order_id: str, p: VerifyShopPayment) -> dict:
+        order = await self.db.shop_orders.find_one({"_id": _oid(order_id), "customer_id": str(user["_id"])})
+        if not order or (order.get("payment") or {}).get("razorpay_order_id") != p.razorpay_order_id:
+            raise NotFoundException("Order not found")
+        if not hmac.compare_digest(_expected_signature(p.razorpay_order_id, p.razorpay_payment_id), p.razorpay_signature):
+            raise BadRequestException("Payment verification failed - the signature doesn't match. No money was applied.")
+        client = _razorpay_client()
+        try:
+            pay = await _rzp(client.payment.fetch, p.razorpay_payment_id)
+        except Exception as exc:  # noqa: BLE001
+            raise ConflictException("We are still confirming your payment. Please check My Orders in a minute.") from exc
+        if pay.get("order_id") != p.razorpay_order_id:
+            raise BadRequestException("That payment does not belong to this order")
+        if pay.get("status") == "authorized":
+            try:
+                pay = await _rzp(client.payment.capture, p.razorpay_payment_id, int(pay["amount"]), {"currency": "INR"})
+            except Exception as exc:  # noqa: BLE001
+                raise ConflictException("We are still confirming your payment. Please check My Orders in a minute.") from exc
+        if pay.get("status") == "failed":
+            raise BadRequestException("This payment didn't go through at the bank - no money was taken. Please try again.")
+        if pay.get("status") != "captured":
+            raise ConflictException("We are still confirming your payment. Please check My Orders in a minute.")
+        if int(pay.get("amount") or 0) != int(order["total"]) * 100:
+            await self._flag(order, f"Captured {pay.get('amount')} paise but the order is {int(order['total']) * 100} paise - check and refund")
+            raise ConflictException("We could not match your payment to the order amount. Our team will contact you.")
+        fresh = await self._apply_paid(order, pay["id"], "verify")
+        return self._view(fresh)
+
+    async def settle_from_webhook(self, order: dict, payment: dict) -> str:
+        if payment.get("status") != "captured":
+            return "ignored"
+        if int(payment.get("amount") or 0) != int(order["total"]) * 100:
+            await self._flag(order, f"Webhook captured {payment.get('amount')} paise but the order is {int(order['total']) * 100} paise - check and refund")
+            return "amount_mismatch"
+        return (await self._apply_paid(order, payment["id"], "webhook"))["status"]
+
+    async def _flag(self, order: dict, note: str) -> None:
+        logger.error("Shop order %s: %s", order.get("order_no"), note)
+        await self.db.shop_orders.update_one({"_id": order["_id"]}, {"$set": {"needs_attention": note, "updated_at": now()}})
+
+    async def _apply_paid(self, order: dict, payment_id: str, via: str) -> dict:
+        ts = now()
+        claimed = await self.db.shop_orders.find_one_and_update(
+            {"_id": order["_id"], "status": "pending_payment", "payment.status": "pending"},
+            {"$set": {"status": "confirmed", "payment.status": "paid", "payment.razorpay_payment_id": payment_id, "payment.paid_at": ts, "payment.via": via, "held_until": None, "updated_at": ts}, "$push": {"timeline": {"status": "confirmed", "at": ts, "by": "payment", "note": ""}}},
+            return_document=ReturnDocument.AFTER,
+        )
+        if claimed:
+            return claimed
+        cur = await self.db.shop_orders.find_one({"_id": order["_id"]})
+        if (cur.get("payment") or {}).get("status") == "paid":
+            return cur  # already settled (verify and webhook race)
+        if cur["status"] == "cancelled" and cur.get("payment", {}).get("status") == "pending":
+            # Paid after the hold lapsed. Take the stock again if it is still there, otherwise refund.
+            try:
+                await self._take_stock(cur.get("stock_lines") or {}, cur["order_no"])
+            except ConflictException:
+                await self.db.shop_orders.update_one({"_id": cur["_id"]}, {"$set": {"payment.razorpay_payment_id": payment_id, "payment.status": "paid", "payment.paid_at": ts, "updated_at": ts}})
+                cur = await self.db.shop_orders.find_one({"_id": cur["_id"]})
+                await self._refund(cur, "Order had expired and the items sold out")
+                return await self.db.shop_orders.find_one({"_id": cur["_id"]})
+            revived = await self.db.shop_orders.find_one_and_update(
+                {"_id": cur["_id"], "status": "cancelled"},
+                {"$set": {"status": "confirmed", "stock_held": True, "payment.status": "paid", "payment.razorpay_payment_id": payment_id, "payment.paid_at": ts, "payment.via": via, "updated_at": ts}, "$push": {"timeline": {"status": "confirmed", "at": ts, "by": "payment", "note": "Paid after the hold expired"}}},
+                return_document=ReturnDocument.AFTER,
+            )
+            return revived or cur
+        return cur
+
+    async def _refund(self, order: dict, why: str) -> None:
+        pay = order.get("payment") or {}
+        pid = pay.get("razorpay_payment_id")
+        if pay.get("method") != "online" or pay.get("status") != "paid" or not pid:
+            return
+        try:
+            r = await _rzp(_razorpay_client().payment.refund, pid, {"amount": int(order["total"]) * 100, "notes": {"order_no": order["order_no"], "reason": why[:100]}})
+            upd = {"payment.status": "refunded", "payment.refund_id": r.get("id"), "payment.refund_status": "refunded", "payment.refunded_at": now()}
+        except Exception as exc:  # noqa: BLE001 - never lose the fact that money is owed back
+            logger.exception("Refund failed for shop order %s", order["order_no"])
+            upd = {"payment.refund_status": "refund_due", "needs_attention": f"Refund failed ({type(exc).__name__}) - refund this order manually"}
+        await self.db.shop_orders.update_one({"_id": order["_id"]}, {"$set": {**upd, "updated_at": now()}})
+
+    # ───────────── cancel / status ─────────────
+    async def cancel(self, order_id: str, reason: str, *, actor: str, customer_id: Optional[str] = None) -> dict:
+        order = await self.db.shop_orders.find_one({"_id": _oid(order_id)})
+        if not order or (customer_id and order["customer_id"] != customer_id):
+            raise NotFoundException("Order not found")
+        allowed = ("pending_payment", "confirmed") if actor == "customer" else ("pending_payment", "confirmed", "packed")
+        if order["status"] not in allowed:
+            raise ConflictException("This order can no longer be cancelled" if order["status"] != "cancelled" else "This order is already cancelled")
+        ts = now()
+        claimed = await self.db.shop_orders.find_one_and_update(
+            {"_id": order["_id"], "status": order["status"]},
+            {"$set": {"status": "cancelled", "cancel_reason": reason.strip(), "cancelled_by": actor, "stock_held": False, "updated_at": ts}, "$push": {"timeline": {"status": "cancelled", "at": ts, "by": actor, "note": reason.strip()}}},
+            return_document=ReturnDocument.BEFORE,
+        )
+        if not claimed:
+            raise ConflictException("This order just changed - please refresh")
+        if claimed.get("stock_held"):
+            await self._give_back(claimed.get("stock_lines") or {}, claimed["order_no"], "Order cancelled")
+        fresh = await self.db.shop_orders.find_one({"_id": order["_id"]})
+        await self._refund(fresh, reason or "Order cancelled")
+        return await self.db.shop_orders.find_one({"_id": order["_id"]})
+
+    async def set_status(self, order_id: str, p: OrderStatusChange, actor_id: str) -> dict:
+        order = await self.db.shop_orders.find_one({"_id": _oid(order_id)})
+        if not order:
+            raise NotFoundException("Order not found")
+        if p.status not in NEXT_STATUS.get(order["status"], set()):
+            raise ConflictException(f"An order that is {STATUS_LABEL.get(order['status'], order['status'])} cannot be marked {STATUS_LABEL[p.status]}")
+        ts = now()
+        upd: dict[str, Any] = {"status": p.status, "updated_at": ts}
+        if p.status == "delivered" and order["payment"]["method"] == "cod":
+            upd["payment.status"] = "cod_collected"
+        if p.status == "returned":
+            upd["return_note"] = p.note.strip()
+            if (order["payment"].get("status") == "paid"):
+                upd["payment.refund_status"] = "refund_due"
+        claimed = await self.db.shop_orders.find_one_and_update({"_id": order["_id"], "status": order["status"]}, {"$set": upd, "$push": {"timeline": {"status": p.status, "at": ts, "by": actor_id, "note": p.note.strip()}}}, return_document=ReturnDocument.AFTER)
+        if not claimed:
+            raise ConflictException("This order just changed - please refresh")
+        if p.status == "returned" and p.restock:
+            await self.db.shop_orders.update_one({"_id": order["_id"]}, {"$set": {"stock_held": False}})
+            for pid, qty in (claimed.get("stock_lines") or {}).items():
+                row = await self.db.shop_products.find_one_and_update({"_id": ObjectId(pid)}, {"$inc": {"stock_qty": qty}}, return_document=ReturnDocument.AFTER)
+                if row:
+                    await self._move(pid, qty, "return", f"Returned order {claimed['order_no']}", int(row["stock_qty"]), claimed["order_no"])
+        return self._view(await self.db.shop_orders.find_one({"_id": order["_id"]}), admin=True)
+
+    async def refund_order(self, order_id: str) -> dict:
+        order = await self.db.shop_orders.find_one({"_id": _oid(order_id)})
+        if not order:
+            raise NotFoundException("Order not found")
+        if order["status"] not in ("returned", "cancelled") or (order.get("payment") or {}).get("status") != "paid":
+            raise ConflictException("Only a paid order that is cancelled or returned can be refunded")
+        await self._refund(order, "Refund by admin")
+        return self._view(await self.db.shop_orders.find_one({"_id": order["_id"]}), admin=True)
+
+    async def expire_unpaid(self) -> int:
+        """Sweep: an online order unpaid after the hold is cancelled and its stock returned - unless Razorpay says it was paid."""
+        due = await self.db.shop_orders.find({"status": "pending_payment", "held_until": {"$lt": now()}}).to_list(50)
+        done = 0
+        for o in due:
+            rz = (o.get("payment") or {}).get("razorpay_order_id")
+            try:
+                if rz:
+                    pays = (await _rzp(_razorpay_client().order.payments, rz)).get("items") or []
+                    cap = next((x for x in pays if x.get("status") == "captured"), None)
+                    if cap:
+                        await self.settle_from_webhook(o, cap)
+                        continue
+            except Exception:  # noqa: BLE001 - can't ask the gateway: leave it for the next pass rather than cancel a possibly-paid order
+                logger.warning("Shop order %s: could not check the gateway, will retry", o.get("order_no"))
+                continue
+            try:
+                await self.cancel(str(o["_id"]), "Payment not completed in time", actor="system")
+                done += 1
+            except ConflictException:
+                pass
+        return done
+
+    # ───────────── reads ─────────────
+    async def my_orders(self, user_id: str) -> list[dict]:
+        rows = await self.db.shop_orders.find({"customer_id": user_id}).sort("created_at", -1).to_list(100)
+        return [self._view(r) for r in rows]
+
+    async def my_order(self, user_id: str, order_id: str) -> dict:
+        row = await self.db.shop_orders.find_one({"_id": _oid(order_id), "customer_id": user_id})
+        if not row:
+            raise NotFoundException("Order not found")
+        return self._view(row)
+
+    async def admin_list(self, status: str = "", q: str = "", page: int = 1, page_size: int = 20) -> tuple[list[dict], int]:
+        import re
+        f: dict = {"is_deleted": {"$ne": True}}
+        if status == "needs_attention":
+            f["needs_attention"] = {"$exists": True}
+        elif status:
+            f["status"] = status
+        if q.strip():
+            rx = re.escape(q.strip())
+            f["$or"] = [{"order_no": {"$regex": rx, "$options": "i"}}, {"address.name": {"$regex": rx, "$options": "i"}}, {"address.phone": {"$regex": rx}}]
+        total = await self.db.shop_orders.count_documents(f)
+        rows = await self.db.shop_orders.find(f).sort("created_at", -1).skip((page - 1) * page_size).limit(page_size).to_list(page_size)
+        return [self._view(r, admin=True) for r in rows], total
+
+    async def admin_get(self, order_id: str) -> dict:
+        row = await self.db.shop_orders.find_one({"_id": _oid(order_id)})
+        if not row:
+            raise NotFoundException("Order not found")
+        return self._view(row, admin=True)
+
+    async def sales(self, days: int = 30) -> dict:
+        days = max(1, min(days, 365))
+        since = now() - timedelta(days=days)
+        match = {"status": {"$in": list(COUNTED)}, "created_at": {"$gte": since}, "is_deleted": {"$ne": True}}
+        by_day = await self.db.shop_orders.aggregate([{"$match": match}, {"$group": {"_id": {"$dateToString": {"format": "%Y-%m-%d", "date": "$created_at", "timezone": "Asia/Kolkata"}}, "revenue": {"$sum": "$total"}, "orders": {"$sum": 1}}}, {"$sort": {"_id": 1}}]).to_list(400)
+        tot = await self.db.shop_orders.aggregate([{"$match": match}, {"$group": {"_id": None, "revenue": {"$sum": "$total"}, "orders": {"$sum": 1}}}]).to_list(1)
+        units: dict[str, int] = {}
+        for o in await self.db.shop_orders.find(match, {"stock_lines": 1}).to_list(5000):
+            for pid, qty in (o.get("stock_lines") or {}).items():
+                units[pid] = units.get(pid, 0) + qty
+        names = {str(p["_id"]): p["name"] for p in await self.db.shop_products.find({"_id": {"$in": [ObjectId(i) for i in units]}}, {"name": 1}).to_list(200)} if units else {}
+        top = sorted(units.items(), key=lambda kv: kv[1], reverse=True)[:5]
+        counts = {r["_id"]: r["n"] for r in await self.db.shop_orders.aggregate([{"$match": {"is_deleted": {"$ne": True}}}, {"$group": {"_id": "$status", "n": {"$sum": 1}}}]).to_list(20)}
+        revenue, orders = (tot[0]["revenue"], tot[0]["orders"]) if tot else (0, 0)
+        return {"days": days, "revenue": revenue, "orders": orders, "avg_order": round(revenue / orders) if orders else 0, "by_day": [{"day": r["_id"], "revenue": r["revenue"], "orders": r["orders"]} for r in by_day],
+                "top_products": [{"product_id": pid, "name": names.get(pid, "Removed product"), "units": n} for pid, n in top], "status_counts": counts, "to_pack": counts.get("confirmed", 0), "needs_attention": await self.db.shop_orders.count_documents({"needs_attention": {"$exists": True}})}

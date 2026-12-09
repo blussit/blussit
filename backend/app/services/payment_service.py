@@ -2207,6 +2207,11 @@ class PaymentService:
             order_id = payment.get("order_id") or entity("order").get("id")
             if not payment.get("id") or not order_id or payment.get("status") != "captured":
                 return "ignored"
+            shop_order = await self.db.shop_orders.find_one({"payment.razorpay_order_id": order_id})
+            if shop_order:  # a Shop order: it has its own settlement (stock, invoice), never the bookings flow
+                from app.services.shop_order_service import ShopOrderService
+
+                return await ShopOrderService(self.db).settle_from_webhook(shop_order, payment)
             doc = await self.orders.find_one({"razorpay_order_id": order_id})
             if not doc or doc.get("kind"):
                 return "unknown_order"  # e.g. a payment link's own order — payment_link.paid covers it

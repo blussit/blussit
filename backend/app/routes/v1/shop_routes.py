@@ -11,12 +11,13 @@ from app.core.responses import paginated, success
 from app.routes.v1.catalog_routes import upload_catalogue_image
 from app.schemas.shop_schema import (
     AdminReviewCreate, OfferCreate, OfferUpdate, ProductCreate, ProductUpdate, ReviewCreate, ReviewModerate,
-    CollectionCreate, CollectionUpdate, ComboCreate, ComboUpdate,
+    CollectionCreate, CollectionUpdate, ComboCreate, ComboUpdate, OrderCancel, OrderCreate, OrderStatusChange, QuoteRequest, VerifyShopPayment,
     ShopCategoryCreate, ShopCategoryUpdate, ShopSettingsUpdate, StockAdjust,
 )
 from app.services.audit_service import AuditService
 from app.services.shop_bundle_service import ShopBundleService
 from app.services.shop_catalog_service import ShopCatalogService
+from app.services.shop_order_service import ShopOrderService
 
 router = APIRouter(prefix="/shop", tags=["Shop"])
 admin_router = APIRouter(prefix="/admin/shop", tags=["Shop Admin"], dependencies=[Depends(require_admin)])
@@ -68,6 +69,46 @@ async def storefront_combos(db: AsyncIOMotorDatabase = Depends(get_db)):
 @router.get("/combos/{slug}")
 async def storefront_combo(slug: str, db: AsyncIOMotorDatabase = Depends(get_db)):
     return success(await ShopBundleService(db).storefront_combo(slug))
+
+
+async def _customer(db: AsyncIOMotorDatabase, current_user: CurrentUser) -> dict:
+    from bson import ObjectId
+    user = await db.users.find_one({"_id": ObjectId(current_user.id)})
+    if not user or user.get("role") != "customer":
+        raise ForbiddenException("Please sign in with a customer account to order")
+    return user
+
+
+@router.post("/cart/quote")
+async def cart_quote(payload: QuoteRequest, db: AsyncIOMotorDatabase = Depends(get_db)):
+    """Prices a cart from the database (the browser only says what and how many) and checks stock and the delivery address."""
+    return success(await ShopOrderService(db).quote(payload))
+
+
+@router.post("/orders")
+async def create_order(payload: OrderCreate, current_user: CurrentUser = Depends(get_current_user), db: AsyncIOMotorDatabase = Depends(get_db)):
+    return success(await ShopOrderService(db).create(await _customer(db, current_user), payload), "Order placed")
+
+
+@router.get("/orders")
+async def my_orders(current_user: CurrentUser = Depends(get_current_user), db: AsyncIOMotorDatabase = Depends(get_db)):
+    return success(await ShopOrderService(db).my_orders(current_user.id))
+
+
+@router.get("/orders/{order_id}")
+async def my_order(order_id: str, current_user: CurrentUser = Depends(get_current_user), db: AsyncIOMotorDatabase = Depends(get_db)):
+    return success(await ShopOrderService(db).my_order(current_user.id, order_id))
+
+
+@router.post("/orders/{order_id}/verify-payment")
+async def verify_order_payment(order_id: str, payload: VerifyShopPayment, current_user: CurrentUser = Depends(get_current_user), db: AsyncIOMotorDatabase = Depends(get_db)):
+    return success(await ShopOrderService(db).verify_payment(await _customer(db, current_user), order_id, payload), "Payment received")
+
+
+@router.post("/orders/{order_id}/cancel")
+async def cancel_my_order(order_id: str, payload: OrderCancel, current_user: CurrentUser = Depends(get_current_user), db: AsyncIOMotorDatabase = Depends(get_db)):
+    await ShopOrderService(db).cancel(order_id, payload.reason, actor="customer", customer_id=current_user.id)
+    return success(await ShopOrderService(db).my_order(current_user.id, order_id), "Order cancelled")
 
 
 @router.get("/products/{slug}")
@@ -304,3 +345,47 @@ async def admin_delete_combo(combo_id: str, current_user: CurrentUser = Depends(
     await ShopBundleService(db).delete_combo(combo_id)
     await _audit(db, current_user, "SHOP_DELETE_COMBO", "shop_combos", combo_id)
     return success(None, "Combo deleted")
+
+
+@admin_router.get("/orders")
+async def admin_orders(
+    status: str = Query("", pattern="^(|pending_payment|confirmed|packed|shipped|delivered|cancelled|returned|needs_attention)$"),
+    q: str = Query("", max_length=60),
+    page: int = Query(1, ge=1, le=1000),
+    page_size: int = Query(20, ge=1, le=100),
+    db: AsyncIOMotorDatabase = Depends(get_db),
+):
+    rows, total = await ShopOrderService(db).admin_list(status, q, page, page_size)
+    return paginated(rows, page, page_size, total)
+
+
+@admin_router.get("/orders/{order_id}")
+async def admin_order(order_id: str, db: AsyncIOMotorDatabase = Depends(get_db)):
+    return success(await ShopOrderService(db).admin_get(order_id))
+
+
+@admin_router.post("/orders/{order_id}/status")
+async def admin_order_status(order_id: str, payload: OrderStatusChange, current_user: CurrentUser = Depends(get_current_user), db: AsyncIOMotorDatabase = Depends(get_db)):
+    out = await ShopOrderService(db).set_status(order_id, payload, current_user.id)
+    await _audit(db, current_user, "SHOP_ORDER_STATUS", "shop_orders", order_id, {"status": payload.status})
+    return success(out, "Order updated")
+
+
+@admin_router.post("/orders/{order_id}/cancel")
+async def admin_cancel_order(order_id: str, payload: OrderCancel, current_user: CurrentUser = Depends(get_current_user), db: AsyncIOMotorDatabase = Depends(get_db)):
+    svc = ShopOrderService(db)
+    await svc.cancel(order_id, payload.reason, actor="admin")
+    await _audit(db, current_user, "SHOP_ORDER_CANCEL", "shop_orders", order_id, {"reason": payload.reason})
+    return success(await svc.admin_get(order_id), "Order cancelled")
+
+
+@admin_router.post("/orders/{order_id}/refund")
+async def admin_refund_order(order_id: str, current_user: CurrentUser = Depends(get_current_user), db: AsyncIOMotorDatabase = Depends(get_db)):
+    out = await ShopOrderService(db).refund_order(order_id)
+    await _audit(db, current_user, "SHOP_ORDER_REFUND", "shop_orders", order_id)
+    return success(out, "Refund requested")
+
+
+@admin_router.get("/sales")
+async def admin_sales(days: int = Query(30, ge=1, le=365), db: AsyncIOMotorDatabase = Depends(get_db)):
+    return success(await ShopOrderService(db).sales(days))

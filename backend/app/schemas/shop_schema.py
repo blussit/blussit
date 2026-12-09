@@ -193,6 +193,7 @@ class ShopSettingsUpdate(BaseModel):
     cod_fee: Optional[float] = Field(default=None, ge=0, le=1000)
     returns_note: Optional[str] = Field(default=None, max_length=600)
     default_low_stock_threshold: Optional[int] = Field(default=None, ge=0, le=100_000)
+    delivery_states: Optional[list[str]] = Field(default=None, max_length=40, description="States we deliver to once a GSTIN is saved; empty = all of India. Without a GSTIN the shop delivers only within Madhya Pradesh.")
 
 
 class CollectionCreate(BaseModel):
@@ -240,3 +241,51 @@ class ComboUpdate(BaseModel):
     price: Optional[float] = Field(default=None, gt=0, le=1_000_000)
     display_order: Optional[int] = None
     is_active: Optional[bool] = None
+
+
+class CartLine(BaseModel):
+    kind: Literal["product", "combo"] = "product"
+    id: str = Field(min_length=1, max_length=40)
+    qty: int = Field(ge=1, le=10)
+
+
+class DeliveryAddress(BaseModel):
+    name: str = Field(min_length=2, max_length=80)
+    phone: str = Field(pattern=r"^[6-9]\d{9}$")
+    line1: str = Field(min_length=6, max_length=200)
+    landmark: str = Field(default="", max_length=100)
+    city: str = Field(min_length=2, max_length=60)
+    state: str = Field(min_length=2, max_length=60)
+    pincode: str = Field(pattern=r"^[1-9]\d{5}$")
+
+
+class QuoteRequest(BaseModel):
+    items: list[CartLine] = Field(min_length=1, max_length=30)
+    state: Optional[str] = None
+    pincode: Optional[str] = None
+    payment_method: Literal["online", "cod"] = "online"
+
+
+class OrderCreate(BaseModel):
+    items: list[CartLine] = Field(min_length=1, max_length=30)
+    address: DeliveryAddress
+    payment_method: Literal["online", "cod"] = "online"
+
+
+class VerifyShopPayment(BaseModel):
+    razorpay_order_id: str = Field(min_length=3, max_length=60)
+    razorpay_payment_id: str = Field(min_length=3, max_length=60)
+    razorpay_signature: str = Field(min_length=10, max_length=200)
+
+
+OrderStatus = Literal["packed", "shipped", "delivered", "returned"]
+
+
+class OrderStatusChange(BaseModel):
+    status: OrderStatus
+    note: str = Field(default="", max_length=300)
+    restock: bool = Field(default=False, description="For a return: put the units back into stock")
+
+
+class OrderCancel(BaseModel):
+    reason: str = Field(default="", max_length=300)

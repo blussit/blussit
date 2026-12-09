@@ -1163,6 +1163,9 @@ async def _sweep_once(db, holder: str) -> None:
         # sweep would release its slot.
         await p.run("pending orders", sync_pending_orders)
         await p.run("unpaid expiry", expire_unpaid)
+        from app.services.shop_order_service import ShopOrderService
+
+        await p.run("shop order holds", lambda: ShopOrderService(db).expire_unpaid())
         await p.run("payment reminders", remind_unpaid)
         await p.run("payment links", settle_paid_links)
         await p.run("autopay renewals", sync_autopay_renewals)
