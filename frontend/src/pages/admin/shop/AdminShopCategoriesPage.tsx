@@ -1,6 +1,7 @@
-import { useRef, useState } from "react";
+import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { ImagePlus, Pencil, Power, Trash2 } from "lucide-react";
+import { Pencil, Power, Trash2 } from "lucide-react";
+import { ImageUploader } from "../../../components/admin/ImageUploader";
 import { Badge, Button, DataTable, Input, Modal } from "../../../components/ui";
 import { getErrorMessage } from "../../../lib/api-client";
 import { useConfirm } from "../../../context/ConfirmContext";
@@ -17,7 +18,6 @@ export default function AdminShopCategoriesPage() {
   const [image, setImage] = useState<string | null>(null);
   const [order, setOrder] = useState("0");
   const [err, setErr] = useState("");
-  const fileRef = useRef<HTMLInputElement>(null);
   const done = () => {
     qc.invalidateQueries({ queryKey: ["shop-categories"] });
     qc.invalidateQueries({ queryKey: ["shop-summary"] });
@@ -40,14 +40,6 @@ export default function AdminShopCategoriesPage() {
   });
   const toggle = useMutation({ mutationFn: (c: ShopCategory) => shopAdminApi.updateCategory(c.id, { is_active: !c.is_active }), onSuccess: done, onError: (e) => toast.push({ tone: "error", title: getErrorMessage(e) }) });
   const remove = useMutation({ mutationFn: (id: string) => shopAdminApi.deleteCategory(id), onSuccess: done, onError: (e) => toast.push({ tone: "error", title: getErrorMessage(e) }) });
-  const upload = async (f?: File) => {
-    if (!f) return;
-    try {
-      setImage(await shopAdminApi.uploadImage(f));
-    } catch (e) {
-      setErr(getErrorMessage(e));
-    }
-  };
 
   return (
     <div className="space-y-5">
@@ -86,15 +78,7 @@ export default function AdminShopCategoriesPage() {
         <div className="space-y-4">
           <Input label="Name" value={name} onChange={(e) => setName(e.target.value)} maxLength={60} />
           <Input label="Display Order" type="number" value={order} onChange={(e) => setOrder(e.target.value)} hint="Smaller numbers show first." />
-          <div>
-            <p className="mb-1.5 text-sm font-medium">Picture (Optional)</p>
-            <div className="flex items-center gap-3">
-              {image ? <img src={image} alt="" className="h-16 w-16 rounded-xl object-cover" /> : <span className="flex h-16 w-16 items-center justify-center rounded-xl bg-gray-100 text-gray-400"><ImagePlus className="h-5 w-5" /></span>}
-              <input ref={fileRef} type="file" accept="image/jpeg,image/png,image/webp" className="hidden" onChange={(e) => upload(e.target.files?.[0])} />
-              <Button variant="outline" size="sm" onClick={() => fileRef.current?.click()}>{image ? "Change" : "Upload"}</Button>
-              {image && <Button variant="ghost" size="sm" onClick={() => setImage(null)}>Remove</Button>}
-            </div>
-          </div>
+          <ImageUploader label="Picture (Optional)" value={image} onChange={setImage} upload={shopAdminApi.uploadImage} />
           {err && <p className="text-sm text-[var(--color-error)]" role="alert">{err}</p>}
           <div className="flex justify-end gap-2">
             <Button variant="outline" onClick={() => setEditing(null)}>Cancel</Button>

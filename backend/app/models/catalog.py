@@ -8,6 +8,7 @@ class CategoryModel(BusinessRecordBase):
     slug: str
     description: Optional[str] = None
     icon: Optional[str] = None
+    image: Optional[str] = None
     display_order: int = 0
     is_active: bool = True
 

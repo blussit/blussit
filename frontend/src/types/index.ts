@@ -108,6 +108,7 @@ export interface Category {
   slug: string;
   description?: string | null;
   icon?: string | null;
+  image?: string | null;
   is_active: boolean;
 }
 

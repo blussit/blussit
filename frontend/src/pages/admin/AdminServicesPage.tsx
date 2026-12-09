@@ -4,6 +4,7 @@ import { ImagePlus, Pencil, Plus, Power, Star, Trash2 } from "lucide-react";
 import { catalogApi, vehicleTypeApi } from "../../api/catalog";
 import { adminCatalogApi, analyticsApi } from "../../api/admin";
 import { Badge, Button, DataTable, ErrorState, Input, Modal, Select, Spinner } from "../../components/ui";
+import { ImageUploader } from "../../components/admin/ImageUploader";
 import { ServiceIncludesPicker, tilesFromDescription } from "../../components/admin/ServiceIncludesPicker";
 import { getErrorMessage } from "../../lib/api-client";
 import { toTitle } from "../../lib/titleCase";
@@ -91,6 +92,7 @@ export default function AdminServicesPage() {
   const [statsFor, setStatsFor] = useState<Service | null>(null);
 
   const [catOpen, setCatOpen] = useState(false);
+  const [catImage, setCatImage] = useState<string | null>(null);
   const [catName, setCatName] = useState("");
   const [editingCatId, setEditingCatId] = useState<string | null>(null);
 
@@ -177,11 +179,12 @@ export default function AdminServicesPage() {
   const createCategoryMutation = useMutation({
     // Categories were create-only — renaming or removing one meant a DB
     // edit. Same modal now edits; delete guarded by a confirm.
-    mutationFn: () => (editingCatId ? adminCatalogApi.updateCategory(editingCatId, { name: catName }) : adminCatalogApi.createCategory({ name: catName })),
+    mutationFn: () => (editingCatId ? adminCatalogApi.updateCategory(editingCatId, { name: catName, image: catImage ?? "" }) : adminCatalogApi.createCategory({ name: catName, ...(catImage ? { image: catImage } : {}) })),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["admin-categories"] });
       setCatOpen(false);
       setCatName("");
+      setCatImage(null);
       setEditingCatId(null);
     },
     onError: (err) => pushToast({ tone: "error", title: getErrorMessage(err) }),
@@ -365,7 +368,7 @@ export default function AdminServicesPage() {
         })()}
       </Modal>
 
-      <Modal open={catOpen} onClose={() => { setCatOpen(false); setEditingCatId(null); setCatName(""); }} title={editingCatId ? "Edit Category" : "Add Category"}>
+      <Modal open={catOpen} onClose={() => { setCatOpen(false); setEditingCatId(null); setCatName(""); setCatImage(null); }} title={editingCatId ? "Edit Category" : "Add Category"}>
         <form
           className="space-y-4"
           onSubmit={(e) => {
@@ -374,6 +377,7 @@ export default function AdminServicesPage() {
           }}
         >
           <Input label="Category Name" value={catName} onChange={(e) => setCatName(e.target.value)} required />
+          <ImageUploader label="Category Picture (Optional)" value={catImage} onChange={setCatImage} upload={adminCatalogApi.uploadImage} />
           <Button type="submit" className="w-full" isLoading={createCategoryMutation.isPending}>
             {editingCatId ? "Save Changes" : "Add Category"}
           </Button>
@@ -384,10 +388,10 @@ export default function AdminServicesPage() {
             <div className="space-y-1.5">
               {categories.map((c) => (
                 <div key={c.id} className="flex items-center justify-between gap-3 rounded-lg border border-gray-100 px-3 py-2 text-sm">
-                  <span>{toTitle(c.name)}</span>
+                  <span className="flex items-center gap-2">{c.image ? <img src={c.image} alt="" className="h-8 w-8 rounded-md object-cover" /> : null}{toTitle(c.name)}</span>
                   <span className="flex gap-2">
-                    <button type="button" className="text-xs font-medium text-[var(--color-primary)] hover:underline" onClick={() => { setEditingCatId(c.id); setCatName(c.name); }}>
-                      Rename
+                    <button type="button" className="text-xs font-medium text-[var(--color-primary)] hover:underline" onClick={() => { setEditingCatId(c.id); setCatName(c.name); setCatImage(c.image ?? null); }}>
+                      Edit
                     </button>
                     <button
                       type="button"

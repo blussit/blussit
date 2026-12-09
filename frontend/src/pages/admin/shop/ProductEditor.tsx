@@ -1,6 +1,6 @@
-import { useRef, useState } from "react";
+import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { ImagePlus, Star, X } from "lucide-react";
+import { MultiImageUploader } from "../../../components/admin/ImageUploader";
 import { Button, Input, Modal, Select } from "../../../components/ui";
 import { Switch } from "../../../components/ui/Switch";
 import { getErrorMessage } from "../../../lib/api-client";
@@ -64,27 +64,9 @@ export function ProductEditor({ product, onClose }: { product: ShopProductAdmin 
   const qc = useQueryClient();
   const [f, setF] = useState<Form>(isNew ? blank : fromProduct(product));
   const [err, setErr] = useState("");
-  const [busy, setBusy] = useState(false);
-  const fileRef = useRef<HTMLInputElement>(null);
   const { data: cats = [] } = useQuery({ queryKey: ["shop-categories"], queryFn: shopAdminApi.categories });
   const { data: others } = useQuery({ queryKey: ["shop-products-pick"], queryFn: () => shopAdminApi.products({ page_size: 100 }) });
   const set = <K extends keyof Form>(k: K, v: Form[K]) => setF((cur) => ({ ...cur, [k]: v }));
-
-  const upload = async (files: FileList | null) => {
-    if (!files?.length) return;
-    setBusy(true);
-    setErr("");
-    try {
-      const urls: string[] = [];
-      for (const file of Array.from(files).slice(0, 8 - f.images.length)) urls.push(await shopAdminApi.uploadImage(file));
-      set("images", [...f.images, ...urls]);
-    } catch (e) {
-      setErr(getErrorMessage(e));
-    } finally {
-      setBusy(false);
-      if (fileRef.current) fileRef.current.value = "";
-    }
-  };
 
   const save = useMutation({
     mutationFn: () => {
@@ -132,6 +114,10 @@ export function ProductEditor({ product, onClose }: { product: ShopProductAdmin 
   return (
     <Modal open onClose={onClose} title={isNew ? "Add Product" : "Edit Product"} maxWidth="max-w-3xl" dismissible={false}>
       <div className="space-y-5">
+        <Section title="Photos" hint="Customers see these first. Add a clear picture of the product.">
+          <MultiImageUploader value={f.images} onChange={(urls) => set("images", urls)} upload={shopAdminApi.uploadImage} />
+        </Section>
+
         <Section title="Basics">
           <Input label="Product Name" value={f.name} onChange={(e) => set("name", e.target.value)} maxLength={120} />
           <div className="grid gap-3 sm:grid-cols-2">
@@ -153,26 +139,6 @@ export function ProductEditor({ product, onClose }: { product: ShopProductAdmin 
             <textarea id="pe-hl" rows={3} value={f.highlights} onChange={(e) => set("highlights", e.target.value)} placeholder={"One per line, up to 8\nSafe on all paint"} className="w-full rounded-xl border border-[#D5DDEA] px-3 py-2.5 text-sm outline-none focus:border-[var(--color-primary)]" />
           </div>
           <Input label="Tags" value={f.tags} onChange={(e) => set("tags", e.target.value)} hint="Comma separated. They help the shop search find this product." />
-        </Section>
-
-        <Section title="Photos" hint="Up to 8. The first photo is the main one.">
-          <div className="flex flex-wrap gap-3">
-            {f.images.map((u, i) => (
-              <div key={u} className="relative">
-                <img src={u} alt="" className="h-24 w-24 rounded-xl border border-[#E4E9F1] object-cover" />
-                {i === 0 ? <span className="absolute bottom-1 left-1 rounded-full bg-[#0E1A33] px-1.5 py-0.5 text-[10px] font-bold text-white">Main</span> : (
-                  <button type="button" aria-label="Make main photo" title="Make main" onClick={() => set("images", [u, ...f.images.filter((x) => x !== u)])} className="absolute bottom-1 left-1 flex h-6 w-6 items-center justify-center rounded-full bg-white/90 text-[#0E1A33] shadow"><Star className="h-3.5 w-3.5" /></button>
-                )}
-                <button type="button" aria-label="Remove photo" onClick={() => set("images", f.images.filter((x) => x !== u))} className="absolute -right-1.5 -top-1.5 flex h-6 w-6 items-center justify-center rounded-full bg-white text-[#B42318] shadow ring-1 ring-[#E4E9F1]"><X className="h-3.5 w-3.5" /></button>
-              </div>
-            ))}
-            {f.images.length < 8 && (
-              <button type="button" disabled={busy} onClick={() => fileRef.current?.click()} className="flex h-24 w-24 flex-col items-center justify-center gap-1 rounded-xl border-2 border-dashed border-[#C9D3E3] text-xs font-semibold text-[#5F6878] hover:bg-[#F5F8FC] disabled:opacity-50">
-                <ImagePlus className="h-5 w-5" /> {busy ? "Uploading" : "Add Photo"}
-              </button>
-            )}
-            <input ref={fileRef} type="file" accept="image/jpeg,image/png,image/webp" multiple className="hidden" onChange={(e) => upload(e.target.files)} />
-          </div>
         </Section>
 
         <Section title="Pricing">
@@ -230,7 +196,7 @@ export function ProductEditor({ product, onClose }: { product: ShopProductAdmin 
         {err && <p className="rounded-lg bg-red-50 px-3 py-2 text-sm text-[var(--color-error)]" role="alert">{err}</p>}
         <div className="sticky bottom-0 -mx-1 flex justify-end gap-2 bg-white/95 px-1 pb-1 pt-3 backdrop-blur-0">
           <Button variant="outline" onClick={onClose}>Cancel</Button>
-          <Button isLoading={save.isPending} disabled={!valid || busy} onClick={() => save.mutate()}>{isNew ? "Add Product" : "Save Changes"}</Button>
+          <Button isLoading={save.isPending} disabled={!valid} onClick={() => save.mutate()}>{isNew ? "Add Product" : "Save Changes"}</Button>
         </div>
       </div>
     </Modal>

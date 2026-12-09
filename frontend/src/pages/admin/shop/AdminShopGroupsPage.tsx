@@ -1,6 +1,7 @@
-import { useRef, useState } from "react";
+import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { ImagePlus, Pencil, Power, Trash2 } from "lucide-react";
+import { Pencil, Power, Trash2 } from "lucide-react";
+import { ImageUploader } from "../../../components/admin/ImageUploader";
 import { Badge, Button, DataTable, Input, Modal } from "../../../components/ui";
 import { Switch } from "../../../components/ui/Switch";
 import { ProductPicker } from "../../../components/admin/shop/ProductPicker";
@@ -14,7 +15,6 @@ function Editor({ item, onClose }: { item: ShopCollection | "new"; onClose: () =
   const qc = useQueryClient();
   const [f, setF] = useState(() => ({ title: isNew ? "" : item.title, description: isNew ? "" : item.description, image: isNew ? null : item.image ?? null, product_ids: isNew ? ([] as string[]) : item.product_ids, show_on_home: isNew ? false : item.show_on_home, is_active: isNew ? true : item.is_active, display_order: isNew ? "0" : String(item.display_order) }));
   const [err, setErr] = useState("");
-  const fileRef = useRef<HTMLInputElement>(null);
   const set = <K extends keyof typeof f>(k: K, v: (typeof f)[K]) => setF((c) => ({ ...c, [k]: v }));
   const save = useMutation({
     mutationFn: () => {
@@ -24,24 +24,12 @@ function Editor({ item, onClose }: { item: ShopCollection | "new"; onClose: () =
     onSuccess: () => { qc.invalidateQueries({ queryKey: ["shop-groups"] }); onClose(); },
     onError: (e) => setErr(getErrorMessage(e)),
   });
-  const upload = async (file?: File) => {
-    if (!file) return;
-    try { set("image", await shopAdminApi.uploadImage(file)); } catch (e) { setErr(getErrorMessage(e)); }
-  };
   return (
     <Modal open onClose={onClose} title={isNew ? "Add Group" : "Edit Group"} maxWidth="max-w-xl" dismissible={false}>
       <div className="space-y-4">
         <Input label="Group Name" value={f.title} onChange={(e) => set("title", e.target.value)} maxLength={80} placeholder="Wash Day Essentials" />
         <Input label="Short Description (Optional)" value={f.description} onChange={(e) => set("description", e.target.value)} maxLength={400} />
-        <div>
-          <p className="mb-1.5 text-sm font-medium">Banner Picture (Optional)</p>
-          <div className="flex items-center gap-3">
-            {f.image ? <img src={f.image} alt="" className="h-16 w-24 rounded-xl object-cover" /> : <span className="flex h-16 w-24 items-center justify-center rounded-xl bg-gray-100 text-gray-400"><ImagePlus className="h-5 w-5" /></span>}
-            <input ref={fileRef} type="file" accept="image/jpeg,image/png,image/webp" className="hidden" onChange={(e) => upload(e.target.files?.[0])} />
-            <Button variant="outline" size="sm" onClick={() => fileRef.current?.click()}>{f.image ? "Change" : "Upload"}</Button>
-            {f.image && <Button variant="ghost" size="sm" onClick={() => set("image", null)}>Remove</Button>}
-          </div>
-        </div>
+        <ImageUploader label="Banner Picture (Optional)" shape="wide" value={f.image} onChange={(u) => set("image", u)} upload={shopAdminApi.uploadImage} />
         <div>
           <p className="mb-1.5 text-sm font-medium">Products In This Group</p>
           <ProductPicker value={f.product_ids} onChange={(ids) => set("product_ids", ids)} />

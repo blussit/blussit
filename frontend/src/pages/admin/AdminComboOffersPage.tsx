@@ -2,7 +2,8 @@ import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Pencil, Plus, Power, Trash2 } from "lucide-react";
 import { catalogApi } from "../../api/catalog";
-import { adminComboOfferApi } from "../../api/admin";
+import { adminCatalogApi, adminComboOfferApi } from "../../api/admin";
+import { ImageUploader } from "../../components/admin/ImageUploader";
 import { Badge, Button, DataTable, ErrorState, Input, Modal } from "../../components/ui";
 import { useConfirm } from "../../context/ConfirmContext";
 import { useToast } from "../../context/ToastContext";
@@ -16,6 +17,7 @@ const emptyForm = {
   service_ids: [] as string[],
   price: 0,
   discounted_price: "",
+  image: "",
 };
 
 export default function AdminComboOffersPage() {
@@ -47,6 +49,7 @@ export default function AdminComboOffersPage() {
     price: form.price,
     // null clears a removed first-time price (undefined would be dropped).
     discounted_price: form.discounted_price ? Number(form.discounted_price) : null,
+    image: form.image || (editing ? "" : null), // "" clears a removed picture
   });
 
   const createMutation = useMutation({
@@ -90,6 +93,7 @@ export default function AdminComboOffersPage() {
       service_ids: combo.service_ids,
       price: combo.price,
       discounted_price: combo.discounted_price != null ? String(combo.discounted_price) : "",
+      image: combo.image || "",
     });
     setOpen(true);
   };
@@ -160,6 +164,7 @@ export default function AdminComboOffersPage() {
         >
           <Input label="Combo Name" value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} required />
           <Input label="Description (Optional)" value={form.description} onChange={(e) => setForm({ ...form, description: e.target.value })} />
+          <ImageUploader label="Combo Picture (Optional)" value={form.image || null} onChange={(u) => setForm((f) => ({ ...f, image: u ?? "" }))} upload={adminCatalogApi.uploadImage} />
 
           <div>
             <p className="mb-2 text-sm font-medium text-[var(--color-text-primary)]">Services Included (Pick At Least 2)</p>

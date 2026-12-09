@@ -13,6 +13,7 @@ class CategoryCreateRequest(BaseModel):
     name: str = Field(min_length=2, max_length=120)
     description: Optional[str] = None
     icon: Optional[str] = None
+    image: Optional[str] = Field(default=None, max_length=500, description="Category picture (uploaded first, then its URL here)")
     display_order: int = 0
     is_active: bool = True
 
@@ -21,6 +22,7 @@ class CategoryUpdateRequest(BaseModel):
     name: Optional[str] = None
     description: Optional[str] = None
     icon: Optional[str] = None
+    image: Optional[str] = Field(default=None, max_length=500, description="A new picture URL; an empty string removes it")
     display_order: Optional[int] = None
     is_active: Optional[bool] = None
 

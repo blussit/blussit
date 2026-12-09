@@ -1,6 +1,7 @@
-import { useRef, useState } from "react";
+import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { ImagePlus, Pencil, Plus, Power, Trash2, X } from "lucide-react";
+import { Pencil, Plus, Power, Trash2, X } from "lucide-react";
+import { ImageUploader } from "../../../components/admin/ImageUploader";
 import { Badge, Button, DataTable, Input, Modal, Select } from "../../../components/ui";
 import { Switch } from "../../../components/ui/Switch";
 import { getErrorMessage } from "../../../lib/api-client";
@@ -17,7 +18,6 @@ function Editor({ combo, onClose }: { combo: ShopCombo | "new"; onClose: () => v
   const products = data?.data ?? [];
   const [f, setF] = useState(() => ({ title: isNew ? "" : combo.title, description: isNew ? "" : combo.description, image: isNew ? null : combo.image ?? null, items: (isNew ? [{ product_id: "", qty: 1 }, { product_id: "", qty: 1 }] : combo.raw_items) as ComboItemInput[], price: isNew ? "" : String(combo.price), is_active: isNew ? true : combo.is_active, display_order: isNew ? "0" : String(combo.display_order) }));
   const [err, setErr] = useState("");
-  const fileRef = useRef<HTMLInputElement>(null);
   const set = <K extends keyof typeof f>(k: K, v: (typeof f)[K]) => setF((c) => ({ ...c, [k]: v }));
   const setItem = (i: number, patch: Partial<ComboItemInput>) => set("items", f.items.map((it, n) => (n === i ? { ...it, ...patch } : it)));
   const regular = f.items.reduce((sum, it) => sum + (products.find((p) => p.id === it.product_id)?.price ?? 0) * (it.qty || 0), 0);
@@ -32,24 +32,12 @@ function Editor({ combo, onClose }: { combo: ShopCombo | "new"; onClose: () => v
     onSuccess: () => { qc.invalidateQueries({ queryKey: ["shop-combos"] }); onClose(); },
     onError: (e) => setErr(getErrorMessage(e)),
   });
-  const upload = async (file?: File) => {
-    if (!file) return;
-    try { set("image", await shopAdminApi.uploadImage(file)); } catch (e) { setErr(getErrorMessage(e)); }
-  };
   return (
     <Modal open onClose={onClose} title={isNew ? "Add Combo" : "Edit Combo"} maxWidth="max-w-xl" dismissible={false}>
       <div className="space-y-4">
         <Input label="Combo Name" value={f.title} onChange={(e) => set("title", e.target.value)} maxLength={80} placeholder="Wash Kit" />
         <Input label="Short Description (Optional)" value={f.description} onChange={(e) => set("description", e.target.value)} maxLength={600} />
-        <div>
-          <p className="mb-1.5 text-sm font-medium">Picture (Optional)</p>
-          <div className="flex items-center gap-3">
-            {f.image ? <img src={f.image} alt="" className="h-16 w-16 rounded-xl object-cover" /> : <span className="flex h-16 w-16 items-center justify-center rounded-xl bg-gray-100 text-gray-400"><ImagePlus className="h-5 w-5" /></span>}
-            <input ref={fileRef} type="file" accept="image/jpeg,image/png,image/webp" className="hidden" onChange={(e) => upload(e.target.files?.[0])} />
-            <Button variant="outline" size="sm" onClick={() => fileRef.current?.click()}>{f.image ? "Change" : "Upload"}</Button>
-            {f.image && <Button variant="ghost" size="sm" onClick={() => set("image", null)}>Remove</Button>}
-          </div>
-        </div>
+        <ImageUploader label="Picture (Optional)" value={f.image} onChange={(u) => set("image", u)} upload={shopAdminApi.uploadImage} hint="Shown on the combo card. Leave empty to show the products' own pictures." />
         <div>
           <p className="mb-1.5 text-sm font-medium">What’s In The Combo</p>
           <div className="space-y-2">
