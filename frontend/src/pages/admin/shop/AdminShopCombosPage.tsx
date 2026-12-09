@@ -101,6 +101,7 @@ export default function AdminShopCombosPage() {
         onRowClick={(c) => setEditing(c)}
         emptyTitle="No Combos Yet"
         emptyDescription="Bundle two or more products at a special price."
+        mobileCard="auto"
         columns={[
           { header: "Combo", accessor: (c) => <div><p className="font-medium">{c.title}</p><p className="text-xs text-gray-500">{c.items.map((i) => `${i.qty > 1 ? `${i.qty} × ` : ""}${i.name}`).join(", ")}</p></div> },
           { header: "Price", accessor: (c) => <span className="font-mono-num"><b>{INR(c.price)}</b><span className="ml-1.5 text-xs text-gray-400 line-through">{INR(c.regular_total)}</span></span> },

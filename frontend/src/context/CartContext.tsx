@@ -1,6 +1,7 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { shopApi, type CartLineInput, type Quote } from "../api/shop";
+import { getErrorStatus } from "../lib/api-client";
 
 const KEY = "blussit:cart2";
 export const MAX_QTY = 10;
@@ -11,6 +12,9 @@ interface CartValue {
   count: number;
   quote: Quote | undefined;
   quoting: boolean;
+  /** True when the server could not be reached for the price check (the cart itself is kept). */
+  quoteFailed: boolean;
+  retryQuote: () => void;
   qtyOf: (id: string, kind?: "product" | "combo") => number;
   add: (id: string, qty?: number, kind?: "product" | "combo") => void;
   setQty: (id: string, qty: number, kind?: "product" | "combo") => void;
@@ -22,7 +26,7 @@ interface CartValue {
 
 const noop = () => {};
 // Without a provider (the build-time prerender) the cart is simply empty.
-const EMPTY: CartValue = { lines: [], count: 0, quote: undefined, quoting: false, qtyOf: () => 0, add: noop, setQty: noop, remove: noop, clear: noop, open: false, setOpen: noop };
+const EMPTY: CartValue = { lines: [], count: 0, quote: undefined, quoting: false, quoteFailed: false, retryQuote: noop, qtyOf: () => 0, add: noop, setQty: noop, remove: noop, clear: noop, open: false, setOpen: noop };
 const Ctx = createContext<CartValue>(EMPTY);
 
 function read(): CartLineInput[] {
@@ -60,28 +64,34 @@ export function CartProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const key = JSON.stringify(lines.map((l) => [l.kind, l.id, l.qty]));
-  const { data: quote, isFetching } = useQuery({
+  const { data: quote, isFetching, isError, refetch } = useQuery({
     queryKey: ["shop-cart-quote", key],
     enabled: lines.length > 0,
     placeholderData: (prev) => prev,
     staleTime: 20_000,
     retry: false,
     queryFn: async () => {
+      // A refused request (4xx) means something in the cart is gone; no answer at all (offline, server down) must never empty the cart.
+      const gone = (e: unknown) => {
+        const st = getErrorStatus(e);
+        return st !== undefined && st >= 400 && st < 500 && st !== 408 && st !== 429;
+      };
       try {
         return await shopApi.quote({ items: lines });
-      } catch {
+      } catch (err) {
+        if (!gone(err)) throw err;
         // Something in the cart is gone (a hidden or deleted product). Keep what still exists.
         const keep: CartLineInput[] = [];
         for (const l of lines) {
           try {
             await shopApi.quote({ items: [l] });
             keep.push(l);
-          } catch {
-            /* drop it */
+          } catch (e) {
+            if (!gone(e)) throw e;
           }
         }
         if (keep.length !== lines.length) commit(keep);
-        return keep.length ? shopApi.quote({ items: keep }) : (undefined as unknown as Quote);
+        return keep.length ? shopApi.quote({ items: keep }) : null;
       }
     },
   });
@@ -92,8 +102,10 @@ export function CartProvider({ children }: { children: ReactNode }) {
     return {
       lines,
       count: lines.reduce((n, l) => n + l.qty, 0),
-      quote: lines.length ? quote : undefined,
+      quote: lines.length ? quote ?? undefined : undefined,
       quoting: isFetching,
+      quoteFailed: isError && !quote,
+      retryQuote: () => void refetch(),
       qtyOf: (id, kind = "product") => lines.find((l) => same(l, id, kind))?.qty ?? 0,
       add: (id, qty = 1, kind = "product") => {
         const cur = lines.find((l) => same(l, id, kind));
@@ -105,7 +117,7 @@ export function CartProvider({ children }: { children: ReactNode }) {
       open,
       setOpen,
     };
-  }, [lines, quote, isFetching, open, commit]);
+  }, [lines, quote, isFetching, isError, refetch, open, commit]);
 
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
 }

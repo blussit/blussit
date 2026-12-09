@@ -35,11 +35,32 @@ export function Sheet({ title, onClose, side, children, footer }: { title: strin
   useDialogStack(true, close, `sheet-${title}`);
   useBodyScrollLock(true);
 
+  // Keyboard: move focus into the panel, keep Tab inside it, and give focus back to the button that opened it.
+  const panel = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const opener = document.activeElement as HTMLElement | null;
+    panel.current?.focus({ preventScroll: true });
+    return () => opener?.focus?.({ preventScroll: true });
+  }, []);
+  const trap = (e: React.KeyboardEvent) => {
+    if (e.key !== "Tab" || !panel.current) return;
+    const items = [...panel.current.querySelectorAll<HTMLElement>('a[href],button:not([disabled]),input:not([disabled]),select,textarea,[tabindex]:not([tabindex="-1"])')].filter((el) => el.offsetParent !== null);
+    if (items.length === 0) return;
+    const first = items[0];
+    const last = items[items.length - 1];
+    const active = document.activeElement;
+    if (e.shiftKey && (active === first || active === panel.current)) { e.preventDefault(); last.focus(); }
+    else if (!e.shiftKey && active === last) { e.preventDefault(); first.focus(); }
+  };
+
   return createPortal(
     <div className={`inc-root${side === "right" ? " inc-root--right" : ""}${shown ? " inc-open" : ""}`} role="dialog" aria-modal="true" aria-label={title}>
       <div className="inc-bd" onClick={close} />
       <div
-        className="inc-sheet flex max-h-[90dvh] w-full flex-col rounded-t-[28px] bg-white shadow-[0_-18px_60px_rgba(11,21,48,0.3)] sm:max-w-md sm:rounded-[26px] sm:shadow-[0_30px_80px_rgba(11,21,48,0.35)]"
+        ref={panel}
+        tabIndex={-1}
+        onKeyDown={trap}
+        className="inc-sheet outline-none flex max-h-[90dvh] w-full flex-col rounded-t-[28px] bg-white shadow-[0_-18px_60px_rgba(11,21,48,0.3)] sm:max-w-md sm:rounded-[26px] sm:shadow-[0_30px_80px_rgba(11,21,48,0.35)]"
         onTransitionEnd={(e) => {
           if (closing.current && e.target === e.currentTarget && e.propertyName === "transform") onClose();
         }}

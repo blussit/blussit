@@ -1,5 +1,5 @@
-import { useState } from "react";
-import { Link, useNavigate, useParams } from "react-router-dom";
+import { useEffect, useState } from "react";
+import { Link, useLocation, useNavigate, useParams } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Helmet } from "react-helmet-async";
 import { ArrowLeft, BadgeCheck, Check, ChevronRight, ShoppingBag, Star } from "lucide-react";
@@ -14,7 +14,7 @@ import { CartButton } from "../../components/shop/CartButton";
 import { GOLD, IVORY, MUTED, NAVY, RULE, SERIF } from "../../components/shop/tokens";
 import { useCart } from "../../context/CartContext";
 import { useAuth } from "../../context/AuthContext";
-import { getErrorMessage } from "../../lib/api-client";
+import { getErrorMessage, getErrorStatus, retryUnlessClientError } from "../../lib/api-client";
 import { shopApi, unitPrice } from "../../api/shop";
 
 const Stars = ({ n, size = 16 }: { n: number; size?: number }) => (
@@ -34,6 +34,7 @@ function ReviewForm({ slug }: { slug: string }) {
     onSuccess: (r) => { setMsg({ ok: true, text: r.message }); setTitle(""); setBody(""); qc.invalidateQueries({ queryKey: ["shop-reviews", slug] }); },
     onError: (e) => setMsg({ ok: false, text: getErrorMessage(e) }),
   });
+  if (msg?.ok) return <p className="mt-6 rounded-[16px] px-4 py-3 text-[13.5px] font-semibold text-[#15803D]" style={{ backgroundColor: IVORY }} role="status">{msg.text}</p>;
   return (
     <form onSubmit={(e) => { e.preventDefault(); setMsg(null); send.mutate(); }} className="mt-6 rounded-[20px] border p-5" style={{ borderColor: RULE, backgroundColor: IVORY }}>
       <h3 className="text-[20px] font-semibold" style={{ fontFamily: SERIF }}>Write A Review</h3>
@@ -52,8 +53,11 @@ function ReviewForm({ slug }: { slug: string }) {
 /** /products/:slug - one product: photos, price, details, add to cart / buy now, reviews and suggestions. */
 export default function ProductDetailPage() {
   const { slug = "" } = useParams();
-  const { data: p, isLoading, isError } = useQuery({ queryKey: ["shop-product", slug], queryFn: () => shopApi.product(slug), retry: false });
+  const { data: p, isLoading, isError, error, refetch } = useQuery({ queryKey: ["shop-product", slug], queryFn: () => shopApi.product(slug), retry: retryUnlessClientError(2) });
   const { data: reviews = [] } = useQuery({ queryKey: ["shop-reviews", slug], queryFn: () => shopApi.reviews(slug), enabled: !!p });
+  const isCustomer = useAuth().user?.role === "customer";
+  // The review form only appears once this product has been delivered to the customer (the server enforces it too).
+  const { data: reviewStatus } = useQuery({ queryKey: ["shop-review-status", slug], queryFn: () => shopApi.reviewStatus(slug), enabled: isCustomer && !!p, staleTime: 30_000 });
   const { qtyOf, add, setQty, setOpen } = useCart();
   const { user } = useAuth();
   const navigate = useNavigate();
@@ -61,12 +65,21 @@ export default function ProductDetailPage() {
 
   const inApp = useInApp();
   const shell = (children: React.ReactNode) => <ShopFrame>{children}</ShopFrame>;
-  const back = () => (window.history.length > 1 ? navigate(-1) : navigate("/products"));
+  const location = useLocation();
+  // Go back inside the site; a page opened straight from a link or search result goes to the shop instead of leaving it.
+  const back = () => (location.key !== "default" ? navigate(-1) : navigate("/products"));
+  // Links like /products/some-product#reviews (from My Orders) scroll to the section once the product has loaded.
+  useEffect(() => {
+    if (!p || !location.hash) return;
+    document.getElementById(location.hash.slice(1))?.scrollIntoView({ block: "start" });
+  }, [p, location.hash]);
   if (isLoading) return shell(<main className="container-page py-24 text-center text-[14px]" style={{ color: MUTED }}>Loading</main>);
   if (isError || !p) {
+    const missing = getErrorStatus(error) === 404;
     return shell(
       <main className="container-page py-24 text-center">
-        <h1 className="text-[34px] font-semibold" style={{ color: NAVY, fontFamily: SERIF }}>Product Not Found</h1>
+        <h1 className="text-[34px] font-semibold" style={{ color: NAVY, fontFamily: SERIF }}>{missing ? "Product Not Found" : "Couldn't Load This Product"}</h1>
+        {!missing && <><p className="mt-2 text-[14.5px]" style={{ color: MUTED }}>Check your connection and try again.</p><button type="button" onClick={() => void refetch()} className="mt-5 inline-flex h-11 items-center rounded-full border px-6 text-[14.5px] font-semibold" style={{ borderColor: GOLD, color: NAVY }}>Try Again</button></>}
         <Link to="/products" className="btn-gold mt-6 inline-flex h-12 items-center rounded-full px-7 text-[15px] font-bold" style={{ color: NAVY }}>Back To Products</Link>
       </main>,
     );
@@ -123,7 +136,8 @@ export default function ProductDetailPage() {
             {p.rating_count > 0 && <a href="#reviews" className="mt-2 inline-flex items-center gap-2 text-[13px]" style={{ color: MUTED }}><Stars n={p.rating_avg} /> {p.rating_avg.toFixed(1)} ({p.rating_count} reviews)</a>}
             <span className="mt-4 block h-px w-14" style={{ backgroundColor: GOLD }} aria-hidden="true" />
             <div className="mt-5"><PriceBlock p={p} big /></div>
-            <p className="mt-1.5 text-[12.5px]" style={{ color: MUTED }}>Delivery is added at checkout.{p.low_stock != null ? ` Only ${p.low_stock} left.` : ""}</p>
+            <p className="mt-1.5 text-[12.5px]" style={{ color: MUTED }}>Delivery is added at checkout.</p>
+            {p.low_stock != null && <p className="mt-1 text-[13px] font-semibold text-[#B45309]">Only {p.low_stock} left</p>}
 
             {(p.short_description || p.description) && <p className="mt-6 max-w-[52ch] text-[16px] leading-[1.65]" style={{ color: "#3A4456" }}>{p.description || p.short_description}</p>}
             {p.highlights.length > 0 && (
@@ -171,7 +185,7 @@ export default function ProductDetailPage() {
               ))}
             </ul>
           )}
-          {user?.role === "customer" && <ReviewForm slug={p.slug} />}
+          {user?.role === "customer" && (reviewStatus?.can_review ? <ReviewForm slug={p.slug} /> : reviewStatus ? <p className="mt-6 rounded-[16px] px-4 py-3 text-[13.5px]" style={{ backgroundColor: IVORY, color: MUTED }}>{reviewStatus.reason === "already_reviewed" ? "Thanks for your review. It shows here once we approve it." : "You can write a review once this product has been delivered to you."}</p> : null)}
         </section>
 
         {p.related && p.related.length > 0 && (

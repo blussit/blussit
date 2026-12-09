@@ -77,6 +77,28 @@ export interface ShopOffer {
 }
 export type OfferInput = Omit<ShopOffer, "id" | "is_live">;
 
+export interface ShopCoupon {
+  id: string;
+  code: string;
+  title: string;
+  kind: "percent" | "flat";
+  value: number;
+  max_discount?: number | null;
+  min_cart_value: number;
+  scope: "all" | "category" | "product";
+  target_ids: string[];
+  starts_at?: string | null;
+  ends_at?: string | null;
+  total_limit?: number | null;
+  per_user_limit?: number | null;
+  is_active: boolean;
+  is_public: boolean;
+  used_count: number;
+  state: "live" | "off" | "scheduled" | "expired" | "used_up";
+  rule_text: string;
+}
+export type CouponInput = Omit<ShopCoupon, "id" | "used_count" | "state" | "rule_text">;
+
 export interface ShopReview {
   id: string;
   product_id: string;
@@ -156,10 +178,14 @@ export interface ShopOrder {
   discount_label?: string | null;
   shipping_fee: number;
   cod_fee: number;
+  coupon_code?: string | null;
+  coupon_discount?: number;
   total: number;
   address: { name: string; phone: string; line1: string; landmark: string; city: string; state: string; pincode: string };
   payment: { method: "online" | "cod"; status: string; razorpay_payment_id?: string; paid_at?: string; refund_status?: string };
   timeline: { status: string; at: string; by?: string; note?: string }[];
+  admin_notes?: { text: string; by?: string; at: string }[];
+  has_invoice?: boolean;
   needs_attention?: string;
   cancel_reason?: string;
   created_at: string;
@@ -199,6 +225,11 @@ export const shopAdminApi = {
   updateOffer: (id: string, b: Partial<OfferInput>) => apiClient.put<ApiSuccess<ShopOffer>>(`/admin/shop/offers/${id}`, b).then((r) => r.data.data),
   deleteOffer: (id: string) => apiClient.delete(`/admin/shop/offers/${id}`),
 
+  coupons: () => get<ShopCoupon[]>("/admin/shop/coupons"),
+  createCoupon: (b: Partial<CouponInput>) => apiClient.post<ApiSuccess<ShopCoupon>>("/admin/shop/coupons", b).then((r) => r.data.data),
+  updateCoupon: (id: string, b: Partial<CouponInput>) => apiClient.put<ApiSuccess<ShopCoupon>>(`/admin/shop/coupons/${id}`, b).then((r) => r.data.data),
+  deleteCoupon: (id: string) => apiClient.delete(`/admin/shop/coupons/${id}`),
+
   reviews: (params: { status?: string; page?: number; page_size?: number }) => apiClient.get<ApiPaginated<ShopReview>>("/admin/shop/reviews", { params }).then((r) => r.data),
   moderateReview: (id: string, b: { status?: string; admin_reply?: string }) => apiClient.put<ApiSuccess<ShopReview>>(`/admin/shop/reviews/${id}`, b).then((r) => r.data.data),
   deleteReview: (id: string) => apiClient.delete(`/admin/shop/reviews/${id}`),
@@ -220,6 +251,17 @@ export const shopAdminApi = {
   orders: (params: { status?: string; q?: string; page?: number; page_size?: number }) => apiClient.get<ApiPaginated<ShopOrder>>("/admin/shop/orders", { params }).then((r) => r.data),
   order: (id: string) => get<ShopOrder>(`/admin/shop/orders/${id}`),
   setOrderStatus: (id: string, b: { status: string; note?: string; restock?: boolean }) => apiClient.post<ApiSuccess<ShopOrder>>(`/admin/shop/orders/${id}/status`, b).then((r) => r.data.data),
+  addOrderNote: (id: string, note: string) => apiClient.post<ApiSuccess<ShopOrder>>(`/admin/shop/orders/${id}/note`, { note }).then((r) => r.data.data),
+  /** The customer's bill as a PDF (the server only issues it once the order is delivered). */
+  orderInvoice: async (id: string): Promise<{ blob: Blob; filename: string }> => {
+    const r = await apiClient.get(`/admin/shop/orders/${id}/invoice`, { responseType: "blob" });
+    return { blob: r.data as Blob, filename: /filename="?([^";]+)"?/.exec(String(r.headers["content-disposition"] ?? ""))?.[1] ?? "Blussit-Invoice.pdf" };
+  },
+  /** CSV downloads: fetched with the sign-in token, then saved by the browser. */
+  exportOrders: async (params: { status?: string; q?: string }): Promise<Blob> => (await apiClient.get("/admin/shop/orders/export", { params, responseType: "blob" })).data as Blob,
+  exportProducts: async (): Promise<Blob> => (await apiClient.get("/admin/shop/products/export", { responseType: "blob" })).data as Blob,
+  duplicateProduct: (id: string) => apiClient.post<ApiSuccess<ShopProductAdmin>>(`/admin/shop/products/${id}/duplicate`).then((r) => r.data.data),
+  bulkProducts: (ids: string[], action: "show" | "hide" | "delete") => apiClient.post<ApiSuccess<{ changed: number }>>("/admin/shop/products/bulk", { ids, action }).then((r) => r.data.data),
   cancelOrder: (id: string, reason: string) => apiClient.post<ApiSuccess<ShopOrder>>(`/admin/shop/orders/${id}/cancel`, { reason }).then((r) => r.data.data),
   refundOrder: (id: string) => apiClient.post<ApiSuccess<ShopOrder>>(`/admin/shop/orders/${id}/refund`).then((r) => r.data.data),
   sales: (days = 30) => get<ShopSales>("/admin/shop/sales", { days }),

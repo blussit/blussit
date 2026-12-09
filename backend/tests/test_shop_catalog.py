@@ -161,7 +161,7 @@ async def test_reviews_need_a_delivered_order_and_admin_moderates(db):
         p = await _product(c, h)
         url = f"/api/v1/shop/products/{p['slug']}/reviews"
         assert (await c.post(url, json={"rating": 5, "body": "Great"}, headers=ch)).status_code == 400  # never bought it
-        await db.shop_orders.insert_one({"customer_id": str(cust["_id"]), "status": "delivered", "items": [{"product_id": p["id"]}]})
+        await db.shop_orders.insert_one({"customer_id": str(cust["_id"]), "status": "delivered", "items": [{"kind": "product", "id": p["id"]}]})
         ok = await c.post(url, json={"rating": 4, "title": "Good", "body": "Shiny"}, headers=ch)
         assert ok.status_code == 200, ok.text
         assert (await c.post(url, json={"rating": 5}, headers=ch)).status_code == 409  # one review each

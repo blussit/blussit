@@ -3,13 +3,14 @@ import { ArrowRight, ShoppingBag, Trash2 } from "lucide-react";
 import { ShopProductArt } from "./ShopProductArt";
 import { INR } from "../public/landing/shared";
 import { useCart } from "../../context/CartContext";
+import { stockIssueText } from "../../lib/shop";
 import { Sheet } from "./Sheet";
 import { Stepper } from "./ProductCard";
 import { IVORY, MUTED, NAVY, RULE, SERIF } from "./tokens";
 
 /** The cart panel. Prices, names and availability are the server's quote, never what the browser remembers. */
 export function CartDrawer() {
-  const { open, setOpen, lines, quote, quoting, setQty, remove } = useCart();
+  const { open, setOpen, lines, quote, quoting, quoteFailed, retryQuote, setQty, remove } = useCart();
   const navigate = useNavigate();
   if (!open) return null;
   const close = () => setOpen(false);
@@ -32,7 +33,7 @@ export function CartDrawer() {
             </div>
             {quote && quote.discount > 0 && <p className="text-[12px] font-semibold text-[#15803D]">You save {INR(quote.discount)}{quote.discount_label ? ` with ${quote.discount_label}` : ""}</p>}
             <p className="mt-1 text-[12px]" style={{ color: MUTED }}>
-              {quote && quote.free_shipping_above > 0 && quote.shipping_fee > 0 ? `Free delivery above ${INR(quote.free_shipping_above)}. ` : ""}Delivery is added at checkout.
+              {quote && quote.free_shipping_above > 0 && quote.shipping_fee > 0 ? `Add ${INR(Math.max(1, quote.free_shipping_above - (quote.subtotal - quote.discount)))} more for free delivery. ` : ""}Delivery is added at checkout.
             </p>
             <button
               type="button"
@@ -66,11 +67,17 @@ export function CartDrawer() {
             Keep Shopping
           </button>
         </div>
+      ) : !quote && quoteFailed ? (
+        <div className="px-4 py-12 text-center" role="alert">
+          <p className="text-[15px] font-semibold" style={{ color: NAVY }}>Couldn't Load Your Cart</p>
+          <p className="mt-1 text-[13.5px]" style={{ color: MUTED }}>Check your connection. Your items are saved.</p>
+          <button type="button" onClick={retryQuote} className="btn-gold mt-4 inline-flex h-11 items-center rounded-full px-6 text-[14px] font-bold" style={{ color: NAVY }}>Try Again</button>
+        </div>
       ) : !quote ? (
         <p className="py-12 text-center text-[14px]" style={{ color: MUTED }}>Loading your cart</p>
       ) : (
         <>
-          {blocked && <p className="mb-2 rounded-lg bg-[#FEF3F2] px-3 py-2 text-[13px] text-[#B42318]" role="alert">{quote.issues[0].message}. Change the quantity to continue.</p>}
+          {blocked && <p className="mb-2 rounded-lg bg-[#FEF3F2] px-3 py-2 text-[13px] text-[#B42318]" role="alert">{stockIssueText(quote.issues[0].message)}</p>}
           <ul className="divide-y" style={{ borderColor: RULE }}>
             {quote.lines.map((l) => (
               <li key={`${l.kind}-${l.id}`} className="flex gap-3 py-4" style={{ borderColor: RULE }}>

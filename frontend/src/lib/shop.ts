@@ -30,3 +30,6 @@ export function filterProducts(all: ShopProduct[], f: ShopFilters): ShopProduct[
 
 /** How many of the Filters-sheet choices are active (the category chips and search are separate). */
 export const activeFilterCount = (f: ShopFilters) => (f.sort !== "popular" ? 1 : 0) + (f.price !== "any" ? 1 : 0) + (f.inStockOnly ? 1 : 0);
+
+/** What to tell the customer about a stock problem: an item that is gone must be removed, a short one just needs fewer units. */
+export const stockIssueText = (message: string) => `${message}. ${/out of stock/i.test(message) ? "Remove it to continue." : "Change the quantity to continue."}`;

@@ -5,6 +5,7 @@ import { CheckCircle2, Circle, Download, RotateCcw, Star } from "lucide-react";
 import { ErrorState, Spinner } from "../../components/ui";
 import { card, PageHeader } from "../../components/customer/ui";
 import { ShopProductArt } from "../../components/shop/ShopProductArt";
+import { CartDrawer } from "../../components/shop/CartDrawer";
 import { useCart } from "../../context/CartContext";
 import { useConfirm } from "../../context/ConfirmContext";
 import { useToast } from "../../context/ToastContext";
@@ -96,6 +97,7 @@ export default function ShopOrderDetailPage() {
         <dl className="space-y-1.5 p-4 text-sm">
           <div className="flex justify-between"><dt className="text-[#5F6878]">Subtotal</dt><dd>{INR(o.subtotal)}</dd></div>
           {o.discount > 0 && <div className="flex justify-between text-green-700"><dt>Discount{o.discount_label ? ` (${o.discount_label})` : ""}</dt><dd>−{INR(o.discount)}</dd></div>}
+          {!!o.coupon_discount && <div className="flex justify-between text-green-700"><dt>Coupon{o.coupon_code ? ` (${o.coupon_code})` : ""}</dt><dd>−{INR(o.coupon_discount)}</dd></div>}
           <div className="flex justify-between"><dt className="text-[#5F6878]">Delivery</dt><dd>{o.shipping_fee ? INR(o.shipping_fee) : "Free"}</dd></div>
           {o.cod_fee > 0 && <div className="flex justify-between"><dt className="text-[#5F6878]">Cash On Delivery Fee</dt><dd>{INR(o.cod_fee)}</dd></div>}
           <div className="flex justify-between border-t border-[#EEF2F7] pt-2 text-base font-bold text-[#0E1A33]"><dt>Total</dt><dd>{INR(o.total)}</dd></div>
@@ -110,8 +112,9 @@ export default function ShopOrderDetailPage() {
       <div className="flex flex-wrap gap-2">
         {o.has_invoice ? <button type="button" onClick={download} disabled={downloading} className="inline-flex h-11 items-center gap-2 rounded-xl bg-[#0A66F0] px-4 text-sm font-semibold text-white disabled:opacity-60"><Download className="h-4 w-4" />{downloading ? "Preparing" : `Download Bill${o.invoice ? ` (${o.invoice.number})` : ""}`}</button> : !["cancelled", "returned"].includes(o.status) && <p className="flex h-11 items-center rounded-xl bg-[#F7FAFF] px-4 text-sm text-[#5F6878]">Your bill is available once the order is delivered.</p>}
         <button type="button" onClick={buyAgain} className="inline-flex h-11 items-center gap-2 rounded-xl border border-[#CFDCF0] bg-white px-4 text-sm font-semibold text-[#0E1A33]"><RotateCcw className="h-4 w-4" />Buy Again</button>
-        {canCancel && <button type="button" disabled={cancel.isPending} onClick={async () => (await confirm({ title: "Cancel this order?", message: o.payment.status === "paid" ? "You will get a full refund to your payment method." : "Nothing has been charged.", confirmLabel: "Cancel Order", tone: "danger" })) && cancel.mutate()} className="inline-flex h-11 items-center rounded-xl px-4 text-sm font-semibold text-[#B42318] hover:bg-red-50">Cancel Order</button>}
+        {canCancel && <button type="button" disabled={cancel.isPending} onClick={async () => (await confirm({ title: "Cancel this order?", message: o.payment.status === "paid" ? "You will get a full refund to your payment method." : "Nothing has been charged.", confirmLabel: "Cancel Order", cancelLabel: "Keep Order", tone: "danger" })) && cancel.mutate()} className="inline-flex h-11 items-center rounded-xl px-4 text-sm font-semibold text-[#B42318] hover:bg-red-50">Cancel Order</button>}
       </div>
+      <CartDrawer />
     </div>
   );
 }

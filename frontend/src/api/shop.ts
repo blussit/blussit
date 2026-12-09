@@ -91,12 +91,34 @@ export interface Quote {
   discount_label: string | null;
   shipping_fee: number;
   cod_fee: number;
+  coupon: { code: string; title: string; discount: number } | null;
+  coupon_discount: number;
+  coupon_error: string | null;
   total: number;
   free_shipping_above: number;
   allowed_states: string[];
   delivery_error: string | null;
   issues: { id: string; message: string }[];
   can_order: boolean;
+}
+
+/** A public coupon or automatic offer, with its rule in plain words. */
+export interface PublicCoupon {
+  id: string;
+  code: string;
+  title: string;
+  kind: "percent" | "flat";
+  value: number;
+  min_cart_value: number;
+  ends_at?: string | null;
+  rule_text: string;
+}
+export interface PublicOffer {
+  id: string;
+  title: string;
+  badge_text: string;
+  rule_text: string;
+  ends_at?: string | null;
 }
 
 export interface DeliveryAddress {
@@ -120,6 +142,8 @@ export interface CustomerOrder {
   discount_label?: string | null;
   shipping_fee: number;
   cod_fee: number;
+  coupon_code?: string | null;
+  coupon_discount?: number;
   total: number;
   address: DeliveryAddress;
   payment: { method: "online" | "cod"; status: string; paid_at?: string; refund_status?: string };
@@ -154,15 +178,27 @@ const get = <T>(url: string, params?: object) => apiClient.get<ApiSuccess<T>>(ur
 export const shopApi = {
   categories: () => get<ShopCategoryPublic[]>("/shop/categories"),
   products: (params?: { q?: string; category?: string; sort?: string; page_size?: number }) => apiClient.get<ApiPaginated<ShopProduct>>("/shop/products", { params: { page_size: 60, ...params } }).then((r) => r.data.data),
+  /** Every product (the server pages at 60): the shop page filters and counts them in the browser. */
+  allProducts: async () => {
+    const first = await apiClient.get<ApiPaginated<ShopProduct>>("/shop/products", { params: { page_size: 60 } }).then((r) => r.data);
+    const rows = [...first.data];
+    for (let page = 2; page <= Math.min(first.meta.total_pages, 10); page++) {
+      rows.push(...(await apiClient.get<ApiPaginated<ShopProduct>>("/shop/products", { params: { page_size: 60, page } }).then((r) => r.data.data)));
+    }
+    return rows;
+  },
   product: (slug: string) => get<ShopProduct>(`/shop/products/${slug}`),
   reviews: (slug: string) => get<PublicReview[]>(`/shop/products/${slug}/reviews`),
+  reviewStatus: (slug: string) => get<{ can_review: boolean; reason: "not_delivered" | "already_reviewed" | "not_customer" | null }>(`/shop/products/${slug}/review-status`),
   addReview: (slug: string, b: { rating: number; title?: string; body?: string }) => apiClient.post<ApiSuccess<null>>(`/shop/products/${slug}/reviews`, b).then((r) => r.data),
   collections: (homeOnly = false) => get<ShopCollectionPublic[]>("/shop/collections", { home_only: homeOnly }),
   combos: () => get<ShopComboPublic[]>("/shop/combos"),
   settings: () => get<ShopPublicSettings>("/shop/settings"),
+  publicCoupons: () => get<PublicCoupon[]>("/shop/coupons/public"),
+  publicOffers: () => get<PublicOffer[]>("/shop/offers/public"),
 
-  quote: (b: { items: CartLineInput[]; state?: string; pincode?: string; payment_method?: "online" | "cod" }) => apiClient.post<ApiSuccess<Quote>>("/shop/cart/quote", b).then((r) => r.data.data),
-  createOrder: (b: { items: CartLineInput[]; address: DeliveryAddress; payment_method: "online" | "cod" }) => apiClient.post<ApiSuccess<{ order: CustomerOrder; checkout: Checkout | null }>>("/shop/orders", b).then((r) => r.data.data),
+  quote: (b: { items: CartLineInput[]; state?: string; pincode?: string; payment_method?: "online" | "cod"; coupon_code?: string }) => apiClient.post<ApiSuccess<Quote>>("/shop/cart/quote", b).then((r) => r.data.data),
+  createOrder: (b: { items: CartLineInput[]; address: DeliveryAddress; payment_method: "online" | "cod"; coupon_code?: string }) => apiClient.post<ApiSuccess<{ order: CustomerOrder; checkout: Checkout | null }>>("/shop/orders", b).then((r) => r.data.data),
   verifyPayment: (orderId: string, b: { razorpay_order_id: string; razorpay_payment_id: string; razorpay_signature: string }) => apiClient.post<ApiSuccess<CustomerOrder>>(`/shop/orders/${orderId}/verify-payment`, b).then((r) => r.data.data),
   orders: () => get<CustomerOrder[]>("/shop/orders"),
   order: (id: string) => get<CustomerOrder>(`/shop/orders/${id}`),

@@ -113,6 +113,7 @@ export default function AdminShopOffersPage() {
         onRowClick={(o) => setEditing(o)}
         emptyTitle="No Offers Yet"
         emptyDescription="Add one to run a sale."
+        mobileCard="auto"
         columns={[
           { header: "Offer", accessor: (o) => <div><p className="font-medium">{o.title}</p>{o.badge_text && <p className="text-xs text-gray-500">Badge: {o.badge_text}</p>}</div> },
           { header: "Discount", accessor: (o) => <b>{o.kind === "percent" ? `${o.value}%` : INR(o.value)} off{o.min_cart_value > 0 ? <span className="block text-xs font-normal text-gray-500">on carts of {INR(o.min_cart_value)}+</span> : null}</b> },

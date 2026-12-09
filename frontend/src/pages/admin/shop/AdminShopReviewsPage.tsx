@@ -76,7 +76,9 @@ export default function AdminShopReviewsPage() {
   const [status, setStatus] = useState<"pending" | "approved" | "hidden" | "all">("pending");
   const [adding, setAdding] = useState(false);
   const [replying, setReplying] = useState<ShopReview | null>(null);
-  const { data, isLoading } = useQuery({ queryKey: ["shop-reviews", status], queryFn: () => shopAdminApi.reviews({ status: status === "all" ? "" : status, page_size: 50 }) });
+  const [page, setPage] = useState(1);
+  const { data, isLoading } = useQuery({ queryKey: ["shop-reviews", status, page], queryFn: () => shopAdminApi.reviews({ status: status === "all" ? "" : status, page, page_size: 20 }), placeholderData: (p) => p });
+  const meta = (data as { meta?: { total_pages?: number; total?: number } } | undefined)?.meta;
   const refresh = () => { qc.invalidateQueries({ queryKey: ["shop-reviews"] }); qc.invalidateQueries({ queryKey: ["shop-summary"] }); };
   const decide = useMutation({ mutationFn: (v: { id: string; status: string }) => shopAdminApi.moderateReview(v.id, { status: v.status }), onSuccess: refresh, onError: (e) => toast.push({ tone: "error", title: getErrorMessage(e) }) });
   const remove = useMutation({ mutationFn: (id: string) => shopAdminApi.deleteReview(id), onSuccess: refresh, onError: (e) => toast.push({ tone: "error", title: getErrorMessage(e) }) });
@@ -90,7 +92,7 @@ export default function AdminShopReviewsPage() {
         </div>
         <Button onClick={() => setAdding(true)}>Add A Review</Button>
       </div>
-      <SegmentedTabs label="Review status" value={status} onChange={setStatus} tabs={[{ key: "pending", label: "To Approve" }, { key: "approved", label: "Published" }, { key: "hidden", label: "Hidden" }, { key: "all", label: "All" }] as const} />
+      <SegmentedTabs label="Review status" value={status} onChange={(v) => { setStatus(v); setPage(1); }} tabs={[{ key: "pending", label: "To Approve" }, { key: "approved", label: "Published" }, { key: "hidden", label: "Hidden" }, { key: "all", label: "All" }] as const} />
       {isLoading ? <Spinner /> : rows.length === 0 ? <EmptyState title="No Reviews Here" description="Nothing to show for this filter." /> : (
         <ul className="space-y-3">
           {rows.map((r) => (
@@ -114,6 +116,15 @@ export default function AdminShopReviewsPage() {
             </li>
           ))}
         </ul>
+      )}
+      {(meta?.total_pages ?? 1) > 1 && (
+        <div className="flex items-center justify-between text-sm">
+          <span className="text-[var(--color-text-secondary)]">{meta?.total} reviews</span>
+          <div className="flex gap-2">
+            <Button variant="outline" size="sm" disabled={page <= 1} onClick={() => setPage(page - 1)}>Previous</Button>
+            <Button variant="outline" size="sm" disabled={page >= (meta?.total_pages ?? 1)} onClick={() => setPage(page + 1)}>Next</Button>
+          </div>
+        </div>
       )}
       {adding && <AddReview onClose={() => setAdding(false)} />}
       {replying && <Reply r={replying} onClose={() => setReplying(null)} />}

@@ -1,14 +1,16 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { History, Minus, Plus } from "lucide-react";
+import { History, Minus, Plus, Search } from "lucide-react";
 import { Button, DataTable, Input, Modal, Select } from "../../../components/ui";
 import { SegmentedTabs } from "../../../components/ui/SegmentedTabs";
 import { getErrorMessage } from "../../../lib/api-client";
 import { shopAdminApi, type ShopProductAdmin, type StockMove } from "../../../api/shopAdmin";
 import { StockBadge } from "./AdminShopProductsPage";
 
-const REASONS: Record<string, string> = { restock: "New Stock Received", adjustment: "Count Correction", damage: "Damaged Or Lost", return: "Customer Return", correction: "Entry Mistake" };
+const REASONS: Record<string, string> = { restock: "New Stock Received", adjustment: "Count Correction", damage: "Damaged Or Lost", return: "Customer Return", correction: "Entry Mistake", sale: "Sold In An Order", order_cancel: "Order Cancelled Or Expired" };
+const ADD_REASONS = ["restock", "adjustment", "return", "correction"];
+const REMOVE_REASONS = ["damage", "adjustment", "correction"];
 const when = (iso: string) => new Date(iso).toLocaleString("en-IN", { day: "numeric", month: "short", hour: "numeric", minute: "2-digit", hour12: true });
 
 function Adjust({ p, onClose }: { p: ShopProductAdmin; onClose: () => void }) {
@@ -41,7 +43,7 @@ function Adjust({ p, onClose }: { p: ShopProductAdmin; onClose: () => void }) {
         </div>
         <Input label="How Many Units" type="number" min={1} value={qty} onChange={(e) => setQty(e.target.value)} />
         <Select label="Reason" value={reason} onChange={(e) => setReason(e.target.value)}>
-          {Object.entries(REASONS).filter(([k]) => (mode === "add" ? ["restock", "adjustment", "return", "correction"] : ["damage", "adjustment", "correction"]).includes(k)).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
+          {Object.entries(REASONS).filter(([k]) => (mode === "add" ? ADD_REASONS : REMOVE_REASONS).includes(k)).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
         </Select>
         <Input label="Note (Optional)" value={note} onChange={(e) => setNote(e.target.value)} maxLength={200} placeholder="Supplier, PO number, who counted" />
         {mode === "remove" && n > p.stock_qty && <p className="text-sm text-[var(--color-error)]">You only have {p.stock_qty} in stock.</p>}
@@ -58,7 +60,7 @@ function Adjust({ p, onClose }: { p: ShopProductAdmin; onClose: () => void }) {
 function Ledger({ p, onClose }: { p: ShopProductAdmin; onClose: () => void }) {
   const { data = [], isLoading } = useQuery({ queryKey: ["shop-stock-moves", p.id], queryFn: () => shopAdminApi.stockMoves(p.id) });
   return (
-    <Modal open onClose={onClose} title={`Stock History: ${p.name}`} maxWidth="max-w-xl">
+    <Modal open onClose={onClose} title={`Stock History: ${p.name}`} maxWidth="max-w-2xl">
       <DataTable<StockMove>
         data={data}
         isLoading={isLoading}
@@ -79,7 +81,10 @@ export default function AdminShopStockPage() {
   const status = params.get("status") ?? "";
   const [adjust, setAdjust] = useState<ShopProductAdmin | null>(null);
   const [ledger, setLedger] = useState<ShopProductAdmin | null>(null);
-  const list = useQuery({ queryKey: ["shop-products", "stock", status], queryFn: () => shopAdminApi.products({ status, page_size: 100 }) });
+  const [q, setQ] = useState("");
+  const [dq, setDq] = useState("");
+  useEffect(() => { const t = setTimeout(() => setDq(q), 300); return () => clearTimeout(t); }, [q]);
+  const list = useQuery({ queryKey: ["shop-products", "stock", status, dq], queryFn: () => shopAdminApi.products({ status, q: dq, page_size: 100 }), placeholderData: (prev) => prev });
   const rows = (list.data?.data ?? []).filter((p) => p.track_stock || status === "");
   return (
     <div className="space-y-5">
@@ -93,13 +98,27 @@ export default function AdminShopStockPage() {
         onChange={(v) => setParams(v === "all" ? {} : { status: v }, { replace: true })}
         tabs={[{ key: "all", label: "All" }, { key: "low", label: "Low" }, { key: "out", label: "Out" }] as const}
       />
+      <div className="relative max-w-md">
+        <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-gray-400" aria-hidden="true" />
+        <Input aria-label="Search products" placeholder="Search name or SKU" value={q} onChange={(e) => setQ(e.target.value)} className="pl-9" />
+      </div>
       <DataTable<ShopProductAdmin>
         data={rows}
+        mobileCard={(p) => (
+          <div className="flex items-center gap-3 text-sm">
+            {p.images[0] ? <img src={p.images[0]} alt="" className="h-11 w-11 shrink-0 rounded-lg object-cover" /> : <span className="h-11 w-11 shrink-0 rounded-lg bg-gray-100" />}
+            <div className="min-w-0 flex-1"><p className="font-semibold">{p.name}</p><p className="text-xs text-gray-500">{p.sku}</p><div className="mt-1"><StockBadge p={p} /></div></div>
+            <div className="flex shrink-0 flex-col items-end gap-1.5" onClick={(e) => e.stopPropagation()}>
+              <Button size="sm" disabled={!p.track_stock} onClick={() => setAdjust(p)}>Update</Button>
+              <Button size="sm" variant="ghost" aria-label="History" onClick={() => setLedger(p)}><History className="h-4 w-4" /></Button>
+            </div>
+          </div>
+        )}
         isLoading={list.isLoading}
         error={list.error}
         onRetry={list.refetch}
-        emptyTitle={status ? "Nothing Here" : "No Products Yet"}
-        emptyDescription={status ? "Every product is above its alert level." : "Add a product first."}
+        emptyTitle={status || dq ? "Nothing Here" : "No Products Yet"}
+        emptyDescription={dq ? "No product matches that search." : status ? "Every product is above its alert level." : "Add a product first."}
         columns={[
           { header: "Product", accessor: (p) => <div className="flex items-center gap-3">{p.images[0] ? <img src={p.images[0]} alt="" className="h-10 w-10 rounded-lg object-cover" /> : <span className="h-10 w-10 rounded-lg bg-gray-100" />}<div><p className="font-medium">{p.name}</p><p className="text-xs text-gray-500">{p.sku}</p></div></div> },
           { header: "In Stock", accessor: (p) => <span className="font-mono-num text-base font-bold">{p.track_stock ? p.stock_qty : "—"}</span> },

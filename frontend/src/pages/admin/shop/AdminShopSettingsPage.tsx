@@ -28,12 +28,17 @@ export default function AdminShopSettingsPage() {
   useEffect(() => { if (data) setF(data); }, [data]);
   const save = useMutation({
     mutationFn: () => shopAdminApi.saveSettings({ ...f!, gstin: (f!.gstin ?? "").trim() || null, shipping_fee: Number(f!.shipping_fee) || 0, free_shipping_above: Number(f!.free_shipping_above) || 0, cod_fee: Number(f!.cod_fee) || 0, default_low_stock_threshold: Number(f!.default_low_stock_threshold) || 0 }),
-    onSuccess: (s) => { qc.setQueryData(["shop-settings"], s); setErr(""); toast.push({ tone: "success", title: "Shop settings saved" }); },
+    onSuccess: (s) => { qc.setQueryData(["shop-settings"], s); setErr(""); toast.push({ tone: "success", title: "Shop Settings Saved" }); },
     onError: (e) => setErr(getErrorMessage(e)),
   });
   if (isLoading || !f) return error ? <ErrorState onRetry={refetch} /> : <Spinner />;
   const set = <K extends keyof ShopSettings>(k: K, v: ShopSettings[K]) => setF((c) => (c ? { ...c, [k]: v } : c));
-  const taxInvoice = !!(f.gstin ?? "").trim();
+  const hasGstin = !!(f.gstin ?? "").trim();
+  const gstinBad = hasGstin && !/^\d{2}[A-Z]{5}\d{4}[A-Z][A-Z\d]Z[A-Z\d]$/.test((f.gstin ?? "").trim());
+  const taxInvoice = hasGstin && !gstinBad; // a half-typed GSTIN does not switch the page to tax mode
+  const emailBad = !!f.email.trim() && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(f.email.trim());
+  const phoneBad = !!f.phone.trim() && f.phone.replace(/\D/g, "").length < 10;
+  const blocked = gstinBad || emailBad || phoneBad || f.legal_name.trim().length < 2;
   return (
     <div className="max-w-3xl space-y-5">
       <div>
@@ -41,16 +46,16 @@ export default function AdminShopSettingsPage() {
         <p className="text-sm text-[var(--color-text-secondary)]">Business details on customer bills, and the shipping and payment rules at checkout.</p>
       </div>
       <Card title="Business Details" hint="Printed at the top of every bill.">
-        <Input label="Business Name" value={f.legal_name} onChange={(e) => set("legal_name", e.target.value)} maxLength={120} />
+        <Input label="Business Name" value={f.legal_name} onChange={(e) => set("legal_name", e.target.value)} maxLength={120} error={f.legal_name.trim().length < 2 ? "Enter the business name" : undefined} />
         <Input label="Address" value={f.address} onChange={(e) => set("address", e.target.value)} maxLength={300} />
         <div className="grid gap-3 sm:grid-cols-2">
-          <Input label="Phone" value={f.phone} onChange={(e) => set("phone", e.target.value)} maxLength={20} />
-          <Input label="Email" type="email" value={f.email} onChange={(e) => set("email", e.target.value)} maxLength={120} />
+          <Input label="Phone" value={f.phone} onChange={(e) => set("phone", e.target.value)} maxLength={20} error={phoneBad ? "Enter a 10-digit phone number" : undefined} />
+          <Input label="Email" type="email" value={f.email} onChange={(e) => set("email", e.target.value)} maxLength={120} error={emailBad ? "Enter a valid email address" : undefined} />
         </div>
       </Card>
       <Card title="Bills And Tax" hint={taxInvoice ? "A GSTIN is saved, so bills are issued as tax invoices." : "No GSTIN yet, so bills are issued as plain invoices without tax lines. Add the GSTIN when you register."}>
         <div className="grid gap-3 sm:grid-cols-2">
-          <Input label="GSTIN (Optional)" value={f.gstin ?? ""} onChange={(e) => set("gstin", e.target.value.toUpperCase())} maxLength={15} placeholder="Leave empty for now" />
+          <Input label="GSTIN (Optional)" value={f.gstin ?? ""} onChange={(e) => set("gstin", e.target.value.toUpperCase())} maxLength={15} placeholder="Leave empty for now" error={gstinBad ? "A GSTIN has 15 characters, like 23ABCDE1234F1Z5" : undefined} />
           <Input label="Invoice Number Prefix" value={f.invoice_prefix} onChange={(e) => set("invoice_prefix", e.target.value.toUpperCase())} maxLength={8} hint="Bills read like BLS-0001." />
         </div>
       </Card>
@@ -86,7 +91,7 @@ export default function AdminShopSettingsPage() {
         </div>
       </Card>
       {err && <p className="rounded-lg bg-red-50 px-3 py-2 text-sm text-[var(--color-error)]" role="alert">{err}</p>}
-      <div className="flex justify-end"><Button isLoading={save.isPending} onClick={() => save.mutate()}>Save Settings</Button></div>
+      <div className="sticky bottom-0 -mx-1 flex justify-end border-t border-[#E4E9F1] bg-white/95 px-1 py-3"><Button isLoading={save.isPending} disabled={blocked} onClick={() => save.mutate()}>Save Settings</Button></div>
     </div>
   );
 }

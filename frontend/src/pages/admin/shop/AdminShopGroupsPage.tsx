@@ -74,6 +74,7 @@ export default function AdminShopGroupsPage() {
         onRowClick={(g) => setEditing(g)}
         emptyTitle="No Groups Yet"
         emptyDescription="Add a group and pick its products."
+        mobileCard="auto"
         columns={[
           { header: "Group", accessor: (g) => <div className="flex items-center gap-3">{g.image ? <img src={g.image} alt="" className="h-10 w-14 rounded-lg object-cover" /> : <span className="h-10 w-14 rounded-lg bg-gray-100" />}<span className="font-medium">{g.title}</span></div> },
           { header: "Products", accessor: (g) => g.product_ids.length },

@@ -9,6 +9,30 @@ export interface Column<T> {
   className?: string;
 }
 
+function autoCard<T>(columns: Column<T>[], row: T) {
+  const [first, ...rest] = columns;
+  const actions = rest.find((c) => c.header === "");
+  const fields = rest.filter((c) => c.header !== "");
+  return (
+    <div className="space-y-2 text-sm">
+      <div className="flex items-start justify-between gap-2">
+        <div className="min-w-0 flex-1">{first.accessor(row)}</div>
+        {actions && <div className="shrink-0">{actions.accessor(row)}</div>}
+      </div>
+      {fields.length > 0 && (
+        <dl className="grid grid-cols-2 gap-x-4 gap-y-1.5">
+          {fields.map((c) => (
+            <div key={c.header} className="min-w-0">
+              <dt className="text-xs text-[var(--ui-muted,#5F6878)]">{c.header}</dt>
+              <dd>{c.accessor(row)}</dd>
+            </div>
+          ))}
+        </dl>
+      )}
+    </div>
+  );
+}
+
 export function DataTable<T extends { id: string }>({
   columns,
   data,
@@ -18,6 +42,7 @@ export function DataTable<T extends { id: string }>({
   onRowClick,
   error,
   onRetry,
+  mobileCard,
 }: {
   columns: Column<T>[];
   data: T[];
@@ -34,15 +59,18 @@ export function DataTable<T extends { id: string }>({
    *  an error card with "Try Again" instead of a misleading empty state. */
   error?: unknown;
   onRetry?: () => void;
+  /** Optional: below the `md` breakpoint show each row as a card (a wide table scrolls sideways on a phone and hides its last columns).
+   *  "auto" builds it from the columns: the first column is the title, a column with an empty header is the action buttons, the rest are label/value pairs. */
+  mobileCard?: "auto" | ((row: T) => ReactNode);
 }) {
   if (isLoading) return <PageLoader />;
   if (error && !data.length) return <ErrorState message="Couldn't load this list." onRetry={onRetry} />;
   if (!data.length) return <EmptyState title={emptyTitle} description={emptyDescription} />;
 
-  return (
-    // Console table: hairline frame, quiet grey header, and a cool
-    // row hover so a clickable row reads as clickable without borders or
-    // shadows shouting on every line.
+  // Console table: hairline frame, quiet grey header, and a cool
+  // row hover so a clickable row reads as clickable without borders or
+  // shadows shouting on every line.
+  const table = (
     <div className="overflow-x-auto rounded-2xl border border-[var(--color-card-border)] bg-white">
       <table className="w-full min-w-[640px] text-left text-sm">
         <thead>
@@ -71,5 +99,22 @@ export function DataTable<T extends { id: string }>({
         </tbody>
       </table>
     </div>
+  );
+  if (!mobileCard) return table;
+  return (
+    <>
+      <ul className="space-y-2.5 md:hidden">
+        {data.map((row) => (
+          <li
+            key={row.id}
+            className={`rounded-2xl border border-[var(--color-card-border)] bg-white p-3.5 ${onRowClick ? "cursor-pointer active:bg-[var(--ui-icon-bg,#EEF3FA)]" : ""}`}
+            onClick={onRowClick ? () => onRowClick(row) : undefined}
+          >
+            {mobileCard === "auto" ? autoCard(columns, row) : mobileCard(row)}
+          </li>
+        ))}
+      </ul>
+      <div className="hidden md:block">{table}</div>
+    </>
   );
 }

@@ -108,7 +108,8 @@ export function ProductEditor({ product, onClose }: { product: ShopProductAdmin 
   });
 
   const priceOk = Number(f.price) > 0;
-  const valid = f.name.trim().length >= 2 && priceOk;
+  const mrpBad = f.mrp.trim() !== "" && Number(f.mrp) > 0 && Number(f.mrp) < Number(f.price);
+  const valid = f.name.trim().length >= 2 && priceOk && !mrpBad;
   const pickable = (others?.data ?? []).filter((p) => isNew || p.id !== product.id);
 
   return (
@@ -144,7 +145,7 @@ export function ProductEditor({ product, onClose }: { product: ShopProductAdmin 
         <Section title="Pricing">
           <div className="grid gap-3 sm:grid-cols-2">
             <Input label="Selling Price (₹)" type="number" min={1} value={f.price} onChange={(e) => set("price", e.target.value)} />
-            <Input label="MRP (₹, Optional)" type="number" min={0} value={f.mrp} onChange={(e) => set("mrp", e.target.value)} hint="Shown struck through. Must not be below the selling price." />
+            <Input label="MRP (₹, Optional)" type="number" min={0} value={f.mrp} onChange={(e) => set("mrp", e.target.value)} hint="Shown struck through. Must not be below the selling price." error={mrpBad ? "MRP cannot be lower than the selling price" : undefined} />
           </div>
         </Section>
 
@@ -193,10 +194,13 @@ export function ProductEditor({ product, onClose }: { product: ShopProductAdmin 
           <Input label="Display Order" type="number" value={f.display_order} onChange={(e) => set("display_order", e.target.value)} hint="Smaller numbers show first." />
         </Section>
 
-        {err && <p className="rounded-lg bg-red-50 px-3 py-2 text-sm text-[var(--color-error)]" role="alert">{err}</p>}
-        <div className="sticky bottom-0 -mx-1 flex justify-end gap-2 bg-white/95 px-1 pb-1 pt-3 backdrop-blur-0">
-          <Button variant="outline" onClick={onClose}>Cancel</Button>
-          <Button isLoading={save.isPending} disabled={!valid} onClick={() => save.mutate()}>{isNew ? "Add Product" : "Save Changes"}</Button>
+        <div className="sticky bottom-0 -mx-1 space-y-2 border-t border-[#E4E9F1] bg-white px-1 pb-1 pt-3">
+          {err && <p className="rounded-lg bg-red-50 px-3 py-2 text-sm text-[var(--color-error)]" role="alert">{err}</p>}
+          {!valid && !err && <p className="text-xs text-[var(--color-text-secondary)]">{f.name.trim().length < 2 ? "Enter a product name" : !priceOk ? "Enter a selling price" : "Fix the MRP to continue"}</p>}
+          <div className="flex justify-end gap-2">
+            <Button variant="outline" onClick={onClose}>Cancel</Button>
+            <Button isLoading={save.isPending} disabled={!valid} onClick={() => save.mutate()}>{isNew ? "Add Product" : "Save Changes"}</Button>
+          </div>
         </div>
       </div>
     </Modal>

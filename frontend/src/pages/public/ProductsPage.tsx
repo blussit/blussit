@@ -4,6 +4,7 @@ import { useQuery } from "@tanstack/react-query";
 import { MessageCircle, Search, SlidersHorizontal, X } from "lucide-react";
 import { ShopFrame, useInApp } from "../../components/shop/ShopFrame";
 import { WishlistButton } from "../../components/shop/WishlistButton";
+import { OffersButton } from "../../components/shop/OffersSheet";
 import { openBlussitWhatsApp } from "../../components/public/WhatsAppFloatingButton";
 import { ProductCard } from "../../components/shop/ProductCard";
 import { ShopHero } from "../../components/shop/ShopHero";
@@ -30,7 +31,7 @@ export default function ProductsPage() {
     setParams(next, { replace: true });
   }, [filters.q, filters.category, setParams]);
 
-  const productsQ = useQuery({ queryKey: ["shop-products"], queryFn: () => shopApi.products(), staleTime: 60_000 });
+  const productsQ = useQuery({ queryKey: ["shop-products"], queryFn: shopApi.allProducts, staleTime: 60_000 });
   const { data: categories = [] } = useQuery({ queryKey: ["shop-categories-public"], queryFn: shopApi.categories, staleTime: 300_000 });
   const { data: collections = [] } = useQuery({ queryKey: ["shop-collections-home"], queryFn: () => shopApi.collections(true), staleTime: 300_000 });
   const { data: combos = [] } = useQuery({ queryKey: ["shop-combos"], queryFn: shopApi.combos, staleTime: 300_000 });
@@ -65,6 +66,7 @@ export default function ProductsPage() {
               </button>
             )}
           </label>
+          <OffersButton />
           <WishlistButton />
           <CartButton />
         </div>
@@ -140,6 +142,12 @@ export default function ProductsPage() {
         {/* Grid */}
         {productsQ.isLoading ? (
           <p className="mt-8 text-center text-[14px]" style={{ color: MUTED }}>Loading products</p>
+        ) : productsQ.isError && data.length === 0 ? (
+          <div className="mt-6 rounded-[24px] border px-6 py-14 text-center" style={{ borderColor: RULE, backgroundColor: IVORY }} role="alert">
+            <p className="text-[26px] font-semibold" style={{ color: NAVY, fontFamily: SERIF }}>Couldn't Load Products</p>
+            <p className="mt-1 text-[14.5px]" style={{ color: MUTED }}>Check your connection and try again.</p>
+            <button type="button" onClick={() => void productsQ.refetch()} className="btn-gold mt-5 inline-flex h-11 items-center rounded-full px-6 text-[14.5px] font-bold" style={{ color: NAVY }}>Try Again</button>
+          </div>
         ) : data.length === 0 ? (
           <div className="mt-6 rounded-[24px] border px-6 py-14 text-center" style={{ borderColor: RULE, backgroundColor: IVORY }}>
             <p className="text-[26px] font-semibold" style={{ color: NAVY, fontFamily: SERIF }}>Our Shop Is Getting Ready</p>

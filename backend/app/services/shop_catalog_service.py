@@ -40,6 +40,10 @@ DEFAULT_SETTINGS: dict[str, Any] = {
 LOW_STOCK_HINT = 5  # "Only N left" shows on the storefront at or below this many
 
 
+def _num(x: Any) -> Any:
+    return int(x) if isinstance(x, float) and x.is_integer() else x
+
+
 def now() -> datetime:
     return datetime.now(timezone.utc)
 
@@ -262,6 +266,32 @@ class ShopCatalogService:
         row = await self.db.shop_products.find_one_and_update({"_id": cur["_id"]}, {"$set": data}, return_document=ReturnDocument.AFTER)
         return serialize_doc(row)
 
+    async def duplicate_product(self, pid: str, actor_id: str) -> dict:
+        """A copy to start from: hidden, no stock, new SKU and slug, same photos and details."""
+        src = await self.db.shop_products.find_one({"_id": _oid(pid, "Product"), "is_deleted": {"$ne": True}})
+        if not src:
+            raise NotFoundException("Product not found")
+        keep = {k: v for k, v in src.items() if k not in {"_id", "slug", "sku", "stock_qty", "rating_avg", "rating_count", "created_at", "updated_at", "is_active", "is_featured", "name"}}
+        name = f"{src['name']} (Copy)"[:120]
+        doc = {**keep, "name": name, "slug": await self._unique_slug(name), "sku": f"BLS-{secrets.token_hex(3).upper()}", "stock_qty": 0, "is_active": False, "is_featured": False,
+               "rating_avg": 0, "rating_count": 0, "is_deleted": False, "created_at": now(), "updated_at": now()}
+        res = await self.db.shop_products.insert_one(doc)
+        return serialize_doc(await self.db.shop_products.find_one({"_id": res.inserted_id}))
+
+    async def bulk_products(self, ids: list[str], action: str) -> int:
+        """Show, hide or delete several products at once. Returns how many changed."""
+        oids = [_oid(i, "Product") for i in dict.fromkeys(ids)]
+        flt = {"_id": {"$in": oids}, "is_deleted": {"$ne": True}}
+        patch = {"is_active": True} if action == "show" else {"is_active": False} if action == "hide" else {"is_deleted": True, "is_active": False}
+        res = await self.db.shop_products.update_many(flt, {"$set": {**patch, "updated_at": now()}})
+        return res.modified_count
+
+    async def export_products(self) -> list[dict]:
+        cats = {str(c["_id"]): c["name"] for c in await self.db.shop_categories.find({"is_deleted": {"$ne": True}}).to_list(500)}
+        rows = await self.db.shop_products.find({"is_deleted": {"$ne": True}}).sort([("display_order", 1), ("created_at", -1)]).to_list(5000)
+        return [{"SKU": r.get("sku"), "Name": r["name"], "Category": cats.get(str(r.get("category_id")), ""), "Pack Size": r.get("size_label", ""), "Price": _num(r["price"]), "MRP": _num(r.get("mrp")) if r.get("mrp") else "", "Stock": r.get("stock_qty", 0) if r.get("track_stock", True) else "Not tracked",
+                 "Low Stock Alert": r.get("low_stock_threshold", 0), "Visible": "Yes" if r.get("is_active") else "No", "GST %": r.get("gst_rate", 0), "HSN": r.get("hsn_code") or "", "Weight (g)": r.get("weight_grams", ""), "Rating": r.get("rating_avg", 0), "Reviews": r.get("rating_count", 0)} for r in rows]
+
     async def delete_product(self, pid: str) -> None:
         res = await self.db.shop_products.update_one({"_id": _oid(pid, "Product"), "is_deleted": {"$ne": True}}, {"$set": {"is_deleted": True, "is_active": False, "updated_at": now()}})
         if not res.matched_count:
@@ -377,13 +407,35 @@ class ShopCatalogService:
         rows = await self.db.shop_reviews.find({"product_id": product_id, "status": "approved", "is_deleted": {"$ne": True}}).sort("created_at", -1).to_list(100)
         return [{"id": str(r["_id"]), "name": r["reviewer_name"], "rating": r["rating"], "title": r.get("title", ""), "body": r.get("body", ""), "verified": bool(r.get("verified_purchase")), "reply": r.get("admin_reply"), "created_at": r["created_at"]} for r in rows]
 
+    async def _received(self, user_id: str, pid: str) -> bool:
+        """True when a delivered order of this customer holds the product (as a line, or inside a combo)."""
+        row = await self.db.shop_orders.find_one(
+            {"customer_id": user_id, "status": "delivered", "$or": [
+                {"items": {"$elemMatch": {"kind": "product", "id": pid}}},
+                {"items.components.product_id": pid},
+            ]},
+            {"_id": 1},
+        )
+        return bool(row)
+
+    async def review_status(self, slug: str, user_id: str) -> dict:
+        """What the product page shows a signed-in customer: the review form, or why not."""
+        prod = await self.db.shop_products.find_one({"slug": slug, "is_deleted": {"$ne": True}, "is_active": True}, {"_id": 1})
+        if not prod:
+            raise NotFoundException("Product not found")
+        pid = str(prod["_id"])
+        if await self.db.shop_reviews.find_one({"product_id": pid, "user_id": user_id, "is_deleted": {"$ne": True}}, {"_id": 1}):
+            return {"can_review": False, "reason": "already_reviewed"}
+        if not await self._received(user_id, pid):
+            return {"can_review": False, "reason": "not_delivered"}
+        return {"can_review": True, "reason": None}
+
     async def customer_review(self, slug: str, user: dict, p: ReviewCreate) -> dict:
         prod = await self.db.shop_products.find_one({"slug": slug, "is_deleted": {"$ne": True}, "is_active": True})
         if not prod:
             raise NotFoundException("Product not found")
         pid = str(prod["_id"])
-        bought = await self.db.shop_orders.find_one({"customer_id": str(user["_id"]), "status": "delivered", "items.product_id": pid}, {"_id": 1})
-        if not bought:
+        if not await self._received(str(user["_id"]), pid):
             raise BadRequestException("Only customers who received this product can review it")
         if await self.db.shop_reviews.find_one({"product_id": pid, "user_id": str(user["_id"]), "is_deleted": {"$ne": True}}, {"_id": 1}):
             raise ConflictException("You have already reviewed this product")

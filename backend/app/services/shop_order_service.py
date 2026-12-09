@@ -19,6 +19,7 @@ from app.core.exceptions import BadRequestException, ConflictException, Forbidde
 from app.schemas.shop_schema import CartLine, OrderCancel, OrderCreate, OrderStatusChange, QuoteRequest, VerifyShopPayment
 from app.services.payment_service import _expected_signature, _razorpay_client, _rzp
 from app.services.shop_bundle_service import ShopBundleService
+from app.services.shop_coupon_service import ShopCouponService
 from app.services.shop_catalog_service import ShopCatalogService, best_offer, now, offer_covers, offer_discount, offer_is_live
 from app.services.shop_geo import check_destination, effective_states
 from app.services.shop_invoice_service import bill_ready
@@ -43,9 +44,10 @@ class ShopOrderService:
         self.db = db
         self.catalog = ShopCatalogService(db)
         self.bundles = ShopBundleService(db)
+        self.coupons = ShopCouponService(db)
 
     # ───────────── pricing ─────────────
-    async def price_cart(self, items: list[CartLine], payment_method: str = "online", state: Optional[str] = None, pincode: Optional[str] = None) -> dict:
+    async def price_cart(self, items: list[CartLine], payment_method: str = "online", state: Optional[str] = None, pincode: Optional[str] = None, coupon_code: Optional[str] = None, user_id: Optional[str] = None) -> dict:
         merged: dict[tuple[str, str], int] = {}
         for it in items:
             merged[(it.kind, it.id)] = merged.get((it.kind, it.id), 0) + it.qty
@@ -112,14 +114,25 @@ class ShopOrderService:
             cod_fee = round(float(cfg.get("cod_fee") or 0))
         allowed = effective_states(cfg.get("gstin"), cfg.get("delivery_states"))
         delivery_error = check_destination(state, pincode, allowed) if state and pincode else None
+        # Coupon: stacks AFTER product offers and the cart-level offer; shipping above was decided before it (see shop_coupon_service).
+        coupon, coupon_error, coupon_doc = None, None, None
+        if (coupon_code or "").strip():
+            try:
+                res = await self.coupons.evaluate(coupon_code, lines, subtotal, discount, user_id)
+                coupon, coupon_doc = res["coupon"], res["doc"]
+            except BadRequestException as exc:
+                coupon_error = exc.message
+        coupon_discount = coupon["discount"] if coupon else 0
         for l in lines:
             l.pop("category_id", None)
         return {"lines": lines, "stock_lines": stock, "subtotal": subtotal, "discount": discount, "discount_label": discount_label, "shipping_fee": shipping, "cod_fee": cod_fee,
-                "total": after + shipping + cod_fee, "free_shipping_above": free_at, "payment_method": payment_method, "allowed_states": allowed, "delivery_error": delivery_error, "issues": issues, "can_order": not issues and not delivery_error}
+                "coupon": coupon, "coupon_discount": coupon_discount, "coupon_error": coupon_error, "_coupon_doc": coupon_doc,
+                "total": after - coupon_discount + shipping + cod_fee, "free_shipping_above": free_at, "payment_method": payment_method, "allowed_states": allowed, "delivery_error": delivery_error, "issues": issues, "can_order": not issues and not delivery_error}
 
-    async def quote(self, p: QuoteRequest) -> dict:
-        q = await self.price_cart(p.items, p.payment_method, p.state, p.pincode)
+    async def quote(self, p: QuoteRequest, user_id: Optional[str] = None) -> dict:
+        q = await self.price_cart(p.items, p.payment_method, p.state, p.pincode, p.coupon_code, user_id)
         q.pop("stock_lines", None)
+        q.pop("_coupon_doc", None)
         return q
 
     # ───────────── stock ─────────────
@@ -139,6 +152,14 @@ class ShopOrderService:
         except Exception:
             await self._give_back(dict(taken), order_no, "Order could not be placed")
             raise
+
+    async def _release_coupon(self, order: dict) -> None:
+        """Give the coupon use back, once (the flag is flipped atomically so a double cancel can't release twice)."""
+        if not order.get("coupon_id"):
+            return
+        flipped = await self.db.shop_orders.update_one({"_id": order["_id"], "coupon_redeemed": True}, {"$set": {"coupon_redeemed": False}})
+        if flipped.modified_count:
+            await self.coupons.release(order["coupon_id"], order["customer_id"])
 
     async def _give_back(self, lines: dict[str, int], order_no: str, why: str) -> None:
         for pid, qty in lines.items():
@@ -161,7 +182,7 @@ class ShopOrderService:
             out.pop(k, None)
         out["payment"] = {k: v for k, v in (out.get("payment") or {}).items() if admin or k in ("method", "status", "paid_at", "refund_status")}
         if not admin:
-            for k in ("stock_lines", "stock_held", "customer_id", "events"):
+            for k in ("stock_lines", "stock_held", "customer_id", "events", "coupon_id", "coupon_redeemed", "admin_notes"):
                 out.pop(k, None)
             out["timeline"] = [{"status": e["status"], "label": STATUS_LABEL.get(e["status"], e["status"]), "at": e["at"]} for e in out.get("timeline", [])]
         return out
@@ -170,25 +191,43 @@ class ShopOrderService:
         if user.get("role") != "customer":
             raise ForbiddenException("Please sign in with a customer account to order")
         a = p.address
-        q = await self.price_cart(p.items, p.payment_method, a.state, a.pincode)
+        uid = str(user["_id"])
+        q = await self.price_cart(p.items, p.payment_method, a.state, a.pincode, p.coupon_code, uid)
         if q["delivery_error"]:
             raise BadRequestException(q["delivery_error"])
+        if q["coupon_error"]:
+            raise BadRequestException(q["coupon_error"])  # never place the order without the discount the customer was shown
         if q["issues"]:
             raise ConflictException(q["issues"][0]["message"])
         order_no = await self._next_number()
         await self._take_stock(q["stock_lines"], order_no)
+        coupon_doc = q.pop("_coupon_doc", None)
+        if coupon_doc:
+            try:
+                await self.coupons.redeem(coupon_doc, uid)
+            except Exception:
+                await self._give_back(q["stock_lines"], order_no, "Coupon could not be used")
+                raise
         online = p.payment_method == "online"
         ts = now()
         doc: dict[str, Any] = {
             "order_no": order_no, "customer_id": str(user["_id"]), "customer_name": user.get("full_name"), "items": q["lines"], "stock_lines": q["stock_lines"], "stock_held": True,
-            "subtotal": q["subtotal"], "discount": q["discount"], "discount_label": q["discount_label"], "shipping_fee": q["shipping_fee"], "cod_fee": q["cod_fee"], "total": q["total"],
+            "subtotal": q["subtotal"], "discount": q["discount"], "discount_label": q["discount_label"],
+            "coupon_code": q["coupon"]["code"] if q["coupon"] else None, "coupon_title": q["coupon"]["title"] if q["coupon"] else None, "coupon_discount": q["coupon_discount"], "coupon_id": q["coupon"]["id"] if q["coupon"] else None, "coupon_redeemed": bool(q["coupon"]),
+            "shipping_fee": q["shipping_fee"], "cod_fee": q["cod_fee"], "total": q["total"],
             "address": {**a.model_dump(), "name": a.name.strip()}, "status": "pending_payment" if online else "confirmed",
             "payment": {"method": p.payment_method, "status": "pending" if online else "cod_pending"},
             "held_until": ts + timedelta(minutes=HOLD_MINUTES) if online else None,
             "timeline": [{"status": "pending_payment" if online else "confirmed", "at": ts, "by": "customer", "note": ""}],
             "is_deleted": False, "created_at": ts, "updated_at": ts,
         }
-        res = await self.db.shop_orders.insert_one(doc)
+        try:
+            res = await self.db.shop_orders.insert_one(doc)
+        except Exception:
+            await self._give_back(q["stock_lines"], order_no, "Order could not be placed")
+            if coupon_doc:
+                await self.coupons.release(str(coupon_doc["_id"]), uid)
+            raise
         oid = res.inserted_id
         checkout = None
         if online:
@@ -196,6 +235,7 @@ class ShopOrderService:
                 rz = await _rzp(_razorpay_client().order.create, {"amount": q["total"] * 100, "currency": "INR", "receipt": order_no, "notes": {"purpose": "shop", "order_no": order_no}})
             except Exception as exc:  # noqa: BLE001 - never leave stock held for an order that can't be paid
                 await self._give_back(q["stock_lines"], order_no, "Payment could not be started")
+                await self._release_coupon({**doc, "_id": oid})
                 await self.db.shop_orders.update_one({"_id": oid}, {"$set": {"status": "cancelled", "stock_held": False, "updated_at": now()}, "$push": {"timeline": {"status": "cancelled", "at": now(), "by": "system", "note": "Payment could not be started"}}})
                 if isinstance(exc, BadRequestException):
                     raise
@@ -267,9 +307,14 @@ class ShopOrderService:
                 cur = await self.db.shop_orders.find_one({"_id": cur["_id"]})
                 await self._refund(cur, "Order had expired and the items sold out")
                 return await self.db.shop_orders.find_one({"_id": cur["_id"]})
+            if cur.get("coupon_id") and not cur.get("coupon_redeemed"):
+                # The customer already paid with the code: honour it even if the limit was reached meanwhile.
+                coupon = await self.db.shop_coupons.find_one({"_id": ObjectId(cur["coupon_id"])})
+                if coupon:
+                    await self.coupons.redeem(coupon, cur["customer_id"], force=True)
             revived = await self.db.shop_orders.find_one_and_update(
                 {"_id": cur["_id"], "status": "cancelled"},
-                {"$set": {"status": "confirmed", "stock_held": True, "payment.status": "paid", "payment.razorpay_payment_id": payment_id, "payment.paid_at": ts, "payment.via": via, "updated_at": ts}, "$push": {"timeline": {"status": "confirmed", "at": ts, "by": "payment", "note": "Paid after the hold expired"}}},
+                {"$set": {"coupon_redeemed": bool(cur.get("coupon_id")), "status": "confirmed", "stock_held": True, "payment.status": "paid", "payment.razorpay_payment_id": payment_id, "payment.paid_at": ts, "payment.via": via, "updated_at": ts}, "$push": {"timeline": {"status": "confirmed", "at": ts, "by": "payment", "note": "Paid after the hold expired"}}},
                 return_document=ReturnDocument.AFTER,
             )
             return revived or cur
@@ -306,6 +351,7 @@ class ShopOrderService:
             raise ConflictException("This order just changed - please refresh")
         if claimed.get("stock_held"):
             await self._give_back(claimed.get("stock_lines") or {}, claimed["order_no"], "Order cancelled")
+        await self._release_coupon(claimed)
         fresh = await self.db.shop_orders.find_one({"_id": order["_id"]})
         await self._refund(fresh, reason or "Order cancelled")
         return await self.db.shop_orders.find_one({"_id": order["_id"]})
@@ -395,6 +441,23 @@ class ShopOrderService:
         total = await self.db.shop_orders.count_documents(f)
         rows = await self.db.shop_orders.find(f).sort("created_at", -1).skip((page - 1) * page_size).limit(page_size).to_list(page_size)
         return [self._view(r, admin=True) for r in rows], total
+
+    async def add_note(self, order_id: str, text: str, actor_id: str) -> dict:
+        res = await self.db.shop_orders.update_one({"_id": _oid(order_id)}, {"$push": {"admin_notes": {"text": text.strip(), "by": actor_id, "at": now()}}, "$set": {"updated_at": now()}})
+        if not res.matched_count:
+            raise NotFoundException("Order not found")
+        return await self.admin_get(order_id)
+
+    async def export_rows(self, status: str = "", q: str = "") -> list[dict]:
+        rows, _ = await self.admin_list(status, q, 1, 5000)
+        out = []
+        for o in rows:
+            a, pay = o["address"], o.get("payment") or {}
+            out.append({"Order": o["order_no"], "Date": o["created_at"][:10] if isinstance(o["created_at"], str) else o["created_at"].strftime("%Y-%m-%d"), "Status": o["status_label"], "Customer": a["name"], "Phone": a["phone"],
+                        "City": a["city"], "State": a["state"], "Pincode": a["pincode"], "Items": "; ".join(f"{i['qty']} x {i['name']}" for i in o["items"]), "Subtotal": o["subtotal"], "Discount": o.get("discount") or 0,
+                        "Coupon": o.get("coupon_code") or "", "Coupon Discount": o.get("coupon_discount") or 0, "Shipping": o.get("shipping_fee") or 0, "COD Fee": o.get("cod_fee") or 0, "Total": o["total"],
+                        "Payment": "COD" if pay.get("method") == "cod" else "Online", "Payment Status": pay.get("status", "")})
+        return out
 
     async def admin_get(self, order_id: str) -> dict:
         row = await self.db.shop_orders.find_one({"_id": _oid(order_id)})

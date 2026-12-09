@@ -397,6 +397,8 @@ async def create_indexes() -> None:
     await db.shop_reviews.create_index([("product_id", 1), ("status", 1), ("created_at", -1)])
     await db.shop_stock_moves.create_index([("product_id", 1), ("created_at", -1)])
     await db.shop_offers.create_index([("is_active", 1), ("ends_at", 1)])
+    await db.shop_coupons.create_index("code", unique=True)  # codes are stored upper-case; a deleted coupon's code is renamed
+    await db.shop_orders.create_index([("coupon_code", 1), ("customer_id", 1)], sparse=True)
     await db.shop_collections.create_index("slug")
     await db.shop_combos.create_index("slug")
     await db.shop_orders.create_index([("customer_id", 1), ("created_at", -1)])

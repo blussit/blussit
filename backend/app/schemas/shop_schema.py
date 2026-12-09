@@ -264,12 +264,49 @@ class QuoteRequest(BaseModel):
     state: Optional[str] = None
     pincode: Optional[str] = None
     payment_method: Literal["online", "cod"] = "online"
+    coupon_code: Optional[str] = Field(default=None, max_length=30)
 
 
 class OrderCreate(BaseModel):
     items: list[CartLine] = Field(min_length=1, max_length=30)
     address: DeliveryAddress
     payment_method: Literal["online", "cod"] = "online"
+    coupon_code: Optional[str] = Field(default=None, max_length=30)
+
+
+class CouponCreate(BaseModel):
+    """A promo code. Code is case-insensitive and unique; the discount is always worked out on the server."""
+    code: str = Field(min_length=3, max_length=20, pattern=r"^[A-Za-z0-9_-]+$")
+    title: str = Field(min_length=2, max_length=60)
+    kind: Literal["percent", "flat"]
+    value: float = Field(gt=0, le=100_000)
+    max_discount: Optional[float] = Field(default=None, gt=0, le=100_000, description="Cap in rupees for a percentage code")
+    min_cart_value: float = Field(default=0, ge=0, le=1_000_000)
+    scope: Literal["all", "category", "product"] = "all"
+    target_ids: list[str] = Field(default_factory=list, max_length=60)
+    starts_at: Optional[datetime] = None
+    ends_at: Optional[datetime] = None
+    total_limit: Optional[int] = Field(default=None, ge=1, le=10_000_000, description="How many times the code can be used in all; empty = unlimited")
+    per_user_limit: Optional[int] = Field(default=None, ge=1, le=1000, description="How many times one customer can use it; empty = unlimited")
+    is_active: bool = True
+    is_public: bool = False
+
+
+class CouponUpdate(BaseModel):
+    code: Optional[str] = Field(default=None, min_length=3, max_length=20, pattern=r"^[A-Za-z0-9_-]+$")
+    title: Optional[str] = Field(default=None, min_length=2, max_length=60)
+    kind: Optional[Literal["percent", "flat"]] = None
+    value: Optional[float] = Field(default=None, gt=0, le=100_000)
+    max_discount: Optional[float] = Field(default=None, ge=0, le=100_000)
+    min_cart_value: Optional[float] = Field(default=None, ge=0, le=1_000_000)
+    scope: Optional[Literal["all", "category", "product"]] = None
+    target_ids: Optional[list[str]] = Field(default=None, max_length=60)
+    starts_at: Optional[datetime] = None
+    ends_at: Optional[datetime] = None
+    total_limit: Optional[int] = Field(default=None, ge=0, le=10_000_000, description="0 or empty = unlimited")
+    per_user_limit: Optional[int] = Field(default=None, ge=0, le=1000, description="0 or empty = unlimited")
+    is_active: Optional[bool] = None
+    is_public: Optional[bool] = None
 
 
 class VerifyShopPayment(BaseModel):
@@ -285,6 +322,16 @@ class OrderStatusChange(BaseModel):
     status: OrderStatus
     note: str = Field(default="", max_length=300)
     restock: bool = Field(default=False, description="For a return: put the units back into stock")
+
+
+class OrderNote(BaseModel):
+    """An internal note on an order (courier, tracking number, what the customer said on the phone). Customers never see it."""
+    note: str = Field(min_length=1, max_length=500)
+
+
+class ProductBulk(BaseModel):
+    ids: list[str] = Field(min_length=1, max_length=100)
+    action: Literal["show", "hide", "delete"]
 
 
 class OrderCancel(BaseModel):

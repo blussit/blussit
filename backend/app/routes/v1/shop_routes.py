@@ -5,18 +5,19 @@ from typing import Optional
 from fastapi import APIRouter, Depends, Query, Response
 from motor.motor_asyncio import AsyncIOMotorDatabase
 
-from app.core.dependencies import CurrentUser, get_current_user, get_db, require_admin
+from app.core.dependencies import CurrentUser, get_current_user, get_db, get_optional_user, require_admin
 from app.core.exceptions import ForbiddenException
 from app.core.responses import paginated, success
 from app.routes.v1.catalog_routes import upload_catalogue_image
 from app.schemas.shop_schema import (
-    AdminReviewCreate, OfferCreate, OfferUpdate, ProductCreate, ProductUpdate, ReviewCreate, ReviewModerate,
-    CollectionCreate, CollectionUpdate, ComboCreate, ComboUpdate, OrderCancel, OrderCreate, OrderStatusChange, QuoteRequest, VerifyShopPayment,
+    AdminReviewCreate, CouponCreate, CouponUpdate, OfferCreate, OfferUpdate, ProductCreate, ProductUpdate, ReviewCreate, ReviewModerate,
+    CollectionCreate, CollectionUpdate, ComboCreate, ComboUpdate, OrderCancel, OrderCreate, OrderNote, OrderStatusChange, ProductBulk, QuoteRequest, VerifyShopPayment,
     ShopCategoryCreate, ShopCategoryUpdate, ShopSettingsUpdate, StockAdjust,
 )
 from app.services.audit_service import AuditService
 from app.services.shop_bundle_service import ShopBundleService
 from app.services.shop_catalog_service import ShopCatalogService
+from app.services.shop_coupon_service import ShopCouponService
 from app.services.shop_invoice_service import ShopInvoiceService
 from app.services.shop_order_service import ShopOrderService
 from app.services.shop_wishlist_service import ShopWishlistService
@@ -82,9 +83,22 @@ async def _customer(db: AsyncIOMotorDatabase, current_user: CurrentUser) -> dict
 
 
 @router.post("/cart/quote")
-async def cart_quote(payload: QuoteRequest, db: AsyncIOMotorDatabase = Depends(get_db)):
-    """Prices a cart from the database (the browser only says what and how many) and checks stock and the delivery address."""
-    return success(await ShopOrderService(db).quote(payload))
+async def cart_quote(payload: QuoteRequest, current_user: Optional[CurrentUser] = Depends(get_optional_user), db: AsyncIOMotorDatabase = Depends(get_db)):
+    """Prices a cart from the database (the browser only says what and how many) and checks stock, the delivery address and an optional coupon code.
+    A signed-in customer also gets the per-customer coupon limit checked."""
+    return success(await ShopOrderService(db).quote(payload, current_user.id if current_user and current_user.role == "customer" else None))
+
+
+@router.get("/coupons/public")
+async def public_coupons(db: AsyncIOMotorDatabase = Depends(get_db)):
+    """Active coupons the admin marked public (private codes are never listed). No usage counters."""
+    return success(await ShopCouponService(db).public_list())
+
+
+@router.get("/offers/public")
+async def public_offers(db: AsyncIOMotorDatabase = Depends(get_db)):
+    """Live automatic offers in plain words (no code needed)."""
+    return success(await ShopCouponService(db).public_offers())
 
 
 @router.post("/orders")
@@ -157,6 +171,13 @@ async def storefront_reviews(slug: str, db: AsyncIOMotorDatabase = Depends(get_d
     return success(await svc.list_reviews(prod["id"]))
 
 
+@router.get("/products/{slug}/review-status")
+async def storefront_review_status(slug: str, current_user: CurrentUser = Depends(get_current_user), db: AsyncIOMotorDatabase = Depends(get_db)):
+    if current_user.role != "customer":
+        return success({"can_review": False, "reason": "not_customer"})
+    return success(await ShopCatalogService(db).review_status(slug, current_user.id))
+
+
 @router.post("/products/{slug}/reviews")
 async def storefront_add_review(slug: str, payload: ReviewCreate, current_user: CurrentUser = Depends(get_current_user), db: AsyncIOMotorDatabase = Depends(get_db)):
     if current_user.role != "customer":
@@ -218,6 +239,37 @@ async def admin_products(
 ):
     rows, total = await ShopCatalogService(db).admin_list_products(q, category_id, status, page, page_size)
     return paginated(rows, page, page_size, total)
+
+
+def _csv(rows: list[dict], name: str, empty_headers: list[str]) -> Response:
+    import csv
+    import io
+    buf = io.StringIO()
+    w = csv.DictWriter(buf, fieldnames=list(rows[0].keys()) if rows else empty_headers)
+    w.writeheader()
+    for r in rows:  # a leading = + - @ would be run as a formula by Excel; make it plain text
+        w.writerow({k: ("'" + v if isinstance(v, str) and v[:1] in ("=", "+", "-", "@") else v) for k, v in r.items()})
+    return Response("\ufeff" + buf.getvalue(), media_type="text/csv; charset=utf-8", headers={"Content-Disposition": f'attachment; filename="{name}"', "Cache-Control": "private, no-store"})
+
+
+@admin_router.get("/products/export")
+async def admin_export_products(db: AsyncIOMotorDatabase = Depends(get_db)):
+    from datetime import date
+    return _csv(await ShopCatalogService(db).export_products(), f"blussit-products-{date.today()}.csv", ["SKU", "Name"])
+
+
+@admin_router.post("/products/bulk")
+async def admin_bulk_products(payload: ProductBulk, current_user: CurrentUser = Depends(get_current_user), db: AsyncIOMotorDatabase = Depends(get_db)):
+    n = await ShopCatalogService(db).bulk_products(payload.ids, payload.action)
+    await _audit(db, current_user, "SHOP_BULK_PRODUCTS", "shop_products", "bulk", {"action": payload.action, "count": n})
+    return success({"changed": n}, f"{n} product{'s' if n != 1 else ''} updated")
+
+
+@admin_router.post("/products/{product_id}/duplicate")
+async def admin_duplicate_product(product_id: str, current_user: CurrentUser = Depends(get_current_user), db: AsyncIOMotorDatabase = Depends(get_db)):
+    out = await ShopCatalogService(db).duplicate_product(product_id, current_user.id)
+    await _audit(db, current_user, "SHOP_DUPLICATE_PRODUCT", "shop_products", out["id"], {"from": product_id})
+    return success(out, "Copy added (hidden, no stock)")
 
 
 @admin_router.get("/products/{product_id}")
@@ -282,6 +334,32 @@ async def admin_delete_offer(offer_id: str, current_user: CurrentUser = Depends(
     await ShopCatalogService(db).delete_offer(offer_id)
     await _audit(db, current_user, "SHOP_DELETE_OFFER", "shop_offers", offer_id)
     return success(None, "Offer deleted")
+
+
+@admin_router.get("/coupons")
+async def admin_coupons(db: AsyncIOMotorDatabase = Depends(get_db)):
+    return success(await ShopCouponService(db).admin_list())
+
+
+@admin_router.post("/coupons")
+async def admin_create_coupon(payload: CouponCreate, current_user: CurrentUser = Depends(get_current_user), db: AsyncIOMotorDatabase = Depends(get_db)):
+    out = await ShopCouponService(db).create(payload)
+    await _audit(db, current_user, "SHOP_CREATE_COUPON", "shop_coupons", out["id"], {"code": out["code"]})
+    return success(out, "Coupon added")
+
+
+@admin_router.put("/coupons/{coupon_id}")
+async def admin_update_coupon(coupon_id: str, payload: CouponUpdate, current_user: CurrentUser = Depends(get_current_user), db: AsyncIOMotorDatabase = Depends(get_db)):
+    out = await ShopCouponService(db).update(coupon_id, payload)
+    await _audit(db, current_user, "SHOP_UPDATE_COUPON", "shop_coupons", coupon_id, payload.model_dump(exclude_unset=True, mode="json"))
+    return success(out, "Coupon updated")
+
+
+@admin_router.delete("/coupons/{coupon_id}")
+async def admin_delete_coupon(coupon_id: str, current_user: CurrentUser = Depends(get_current_user), db: AsyncIOMotorDatabase = Depends(get_db)):
+    await ShopCouponService(db).delete(coupon_id)
+    await _audit(db, current_user, "SHOP_DELETE_COUPON", "shop_coupons", coupon_id)
+    return success(None, "Coupon deleted")
 
 
 @admin_router.get("/reviews")
@@ -391,6 +469,23 @@ async def admin_orders(
 ):
     rows, total = await ShopOrderService(db).admin_list(status, q, page, page_size)
     return paginated(rows, page, page_size, total)
+
+
+@admin_router.get("/orders/export")
+async def admin_export_orders(
+    status: str = Query("", pattern="^(|pending_payment|confirmed|packed|shipped|delivered|cancelled|returned|needs_attention)$"),
+    q: str = Query("", max_length=60),
+    db: AsyncIOMotorDatabase = Depends(get_db),
+):
+    from datetime import date
+    return _csv(await ShopOrderService(db).export_rows(status, q), f"blussit-orders-{date.today()}.csv", ["Order", "Status"])
+
+
+@admin_router.post("/orders/{order_id}/note")
+async def admin_order_note(order_id: str, payload: OrderNote, current_user: CurrentUser = Depends(get_current_user), db: AsyncIOMotorDatabase = Depends(get_db)):
+    out = await ShopOrderService(db).add_note(order_id, payload.note, current_user.email or current_user.id)
+    await _audit(db, current_user, "SHOP_ORDER_NOTE", "shop_orders", order_id)
+    return success(out, "Note added")
 
 
 @admin_router.get("/orders/{order_id}")

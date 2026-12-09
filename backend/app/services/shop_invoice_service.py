@@ -16,6 +16,7 @@ from pymongo import ReturnDocument
 
 from app.core.exceptions import ConflictException, NotFoundException
 from app.services.shop_catalog_service import ShopCatalogService, now
+from app.utils.timezone import from_stored
 
 FONT_DIR = Path(__file__).resolve().parent.parent / "assets" / "fonts"
 
@@ -31,6 +32,11 @@ GST_STATE_CODES = {
     "Dadra and Nagar Haveli and Daman and Diu": "26", "Maharashtra": "27", "Karnataka": "29", "Goa": "30", "Lakshadweep": "31", "Kerala": "32", "Tamil Nadu": "33",
     "Puducherry": "34", "Andaman and Nicobar Islands": "35", "Telangana": "36", "Andhra Pradesh": "37", "Ladakh": "38",
 }
+
+
+def invoice_date(inv: dict) -> str:
+    """The date printed on the bill, in Indian time (the stored instant is UTC, so an order at 3 AM IST is still the day before in UTC)."""
+    return from_stored(inv["issued_at"]).strftime("%d %b %Y")
 
 
 def inr(n: float) -> str:
@@ -65,7 +71,7 @@ def build_invoice_data(order: dict, inv: dict) -> dict:
     discount = float(order.get("discount") or 0)
     rows: list[dict[str, Any]] = []
     for line in order["items"]:
-        net = float(line["line_total"]) - (discount * float(line["line_total"]) / subtotal if subtotal else 0)
+        net = float(line["line_total"]) - (discount * float(line["line_total"]) / subtotal if subtotal else 0) - float(line.get("coupon_share") or 0)
         if line["kind"] == "combo" and tax_mode:
             comps = line.get("components") or []
             weight = sum(float(c.get("price") or 0) * c["qty"] for c in comps) or 1
@@ -153,7 +159,7 @@ def render_pdf(order: dict, inv: dict, data: dict) -> bytes:
     story: list = []
 
     seller_lines = [inv["address"], f"Phone: {inv['phone']}" if inv["phone"] else "", inv["email"], f"GSTIN: {inv['gstin']}" if inv["gstin"] else "Not registered under GST. No tax is charged on this invoice."]
-    head = Table([[[Paragraph(inv["legal_name"], h1), Paragraph("<br/>".join(x for x in seller_lines if x), small)], [Paragraph("TAX INVOICE" if tax else "INVOICE", title), Paragraph(f"Invoice No: <b>{inv['number']}</b><br/>Date: {inv['issued_at'].strftime('%d %b %Y')}<br/>Order: {order['order_no']}", right)]]], colWidths=[W * 0.58, W * 0.42])
+    head = Table([[[Paragraph(inv["legal_name"], h1), Paragraph("<br/>".join(x for x in seller_lines if x), small)], [Paragraph("TAX INVOICE" if tax else "INVOICE", title), Paragraph(f"Invoice No: <b>{inv['number']}</b><br/>Date: {invoice_date(inv)}<br/>Order: {order['order_no']}", right)]]], colWidths=[W * 0.58, W * 0.42])
     head.setStyle(TableStyle([("VALIGN", (0, 0), (-1, -1), "TOP"), ("LINEBELOW", (0, 0), (-1, 0), 0.8, navy), ("BOTTOMPADDING", (0, 0), (-1, 0), 8)]))
     story += [head, Spacer(1, 6 * mm)]
 
@@ -192,6 +198,8 @@ def render_pdf(order: dict, inv: dict, data: dict) -> bytes:
     tot: list[list[Any]] = [[cell("Items Total", right), cell(inr(order["subtotal"]), right)]]
     if order.get("discount"):
         tot.append([cell(f"Discount{' (' + order['discount_label'] + ')' if order.get('discount_label') else ''}", right), cell("-" + inr(order["discount"]), right)])
+    if order.get("coupon_discount"):
+        tot.append([cell(f"Coupon ({order['coupon_code']})", right), cell("-" + inr(order["coupon_discount"]), right)])
     if tax:
         if data["intra"]:
             tot += [[cell("CGST (included)", right), cell(inr(data["cgst"]), right)], [cell("SGST (included)", right), cell(inr(data["sgst"]), right)]]

@@ -57,6 +57,7 @@ export default function AdminShopCategoriesPage() {
         onRetry={refetch}
         emptyTitle="No Categories Yet"
         emptyDescription="Add one, then put products in it."
+        mobileCard="auto"
         columns={[
           { header: "Category", accessor: (c) => <div className="flex items-center gap-3">{c.image ? <img src={c.image} alt="" className="h-10 w-10 rounded-lg object-cover" /> : <span className="h-10 w-10 rounded-lg bg-gray-100" />}<span className="font-medium">{c.name}</span></div> },
           { header: "Order", accessor: (c) => c.display_order },
