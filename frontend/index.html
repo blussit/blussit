@@ -244,7 +244,7 @@
     <!-- Welcome animation gate: only on the home page, once per session, never for crawlers or reduced motion. -->
     <style>
       #splash{position:fixed;inset:0;z-index:2147483000;display:none;align-items:center;justify-content:center}
-      #splash::before{content:"";position:absolute;inset:0;background:radial-gradient(120% 90% at 50% 30%,#FFFFFF 0%,#EAF3FF 58%,#D9E9FF 100%);transition:opacity .55s ease .1s}
+      #splash::before{content:"";position:absolute;inset:0;background:radial-gradient(110% 80% at 50% 36%,#FFFFFF 0%,#F4F6FA 52%,#E2E7EF 100%);transition:opacity .55s ease .1s}
       #splash.out::before{opacity:0}
       html.splash-on #splash{display:flex}
       html.splash-on,html.splash-on body{overflow:hidden}
@@ -301,7 +301,7 @@
             if (started) return;
             started = true;
             box.className = (box.className ? box.className + " " : "") + "go";
-            setTimeout(fly, 2200);
+            setTimeout(fly, 3200);
           }
           var im = new Image();
           im.onload = go;

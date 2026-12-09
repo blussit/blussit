@@ -1,18 +1,23 @@
 <style>
 .sp-stage{position:relative;z-index:1;display:flex;flex-direction:column;align-items:center;width:min(86vw,420px);opacity:0}
-#splash.go .sp-stage{opacity:1;transition:opacity .25s ease}
+#splash.go .sp-stage{opacity:1;transition:opacity .35s ease}
 .sp-stage *{animation-play-state:paused}
 #splash.go .sp-stage *{animation-play-state:running}
-.sp-car{width:min(62vw,270px);aspect-ratio:400/257;background:url(/img/welcome-sprite.webp) 0 0/900% 100% no-repeat;animation:spgif 2.52s steps(9,jump-none) infinite}
+.sp-car{--dt:.5s;position:relative;width:min(62vw,270px);aspect-ratio:400/257;animation:spz 4s cubic-bezier(.3,.1,.3,1) both;will-change:transform}
 @media(min-width:900px){.sp-car{width:min(24vw,300px)}}
-.sp-logo{position:relative;margin-top:clamp(10px,2.6vh,20px);width:min(46vw,200px);animation:spl .55s cubic-bezier(.2,.7,.2,1) .45s both}
+.sp-car::after{content:"";position:absolute;left:6%;right:2%;bottom:-3%;height:14%;border-radius:50%;background:radial-gradient(closest-side,rgba(14,26,51,.28),rgba(14,26,51,0));z-index:-1}
+.sp-car i{position:absolute;inset:0;background:url(/img/welcome-sprite.webp) calc(var(--i)*12.5%) 0/900% 100% no-repeat;opacity:0;animation:spf calc(var(--dt)*9) linear infinite;animation-delay:calc((var(--i) - 1)*var(--dt));will-change:opacity}
+.sp-logo{position:relative;margin-top:clamp(12px,3vh,24px);width:min(46vw,200px);animation:spl .7s cubic-bezier(.2,.7,.2,1) .6s both}
 #splash-img{display:block;width:100%;height:auto}
 .sp-shine{position:absolute;inset:0;overflow:hidden;-webkit-mask:url(/img/logo-black.png) center/100% 100% no-repeat;mask:url(/img/logo-black.png) center/100% 100% no-repeat}
-.sp-shine::after{content:"";position:absolute;top:-10%;bottom:-10%;left:0;width:38%;background:linear-gradient(100deg,transparent 0,rgba(255,255,255,.98) 50%,transparent 100%);transform:skewX(-18deg) translateX(-130%);animation:spsh .85s ease-in-out 1.05s both}
-.sp-tag{margin-top:9px;font:600 12px/1.2 Inter,system-ui,sans-serif;letter-spacing:.05em;color:#5F6878;animation:spl .55s cubic-bezier(.2,.7,.2,1) .7s both;transition:opacity .3s ease}
-#splash.out .sp-tag,#splash.out .sp-car{opacity:0;transition:opacity .35s ease}
-@keyframes spgif{from{background-position:0 0}to{background-position:100% 0}}
+.sp-shine::after{content:"";position:absolute;top:-10%;bottom:-10%;left:0;width:34%;background:linear-gradient(100deg,transparent 0,rgba(255,255,255,.98) 50%,transparent 100%);transform:skewX(-18deg) translateX(-130%);animation:spsh 1.1s cubic-bezier(.45,.05,.3,1) 1.7s both}
+.sp-rule{display:block;width:44px;height:1px;margin-top:12px;background:linear-gradient(90deg,transparent,#B8902B,transparent);animation:spl .7s ease .9s both}
+.sp-tag{margin:8px 0 0;font:italic 500 14px/1.3 "Cormorant Garamond","Iowan Old Style",Georgia,serif;letter-spacing:.06em;color:#4B5568;animation:spl .7s cubic-bezier(.2,.7,.2,1) 1s both;transition:opacity .3s ease}
+#splash.out .sp-tag,#splash.out .sp-rule,#splash.out .sp-car{opacity:0;transition:opacity .4s ease}
+#splash.out .sp-car{animation:none}
+@keyframes spz{from{transform:scale(1)}to{transform:scale(1.045)}}
+@keyframes spf{0%{opacity:0}11.111%{opacity:1}22.222%{opacity:0}100%{opacity:0}}
 @keyframes spl{from{opacity:0;transform:translateY(12px)}to{opacity:1;transform:none}}
-@keyframes spsh{to{transform:skewX(-18deg) translateX(420%)}}
+@keyframes spsh{to{transform:skewX(-18deg) translateX(440%)}}
 </style>
-<div class="sp-stage"><div class="sp-car" role="presentation"></div><div class="sp-logo" id="splash-logo"><img id="splash-img" src="/img/logo-black.png" width="936" height="122" alt=""><span class="sp-shine"></span></div><p class="sp-tag">Premium Car Wash At Your Doorstep</p></div>
+<div class="sp-stage"><div class="sp-car" role="presentation"><i style="--i:0"></i><i style="--i:1"></i><i style="--i:2"></i><i style="--i:3"></i><i style="--i:4"></i><i style="--i:5"></i><i style="--i:6"></i><i style="--i:7"></i><i style="--i:8"></i></div><div class="sp-logo" id="splash-logo"><img id="splash-img" src="/img/logo-black.png" width="936" height="122" alt=""><span class="sp-shine"></span></div><span class="sp-rule"></span><p class="sp-tag">Premium Car Wash At Your Doorstep</p></div>
