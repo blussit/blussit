@@ -280,16 +280,17 @@
         }
         setTimeout(done, 6000); // failsafe: never trap a visitor behind the animation
         function fly() {
-          var logo = document.getElementById("splash-logo");
+          var logo = document.getElementById("splash-fly");
           if (!logo) return done();
           var t = document.querySelector('header img[alt="Blussit"]');
           var r = logo.getBoundingClientRect();
           var to = t ? t.getBoundingClientRect() : { left: window.innerWidth < 1280 ? 68 : 24, top: 14, width: window.innerWidth < 1280 ? 183 : 213, height: 24 };
           var dx = to.left + to.width / 2 - (r.left + r.width / 2), dy = to.top + to.height / 2 - (r.top + r.height / 2);
           logo.style.transition = "transform .72s cubic-bezier(.65,0,.2,1)";
+          logo.addEventListener("transitionend", done); // the overlay goes the moment the logo lands
           logo.style.transform = "translate(" + dx + "px," + dy + "px) scale(" + to.width / r.width + ")";
           box.className += " out";
-          setTimeout(done, 800);
+          setTimeout(done, 900);
         }
         var x = new XMLHttpRequest();
         x.open("GET", "/splash.html");
