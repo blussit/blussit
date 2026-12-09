@@ -7,6 +7,7 @@ import { openBlussitWhatsApp } from "../../components/public/WhatsAppFloatingBut
 import { ProductCard } from "../../components/shop/ProductCard";
 import { ShopHero } from "../../components/shop/ShopHero";
 import { CartDrawer } from "../../components/shop/CartDrawer";
+import { ShopBottomBar } from "../../components/shop/ShopBottomBar";
 import { CartButton } from "../../components/shop/CartButton";
 import { FilterSheet } from "../../components/shop/FilterSheet";
 import { GOLD, IVORY, MUTED, NAVY, RULE, SERIF } from "../../components/shop/tokens";
@@ -187,6 +188,7 @@ export default function ProductsPage() {
 
       {filtersOpen && <FilterSheet filters={filters} onChange={setFilters} onClose={() => setFiltersOpen(false)} resultCount={shown.length} />}
       <CartDrawer />
+      <ShopBottomBar />
     </SeoPage>
   );
 }

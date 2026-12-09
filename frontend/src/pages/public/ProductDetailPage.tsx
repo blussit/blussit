@@ -10,6 +10,7 @@ import { ProductCard, PriceBlock, Stepper } from "../../components/shop/ProductC
 import { ShopProductArt } from "../../components/shop/ShopProductArt";
 import { WishlistHeart } from "../../components/shop/WishlistHeart";
 import { CartDrawer } from "../../components/shop/CartDrawer";
+import { ShopBottomBar } from "../../components/shop/ShopBottomBar";
 import { CartButton } from "../../components/shop/CartButton";
 import { GOLD, IVORY, MUTED, NAVY, RULE, SERIF } from "../../components/shop/tokens";
 import { useCart } from "../../context/CartContext";
@@ -188,6 +189,7 @@ export default function ProductDetailPage() {
       </main>
       <PublicFooter />
       <CartDrawer />
+      <ShopBottomBar />
     </div>
   );
 }
