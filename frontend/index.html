@@ -101,6 +101,13 @@
     <noscript>
       <link href="https://fonts.googleapis.com/css2?family=Sora:wght@400;500;600;700;800&family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600;800&display=swap" rel="stylesheet" />
     </noscript>
+    <!-- The price figures on the service cards (Plus Jakarta Sans), cut down to digits and the rupee sign. -->
+    <link
+      rel="preload"
+      as="style"
+      href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@800&display=swap&text=%E2%82%B90123456789%2C.From%20"
+      onload="this.onload=null;this.rel='stylesheet'"
+    />
     <!-- The landing headline's display face (Outfit), cut down to the letters of that one
          headline (&text=) so it weighs a couple of KB. -->
     <link
@@ -234,6 +241,26 @@
         });
       }
     </script>
+    <!-- Welcome animation gate: only on the home page, once per session, never for crawlers or reduced motion. -->
+    <style>
+      #splash{position:fixed;inset:0;z-index:2147483000;display:none;align-items:center;justify-content:center}
+      #splash::before{content:"";position:absolute;inset:0;background:radial-gradient(120% 90% at 50% 30%,#FFFFFF 0%,#EAF3FF 58%,#D9E9FF 100%);transition:opacity .55s ease .1s}
+      #splash.out::before{opacity:0}
+      html.splash-on #splash{display:flex}
+      html.splash-on,html.splash-on body{overflow:hidden}
+      html.splash-on header img[alt="Blussit"]{visibility:hidden}
+      @media (prefers-reduced-motion:reduce){#splash{display:none!important}}
+    </style>
+    <script>
+      (function () {
+        try {
+          var ok = location.pathname === "/" && !location.hash && !sessionStorage.getItem("blussit:splash") &&
+            !matchMedia("(prefers-reduced-motion: reduce)").matches && !/bot|crawl|spider|lighthouse|prerender/i.test(navigator.userAgent);
+          if (location.search.indexOf("splash=1") !== -1) ok = true;
+          if (ok) { document.documentElement.className += " splash-on"; sessionStorage.setItem("blussit:splash", "1"); }
+        } catch (e) {}
+      })();
+    </script>
   </head>
   <body>
     <!-- Google Tag Manager (noscript) -->
@@ -241,6 +268,40 @@
     <noscript><img height="1" width="1" style="display:none" alt="Blussit"
       src="https://www.facebook.com/tr?id=1153209444066340&ev=PageView&noscript=1"
     /></noscript>
+    <div id="splash" aria-hidden="true"></div>
+    <script>
+      (function () {
+        var root = document.documentElement;
+        var box = document.getElementById("splash");
+        if (!box || root.className.indexOf("splash-on") === -1) return;
+        function done() {
+          root.className = root.className.replace(" splash-on", "") + " splash-done";
+          if (box.parentNode) box.parentNode.removeChild(box);
+        }
+        setTimeout(done, 6000); // failsafe: never trap a visitor behind the animation
+        function fly() {
+          var logo = document.getElementById("splash-logo");
+          if (!logo) return done();
+          var t = document.querySelector('header img[alt="Blussit"]');
+          var r = logo.getBoundingClientRect();
+          var to = t ? t.getBoundingClientRect() : { left: window.innerWidth < 1280 ? 68 : 24, top: 14, width: window.innerWidth < 1280 ? 183 : 213, height: 24 };
+          var dx = to.left + to.width / 2 - (r.left + r.width / 2), dy = to.top + to.height / 2 - (r.top + r.height / 2);
+          logo.style.transition = "transform .72s cubic-bezier(.65,0,.2,1)";
+          logo.style.transform = "translate(" + dx + "px," + dy + "px) scale(" + to.width / r.width + ")";
+          box.className = "out";
+          setTimeout(done, 800);
+        }
+        var x = new XMLHttpRequest();
+        x.open("GET", "/splash.html");
+        x.onload = function () {
+          if (x.status !== 200) return done();
+          box.innerHTML = x.responseText;
+          setTimeout(fly, 1900);
+        };
+        x.onerror = done;
+        x.send();
+      })();
+    </script>
     <div id="root"></div>
     <script type="module" src="/src/main.tsx"></script>
   </body>

@@ -1,16 +1,20 @@
 import { useState } from "react";
+import { AnimatePresence, motion } from "framer-motion";
 import { useQuery } from "@tanstack/react-query";
+import { createPortal } from "react-dom";
 import { useNavigate } from "react-router-dom";
 import { ArrowRight, Bike, Check, ChevronRight, CircleDot, Clock, DoorOpen, Droplets, Gauge, Layers, Leaf, Sparkles, Wind, X, Armchair, type LucideIcon } from "lucide-react";
 import { useAuth } from "../../../context/AuthContext";
 import { catalogApi } from "../../../api/catalog";
-import { Modal } from "../../ui/Modal";
+import { useDialogStack } from "../../ui/Modal";
+import { useBodyScrollLock } from "../../../hooks/useBodyScrollLock";
 import type { Service, ServiceIncludeItem } from "../../../types";
 import { INR, groupServices, parseIncludes, priceView, serviceImage, serviceImageSrcSet, titleCase, type ServiceGroup } from "./shared";
 
 const NAVY = "#0E1A33";
 const MUTED = "#5F6878";
 const BLUE = "#0A66F0";
+const PRICE_FONT = '"Plus Jakarta Sans", "Inter", sans-serif';
 const LAST_SERVICE_KEY = "blussit:lastServiceCard";
 // Landing order (founder's call); anything else follows in admin order.
 const CARD_ORDER = [/deep clean/i, /waterless/i, /star/i, /jet/i, /bike|scooty|scooter/i];
@@ -58,6 +62,13 @@ function notIncluded(service: Service, all: Service[]): string[] {
     }
   }
   return out.slice(0, 4);
+}
+
+/** 45 -> "45 min"; 90 -> "1:30 hr = 90 min"; 60 -> "1:00 hr = 60 min". */
+export function durationLabel(mins: number): string {
+  const m = Math.max(1, Math.round(mins));
+  if (m < 60) return `${m} min`;
+  return `${Math.floor(m / 60)}:${String(m % 60).padStart(2, "0")} hr = ${m} min`;
 }
 
 /** 45 -> "45 min", 60 -> "1 hr", 90 -> "1 hr 30 min", 120 -> "2 hrs". */
@@ -112,7 +123,7 @@ export function ServicesShowcase({ id, title, subtitle }: { row?: boolean; id?: 
           ))}
         </ul>
       </div>
-      {open && <IncludesModal group={open} index={groups.indexOf(open)} all={mains} library={library ?? []} onClose={() => setOpen(null)} />}
+      <AnimatePresence>{open && <IncludesModal key={open.primary.id} group={open} index={groups.indexOf(open)} all={mains} library={library ?? []} onClose={() => setOpen(null)} />}</AnimatePresence>
     </section>
   );
 }
@@ -139,7 +150,7 @@ function PriceLine({ s, size = "md" }: { s: Service; size?: "md" | "lg" }) {
           From
         </span>
       )}
-      <span className={`font-extrabold ${size === "lg" ? "text-[26px]" : "text-[21px] sm:text-[24px]"}`} style={{ color: NAVY }}>
+      <span className={`font-extrabold tracking-[-0.01em] ${size === "lg" ? "text-[28px]" : "text-[25px] sm:text-[28px]"}`} style={{ color: NAVY, fontFamily: PRICE_FONT }}>
         {INR(pv.final)}
       </span>
       {pv.original != null && pv.original > pv.final && <span className="text-[13px] font-medium text-[#94A3B8] line-through">{INR(pv.original)}</span>}
@@ -164,24 +175,24 @@ function ServiceCard({ group, index, onOpen }: { group: ServiceGroup<Service>; i
         />
       </div>
       <div className="flex min-w-0 flex-1 flex-col p-3.5 sm:p-5">
-        <h3 className="text-[17px] font-bold leading-snug sm:text-[20px]" style={{ color: NAVY }}>
+        <p className="flex items-center justify-end gap-1 text-[11px] font-medium leading-none sm:text-[11.5px]" style={{ color: MUTED }}>
+          <Clock className="h-3 w-3" strokeWidth={2.2} aria-hidden="true" />
+          {durationLabel(s.duration_minutes || 45)}
+        </p>
+        <h3 className="mt-1.5 text-[17px] font-bold leading-snug sm:text-[20px]" style={{ color: NAVY }}>
           {titleCase(s.name)}
         </h3>
-        <p className="mt-1 flex items-center gap-1.5 text-[12.5px] sm:text-[13.5px]" style={{ color: MUTED }}>
-          <Clock className="h-3.5 w-3.5 sm:h-4 sm:w-4" strokeWidth={2} aria-hidden="true" />
-          {formatDuration(s.duration_minutes || 45)}
-        </p>
-        <div className="mt-2.5 sm:mt-4">
+        <div className="mt-2 sm:mt-3">
           <PriceLine s={s} />
         </div>
         <button
           type="button"
           onClick={onOpen}
-          className="mx-auto mt-2 inline-flex min-h-9 items-center gap-0.5 rounded-lg px-2 text-[12px] font-semibold underline decoration-[#0A66F0]/40 underline-offset-4 hover:decoration-[#0A66F0] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0A66F0] sm:mt-4 sm:text-[12.5px]"
+          className="group/see mx-auto mt-4 inline-flex min-h-9 items-center gap-0.5 rounded-full px-3 text-[12px] font-semibold underline decoration-[#0A66F0]/35 underline-offset-4 transition-colors duration-200 hover:bg-[#EAF2FF] hover:decoration-[#0A66F0] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0A66F0] sm:mt-5 sm:text-[12.5px]"
           style={{ color: BLUE }}
         >
           See what&apos;s included
-          <ChevronRight className="h-3.5 w-3.5" strokeWidth={2.6} aria-hidden="true" />
+          <ChevronRight className="h-3.5 w-3.5 transition-transform duration-200 group-hover/see:translate-x-0.5" strokeWidth={2.6} aria-hidden="true" />
         </button>
         <button
           type="button"
@@ -218,75 +229,106 @@ function tilesFor(service: Service, all: Service[], library: ServiceIncludeItem[
   return { included, left };
 }
 
+/** The popup: a sheet that slides up from the bottom on phones and scales in on laptops, with a fading backdrop; it animates out the same way. */
 function IncludesModal({ group, index, all, library, onClose }: { group: ServiceGroup<Service>; index: number; all: Service[]; library: ServiceIncludeItem[]; onClose: () => void }) {
   const s = group.primary;
   const book = useBook(s);
   const { included, left } = tilesFor(s, all, library);
+  const wide = typeof window !== "undefined" && window.matchMedia("(min-width: 640px)").matches;
+  useDialogStack(true, onClose, `svc-${s.id}`);
+  useBodyScrollLock(true);
 
-  return (
-    <Modal open onClose={onClose} title={titleCase(s.name)} maxWidth="max-w-md">
-      <div className="flex items-center gap-3">
-        <img src={serviceImage(s, index)} alt="" className="h-16 w-16 shrink-0 rounded-xl object-cover" />
-        <div className="space-y-1.5">
-          <PriceLine s={s} size="lg" />
-          <p className="flex items-center gap-1.5 text-[13px]" style={{ color: MUTED }}>
-            <Clock className="h-3.5 w-3.5" strokeWidth={2} aria-hidden="true" />
-            {formatDuration(s.duration_minutes || 45)}
-          </p>
-        </div>
-      </div>
-
-      {included.length > 0 && (
-        <section className="mt-5">
-          <h3 className="text-[15px] font-bold" style={{ color: NAVY }}>
-            What&apos;s Included
-          </h3>
-          <ul className="mt-3 grid grid-cols-2 gap-2.5">
-            {included.map((t) => (
-              <li key={t.key} className="flex flex-col items-center gap-2 rounded-2xl bg-[#F5F8FC] px-2 pb-3 pt-3.5 text-center">
-                {t.image ? (
-                  <img src={t.image} alt="" loading="lazy" className="h-[72px] w-[72px] object-contain" />
-                ) : (
-                  <span className="flex h-14 w-14 items-center justify-center rounded-full bg-white text-[#0A66F0] shadow-[0_2px_8px_rgba(15,30,60,0.08)]">
-                    {t.Icon && <t.Icon className="h-6 w-6" strokeWidth={2} aria-hidden="true" />}
-                  </span>
-                )}
-                <span className="flex items-start gap-1 text-[12.5px] font-semibold leading-tight" style={{ color: NAVY }}>
-                  <Check className="mt-[1px] h-3.5 w-3.5 shrink-0 text-[#16A34A]" strokeWidth={3} aria-hidden="true" />
-                  {t.label}
-                </span>
-              </li>
-            ))}
-          </ul>
-        </section>
-      )}
-
-      {left.length > 0 && (
-        <section className="mt-5">
-          <h3 className="text-[15px] font-bold" style={{ color: NAVY }}>
-            Not Included
-          </h3>
-          <ul className="mt-2.5 space-y-2">
-            {left.map((t) => (
-              <li key={t.key} className="flex items-center gap-2.5 text-[14px]" style={{ color: "#3A4456" }}>
-                <X className="h-4 w-4 shrink-0 text-[#E5484D]" strokeWidth={2.6} aria-hidden="true" />
-                {t.label}
-              </li>
-            ))}
-          </ul>
-        </section>
-      )}
-
-      <button
-        type="button"
-        onClick={book}
-        className="mt-6 flex h-12 w-full items-center justify-center gap-2 rounded-xl bg-[#FFD21F] text-[15px] font-bold shadow-[0_8px_20px_rgba(255,200,0,0.28)] transition-transform hover:-translate-y-0.5"
-        style={{ color: NAVY }}
+  return createPortal(
+    <div className="fixed inset-0 z-50 flex items-end justify-center sm:items-center sm:p-4" role="dialog" aria-modal="true" aria-label={titleCase(s.name)}>
+      <motion.div
+        className="absolute inset-0 bg-[#0B1530]/45 backdrop-blur-[3px]"
+        initial={{ opacity: 0 }}
+        animate={{ opacity: 1 }}
+        exit={{ opacity: 0 }}
+        transition={{ duration: 0.25 }}
+        onClick={onClose}
+      />
+      <motion.div
+        className="relative z-10 max-h-[90dvh] w-full overflow-y-auto rounded-t-[28px] bg-white p-5 pb-6 shadow-[0_-18px_60px_rgba(11,21,48,0.3)] sm:max-w-md sm:rounded-[26px] sm:p-6 sm:shadow-[0_30px_80px_rgba(11,21,48,0.35)]"
+        initial={wide ? { opacity: 0, y: 28, scale: 0.95 } : { y: "100%" }}
+        animate={wide ? { opacity: 1, y: 0, scale: 1 } : { y: 0 }}
+        exit={wide ? { opacity: 0, y: 20, scale: 0.96 } : { y: "100%" }}
+        transition={wide ? { type: "spring", damping: 26, stiffness: 340 } : { type: "spring", damping: 34, stiffness: 380, mass: 0.9 }}
       >
-        Book Now
-        <ArrowRight className="h-4 w-4" strokeWidth={2.5} aria-hidden="true" />
-      </button>
-    </Modal>
+        <span className="mx-auto mb-3 block h-1 w-10 rounded-full bg-[#D5DDEA] sm:hidden" aria-hidden="true" />
+        <div className="flex items-start justify-between gap-3">
+          <h2 className="font-display text-[20px] font-extrabold leading-tight" style={{ color: NAVY }}>
+            {titleCase(s.name)}
+          </h2>
+          <button type="button" onClick={onClose} aria-label="Close" className="-mr-1 -mt-1 flex h-9 w-9 items-center justify-center rounded-full text-[#5F6878] transition-colors hover:bg-[#F1F5FA] focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#0A66F0]">
+            <X className="h-5 w-5" strokeWidth={2.2} />
+          </button>
+        </div>
+
+        <div className="mt-3 flex items-center gap-3">
+          <img src={serviceImage(s, index)} alt="" className="h-16 w-16 shrink-0 rounded-xl object-cover" />
+          <div className="space-y-1.5">
+            <PriceLine s={s} size="lg" />
+            <p className="flex items-center gap-1 text-[11.5px]" style={{ color: MUTED }}>
+              <Clock className="h-3 w-3" strokeWidth={2.2} aria-hidden="true" />
+              {durationLabel(s.duration_minutes || 45)}
+            </p>
+          </div>
+        </div>
+
+        {included.length > 0 && (
+          <section className="mt-5">
+            <h3 className="text-[15px] font-bold" style={{ color: NAVY }}>
+              What&apos;s Included
+            </h3>
+            <ul className="mt-3 grid grid-cols-2 gap-2.5">
+              {included.map((t) => (
+                <li key={t.key} className="flex flex-col items-center gap-2 rounded-2xl bg-[#F5F8FC] px-2 pb-3 pt-3.5 text-center">
+                  {t.image ? (
+                    <img src={t.image} alt="" loading="lazy" className="h-[72px] w-[72px] object-contain" />
+                  ) : (
+                    <span className="flex h-14 w-14 items-center justify-center rounded-full bg-white text-[#0A66F0] shadow-[0_2px_8px_rgba(15,30,60,0.08)]">
+                      {t.Icon && <t.Icon className="h-6 w-6" strokeWidth={2} aria-hidden="true" />}
+                    </span>
+                  )}
+                  <span className="flex items-start gap-1 text-[12.5px] font-semibold leading-tight" style={{ color: NAVY }}>
+                    <Check className="mt-[1px] h-3.5 w-3.5 shrink-0 text-[#16A34A]" strokeWidth={3} aria-hidden="true" />
+                    {t.label}
+                  </span>
+                </li>
+              ))}
+            </ul>
+          </section>
+        )}
+
+        {left.length > 0 && (
+          <section className="mt-5">
+            <h3 className="text-[15px] font-bold" style={{ color: NAVY }}>
+              Not Included
+            </h3>
+            <ul className="mt-2.5 space-y-2">
+              {left.map((t) => (
+                <li key={t.key} className="flex items-center gap-2.5 text-[14px]" style={{ color: "#3A4456" }}>
+                  <X className="h-4 w-4 shrink-0 text-[#E5484D]" strokeWidth={2.6} aria-hidden="true" />
+                  {t.label}
+                </li>
+              ))}
+            </ul>
+          </section>
+        )}
+
+        <button
+          type="button"
+          onClick={book}
+          className="mt-6 flex h-12 w-full items-center justify-center gap-2 rounded-xl bg-[#FFD21F] text-[15px] font-bold shadow-[0_8px_20px_rgba(255,200,0,0.28)] transition-transform hover:-translate-y-0.5"
+          style={{ color: NAVY }}
+        >
+          Book Now
+          <ArrowRight className="h-4 w-4" strokeWidth={2.5} aria-hidden="true" />
+        </button>
+      </motion.div>
+    </div>,
+    document.body,
   );
 }
 

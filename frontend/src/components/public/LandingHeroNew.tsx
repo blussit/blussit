@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { ArrowRight, Car, Lock, Play, ShieldCheck, type LucideIcon } from "lucide-react";
+import { ArrowRight, Droplets, Play, ShieldCheck, Star, Users, type LucideIcon } from "lucide-react";
 import { WhatsAppFloatingButton } from "./WhatsAppFloatingButton";
 import { HeroWashScene } from "./HeroWashScene";
 
@@ -9,8 +9,18 @@ const BLUE = "#0A66F0";
 const YELLOW = "#FFD21F";
 const LINE = "#E4E9F1";
 
-// The number in the trust row. Change it here as it grows.
-const BOOKINGS = { to: 300, suffix: "+" };
+// The numbers in the trust row. Change them here as they grow.
+const WATER_SAVED = { to: 25, suffix: "K+ Liters" };
+const HAPPY_CUSTOMERS = { to: 1000, suffix: "+" };
+const RATING = "4.9/5";
+
+// Three illustrated customer faces beside the rating.
+type Avatar = { bg: string; skin: string; hair: string; shirt: string; long?: boolean; beard?: boolean };
+const AVATARS: Avatar[] = [
+  { bg: "#DCE8FB", skin: "#C68642", hair: "#1B1B1B", shirt: "#0A66F0" },
+  { bg: "#FFF1C2", skin: "#E3B07E", hair: "#3B2416", shirt: "#E8A900", long: true },
+  { bg: "#DDF3E6", skin: "#8D5524", hair: "#141414", shirt: "#0E1A33", beard: true },
+];
 
 // The "See How It Works" link opens the Blussit YouTube channel.
 const YOUTUBE_URL = "https://www.youtube.com/@Blussit";
@@ -59,16 +69,22 @@ function CountUp({ to, decimals = 0, duration = 1800, group = true }: { to: numb
 type Point = { icon: LucideIcon; label: ReactNode };
 const POINTS: Point[] = [
   { icon: ShieldCheck, label: "Verified Captains" },
-  { icon: Lock, label: "Secure Payment" },
   {
-    icon: Car,
+    icon: Droplets,
     label: (
-      <>
-        <span>
-          <CountUp to={BOOKINGS.to} />
-          {BOOKINGS.suffix} Cars Washed
-        </span>
-      </>
+      <span>
+        <CountUp to={WATER_SAVED.to} group={false} />
+        {WATER_SAVED.suffix} Water Saved
+      </span>
+    ),
+  },
+  {
+    icon: Users,
+    label: (
+      <span>
+        <CountUp to={HAPPY_CUSTOMERS.to} group={false} />
+        {HAPPY_CUSTOMERS.suffix} Happy Customers
+      </span>
     ),
   },
 ];
@@ -122,6 +138,13 @@ export function LandingHero({ onBook, offer }: { onBook: (serviceSlug?: string) 
                 {label}
               </li>
             ))}
+            <li className="inline-flex items-center gap-2 rounded-full border bg-white/90 py-1 pl-1.5 pr-3 text-[12.5px] font-semibold" style={{ borderColor: LINE, color: NAVY }}>
+              <Faces />
+              <span className="inline-flex items-center gap-1">
+                <Star className="h-4 w-4 fill-[#FFB400] text-[#FFB400]" strokeWidth={1.5} aria-hidden="true" />
+                {RATING}
+              </span>
+            </li>
           </ul>
         </div>
       </div>
@@ -158,5 +181,39 @@ function HowLink() {
       </span>
       See How It Works
     </a>
+  );
+}
+
+function Faces() {
+  return (
+    <span className="flex" aria-hidden="true">
+      {AVATARS.map((a, i) => (
+        <span key={i} className="block h-7 w-7 overflow-hidden rounded-full ring-2 ring-white" style={{ marginLeft: i ? "-8px" : 0 }}>
+          <AvatarFace a={a} />
+        </span>
+      ))}
+    </span>
+  );
+}
+
+/** A simple flat illustrated face - head, hair, smile, shoulders. */
+function AvatarFace({ a }: { a: Avatar }) {
+  return (
+    <svg viewBox="0 0 40 40" width="100%" height="100%">
+      <rect width="40" height="40" fill={a.bg} />
+      {a.long && <path d="M10.5 19c0-8 4.2-12.6 9.5-12.6s9.5 4.6 9.5 12.6v11h-19z" fill={a.hair} />}
+      <path d="M5 41c0-8.5 6.7-13 15-13s15 4.5 15 13z" fill={a.shirt} />
+      <path d="M17 24h6v5.5c-1 1-5 1-6 0z" fill={a.skin} opacity="0.85" />
+      <ellipse cx="20" cy="17.5" rx="7.6" ry="8.6" fill={a.skin} />
+      {a.long ? (
+        <path d="M12.2 16.5c.4-5.6 3.6-8.6 7.8-8.6s7.4 3 7.8 8.6c-2.4-2.8-5-3.9-7.8-3.9s-5.4 1.1-7.8 3.9z" fill={a.hair} />
+      ) : (
+        <path d="M12.3 16.2c-.2-5.9 3.3-9.3 7.7-9.3s7.9 3.4 7.7 9.3c-1-2.3-3.1-3.7-7.7-3.7s-6.7 1.4-7.7 3.7z" fill={a.hair} />
+      )}
+      {a.beard && <path d="M13.2 19.6c.6 4.8 3.3 6.6 6.8 6.6s6.2-1.8 6.8-6.6c-1.4 2.2-3.6 2.9-6.8 2.9s-5.4-.7-6.8-2.9z" fill={a.hair} />}
+      <circle cx="17.1" cy="17.6" r="0.95" fill="#1A1A1A" />
+      <circle cx="22.9" cy="17.6" r="0.95" fill="#1A1A1A" />
+      <path d="M17.3 21.1c1.5 1.3 3.9 1.3 5.4 0" stroke={a.beard ? "#FFFFFF" : "#7A3E1D"} strokeWidth="0.95" strokeLinecap="round" fill="none" />
+    </svg>
   );
 }
