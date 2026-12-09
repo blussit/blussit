@@ -52,7 +52,9 @@ function BlussitLogo({ onClick }: { onClick?: (e: React.MouseEvent) => void }) {
   );
 }
 
-export function PublicNavbar() {
+/** `overlay`: the bar floats over the top of the page (the landing hero runs behind it) and is
+ *  see-through until the visitor scrolls, then separates into the usual solid white bar. */
+export function PublicNavbar({ overlay = false }: { overlay?: boolean }) {
   const [open, setOpen] = useState(false);
   const [contactOpen, setContactOpen] = useState(false);
   const [scrolled, setScrolled] = useState(false);
@@ -134,12 +136,14 @@ export function PublicNavbar() {
       ref={headerRef}
       id="top"
       className={`
-        sticky top-0 z-50
+        ${overlay ? "fixed inset-x-0 top-0" : "sticky top-0"} z-50
         transition-all duration-500
         ${
           scrolled
             ? "bg-white/90 backdrop-blur-xl shadow-[0_8px_30px_rgba(15,30,60,0.08)] border-b border-[#E4E9F1] py-2.5 lg:py-3"
-            : "bg-white/95 backdrop-blur-md border-b border-black/5 py-2.5 lg:py-3.5"
+            : overlay
+              ? "bg-transparent border-b border-transparent py-2.5 lg:py-3.5"
+              : "bg-white/95 backdrop-blur-md border-b border-black/5 py-2.5 lg:py-3.5"
         }
       `}
     >

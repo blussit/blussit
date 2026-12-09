@@ -61,7 +61,7 @@ export default function LandingPage() {
   return (
     <div className="min-h-screen bg-white text-[#0E1A33]">
       <PageSeo path="/" />
-      <PublicNavbar />
+      <PublicNavbar overlay />
       {/* Not over a visitor headed for a section (/#how-it-works from the
           footer) — the popup locks scrolling, so they'd be stuck at the top. */}
       {offer && !location.hash && <LaunchOfferPopup offer={offer} onClaim={claimOffer} />}

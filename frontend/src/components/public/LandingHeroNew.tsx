@@ -75,28 +75,31 @@ const POINTS: Point[] = [
 ];
 
 /**
- * The hero: a drawn scene that washes a car (dusty, foam, rinse, sparkling) beside
- * as little text as possible. One <h1>, one loud button. On phones the scene comes
- * first, full width, then the copy; on laptops they sit side by side.
+ * The hero: a drawn scene that washes a car (muddy, foam, rinse, gleaming) beside as little
+ * text as possible. The page's see-through header floats over its sky, so header and hero read
+ * as one piece until the visitor scrolls. One <h1>, one loud button. On phones the scene comes
+ * first, full width; on laptops it fills the right 60% and fades into the sky on its left edge.
  * `offer` is the launch-offer strip, shown under the button.
  */
 export function LandingHero({ onBook, offer }: { onBook: (serviceSlug?: string) => void; offer?: ReactNode }) {
   return (
-    <section className="relative w-full overflow-hidden bg-white" aria-labelledby="hero-title">
+    <section className="hero-sky-d relative w-full overflow-hidden bg-white lg:min-h-[max(520px,calc(29.5vw+72px))]" aria-labelledby="hero-title">
       <WhatsAppFloatingButton />
 
-      <div className="mx-auto grid w-full max-w-[1280px] grid-cols-[minmax(0,1fr)] lg:min-h-[600px] lg:grid-cols-[minmax(0,5fr)_minmax(0,6fr)] lg:items-center lg:gap-10 lg:px-6 xl:gap-16">
-        {/* ------------------------------ the wash ------------------------------ */}
-        <div className="relative aspect-[480/272] w-full overflow-hidden bg-[#EAF3FF] lg:order-last lg:rounded-[32px] lg:shadow-[0_24px_60px_rgba(14,26,51,0.14)]">
+      {/* ------------------------------ the wash ------------------------------ */}
+      <div className="hero-sky-m relative pt-[60px] lg:absolute lg:inset-y-0 lg:right-0 lg:w-[60%] lg:pt-[72px] lg:[mask-image:linear-gradient(90deg,transparent_0,#000_12%)]">
+        <div className="relative aspect-[520/280] w-full overflow-hidden lg:aspect-auto lg:h-full lg:overflow-visible">
           <HeroWashScene />
-          <SceneChip />
         </div>
+        <ProgressPill />
+      </div>
 
-        {/* ------------------------------- the copy ------------------------------- */}
-        <div className="container-page w-full min-w-0 pb-8 pt-6 lg:px-0 lg:py-14">
+      {/* ------------------------------- the copy ------------------------------- */}
+      <div className="container-page relative z-10 w-full min-w-0 bg-white pb-8 pt-12 lg:flex lg:min-h-[inherit] lg:items-center lg:bg-transparent lg:px-6 lg:pb-10 lg:pt-[96px]">
+        <div className="w-full lg:w-[40%] xl:w-[38%]">
           <h1
             id="hero-title"
-            className="font-display text-[36px] font-extrabold leading-[1.06] tracking-[-0.03em] min-[400px]:text-[40px] lg:text-[56px] xl:text-[64px]"
+            className="font-display text-[36px] font-extrabold leading-[1.06] tracking-[-0.03em] min-[400px]:text-[40px] lg:text-[52px] xl:text-[62px]"
             style={{ color: NAVY }}
           >
             Car Wash At
@@ -118,7 +121,7 @@ export function LandingHero({ onBook, offer }: { onBook: (serviceSlug?: string) 
             {POINTS.map(({ icon: Icon, label }, i) => (
               <li
                 key={i}
-                className="inline-flex items-center gap-1.5 rounded-full border bg-white px-3 py-1.5 text-[12.5px] font-semibold"
+                className="inline-flex items-center gap-1.5 rounded-full border bg-white/90 px-3 py-1.5 text-[12.5px] font-semibold"
                 style={{ borderColor: LINE, color: NAVY }}
               >
                 <Icon className="h-4 w-4" style={{ color: BLUE }} strokeWidth={2.3} aria-hidden="true" />
@@ -132,28 +135,29 @@ export function LandingHero({ onBook, offer }: { onBook: (serviceSlug?: string) 
   );
 }
 
-/** What the picture is doing right now, on the scene's own clock (CSS, no timers). */
-function SceneChip() {
+/** What the picture is doing right now, as dark glass on the driveway: four steps lit in turn
+ *  and a gold bar, all on the scene's own CSS clock. */
+function ProgressPill() {
   return (
-    <div className="absolute left-3 top-3 w-[152px] rounded-2xl bg-white/95 px-3 py-2 shadow-[0_6px_18px_rgba(15,30,60,0.18)] backdrop-blur" aria-hidden="true">
+    <div
+      className="absolute bottom-0 left-4 z-20 translate-y-1/2 rounded-2xl bg-[#0B1530]/90 px-3.5 py-2.5 text-white shadow-[0_12px_32px_rgba(11,21,48,0.35)] ring-1 ring-white/10 backdrop-blur-md lg:bottom-4 lg:left-auto lg:right-5 lg:translate-y-0 lg:bg-[#0B1530]/80"
+      aria-hidden="true"
+    >
       <div className="flex items-center gap-2">
-        <span className="relative flex h-2.5 w-2.5 shrink-0">
-          <span className="ws-ping absolute inline-flex h-full w-full rounded-full bg-[#22C55E] opacity-60" />
-          <span className="relative inline-flex h-2.5 w-2.5 rounded-full bg-[#22C55E]" />
+        <span className="relative flex h-2 w-2 shrink-0">
+          <span className="ws-ping absolute inline-flex h-full w-full rounded-full bg-[#22C55E] opacity-70" />
+          <span className="relative inline-flex h-2 w-2 rounded-full bg-[#22C55E]" />
         </span>
-        <span className="text-[10.5px] font-semibold" style={{ color: MUTED }}>
-          At Your Doorstep
-        </span>
+        <span className="text-[11px] font-semibold text-white/75">At Your Doorstep</span>
       </div>
-      <div className="relative mt-1 h-[19px]">
-        {["Captain Arrived", "Foam Wash", "Rinse", "Clean & Shining"].map((t, i) => (
-          <span key={t} className={`ws-l${i + 1} absolute inset-0 text-[14px] font-extrabold leading-[19px]`} style={{ color: NAVY }}>
-            {t}
-          </span>
-        ))}
-      </div>
-      <div className="mt-1.5 h-[3px] overflow-hidden rounded-full bg-[#E3EAF5]">
-        <div className="ws-bar h-full w-full rounded-full" style={{ backgroundColor: BLUE }} />
+      <ol className="mt-1.5 flex gap-3 text-[12.5px] font-bold leading-none">
+        <li className="ws-s1">Arrive</li>
+        <li className="ws-s2">Foam</li>
+        <li className="ws-s3">Rinse</li>
+        <li className="ws-s4">Shine</li>
+      </ol>
+      <div className="mt-2 h-[3px] overflow-hidden rounded-full bg-white/15">
+        <div className="ws-bar h-full w-full rounded-full bg-[#FFD21F]" />
       </div>
     </div>
   );
@@ -180,7 +184,7 @@ function HowLink() {
       href={YOUTUBE_URL}
       target="_blank"
       rel="noopener noreferrer"
-      className="flex min-h-11 items-center justify-center gap-2.5 text-[15px] font-semibold focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0A66F0]"
+      className="flex min-h-11 items-center justify-center gap-2.5 whitespace-nowrap text-[15px] font-semibold focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0A66F0]"
       style={{ color: NAVY }}
     >
       <span className="flex h-7 w-7 items-center justify-center rounded-full" style={{ backgroundColor: BLUE }}>
