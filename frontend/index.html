@@ -257,7 +257,7 @@
           var ok = location.pathname === "/" && !location.hash && !sessionStorage.getItem("blussit:splash") &&
             !matchMedia("(prefers-reduced-motion: reduce)").matches && !/bot|crawl|spider|lighthouse|prerender/i.test(navigator.userAgent);
           if (location.search.indexOf("splash=1") !== -1) ok = true;
-          if (ok) { document.documentElement.className += " splash-on"; sessionStorage.setItem("blussit:splash", "1"); var l = document.createElement("link"); l.rel = "preload"; l.as = "image"; l.href = "/img/welcome-wet2.webp"; document.head.appendChild(l); var l2 = document.createElement("link"); l2.rel = "preload"; l2.as = "image"; l2.href = "/img/welcome-cones.webp"; document.head.appendChild(l2); }
+          if (ok) { document.documentElement.className += " splash-on"; sessionStorage.setItem("blussit:splash", "1"); var l = document.createElement("link"); l.rel = "preload"; l.as = "image"; l.href = "/img/welcome-clean.webp"; document.head.appendChild(l); var l2 = document.createElement("link"); l2.rel = "preload"; l2.as = "image"; l2.href = "/img/welcome-cones.webp"; document.head.appendChild(l2); }
         } catch (e) {}
       })();
     </script>
@@ -304,10 +304,14 @@
             box.className = (box.className ? box.className + " " : "") + "go";
             setTimeout(fly, 2700);
           }
-          var im = new Image();
-          im.onload = go;
-          im.onerror = go;
-          im.src = "/img/welcome-wet2.webp";
+          var pending = 2;
+          function one() { if (--pending === 0) go(); }
+          ["/img/welcome-dirty.webp", "/img/welcome-clean.webp"].forEach(function (u) {
+            var im = new Image();
+            im.onload = one;
+            im.onerror = one;
+            im.src = u;
+          });
           setTimeout(go, 2500); // a slow network never holds the page back
         };
         x.onerror = done;
