@@ -8,6 +8,7 @@ import { refreshLiveData } from "./hooks/useLiveRefresh";
 import { toastBus } from "./context/ToastContext";
 import { AuthProvider } from "./context/AuthContext";
 import { ToastProvider } from "./context/ToastContext";
+import { CartProvider } from "./context/CartContext";
 import { ToastContainer } from "./components/shared/ToastContainer";
 import { ConfirmProvider } from "./context/ConfirmContext";
 import { ConfirmDialog } from "./components/shared/ConfirmDialog";
@@ -27,6 +28,8 @@ import AddOnsPage from "./pages/public/seo/AddOnsPage";
 import IndoreCarWashPage from "./pages/public/seo/IndoreCarWashPage";
 import PlansPage from "./pages/public/seo/PlansPage";
 import ProductsPage from "./pages/public/ProductsPage";
+const ProductDetailPage = lazy(() => import("./pages/public/ProductDetailPage"));
+const CheckoutPage = lazy(() => import("./pages/public/CheckoutPage"));
 import MonthlyPlansPage from "./pages/public/seo/MonthlyPlansPage";
 import SocietyPlansPage from "./pages/public/seo/SocietyPlansPage";
 import NotFoundPage from "./pages/public/seo/NotFoundPage";
@@ -174,6 +177,7 @@ export default function App() {
       <BrowserRouter>
         <AuthProvider>
         <ToastProvider>
+        <CartProvider>
         <ConfirmProvider>
           <ScrollRestoration />
           <VisitBeacon />
@@ -196,6 +200,8 @@ export default function App() {
             <Route path="/services/:slug" element={<ServiceDetailPage />} />
             <Route path="/plans" element={<PlansPage />} />
             <Route path="/products" element={<ProductsPage />} />
+            <Route path="/products/:slug" element={<ProductDetailPage />} />
+            <Route path="/checkout" element={<CheckoutPage />} />
             <Route path="/plans/monthly" element={<MonthlyPlansPage />} />
             <Route path="/plans/society" element={<SocietyPlansPage />} />
             <Route path="/doorstep-car-wash-indore" element={<IndoreCarWashPage />} />
@@ -341,6 +347,7 @@ export default function App() {
           </Suspense>
           </RoutedErrorBoundary>
         </ConfirmProvider>
+        </CartProvider>
         </ToastProvider>
         </AuthProvider>
       </BrowserRouter>
