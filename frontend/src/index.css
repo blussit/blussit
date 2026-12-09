@@ -173,37 +173,76 @@ section[id] {
   .animate-hero-zoom { animation: none; }
 }
 
-/* Hero wash motion (components/public/HeroMotion.tsx): transforms + opacity only. */
-.hm-el { transform-box: fill-box; transform-origin: center; }
-@keyframes hm-drop {
+/* Hero wash scene (components/public/HeroWashScene.tsx): one 8 s loop - dusty, foam, rinse,
+   clean + sparkle. Transforms and opacity only. The chip labels (.ws-l1-4) share the clock. */
+.ws-el { transform-box: fill-box; transform-origin: center; }
+@keyframes ws-clean { 0%, 52% { opacity: 0; } 70%, 94% { opacity: 1; } 100% { opacity: 0; } }
+.ws-clean { opacity: 0; animation: ws-clean 8s ease-in-out infinite; }
+@keyframes ws-dirt { 0%, 48% { opacity: 1; } 68%, 94% { opacity: 0; } 100% { opacity: 1; } }
+.ws-dirt { animation: ws-dirt 8s ease-in-out infinite; }
+@keyframes ws-foam {
+  0%, 14% { opacity: 0; transform: translateY(0); }
+  30%, 50% { opacity: 1; transform: translateY(0); }
+  66%, 100% { opacity: 0; transform: translateY(16px); }
+}
+.ws-foam { opacity: 0; animation: ws-foam 8s ease-in-out infinite; }
+@keyframes ws-pop { 0%, 14% { transform: scale(0); } 30%, 100% { transform: scale(1); } }
+.ws-pop { transform: scale(0); animation: ws-pop 8s ease-out infinite; }
+@keyframes ws-jet-a { 0%, 13% { opacity: 0; } 15%, 33% { opacity: 1; } 36%, 100% { opacity: 0; } }
+@keyframes ws-jet-b { 0%, 47% { opacity: 0; } 49%, 67% { opacity: 1; } 70%, 100% { opacity: 0; } }
+@keyframes ws-jet-ab { 0%, 13% { opacity: 0; } 15%, 33% { opacity: 1; } 36%, 47% { opacity: 0; } 49%, 67% { opacity: 1; } 70%, 100% { opacity: 0; } }
+@keyframes ws-flow { to { stroke-dashoffset: -30; } }
+.ws-jet { opacity: 0; }
+.ws-jet-foam, .ws-jet-foam-soft { animation: ws-jet-a 8s ease-in-out infinite; }
+.ws-jet-foam { animation: ws-jet-a 8s ease-in-out infinite, ws-flow 0.5s linear infinite; }
+.ws-jet-water, .ws-jet-water-soft { animation: ws-jet-b 8s ease-in-out infinite; }
+.ws-jet-water { animation: ws-jet-b 8s ease-in-out infinite, ws-flow 0.45s linear infinite; }
+.ws-drops { opacity: 0; animation: ws-jet-ab 8s ease-in-out infinite; }
+@keyframes ws-drop {
   0% { opacity: 0; transform: translate(0, 0) scale(0.5); }
-  12% { opacity: 0.95; }
+  15% { opacity: 1; }
   100% { opacity: 0; transform: translate(var(--dx), var(--dy)) scale(1.1); }
 }
-.hm-drop { opacity: 0; animation: hm-drop 1.3s ease-out infinite; }
-@keyframes hm-foam {
-  0% { opacity: 0; transform: translateY(0) scale(0.5); }
-  25% { opacity: 0.9; }
-  100% { opacity: 0; transform: translateY(var(--rise)) scale(1.15); }
+.ws-drop { opacity: 0; animation: ws-drop 1.1s ease-out infinite; }
+@keyframes ws-bubble {
+  0%, 16% { opacity: 0; transform: translateY(0); }
+  24% { opacity: 0.9; }
+  56%, 100% { opacity: 0; transform: translateY(-34px); }
 }
-.hm-foam { opacity: 0; animation: hm-foam 3s ease-out infinite; }
-@keyframes hm-jet { to { stroke-dashoffset: -3.6; } }
-.hm-jet { animation: hm-jet 0.45s linear infinite; }
-@keyframes hm-cone { 0%, 100% { opacity: 0.1; } 50% { opacity: 0.32; } }
-.hm-cone { animation: hm-cone 0.9s ease-in-out infinite; }
-@keyframes hm-star {
-  0% { opacity: 0; transform: scale(0) rotate(0deg); }
-  6% { opacity: 1; transform: scale(1) rotate(25deg); }
-  14%, 100% { opacity: 0; transform: scale(0) rotate(70deg); }
+.ws-bubble { opacity: 0; animation: ws-bubble 8s ease-out infinite; }
+@keyframes ws-star {
+  0%, 70% { opacity: 0; transform: scale(0) rotate(0deg); }
+  74% { opacity: 1; transform: scale(1) rotate(30deg); }
+  82%, 100% { opacity: 0; transform: scale(0) rotate(80deg); }
 }
-.hm-star { opacity: 0; animation: hm-star 5.2s ease-in-out infinite; filter: drop-shadow(0 0 1.2px #FFD21F); }
-@keyframes hm-step { from { opacity: 0; transform: translateY(5px); } to { opacity: 1; transform: none; } }
-.hm-step { animation: hm-step 0.35s ease-out; }
-@keyframes hm-ping { 75%, 100% { transform: scale(2.2); opacity: 0; } }
-.hm-ping { animation: hm-ping 1.6s cubic-bezier(0, 0, 0.2, 1) infinite; }
+.ws-star { opacity: 0; animation: ws-star 8s ease-in-out infinite; filter: drop-shadow(0 0 3px #FFD21F); }
+@keyframes ws-arm { from { transform: rotate(-2.5deg); } to { transform: rotate(3deg); } }
+.ws-arm { transform-origin: 431px 149px; animation: ws-arm 1.4s ease-in-out infinite alternate; }
+@keyframes ws-sun { from { transform: scale(1); } to { transform: scale(1.1); } }
+.ws-sun { transform-box: fill-box; transform-origin: center; animation: ws-sun 5s ease-in-out infinite alternate; }
+@keyframes ws-cloud { from { transform: translateX(0); } to { transform: translateX(46px); } }
+.ws-cloud { animation: ws-cloud 40s linear infinite alternate; }
+.ws-cloud-b { animation-direction: alternate-reverse; animation-duration: 55s; }
+/* The status chip on the scene: four labels and a bar, on the same 8 s clock. */
+@keyframes ws-l1 { 0%, 12% { opacity: 1; } 14%, 96% { opacity: 0; } 98%, 100% { opacity: 1; } }
+@keyframes ws-l2 { 0%, 12% { opacity: 0; transform: translateY(5px); } 15%, 46% { opacity: 1; transform: none; } 48%, 100% { opacity: 0; } }
+@keyframes ws-l3 { 0%, 46% { opacity: 0; transform: translateY(5px); } 49%, 66% { opacity: 1; transform: none; } 68%, 100% { opacity: 0; } }
+@keyframes ws-l4 { 0%, 66% { opacity: 0; transform: translateY(5px); } 70%, 94% { opacity: 1; transform: none; } 96%, 100% { opacity: 0; } }
+.ws-l1 { animation: ws-l1 8s ease-in-out infinite; }
+.ws-l2 { opacity: 0; animation: ws-l2 8s ease-in-out infinite; }
+.ws-l3 { opacity: 0; animation: ws-l3 8s ease-in-out infinite; }
+.ws-l4 { opacity: 0; animation: ws-l4 8s ease-in-out infinite; }
+@keyframes ws-bar { 0% { transform: scaleX(0); } 96%, 100% { transform: scaleX(1); } }
+.ws-bar { transform-origin: left center; animation: ws-bar 8s linear infinite; }
+@keyframes ws-ping { 75%, 100% { transform: scale(2.2); opacity: 0; } }
+.ws-ping { animation: ws-ping 1.6s cubic-bezier(0, 0, 0.2, 1) infinite; }
 @media (prefers-reduced-motion: reduce) {
-  .hm-layer { display: none; }
-  .hm-ping, .hm-step { animation: none; }
+  .ws-scene *, .ws-l1, .ws-l2, .ws-l3, .ws-l4, .ws-bar, .ws-ping { animation: none !important; }
+  .ws-clean { opacity: 1; }
+  .ws-dirt, .ws-foam, .ws-jet, .ws-drops, .ws-bubble, .ws-star { opacity: 0; }
+  .ws-l1 { opacity: 0; }
+  .ws-l4 { opacity: 1; }
+  .ws-bar { transform: none; }
 }
 
 @keyframes offer-fade {

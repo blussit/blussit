@@ -26,6 +26,7 @@ import ServiceDetailPage from "./pages/public/seo/ServiceDetailPage";
 import AddOnsPage from "./pages/public/seo/AddOnsPage";
 import IndoreCarWashPage from "./pages/public/seo/IndoreCarWashPage";
 import PlansPage from "./pages/public/seo/PlansPage";
+import ProductsPage from "./pages/public/ProductsPage";
 import NotFoundPage from "./pages/public/seo/NotFoundPage";
 import ServicePolicyPage from "./pages/public/ServicePolicyPage";
 import CancellationPolicyPage from "./pages/public/CancellationPolicyPage";
@@ -192,6 +193,7 @@ export default function App() {
             <Route path="/services/add-ons" element={<AddOnsPage />} />
             <Route path="/services/:slug" element={<ServiceDetailPage />} />
             <Route path="/plans" element={<PlansPage />} />
+            <Route path="/products" element={<ProductsPage />} />
             <Route path="/doorstep-car-wash-indore" element={<IndoreCarWashPage />} />
             <Route path="/cancellation-policy" element={<CancellationPolicyPage />} />
             <Route path="/service-policy" element={<ServicePolicyPage />} />

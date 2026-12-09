@@ -66,14 +66,7 @@ export default function LandingPage() {
           footer) — the popup locks scrolling, so they'd be stuck at the top. */}
       {offer && !location.hash && <LaunchOfferPopup offer={offer} onClaim={claimOffer} />}
       <main>
-      <div className="relative">
-        {/* Desktop: the offer floats over the photo's sky. Phones/tablets: the
-            hero floats it above the features row instead. */}
-        <div className="absolute inset-x-0 top-0 z-30 hidden lg:block">
-          <OfferBar offers={offers} onBook={bookService} />
-        </div>
-        <LandingHero onBook={bookService} offer={<OfferBar offers={offers} onBook={bookService} />} />
-      </div>
+      <LandingHero onBook={bookService} offer={<OfferBar offers={offers} onBook={bookService} />} />
       <ServicesShowcase row />
       <HowItWorksStrip />
       <PlansShowcase />

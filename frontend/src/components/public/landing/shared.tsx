@@ -128,6 +128,16 @@ export function priceView(p: Priced): PriceView {
   };
 }
 
+/** What one vehicle type pays: the offer price if there is one, else the regular price; `original` is the struck-through figure. */
+export function priceFor(p: Priced, vehicleTypeId: string): { final: number; original: number | null } {
+  const regular = p.vehicle_type_prices?.[vehicleTypeId] ?? p.price;
+  const raw = p.vehicle_type_discounted_prices?.[vehicleTypeId] ?? p.discounted_price ?? null;
+  const offer = raw != null && raw > 0 && raw < regular ? raw : null;
+  const mrpRaw = p.vehicle_type_original_prices?.[vehicleTypeId] ?? p.original_price ?? null;
+  const mrp = mrpRaw != null && mrpRaw > regular ? mrpRaw : null;
+  return { final: offer ?? regular, original: offer != null ? regular : mrp };
+}
+
 /** Price + struck-through original for one specific vehicle type (wizard cards). */
 export function priceForType(p: Priced, vehicleTypeId: string): { price: number; original: number | null } {
   const price = p.vehicle_type_prices?.[vehicleTypeId] ?? p.price;

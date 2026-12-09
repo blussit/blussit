@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { useNavigate } from "react-router-dom";
+import { Link, useNavigate } from "react-router-dom";
 import { ArrowRight, Droplet, Car, CalendarCheck, Users, CalendarClock, FileText } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
 import { subscriptionApi } from "../../../api/engagement";
@@ -10,6 +10,8 @@ import { CustomPlanEnquiryModal } from "../../shared/CustomPlanEnquiryModal";
 import { bikeTypeIds } from "../../../lib/serviceMix";
 import { cheapestMonthlyPassPrice } from "../../../lib/passPricing";
 import { SocietyRequestCard } from "./SocietyRequestCard";
+import { ProductArt } from "../ProductArt";
+import { TOP_PRODUCTS } from "../../../data/products";
 
 const MONTHLY_IMG = "/img/plans-card1-800.webp";
 const CUSTOM_IMG = "/img/plans-card2-800.webp";
@@ -51,29 +53,13 @@ export function PlansShowcase({ id = "plans" }: { id?: string; showEmpty?: boole
 
   return (
     <section id={id || "plans"} className="bg-white pt-4 pb-4 md:pt-6 md:pb-6 lg:pt-8 lg:pb-8">
-      <div className="mx-auto w-full max-w-[1400px] px-5 sm:px-6">
+      <div className="mx-auto w-full max-w-[1440px] px-4 md:px-6">
         {/* Header */}
-        <div className="flex flex-col text-left">
-          <div>
-            <span className="inline-block rounded-full bg-[#EEF4FF] px-3 py-1 text-[11px] font-semibold uppercase tracking-[1.2px] text-[#1677FF]">
-              Monthly Pass
-            </span>
-          </div>
-          <h2 className="mt-2.5 font-display text-[24px] font-extrabold leading-[1.15] text-[#071A3D] sm:text-[28px] lg:text-[32px]">
-            Keep Your Car Clean,
-            <br className="sm:hidden" />{" "}
-            <span className="relative inline-block text-[#1677FF]">
-              Every Month.
-              <svg viewBox="0 0 200 12" preserveAspectRatio="none" className="absolute -bottom-1.5 left-2 h-[8px] w-[75%]" aria-hidden="true">
-                <path d="M2,8 C50,2 120,2 198,7" fill="none" stroke="#FFD21F" strokeWidth="3" strokeLinecap="round" />
-              </svg>
-            </span>
-          </h2>
-        </div>
+        <h2 className="font-display text-[26px] font-extrabold leading-[1.15] text-[#071A3D] sm:text-[30px] lg:text-[34px]">Plans &amp; Products</h2>
 
         {/* Cards */}
         {/* Three equal columns, equal heights — every button lines up on one row. */}
-        <div className="mt-6 grid grid-cols-1 items-stretch gap-5 lg:mt-8 lg:grid-cols-3 lg:gap-6">
+        <div className="hide-scrollbar -mx-4 mt-5 flex snap-x snap-mandatory items-stretch gap-4 overflow-x-auto px-4 pb-3 sm:mx-0 sm:grid sm:grid-cols-[repeat(auto-fit,minmax(290px,1fr))] sm:gap-5 sm:overflow-visible sm:px-0 sm:pb-0 lg:mt-7 lg:gap-6 [&>*]:w-[84%] [&>*]:shrink-0 [&>*]:snap-start sm:[&>*]:w-auto sm:[&>*]:shrink">
           {isLoading ? (
             <div className="h-[380px] animate-pulse rounded-[22px] lg:h-full border border-[#E4E9F0] bg-white" aria-hidden="true" />
           ) : (
@@ -163,6 +149,8 @@ export function PlansShowcase({ id = "plans" }: { id?: string; showEmpty?: boole
                 />
               </div>
           </div>
+
+          <ProductsTile />
         </div>
       </div>
 
@@ -187,5 +175,40 @@ function PlanLine({ Icon, title, sub }: { Icon: LucideIcon; title: string; sub?:
         {sub && <span className="mt-0.5 block text-[12px] text-[#64748B]">{sub}</span>}
       </span>
     </li>
+  );
+}
+/** The fourth tile: three top products on ivory, and a link to the Products page. */
+function ProductsTile() {
+  return (
+    <Link
+      to="/products"
+      className="group relative flex flex-col overflow-hidden rounded-[22px] border border-[#EADFC0] bg-white text-[#071A3D] shadow-[0_6px_22px_rgba(15,30,60,0.05)] transition-shadow hover:shadow-[0_14px_34px_rgba(15,30,60,0.10)] sm:flex-row lg:h-full lg:flex-col"
+      aria-label="Car care products - see all products"
+    >
+      <div className="relative z-10 flex flex-1 flex-col p-5 sm:w-[56%] sm:flex-none sm:p-6 lg:w-full lg:flex-1 lg:p-7">
+        <h3 className="font-display text-[22px] font-extrabold leading-tight sm:text-[24px]">Car Care Products</h3>
+        <ul className="my-3 divide-y divide-[#F1E8CF]">
+          {TOP_PRODUCTS.map((p) => (
+            <li key={p.id} className="flex items-baseline justify-between gap-3 py-2 text-[13.5px]">
+              <span className="min-w-0 truncate font-semibold text-[#071A3D]">{p.name}</span>
+              <span className="shrink-0 text-[#64748B]">₹{p.price}</span>
+            </li>
+          ))}
+        </ul>
+        <span className="mt-auto inline-flex w-full items-center justify-center gap-2 rounded-full border border-[#B8902B] bg-white py-3 text-[14.5px] font-bold text-[#071A3D] transition-all duration-200 group-hover:-translate-y-0.5 group-hover:bg-[#FAF6EC]">
+          Shop Products
+          <ArrowRight className="h-4 w-4" strokeWidth={2.5} aria-hidden="true" />
+        </span>
+      </div>
+      <div className="relative order-first flex h-[160px] w-full shrink-0 items-end justify-center gap-1 overflow-hidden bg-[#FAF6EC] px-4 pb-3 sm:absolute sm:inset-y-0 sm:right-0 sm:order-none sm:h-auto sm:w-[44%] lg:relative lg:h-[180px] lg:w-full lg:order-first">
+        {TOP_PRODUCTS.map((p, i) => (
+          <ProductArt
+            key={p.id}
+            product={p}
+            className={`w-auto transition-transform duration-500 group-hover:-translate-y-1 ${i === 1 ? "z-10 h-[132px]" : "h-[104px] opacity-95"}`}
+          />
+        ))}
+      </div>
+    </Link>
   );
 }

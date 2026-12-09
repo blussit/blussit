@@ -10,11 +10,12 @@ import { ContactUsModal } from "../public/ContactUsModal";
 import { type LandingSection, scrollToSection, sectionHref, sectionInView } from "../../lib/sections";
 
 // One landing page: every link jumps to its section; Contact opens the form.
-const navLinks: { label: string; section?: LandingSection }[] = [
+const navLinks: { label: string; section?: LandingSection; to?: string }[] = [
   { label: "Home", section: "top" },
   { label: "Services", section: "services" },
   { label: "Plans", section: "plans" },
   { label: "Reviews", section: "reviews" },
+  { label: "Products", to: "/products" },
   { label: "Contact Us" },
 ];
 
@@ -158,7 +159,13 @@ export function PublicNavbar() {
 
         {/* Desktop Navigation */}
         <nav className="hidden items-center gap-8 whitespace-nowrap xl:flex">
-          {navLinks.map((link) => !link.section ? (
+          {navLinks.map((link) => link.to ? (
+            <Link key={link.label} to={link.to} aria-current={location.pathname === link.to ? "page" : undefined} className={`
+              text-sm font-semibold transition-colors relative hover:text-[#0A66F0] text-[#0E1A33]
+              after:content-[''] after:absolute after:-bottom-2 after:left-0 after:h-[2px] after:bg-[#0A66F0] after:rounded-full after:transition-all after:duration-300 hover:after:w-full
+              ${location.pathname === link.to ? "after:w-full" : "after:w-0"}
+            `}>{link.label}</Link>
+          ) : !link.section ? (
             <button
               key={link.label}
               ref={contactTriggerRef}
@@ -283,7 +290,12 @@ export function PublicNavbar() {
 
         {/* Navigation Links */}
         <div className="flex w-full flex-col items-center py-3">
-          {navLinks.map((link) => !link.section ? (
+          {navLinks.map((link) => link.to ? (
+            <Link key={link.label} to={link.to} onClick={() => setOpen(false)} className={`
+              flex w-full items-center justify-center rounded-xl px-5 py-3 text-base font-semibold transition-all duration-200 hover:bg-[#F5F9FF] hover:text-[#0A66F0]
+              ${location.pathname === link.to ? "bg-[#F5F9FF] text-[#0A66F0]" : "text-[#071A3D]"}
+            `}>{link.label}</Link>
+          ) : !link.section ? (
             <button
               key={link.label}
               type="button"

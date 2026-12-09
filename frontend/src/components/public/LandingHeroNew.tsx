@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { ArrowRight, Car, Droplets, Lock, Play, ShieldCheck, type LucideIcon } from "lucide-react";
+import { ArrowRight, Car, Lock, Play, ShieldCheck, type LucideIcon } from "lucide-react";
 import { WhatsAppFloatingButton } from "./WhatsAppFloatingButton";
-import { HeroMotion, HeroStatusChip } from "./HeroMotion";
+import { HeroWashScene } from "./HeroWashScene";
 
 // Brand palette (the approved v2 mockup): navy ink, one blue, one yellow for the action.
 const NAVY = "#0E1A33";
@@ -10,17 +10,8 @@ const MUTED = "#5F6878";
 const YELLOW = "#FFD21F";
 const LINE = "#E4E9F1";
 
-// One photo, three crops. Phones get the square shot (open sky, the captain and
-// the car in one frame); laptops the wide shot. A single <picture> means a phone
-// never downloads the desktop file and the page has one image and one <h1>.
-const HERO_DESKTOP = "/img/hero-desktop-v2-1747.webp";
-const HERO_DESKTOP_SMALL = "/img/hero-desktop-v2-1280.webp";
-const HERO_MOBILE_SRCSET = "/img/hero-mobile-v2-720.webp 720w, /img/hero-mobile-v2-1080.webp 1080w, /img/hero-mobile-v2-1254.webp 1254w";
-const HERO_FALLBACK = "/img/hero-mobile-v2-1080.webp";
-
-// The numbers in the trust grid. Change them here as they grow.
+// The number in the trust row. Change it here as it grows.
 const BOOKINGS = { to: 300, suffix: "+" };
-const WATER_SAVED = { to: 15, suffix: "K+ L" };
 
 // The "See How It Works" link opens the Blussit YouTube channel.
 const YOUTUBE_URL = "https://www.youtube.com/@Blussit";
@@ -66,109 +57,105 @@ function CountUp({ to, decimals = 0, duration = 1800, group = true }: { to: numb
   );
 }
 
-type Point = { icon: LucideIcon; title: ReactNode; note: string };
-
-/** What a first-time visitor wants settled before they book: who comes, how they
- *  pay, how big we are. Four short facts, each with a one-line note. */
+type Point = { icon: LucideIcon; label: ReactNode };
 const POINTS: Point[] = [
-  { icon: ShieldCheck, title: "Verified Captains", note: "ID checked, in uniform" },
-  { icon: Lock, title: "Secure Payment", note: "Safe online checkout" },
+  { icon: ShieldCheck, label: "Verified Captains" },
+  { icon: Lock, label: "Secure Payment" },
   {
     icon: Car,
-    title: (
+    label: (
       <>
-        <CountUp to={BOOKINGS.to} />
-        {BOOKINGS.suffix} Cars Washed
+        <span>
+          <CountUp to={BOOKINGS.to} />
+          {BOOKINGS.suffix} Cars Washed
+        </span>
       </>
     ),
-    note: "Across Indore",
-  },
-  {
-    icon: Droplets,
-    title: (
-      <>
-        <CountUp to={WATER_SAVED.to} group={false} />
-        {WATER_SAVED.suffix} Water Saved
-      </>
-    ),
-    note: "Low-water foam wash",
   },
 ];
 
-/** `offer` (phones/tablets only) sits under the Book button; the desktop strip is
- *  placed by the page. */
+/**
+ * The hero: a drawn scene that washes a car (dusty, foam, rinse, sparkling) beside
+ * as little text as possible. One <h1>, one loud button. On phones the scene comes
+ * first, full width, then the copy; on laptops they sit side by side.
+ * `offer` is the launch-offer strip, shown under the button.
+ */
 export function LandingHero({ onBook, offer }: { onBook: (serviceSlug?: string) => void; offer?: ReactNode }) {
   return (
     <section className="relative w-full overflow-hidden bg-white" aria-labelledby="hero-title">
       <WhatsAppFloatingButton />
 
-      <div className="lg:relative lg:min-h-[640px] xl:min-h-[680px]">
-        {/* ---------------------------- photo ---------------------------- */}
-        {/* Phones/tablets: a full-width square under the navbar, nothing laid over it.
-            Laptops: it fills the section, pinned right, and fades into white on the left. */}
-        <div className="relative aspect-square w-full overflow-hidden sm:aspect-[4/3] lg:absolute lg:inset-0 lg:aspect-auto">
-          {/* The stage is the photo's own box (square on phones, 1747x900 on laptops), so the
-              motion layer lines up with the picture at every size; the slow zoom moves both. */}
-          <div className="animate-hero-zoom absolute inset-0 origin-[70%_60%] lg:inset-y-0 lg:left-auto lg:right-0 lg:aspect-[1747/900] lg:origin-[75%_55%]">
-            <picture>
-              <source media="(min-width: 1440px)" srcSet={HERO_DESKTOP} />
-              <source media="(min-width: 1024px)" srcSet={HERO_DESKTOP_SMALL} />
-              <source media="(max-width: 1023px)" srcSet={HERO_MOBILE_SRCSET} sizes="100vw" />
-              <img
-                src={HERO_FALLBACK}
-                alt="A uniformed Blussit captain washing a car at the customer's doorstep"
-                fetchPriority="high"
-                className="absolute inset-0 h-full w-full object-cover"
-              />
-            </picture>
-            <HeroMotion />
-          </div>
-          <div
-            className="pointer-events-none absolute inset-0 hidden xl:hidden lg:block"
-            style={{ background: "linear-gradient(90deg, #FFFFFF 0%, rgba(255,255,255,0.96) 38%, rgba(255,255,255,0.82) 48%, rgba(255,255,255,0.3) 58%, rgba(255,255,255,0) 66%)" }}
-          />
-          <div
-            className="pointer-events-none absolute inset-0 hidden xl:block"
-            style={{ background: "linear-gradient(90deg, #FFFFFF 0%, rgba(255,255,255,0.95) 30%, rgba(255,255,255,0.75) 40%, rgba(255,255,255,0.25) 50%, rgba(255,255,255,0) 58%)" }}
-          />
-          <div className="pointer-events-none absolute inset-x-0 bottom-0 hidden h-24 bg-gradient-to-t from-white to-transparent lg:block" />
-          <HeroStatusChip className="absolute left-3 top-3 lg:hidden" />
-          {/* One callout on the photo: it names the person in it. */}
-          <span className="absolute bottom-3 right-3 flex items-center gap-1.5 rounded-full bg-white py-1.5 pl-2 pr-3 text-[12px] font-semibold shadow-[0_4px_14px_rgba(15,30,60,0.22)] lg:bottom-20 lg:right-[5%] lg:text-[13px]" style={{ color: NAVY }}>
-            <ShieldCheck className="h-4 w-4" style={{ color: BLUE }} strokeWidth={2.4} aria-hidden="true" />
-            Verified Captain
-          </span>
+      <div className="mx-auto grid w-full max-w-[1280px] grid-cols-[minmax(0,1fr)] lg:min-h-[600px] lg:grid-cols-[minmax(0,5fr)_minmax(0,6fr)] lg:items-center lg:gap-10 lg:px-6 xl:gap-16">
+        {/* ------------------------------ the wash ------------------------------ */}
+        <div className="relative aspect-[480/272] w-full overflow-hidden bg-[#EAF3FF] lg:order-last lg:rounded-[32px] lg:shadow-[0_24px_60px_rgba(14,26,51,0.14)]">
+          <HeroWashScene />
+          <SceneChip />
         </div>
 
-        {/* ---------------------------- copy ---------------------------- */}
-        <div className="container-page relative z-10 pb-8 pt-6 lg:flex lg:min-h-[640px] lg:items-center lg:py-14 xl:min-h-[680px]">
-          <div className="w-full lg:w-[50%] lg:max-w-[560px] xl:w-[46%]">
-            <h1
-              id="hero-title"
-              className="font-display text-[34px] font-extrabold leading-[1.08] tracking-[-0.03em] min-[400px]:text-[38px] lg:text-[52px] xl:text-[60px]"
-              style={{ color: NAVY }}
-            >
-              Car Wash At
-              <br />
-              Your Doorstep
-            </h1>
-            <p className="mt-3 max-w-[32ch] text-balance text-[16px] leading-[1.5] lg:mt-4 lg:max-w-none lg:text-[18px]" style={{ color: MUTED }}>
-              Professional wash at your parking spot in Indore.
-            </p>
+        {/* ------------------------------- the copy ------------------------------- */}
+        <div className="container-page w-full min-w-0 pb-8 pt-6 lg:px-0 lg:py-14">
+          <h1
+            id="hero-title"
+            className="font-display text-[36px] font-extrabold leading-[1.06] tracking-[-0.03em] min-[400px]:text-[40px] lg:text-[56px] xl:text-[64px]"
+            style={{ color: NAVY }}
+          >
+            Car Wash At
+            <br />
+            Your Doorstep
+          </h1>
+          <p className="mt-3 max-w-[32ch] text-balance text-[16px] leading-[1.5] lg:mt-4 lg:text-[18px]" style={{ color: MUTED }}>
+            Professional wash at your parking spot in Indore.
+          </p>
 
-            <div className="mt-6 flex flex-col gap-3 sm:flex-row sm:items-center sm:gap-5 lg:mt-8">
-              <BookButton onClick={() => onBook()} className="h-14 w-full text-[17px] sm:w-[240px]" />
-              <HowLink />
-            </div>
-
-            {/* Phones/tablets: the offer sits right under the action it belongs to. */}
-            {offer && <div className="-mx-2 mt-4 lg:hidden">{offer}</div>}
-
-            <TrustGrid className="mt-7 lg:mt-10" />
+          <div className="mt-6 flex flex-col gap-3 sm:flex-row sm:items-center sm:gap-5 lg:mt-8">
+            <BookButton onClick={() => onBook()} className="h-14 w-full text-[17px] sm:w-[240px]" />
+            <HowLink />
           </div>
+
+          {offer && <div className="-mx-2 mt-3 lg:mx-0 lg:mt-4 lg:[&>div]:justify-start lg:[&>div]:px-0">{offer}</div>}
+
+          <ul className="mt-5 flex flex-wrap gap-2 lg:mt-7">
+            {POINTS.map(({ icon: Icon, label }, i) => (
+              <li
+                key={i}
+                className="inline-flex items-center gap-1.5 rounded-full border bg-white px-3 py-1.5 text-[12.5px] font-semibold"
+                style={{ borderColor: LINE, color: NAVY }}
+              >
+                <Icon className="h-4 w-4" style={{ color: BLUE }} strokeWidth={2.3} aria-hidden="true" />
+                {label}
+              </li>
+            ))}
+          </ul>
         </div>
       </div>
     </section>
+  );
+}
+
+/** What the picture is doing right now, on the scene's own clock (CSS, no timers). */
+function SceneChip() {
+  return (
+    <div className="absolute left-3 top-3 w-[152px] rounded-2xl bg-white/95 px-3 py-2 shadow-[0_6px_18px_rgba(15,30,60,0.18)] backdrop-blur" aria-hidden="true">
+      <div className="flex items-center gap-2">
+        <span className="relative flex h-2.5 w-2.5 shrink-0">
+          <span className="ws-ping absolute inline-flex h-full w-full rounded-full bg-[#22C55E] opacity-60" />
+          <span className="relative inline-flex h-2.5 w-2.5 rounded-full bg-[#22C55E]" />
+        </span>
+        <span className="text-[10.5px] font-semibold" style={{ color: MUTED }}>
+          At Your Doorstep
+        </span>
+      </div>
+      <div className="relative mt-1 h-[19px]">
+        {["Captain Arrived", "Foam Wash", "Rinse", "Clean & Shining"].map((t, i) => (
+          <span key={t} className={`ws-l${i + 1} absolute inset-0 text-[14px] font-extrabold leading-[19px]`} style={{ color: NAVY }}>
+            {t}
+          </span>
+        ))}
+      </div>
+      <div className="mt-1.5 h-[3px] overflow-hidden rounded-full bg-[#E3EAF5]">
+        <div className="ws-bar h-full w-full rounded-full" style={{ backgroundColor: BLUE }} />
+      </div>
+    </div>
   );
 }
 
@@ -201,28 +188,5 @@ function HowLink() {
       </span>
       See How It Works
     </a>
-  );
-}
-
-/** Four facts in a 2x2 grid: an icon, the fact, and a short note under it. */
-function TrustGrid({ className = "" }: { className?: string }) {
-  return (
-    <ul className={`grid grid-cols-2 gap-x-4 gap-y-5 border-t pt-5 lg:max-w-[460px] ${className}`} style={{ borderColor: LINE }}>
-      {POINTS.map(({ icon: Icon, title, note }, i) => (
-        <li key={i} className="flex items-start gap-3">
-          <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl" style={{ backgroundColor: "#EAF2FF", color: BLUE }}>
-            <Icon className="h-5 w-5" strokeWidth={2.2} aria-hidden="true" />
-          </span>
-          <span className="min-w-0">
-            <span className="block text-[14px] font-bold leading-tight" style={{ color: NAVY }}>
-              {title}
-            </span>
-            <span className="mt-0.5 block text-[12.5px] leading-snug" style={{ color: MUTED }}>
-              {note}
-            </span>
-          </span>
-        </li>
-      ))}
-    </ul>
   );
 }

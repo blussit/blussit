@@ -1,12 +1,11 @@
-import { useEffect, useRef, useState } from "react";
+import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { useNavigate, useNavigationType } from "react-router-dom";
-import { Armchair, ArrowRight, ArrowUp, Bike, Car, Check, ChevronLeft, ChevronRight, Clock, Droplets, Leaf, Sparkles, type LucideIcon } from "lucide-react";
-import { scrollToSection } from "../../../lib/sections";
+import { useNavigate } from "react-router-dom";
+import { Armchair, ArrowRight, Bike, Car, Check, Clock, Droplets, Leaf, Sparkles, type LucideIcon } from "lucide-react";
 import { useAuth } from "../../../context/AuthContext";
-import { catalogApi } from "../../../api/catalog";
+import { catalogApi, vehicleTypeApi } from "../../../api/catalog";
 import type { Service } from "../../../types";
-import { INR, groupServices, parseIncludes, priceView, serviceImage, serviceImageSrcSet, titleCase, type ServiceGroup } from "./shared";
+import { INR, groupServices, parseIncludes, priceFor, priceView, serviceImage, serviceImageSrcSet, titleCase, type ServiceGroup } from "./shared";
 
 const NAVY = "#0E1A33";
 const BLUE = "#0A66F0";
@@ -19,182 +18,75 @@ const cardRank = (name: string) => {
   return i === -1 ? CARD_ORDER.length : i;
 };
 
-/** `row`: one swipeable row — 4 cards per view on desktop, two-and-a-bit on
- * a phone, with dots — and "View All Services" opens every service as a grid
- * right here (there is no separate services page). Without `row`: the grid. */
-export function ServicesShowcase({ row, id, title, subtitle }: { row?: boolean; id?: string; title?: string; subtitle?: string }) {
-  const [expanded, setExpanded] = useState(false);
+/**
+ * The services, as one clear list. A vehicle picker on top switches every price to the
+ * visitor's own car (prices differ by vehicle type); with none picked each card shows its
+ * lowest price. Phones get compact horizontal cards, laptops a grid - every service is
+ * visible, nothing hides behind a swipe. (`row` is kept for the old call sites.)
+ */
+export function ServicesShowcase({ id, title, subtitle }: { row?: boolean; id?: string; title?: string; subtitle?: string }) {
+  const [vehicle, setVehicle] = useState<string | null>(null);
   const { data, isLoading } = useQuery({
     queryKey: ["public-services"],
     queryFn: () => catalogApi.services({ page_size: 100 }),
   });
+  const { data: types } = useQuery({ queryKey: ["vehicle-types"], queryFn: () => vehicleTypeApi.list() });
   const groups = groupServices((data?.data ?? []).filter((s) => s.is_active !== false))
     .map((g, i) => ({ g, i }))
     .sort((a, b) => cardRank(a.g.primary.name) - cardRank(b.g.primary.name) || a.i - b.i)
     .map(({ g }) => g);
-  const shown = groups;
-  const asRow = !!row && !expanded;
 
-  if (isLoading) return <SkeletonSection id={id} asRow={!!row} />;
-  if (shown.length === 0) return null;
+  if (isLoading) return <SkeletonSection id={id} />;
+  if (groups.length === 0) return null;
+
+  // With a vehicle picked: only services offered for it, each variant priced for it.
+  const offeredFor = (s: Service, vt: string) => !s.vehicle_types?.length || s.vehicle_types.includes(vt);
+  const shown = vehicle ? groups.filter((g) => g.variants.some((v) => offeredFor(v, vehicle))) : groups;
+  const pickers = (types ?? []).filter((t) => t.is_active !== false).sort((a, b) => a.display_order - b.display_order);
 
   return (
-    <section id={id || "services"} className="bg-white pb-10 pt-6 md:pb-14 md:pt-8 lg:pt-14">
+    <section id={id || "services"} className="bg-white pb-8 pt-6 md:pb-12 md:pt-8 lg:pt-12">
       <div className="container-page">
-        <div className="flex items-center justify-between gap-4">
-          <div className="min-w-0">
-            {/* The section's heading for search engines and screen readers — styled as the small label it always was. */}
-            <h2 className="text-[14px] font-extrabold uppercase tracking-[0.1em] md:text-[15px]" style={{ color: BLUE }}>
-              Our Car Wash Services
-            </h2>
-            {title && (
-              <h2
-                className="mt-2 font-display text-[23px] font-extrabold leading-[1.15] tracking-[-0.02em] sm:text-[30px] lg:text-[38px]"
-                style={{ color: NAVY }}
-              >
-                {title}
-              </h2>
-            )}
-            {subtitle && (
-              <p className="mt-2 max-w-[640px] text-[14px] leading-[1.55] md:text-[15px]" style={{ color: MUTED }}>
-                {subtitle}
-              </p>
-            )}
-          </div>
-          {row && (
-            <button
-              type="button"
-              onClick={() => {
-                setExpanded((v) => !v);
-                if (expanded) scrollToSection(id || "services");
-              }}
-              aria-expanded={expanded}
-              className="inline-flex shrink-0 items-center gap-1 text-[13px] font-semibold hover:underline md:text-[15px]"
-              style={{ color: BLUE }}
-            >
-              {expanded ? (
-                <>
-                  Show Less
-                  <ArrowUp className="h-4 w-4" strokeWidth={2.4} />
-                </>
-              ) : (
-                <>
-                  <span className="hidden sm:inline">View All Services</span>
-                  <span className="sm:hidden">View All</span>
-                  <ArrowRight className="h-4 w-4" strokeWidth={2.4} />
-                </>
-              )}
-            </button>
-          )}
-        </div>
+        <h2 className="font-display text-[26px] font-extrabold leading-[1.15] tracking-[-0.02em] sm:text-[30px] lg:text-[34px]" style={{ color: NAVY }}>
+          {title || "Our Services"}
+        </h2>
+        {subtitle && (
+          <p className="mt-2 max-w-[640px] text-[14px] leading-[1.55] md:text-[15px]" style={{ color: MUTED }}>
+            {subtitle}
+          </p>
+        )}
 
-        {asRow ? (
-          <ServiceRow groups={shown} />
-        ) : (
-          <div className="mt-8 grid grid-cols-2 gap-3 sm:grid-cols-3 sm:gap-5 lg:grid-cols-4">
-            {shown.map((g, i) => (
-              <ServiceCard key={g.primary.id} group={g} index={i} />
-            ))}
+        {pickers.length > 1 && (
+          <div className="mt-4" role="group" aria-label="Choose your vehicle">
+            <div className="hide-scrollbar -mx-4 flex gap-2 overflow-x-auto px-4 pb-1 sm:mx-0 sm:flex-wrap sm:px-0">
+              {[{ id: null as string | null, name: "All" }, ...pickers].map((t) => {
+                const on = vehicle === t.id;
+                return (
+                  <button
+                    key={t.id ?? "all"}
+                    type="button"
+                    onClick={() => setVehicle(t.id)}
+                    aria-pressed={on}
+                    className="min-h-10 shrink-0 rounded-full border px-4 text-[13.5px] font-semibold transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0A66F0]"
+                    style={on ? { backgroundColor: NAVY, borderColor: NAVY, color: "#fff" } : { backgroundColor: "#fff", borderColor: "#E4E9F1", color: NAVY }}
+                  >
+                    {titleCase(t.name)}
+                  </button>
+                );
+              })}
+            </div>
           </div>
         )}
+
+        <ul className="mt-5 grid grid-cols-1 gap-3 sm:grid-cols-2 sm:gap-5 lg:grid-cols-3 xl:grid-cols-5">
+          {shown.map((g, i) => (
+            <li key={g.primary.id} className="flex">
+              <ServiceCard group={g} index={i} vehicle={vehicle} />
+            </li>
+          ))}
+        </ul>
       </div>
     </section>
-  );
-}
-
-function ServiceRow({ groups }: { groups: ServiceGroup<Service>[] }) {
-  const scrollRef = useRef<HTMLDivElement>(null);
-  const [page, setPage] = useState(0);
-  const [pages, setPages] = useState(1);
-  const [canScroll, setCanScroll] = useState(false);
-  const navType = useNavigationType();
-
-  // Pages = how many "screens" of cards there are; recomputed on resize.
-  useEffect(() => {
-    const el = scrollRef.current;
-    if (!el) return;
-    const measure = () => {
-      const n = Math.max(1, Math.ceil(el.scrollWidth / el.clientWidth - 0.05));
-      setPages(n);
-      setCanScroll(el.scrollWidth > el.clientWidth + 4);
-    };
-    measure();
-    const ro = new ResizeObserver(measure);
-    ro.observe(el);
-    return () => ro.disconnect();
-  }, [groups.length]);
-
-  // Coming back from a booking page: put the card they opened back in view.
-  useEffect(() => {
-    if (navType !== "POP") return;
-    let lastId: string | null = null;
-    try {
-      lastId = sessionStorage.getItem(LAST_SERVICE_KEY);
-    } catch {
-      /* storage blocked */
-    }
-    if (lastId) document.getElementById(`service-card-${lastId}`)?.scrollIntoView({ behavior: "auto", inline: "start", block: "nearest" });
-  }, [navType]);
-
-  const onScroll = () => {
-    const el = scrollRef.current;
-    if (!el) return;
-    const max = el.scrollWidth - el.clientWidth;
-    setPage(max <= 0 ? 0 : Math.round((el.scrollLeft / max) * (pages - 1)));
-  };
-
-  const go = (dir: 1 | -1) => scrollRef.current?.scrollBy({ left: dir * scrollRef.current.clientWidth * 0.9, behavior: "smooth" });
-
-  return (
-    <div className="relative mt-4 md:mt-5">
-      {canScroll && (
-        <>
-          <ArrowButton side="left" disabled={page === 0} onClick={() => go(-1)} />
-          <ArrowButton side="right" disabled={page >= pages - 1} onClick={() => go(1)} />
-        </>
-      )}
-      <div
-        ref={scrollRef}
-        onScroll={onScroll}
-        className="hide-scrollbar -mx-4 flex snap-x snap-mandatory gap-3 overflow-x-auto px-4 pb-4 pt-1 sm:mx-0 sm:gap-5 sm:px-0"
-        style={{ scrollPaddingInline: "16px" }}
-      >
-        {groups.map((g, i) => (
-          <div key={g.primary.id} className="w-[57%] shrink-0 snap-start sm:w-[calc((100%-40px)/3)] lg:w-[calc((100%-60px)/4)]">
-            <ServiceCard group={g} index={i} />
-          </div>
-        ))}
-      </div>
-      {pages > 1 && (
-        <div className="mt-2 flex justify-center gap-1.5 lg:hidden" aria-hidden="true">
-          {Array.from({ length: pages }, (_, i) => (
-            <span
-              key={i}
-              className="h-1.5 rounded-full transition-all"
-              style={{ width: i === page ? 18 : 6, backgroundColor: i === page ? BLUE : "#D5DDEA" }}
-            />
-          ))}
-        </div>
-      )}
-    </div>
-  );
-}
-
-function ArrowButton({ side, disabled, onClick }: { side: "left" | "right"; disabled: boolean; onClick: () => void }) {
-  const Icon = side === "left" ? ChevronLeft : ChevronRight;
-  return (
-    <button
-      type="button"
-      aria-label={side === "left" ? "Previous services" : "Next services"}
-      onClick={onClick}
-      disabled={disabled}
-      className={`absolute top-[38%] z-10 hidden h-11 w-11 -translate-y-1/2 items-center justify-center rounded-full border border-[#E4E9F1] bg-white shadow-[0_6px_18px_rgba(15,30,60,0.10)] transition-opacity disabled:pointer-events-none disabled:opacity-0 lg:flex ${
-        side === "left" ? "-left-5" : "-right-5"
-      }`}
-      style={{ color: BLUE }}
-    >
-      <Icon className="h-5 w-5" strokeWidth={2.6} />
-    </button>
   );
 }
 
@@ -217,14 +109,20 @@ function serviceIcon(name: string): { Icon: LucideIcon; color: string } {
   return { Icon: Car, color: BLUE };
 }
 
-function ServiceCard({ group, index }: { group: ServiceGroup<Service>; index: number }) {
-  const s = group.primary;
-  const pv = priceView(s);
+function ServiceCard({ group, index, vehicle }: { group: ServiceGroup<Service>; index: number; vehicle: string | null }) {
   const { user } = useAuth();
   const navigate = useNavigate();
+  // The variant to show: for a picked vehicle, the cheapest variant offered on it.
+  const pick = vehicle
+    ? group.variants
+        .filter((v) => !v.vehicle_types?.length || v.vehicle_types.includes(vehicle))
+        .reduce((a, b) => (priceFor(b, vehicle).final < priceFor(a, vehicle).final ? b : a), group.variants[0])
+    : group.primary;
+  const s = pick;
+  const view = vehicle ? { ...priceFor(s, vehicle), varies: false } : (() => { const v = priceView(s); return { final: v.final, original: v.original, varies: v.varies }; })();
   const { Icon, color } = serviceIcon(s.name);
   const includes = included(s.description);
-  const off = pv.original && pv.original > pv.final ? Math.round(((pv.original - pv.final) / pv.original) * 100) : null;
+  const off = view.original && view.original > view.final ? Math.round(((view.original - view.final) / view.original) * 100) : null;
   const tag = s.offer_tag?.trim();
 
   const book = () => {
@@ -238,16 +136,15 @@ function ServiceCard({ group, index }: { group: ServiceGroup<Service>; index: nu
 
   return (
     <article
-      id={`service-card-${s.id}`}
-      onClick={book}
-      className="group flex h-full cursor-pointer flex-col overflow-hidden rounded-[16px] border border-[#EDF0F5] bg-white shadow-[0_6px_20px_rgba(15,30,60,0.06)] transition-all duration-300 hover:-translate-y-1 hover:shadow-[0_12px_28px_rgba(15,30,60,0.10)] md:rounded-[18px]"
+      id={`service-card-${group.primary.id}`}
+      className="group relative flex w-full overflow-hidden rounded-[18px] border border-[#EDF0F5] bg-white shadow-[0_4px_16px_rgba(15,30,60,0.05)] transition-all duration-300 hover:-translate-y-0.5 hover:shadow-[0_12px_28px_rgba(15,30,60,0.10)] sm:flex-col"
     >
-      <div className="relative">
-        <div className="aspect-[16/10] w-full overflow-hidden bg-[#F3F6FA]">
+      <div className="relative w-[38%] shrink-0 sm:w-full">
+        <div className="h-full min-h-[148px] w-full overflow-hidden bg-[#F3F6FA] sm:aspect-[16/10] sm:min-h-0 sm:h-auto">
           <img
             src={serviceImage(s, index)}
             srcSet={serviceImageSrcSet(serviceImage(s, index))}
-            sizes="(min-width: 1024px) 300px, 45vw"
+            sizes="(min-width: 1280px) 240px, (min-width: 640px) 45vw, 38vw"
             alt={titleCase(s.name)}
             loading="lazy"
             decoding="async"
@@ -255,92 +152,83 @@ function ServiceCard({ group, index }: { group: ServiceGroup<Service>; index: nu
           />
         </div>
         {(tag || off != null) && (
-          <div className="absolute left-2.5 right-2.5 top-2.5 flex items-start justify-between gap-1 sm:left-2 sm:right-2 sm:top-2 md:left-3 md:right-3 md:top-3">
-            {tag ? (
-              <span className="truncate rounded-full px-2 py-0.5 text-[10px] font-extrabold uppercase tracking-wide sm:px-2 sm:py-0.5 sm:text-[9.5px] md:px-2.5 md:py-1 md:text-[10.5px]" style={{ backgroundColor: "#FFD21F", color: NAVY }}>
+          <div className="absolute left-2 top-2 flex max-w-[calc(100%-16px)] flex-wrap gap-1">
+            {off != null && <span className="rounded-full bg-[#E11D48] px-2 py-0.5 text-[10px] font-extrabold text-white">{off}% OFF</span>}
+            {tag && (
+              <span className="truncate rounded-full px-2 py-0.5 text-[10px] font-extrabold uppercase tracking-wide" style={{ backgroundColor: "#FFD21F", color: NAVY }}>
                 {tag}
-              </span>
-            ) : (
-              <span />
-            )}
-            {off != null && (
-              <span className="shrink-0 rounded-full bg-[#E11D48] px-2 py-0.5 text-[10px] font-extrabold text-white sm:px-2 sm:py-0.5 sm:text-[9.5px] md:px-2.5 md:py-1 md:text-[10.5px]">
-                {off}% OFF
               </span>
             )}
           </div>
         )}
-        <span className="absolute -bottom-[18px] left-3.5 flex h-9 w-9 items-center justify-center rounded-full bg-white shadow-[0_4px_14px_rgba(15,30,60,0.14)] sm:-bottom-4 sm:left-3 sm:h-8 sm:w-8 md:-bottom-5 md:left-4 md:h-10 md:w-10">
-          <Icon className="h-[18px] w-[18px] sm:h-4 sm:w-4 md:h-5 md:w-5" style={{ color }} strokeWidth={2.2} />
-        </span>
       </div>
 
-      <div className="flex flex-1 flex-col px-3.5 pb-3.5 pt-6 sm:px-3 sm:pb-3 sm:pt-6 md:px-4 md:pb-4 md:pt-7">
-        <h3 className="text-[16px] font-bold leading-snug sm:text-[15px] md:text-[17px]" style={{ color: NAVY }}>
-          {titleCase(s.name)}
+      <div className="flex min-w-0 flex-1 flex-col p-3.5 sm:p-4">
+        <h3 className="flex items-center gap-1.5 text-[16px] font-bold leading-snug sm:text-[17px]" style={{ color: NAVY }}>
+          <Icon className="h-[17px] w-[17px] shrink-0" style={{ color }} strokeWidth={2.2} aria-hidden="true" />
+          <span className="min-w-0">{titleCase(s.name)}</span>
         </h3>
         {includes.items.length ? (
-          <ul className="mt-2 space-y-1 sm:mt-2 sm:space-y-1 md:mt-2.5 md:space-y-1.5">
+          <ul className="mt-2 space-y-1">
             {includes.items.map((item) => (
-              <li key={item} className="flex items-start gap-1.5 text-[13px] leading-[1.35] sm:gap-1.5 sm:text-[12px] md:gap-2 md:text-[13.5px]" style={{ color: "#3A4456" }}>
-                <Check className="mt-[1px] h-3.5 w-3.5 shrink-0 sm:h-3.5 sm:w-3.5 md:h-4 md:w-4" style={{ color: BLUE }} strokeWidth={3} />
-                <span className="line-clamp-2 md:line-clamp-1">{titleCase(item)}</span>
+              <li key={item} className="flex items-start gap-1.5 text-[13px] leading-[1.35]" style={{ color: "#3A4456" }}>
+                <Check className="mt-[2px] h-3.5 w-3.5 shrink-0" style={{ color: BLUE }} strokeWidth={3} aria-hidden="true" />
+                <span className="line-clamp-1">{titleCase(item)}</span>
               </li>
             ))}
           </ul>
         ) : includes.summary ? (
-          <p className="mt-1.5 line-clamp-1 text-[13px] leading-[1.45] sm:text-[12px] md:text-[13.5px]" style={{ color: MUTED }}>
+          <p className="mt-1.5 line-clamp-2 text-[13px] leading-[1.45]" style={{ color: MUTED }}>
             {includes.summary}
           </p>
         ) : null}
-        <p className="mt-2.5 flex items-center gap-1.5 text-[12px] sm:mt-2 sm:text-[11.5px] md:mt-3 md:text-[13px]" style={{ color: MUTED }}>
-          <Clock className="h-3.5 w-3.5 shrink-0 sm:h-3.5 sm:w-3.5 md:h-4 md:w-4" strokeWidth={2} />
+        <p className="mt-2 flex items-center gap-1.5 text-[12.5px]" style={{ color: MUTED }}>
+          <Clock className="h-3.5 w-3.5 shrink-0" strokeWidth={2} aria-hidden="true" />
           {s.duration_minutes || 45} mins
         </p>
-        <div className="mt-auto flex items-end justify-between gap-2 pt-3 sm:pt-3 md:pt-4">
-          {/* Original price struck out on top, the price you pay big and bold. */}
+
+        <div className="mt-auto flex items-end justify-between gap-2 pt-3">
           <div className="min-w-0 whitespace-nowrap leading-none">
-            {pv.original != null && pv.original > pv.final && (
-              <p className="mb-1 text-[13px] font-medium text-[#94A3B8] line-through sm:text-[12px] md:text-[14px]">{INR(pv.original)}</p>
+            {view.original != null && view.original > view.final && (
+              <p className="mb-1 text-[13px] font-medium text-[#94A3B8] line-through">{INR(view.original)}</p>
             )}
             <p>
-              {pv.varies && (
-                <span className="mr-1 text-[12px] sm:text-[11px] md:text-[13px]" style={{ color: MUTED }}>
+              {view.varies && (
+                <span className="mr-1 text-[12px]" style={{ color: MUTED }}>
                   From
                 </span>
               )}
-              <span className="text-[22px] font-extrabold tracking-[-0.01em] sm:text-[20px] md:text-[26px]" style={{ color: NAVY }}>
-                {INR(pv.final)}
+              <span className="text-[22px] font-extrabold tracking-[-0.01em] sm:text-[24px]" style={{ color: NAVY }}>
+                {INR(view.final)}
               </span>
             </p>
           </div>
-          <span
-            className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-white transition-transform group-hover:translate-x-0.5 sm:h-8 sm:w-8 md:h-10 md:w-10"
-            style={{ backgroundColor: BLUE }}
-            aria-hidden="true"
+          <button
+            type="button"
+            onClick={book}
+            aria-label={`Book ${titleCase(s.name)}`}
+            className="inline-flex min-h-10 shrink-0 items-center gap-1.5 rounded-full px-4 text-[13.5px] font-bold transition-transform hover:translate-x-0.5 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0A66F0] after:absolute after:inset-0 after:content-['']"
+            style={{ backgroundColor: "#FFD21F", color: NAVY }}
           >
-            <ArrowRight className="h-4 w-4 sm:h-4 sm:w-4 md:h-[18px] md:w-[18px]" strokeWidth={2.5} />
-          </span>
+            Book
+            <ArrowRight className="h-4 w-4" strokeWidth={2.5} aria-hidden="true" />
+          </button>
         </div>
       </div>
     </article>
   );
 }
 
-function SkeletonSection({ id, asRow }: { id?: string; asRow: boolean }) {
+function SkeletonSection({ id }: { id?: string }) {
   return (
-    <section id={id || "services"} className="bg-white py-10 md:py-14">
+    <section id={id || "services"} className="bg-white py-8 md:py-12">
       <div className="container-page animate-pulse">
-        <div className="h-3 w-24 rounded bg-[#EEF1F5]" />
-        <div className="mt-3 h-8 w-72 max-w-full rounded bg-[#EEF1F5]" />
-        <div className={`mt-8 gap-3 sm:gap-5 ${asRow ? "flex overflow-hidden" : "grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4"}`}>
-          {[0, 1, 2, 3].map((i) => (
-            <div
-              key={i}
-              className={`overflow-hidden rounded-[18px] border border-[#EDF0F5] ${asRow ? "w-[57%] shrink-0 sm:w-[calc((100%-40px)/3)] lg:w-[calc((100%-60px)/4)]" : ""}`}
-            >
-              <div className="aspect-[16/10] bg-[#F3F6FA]" />
-              <div className="space-y-2 p-4">
+        <div className="h-8 w-56 max-w-full rounded bg-[#EEF1F5]" />
+        <div className="mt-5 grid grid-cols-1 gap-3 sm:grid-cols-2 sm:gap-5 lg:grid-cols-3 xl:grid-cols-5">
+          {[0, 1, 2, 3, 4].map((i) => (
+            <div key={i} className="flex overflow-hidden rounded-[18px] border border-[#EDF0F5] sm:flex-col">
+              <div className="min-h-[148px] w-[38%] bg-[#F3F6FA] sm:aspect-[16/10] sm:w-full sm:min-h-0" />
+              <div className="flex-1 space-y-2 p-4">
                 <div className="h-4 w-3/4 rounded bg-[#EEF1F5]" />
                 <div className="h-3 w-full rounded bg-[#EEF1F5]" />
                 <div className="h-3 w-1/2 rounded bg-[#EEF1F5]" />

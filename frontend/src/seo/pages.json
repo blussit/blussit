@@ -107,6 +107,13 @@
       "description": "The simple rules for booking a Blussit doorstep car or bike wash in Indore: booking, payment, cancellation, monthly plans and service concerns.",
       "changefreq": "yearly",
       "priority": "0.2"
+    },
+    {
+      "path": "/products",
+      "title": "Car Care Products | Blussit Indore",
+      "description": "Car shampoo, quick detailer, tyre shine, interior cleaner and microfibre towels from Blussit. Enquire on WhatsApp.",
+      "changefreq": "monthly",
+      "priority": "0.6"
     }
   ]
 }
