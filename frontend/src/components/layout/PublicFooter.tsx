@@ -49,7 +49,6 @@ const COLUMNS = [
     title: "Company",
     links: [
       { label: "Car Wash In Indore", href: "/doorstep-car-wash-indore" },
-      { label: "How It Works", href: "/#how-it-works" },
       { label: "Book A Wash", href: "/book" },
     ],
   },

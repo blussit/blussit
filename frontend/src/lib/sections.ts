@@ -6,7 +6,7 @@
 export type LandingSection = "top" | "services" | "plans" | "reviews" | "how-it-works";
 
 /** The order sections appear in, for working out which one is on screen. */
-export const SPY_SECTIONS: LandingSection[] = ["services", "how-it-works", "plans", "reviews"];
+export const SPY_SECTIONS: LandingSection[] = ["services", "plans", "reviews"];
 
 export const sectionHref = (section: LandingSection) => (section === "top" ? "/" : `/#${section}`);
 

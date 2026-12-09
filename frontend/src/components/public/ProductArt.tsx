@@ -208,7 +208,7 @@ function Podium({ u, cx, top, rx, ry, depth }: { u: string; cx: number; top: num
 export function ProductScene({ className = "" }: { className?: string }) {
   const u = "ps";
   return (
-    <svg viewBox="0 0 480 330" className={className} role="img" aria-label="Blussit Quick Detailer, Car Polish and Scratch Remover bottles with a microfibre cloth">
+    <svg viewBox="8 0 464 330" className={className} role="img" aria-label="Blussit Quick Detailer, Car Polish and Scratch Remover bottles with a microfibre cloth">
       <Defs u={u} />
       <Podium u={u} cx={240} top={268} rx={210} ry={34} depth={34} />
       <Bottle u={u} cx={138} base={262} w={74} h={206} pal="black" cap="trigger" label={{ name: "Quick Detailer", size: "500 ml", dark: false }} capPal="black" />
