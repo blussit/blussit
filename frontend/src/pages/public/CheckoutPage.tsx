@@ -8,7 +8,7 @@ import { ProductArt } from "../../components/public/ProductArt";
 import { openBlussitWhatsApp } from "../../components/public/WhatsAppFloatingButton";
 import { INR } from "../../components/public/landing/shared";
 import { Stepper } from "../../components/shop/ProductCard";
-import { GOLD, IVORY, MUTED, NAVY, RULE, SERIF, ensureSerifFont } from "../../components/shop/tokens";
+import { GOLD, IVORY, MUTED, NAVY, RULE, SERIF } from "../../components/shop/tokens";
 import { useCart } from "../../context/CartContext";
 import { useAuth } from "../../context/AuthContext";
 
@@ -29,7 +29,6 @@ export default function CheckoutPage() {
   const { user } = useAuth();
   const [f, setF] = useState<Form>({ name: "", phone: "", address: "", landmark: "", pincode: "" });
   const [tried, setTried] = useState(false);
-  useEffect(ensureSerifFont, []);
   useEffect(() => {
     if (user) setF((cur) => ({ ...cur, name: cur.name || user.full_name || "", phone: cur.phone || (user.phone ?? "").replace(/\D/g, "").slice(-10) }));
   }, [user]);

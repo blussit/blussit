@@ -9,7 +9,7 @@ import { ShopHero } from "../../components/shop/ShopHero";
 import { CartDrawer } from "../../components/shop/CartDrawer";
 import { CartButton } from "../../components/shop/CartButton";
 import { FilterSheet } from "../../components/shop/FilterSheet";
-import { GOLD, IVORY, MUTED, NAVY, RULE, SERIF, ensureSerifFont } from "../../components/shop/tokens";
+import { GOLD, IVORY, MUTED, NAVY, RULE, SERIF } from "../../components/shop/tokens";
 import { productsApi } from "../../api/products";
 import { CATEGORIES, PRODUCTS, type CategoryId } from "../../data/products";
 import { DEFAULT_FILTERS, activeFilterCount, filterProducts, type ShopFilters } from "../../lib/shop";
@@ -22,7 +22,6 @@ export default function ProductsPage() {
   const initialCat = params.get("cat");
   const [filters, setFilters] = useState<ShopFilters>({ ...DEFAULT_FILTERS, q: params.get("q") ?? "", category: initialCat && CAT_IDS.has(initialCat) ? (initialCat as CategoryId) : "all" });
   const [filtersOpen, setFiltersOpen] = useState(false);
-  useEffect(ensureSerifFont, []);
 
   // Keep the address bar shareable: ?q=polish&cat=polish
   useEffect(() => {
@@ -76,7 +75,7 @@ export default function ProductsPage() {
         <div id="shop-grid" className="scroll-mt-24 pt-9 md:pt-12">
           <div className="flex items-end justify-between gap-3">
             <div>
-              <h1 className="text-[32px] font-semibold leading-none md:text-[44px]" style={{ color: NAVY, fontFamily: SERIF }}>
+              <h1 className="text-[27px] font-semibold leading-none tracking-[-0.01em] sm:text-[32px] md:text-[44px]" style={{ color: NAVY, fontFamily: SERIF }}>
                 Car Care Products
               </h1>
               <span className="mt-3 block h-px w-14" style={{ backgroundColor: GOLD }} aria-hidden="true" />

@@ -9,7 +9,7 @@ import { ProductArt } from "../../components/public/ProductArt";
 import { ProductCard, PriceBlock, Stepper } from "../../components/shop/ProductCard";
 import { CartDrawer } from "../../components/shop/CartDrawer";
 import { CartButton } from "../../components/shop/CartButton";
-import { GOLD, IVORY, MUTED, NAVY, RULE, SERIF, ensureSerifFont } from "../../components/shop/tokens";
+import { GOLD, IVORY, MUTED, NAVY, RULE, SERIF } from "../../components/shop/tokens";
 import { useCart } from "../../context/CartContext";
 import { CATEGORIES, PRODUCTS, getProduct } from "../../data/products";
 
@@ -19,7 +19,6 @@ export default function ProductDetailPage() {
   const p = getProduct(slug);
   const { qtyOf, add, setQty, setOpen } = useCart();
   const navigate = useNavigate();
-  useEffect(ensureSerifFont, []);
   useEffect(() => window.scrollTo(0, 0), [slug]);
 
   if (!p) {

@@ -1,16 +1,5 @@
 @import "tailwindcss";
 
-/* Brand typeface: only the Bold file exists, so it is the heading/price/button face; body text stays Inter.
-   Files live in /public/fonts (see the README there). While they are missing the stack falls through to the old fonts. */
-@font-face {
-  font-family: "ABC Repro Trial";
-  src: url("/fonts/ABCRepro-Bold-Trial.woff2") format("woff2"), url("/fonts/ABCRepro-Bold-Trial.woff") format("woff");
-  font-weight: 700;
-  font-style: normal;
-  font-display: swap;
-}
-
-
 @theme {
   /* Blussit v2 — white ground, navy type (#0E1A33), one blue (#0A66F0) for
      actions and "active", muted #5F6878, hairline borders #E4E9F1, light
@@ -49,8 +38,9 @@
 
   /* Typography — Sora carries headings/route-labels, Inter carries body copy,
      JetBrains Mono is reserved for numeric data (prices, booking codes, KPIs) */
-  --font-brand: "ABC Repro Trial";
-  --font-display: "ABC Repro Trial", "Sora", "Inter", ui-sans-serif, system-ui, sans-serif;
+  /* Brand display face: Outfit (free, open licence). Headings, prices and buttons; body text stays Inter. */
+  --font-brand: "Outfit";
+  --font-display: "Outfit", "Sora", "Inter", ui-sans-serif, system-ui, sans-serif;
   --font-body: "Inter", ui-sans-serif, system-ui, sans-serif;
   --font-mono: "JetBrains Mono", ui-monospace, monospace;
 
