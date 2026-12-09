@@ -56,9 +56,18 @@ export function ProtectedRoute({ allowedRoles }: { allowedRoles: UserRole[] }) {
 
 export function GuestOnlyRoute() {
   const { isAuthenticated, isLoading, user } = useAuth();
+  const location = useLocation();
   if (isLoading) return <PageLoader />;
   // Role-aware: a logged-in manager clicking "Login" used to bounce
   // /login → /app → (customer-only guard) → the landing page.
+  // A customer who just logged in from a deep link (state.from, set by the
+  // login redirect or a "Subscribe" button) goes there, not to the dashboard
+  // — this guard re-renders the moment the session lands and would win the
+  // race against the login page's own navigate().
+  const from = (location.state as { from?: { pathname?: string; search?: string; hash?: string } } | null)?.from;
+  if (isAuthenticated && (user?.role ?? "customer") === "customer" && (from?.pathname?.startsWith("/app") || from?.pathname?.startsWith("/products") || from?.pathname === "/checkout")) {
+    return <Navigate to={`${from.pathname}${from.search || ""}${from.hash || ""}`} replace />;
+  }
   if (isAuthenticated) return <Navigate to={ROLE_BASE_PATH[user?.role ?? "customer"] ?? "/app"} replace />;
   return <Outlet />;
 }

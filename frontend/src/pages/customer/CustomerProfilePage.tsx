@@ -48,16 +48,16 @@ export default function CustomerProfilePage() {
     <div className="mx-auto max-w-2xl space-y-5">
       <PageHeader title="Profile" />
 
-      <Link to="/app/settings" className={`${card} flex items-center gap-4 p-4 transition-shadow hover:shadow-[0_12px_32px_-16px_rgba(14,26,51,0.28)]`}>
+      <Link to="/app/settings" className={`${card} flex items-center gap-4 p-4 max-[359px]:gap-3 max-[359px]:p-3 transition-shadow hover:shadow-[0_12px_32px_-16px_rgba(14,26,51,0.28)]`}>
         {user?.profile_image ? (
-          <img src={user.profile_image} alt="" className="h-16 w-16 shrink-0 rounded-full object-cover ring-4 ring-[#EEF3FA]" />
+          <img src={user.profile_image} alt="" className="h-16 w-16 max-[359px]:h-12 max-[359px]:w-12 shrink-0 rounded-full object-cover ring-4 ring-[#EEF3FA]" />
         ) : (
-          <span className="flex h-16 w-16 shrink-0 items-center justify-center rounded-full bg-[#E8F0FE] font-display text-2xl font-bold text-[#0A66F0] ring-4 ring-[#F5F8FD]">{initial}</span>
+          <span className="flex h-16 w-16 max-[359px]:h-12 max-[359px]:w-12 shrink-0 items-center justify-center rounded-full bg-[#E8F0FE] font-display text-2xl font-bold text-[#0A66F0] ring-4 ring-[#F5F8FD]">{initial}</span>
         )}
         <div className="min-w-0 flex-1">
           <p className="break-words font-display text-[19px] font-bold leading-snug text-[#0E1A33]">{user?.full_name}</p>
           <div className="mt-0.5 flex flex-wrap items-center gap-2">
-            {user?.phone && <span className="tabular-nums text-sm text-[#5F6878]">{prettyPhone(user.phone)}</span>}
+            {user?.phone && <span className="whitespace-nowrap tabular-nums text-sm text-[#5F6878]">{prettyPhone(user.phone)}</span>}
             {user?.phone && user?.phone_verified && (
               <span className="inline-flex items-center gap-1 rounded-full bg-[#E7F6EC] px-2 py-0.5 text-[11px] font-semibold text-[#1E7B3C]">
                 <Check className="h-2.5 w-2.5" strokeWidth={3.5} /> Verified

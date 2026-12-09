@@ -41,7 +41,7 @@ export default function ServiceDetailPage() {
           },
         }}
       />
-      <div className="container-page grid items-start gap-8 lg:grid-cols-[1.1fr_1fr] lg:gap-12">
+      <div className="mx-auto grid max-w-[1440px] items-start lg:grid-cols-[1.1fr_1fr]">
         <PageHero eyebrow={live.offerTag || `Doorstep ${content.vehicle === "bike" ? "Bike" : "Car"} Care · Indore`} title={content.h1} intro={content.tagline}>
           <div className="mt-6 flex flex-wrap items-center gap-x-6 gap-y-2">
             <Price price={live.price} original={live.original} varies={live.varies} />
@@ -58,7 +58,8 @@ export default function ServiceDetailPage() {
           {live.varies && <p className="mt-2 text-[13px]" style={{ color: MUTED }}>The exact price for your car size is shown while booking.</p>}
           <BookButtons bookHref={bookHref} label={`Book ${content.name}`} />
         </PageHero>
-        <div className="overflow-hidden rounded-[20px] bg-[#F3F6FA] lg:mt-8">
+        <div className="px-4 pb-8 md:px-6 md:pb-12 lg:mt-8 lg:pl-6">
+        <div className="overflow-hidden rounded-[20px] bg-[#F3F6FA]">
           {/* The page's largest paint — fetched first, at the size it's shown. */}
           <img
             src={content.image.src}
@@ -70,6 +71,7 @@ export default function ServiceDetailPage() {
             alt={`${content.name} at home by Blussit in Indore`}
             className="h-auto w-full object-cover"
           />
+        </div>
         </div>
       </div>
 

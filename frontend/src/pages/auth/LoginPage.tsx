@@ -313,13 +313,13 @@ export default function LoginPage() {
 
               <p className="mt-4 text-center text-[12px] text-[#737B88]">
                 New here? No sign-up needed —{" "}
-                <Link to="/book" className="font-semibold text-[#1677FF] hover:text-[#0F5FD1]">
+                <Link to="/book" className="-my-2 inline-block py-2 font-semibold text-[#1677FF] hover:text-[#0F5FD1]">
                   just book a wash
                 </Link>{" "}
                 and your account is created for you.
               </p>
               <p className="mt-2 text-center text-[11px] text-[#9AA1AD]">
-                <button type="button" onClick={() => setStaff(true)} className="underline underline-offset-2 hover:text-[#1677FF]">
+                <button type="button" onClick={() => setStaff(true)} className="-my-2 px-2 py-2 underline underline-offset-2 hover:text-[#1677FF]">
                   Staff Login
                 </button>
               </p>
@@ -363,7 +363,7 @@ export default function LoginPage() {
                 </button>
               </form>
               <p className="mt-4 text-center text-[11px] text-[#9AA1AD]">
-                <button type="button" onClick={() => setStaff(false)} className="underline underline-offset-2 hover:text-[#1677FF]">
+                <button type="button" onClick={() => setStaff(false)} className="-my-2 px-2 py-2 underline underline-offset-2 hover:text-[#1677FF]">
                   Customer Login (OTP)
                 </button>
               </p>

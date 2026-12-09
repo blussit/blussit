@@ -123,8 +123,8 @@ export default function AddressesPage() {
                 <span className="flex h-11 w-11 items-center justify-center rounded-xl bg-[#EEF3FA] text-[#0E1A33]">
                   <MapPin className="h-5 w-5" />
                 </span>
-                <div className="flex items-center gap-2">
-                  {a.is_default && <Badge>Default</Badge>}
+                <div className="-mr-2 -mt-1 flex items-center">
+                  {a.is_default && <span className="mr-1"><Badge>Default</Badge></span>}
                   <button
                     title="Edit"
                     aria-label={`Edit ${a.label}`}
@@ -145,11 +145,11 @@ export default function AddressesPage() {
                       setError("");
                       setOpen(true);
                     }}
-                    className="text-gray-400 hover:text-[#0E1A33]"
+                    className="flex h-10 w-10 items-center justify-center rounded-full text-gray-400 hover:text-[#0E1A33]"
                   >
                     <Pencil className="h-4 w-4" />
                   </button>
-                  <button title="Remove" aria-label={`Remove ${a.label}`} onClick={() => handleDelete(a.id, a.label)} className="text-gray-400 hover:text-[var(--color-error)]">
+                  <button title="Remove" aria-label={`Remove ${a.label}`} onClick={() => handleDelete(a.id, a.label)} className="flex h-10 w-10 items-center justify-center rounded-full text-gray-400 hover:text-[var(--color-error)]">
                     <Trash2 className="h-4 w-4" />
                   </button>
                 </div>

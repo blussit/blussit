@@ -349,6 +349,7 @@ export function DashboardShell({
             </div>
             <button
               onClick={() => navigate("profile")}
+              aria-label="My profile"
               className={`flex min-h-10 shrink-0 items-center gap-2.5 rounded-full border py-1 pl-1 pr-1 sm:pr-3 ${
                 "border-[#E4E9F1] hover:border-[#C9D6EA]"
               }`}

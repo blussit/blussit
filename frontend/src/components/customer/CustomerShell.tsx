@@ -160,7 +160,9 @@ export function CustomerShell({ children }: { children: ReactNode }) {
   const tabs = withSociety(TABS, societyPath, "Society");
   const sidebar = withSociety(SIDEBAR, societyPath, "My Society");
   const here = sidebar.find((item) => isActive(item, pathname));
-  const pageTitle = `${here?.label || "My Account"} | Blussit`;
+  // Pages that light up the Profile tab still get their own title.
+  const SUB_TITLES: Record<string, string> = { "/app/settings": "Settings", "/app/addresses": "Addresses", "/app/notifications": "Notifications" };
+  const pageTitle = `${SUB_TITLES[pathname.replace(/\/$/, "")] || here?.label || "My Account"} | Blussit`;
   // The booking flow is shared with the public /book page and styles itself;
   // it renders here exactly as it does there (no v2 re-pointing, no vars).
   const inBookingFlow = /^\/app\/book\/?$/.test(pathname);

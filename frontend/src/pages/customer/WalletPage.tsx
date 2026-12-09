@@ -153,7 +153,7 @@ export default function WalletPage() {
           </button>
         )}
         <p className="mt-3 text-xs text-[#5F6878]">
-          <Link to="/cancellation-policy" className="font-semibold text-[#0A66F0] hover:underline">
+          <Link to="/cancellation-policy" className="-my-2 inline-block py-2 font-semibold text-[#0A66F0] hover:underline">
             Cancellation Policy
           </Link>
         </p>

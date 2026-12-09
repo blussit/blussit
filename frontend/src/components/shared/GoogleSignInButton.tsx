@@ -58,7 +58,8 @@ export function GoogleSignInButton() {
       window.google.accounts.id.renderButton(slotRef.current, {
         theme: "outline",
         size: "large",
-        width: 320,
+        // Never wider than the card it sits in (a phone card is ~308px).
+        width: Math.max(200, Math.min(320, Math.floor(slotRef.current.parentElement?.clientWidth || 320))),
         text: "continue_with",
         shape: "pill",
       });
@@ -71,7 +72,7 @@ export function GoogleSignInButton() {
   }, []);
 
   return (
-    <div className={visible ? "space-y-2" : "hidden"}>
+    <div className={visible ? "space-y-2" : "h-0 overflow-hidden"}>
       <div className="relative my-1 flex items-center gap-3">
         <span className="h-px flex-1 bg-gray-200" />
         <span className="text-xs text-[var(--color-text-secondary)]">or</span>

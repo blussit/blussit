@@ -397,8 +397,8 @@ export default function CustomerDashboardPage() {
     const idLine = [garageTypeLine(car), plate].filter(Boolean).join(" · ");
     const washLine = garageNextOrLast(car, carServices); // one date here; the garage shows both
     return (
-      <div key={car.id} className={`flex items-center gap-3.5 px-4 py-3.5 ${last ? "" : "border-b border-[#EEF2F7]"}`}>
-        <span className="flex h-12 w-14 shrink-0 items-center justify-center rounded-[14px] bg-[#EEF3FA] text-[#0E1A33]">
+      <div key={car.id} className={`flex items-center gap-3.5 px-4 py-3.5 max-[359px]:gap-2.5 max-[359px]:px-3 ${last ? "" : "border-b border-[#EEF2F7]"}`}>
+        <span className="flex h-12 w-14 max-[359px]:hidden shrink-0 items-center justify-center rounded-[14px] bg-[#EEF3FA] text-[#0E1A33]">
           {isBikeType(car.vehicle_type_name) ? <Bike className="h-6 w-6" /> : <CarFront className="h-6 w-6" />}
         </span>
         <div className="min-w-0 flex-1">
@@ -406,7 +406,7 @@ export default function CustomerDashboardPage() {
           {idLine && <p className={`truncate text-xs text-[#5F6878] ${plate ? "tabular-nums tracking-wide" : ""}`}>{idLine}</p>}
           {washLine && <p className="line-clamp-2 text-xs leading-snug text-[#5F6878]">{washLine}</p>}
         </div>
-        <Link to={garageRebookPath(car)} onPointerEnter={warmBooking} className={btn("primary", "sm", "rounded-full px-4")}>
+        <Link to={garageRebookPath(car)} onPointerEnter={warmBooking} className={btn("primary", "sm", "shrink-0 whitespace-nowrap rounded-full px-4 max-[359px]:px-3")}>
           {garageCta(car)}
         </Link>
       </div>

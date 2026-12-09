@@ -100,7 +100,7 @@ export function OfferBar({
             >
               <Zap className="h-3 w-3 sm:h-3.5 sm:w-3.5" fill="currentColor" strokeWidth={0} />
               <span className="whitespace-nowrap">
-                <span className="hidden min-[388px]:inline">Launch </span>Offer
+                <span className="hidden min-[430px]:inline">Launch </span>Offer
               </span>
             </span>
 
@@ -143,7 +143,7 @@ export function OfferBar({
           type="button"
           onClick={close}
           aria-label="Close offer"
-          className="absolute -right-1 -top-3.5 z-10 flex h-6 w-6 items-center justify-center rounded-full bg-[#0E1A33] text-white shadow-md ring-2 ring-white transition hover:bg-[#0A66F0]"
+          className="absolute -right-1 -top-3.5 z-10 flex h-6 w-6 before:absolute before:-inset-2.5 before:content-[''] items-center justify-center rounded-full bg-[#0E1A33] text-white shadow-md ring-2 ring-white transition hover:bg-[#0A66F0]"
         >
           <X className="h-3 w-3" strokeWidth={3} />
         </button>

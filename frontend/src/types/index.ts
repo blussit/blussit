@@ -967,6 +967,8 @@ export interface Coupon {
   total_usage_limit?: number | null;
   total_used?: number;
   is_active: boolean;
+  /** Listed on the customer and public offers pages. */
+  is_public?: boolean;
   /** Derived by the server (never stored): what the coupon is right now. */
   status?: CouponStatus;
   status_label?: string;

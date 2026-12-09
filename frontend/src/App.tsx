@@ -65,6 +65,7 @@ const SupportPage = lazy(() => import("./pages/customer/SupportPage"));
 const GaragePage = lazy(() => import("./pages/customer/GaragePage"));
 const SettingsPage = lazy(() => import("./pages/customer/SettingsPage"));
 const OffersPage = lazy(() => import("./pages/customer/OffersPage"));
+const OffersPublicPage = lazy(() => import("./pages/public/OffersPublicPage"));
 const WalletPage = lazy(() => import("./pages/customer/WalletPage"));
 
 const CaptainLayout = lazy(() => import("./pages/captain/CaptainLayout"));
@@ -104,6 +105,7 @@ const AdminShopCategoriesPage = lazy(() => import("./pages/admin/shop/AdminShopC
 const AdminShopGroupsPage = lazy(() => import("./pages/admin/shop/AdminShopGroupsPage"));
 const AdminShopCombosPage = lazy(() => import("./pages/admin/shop/AdminShopCombosPage"));
 const AdminShopOffersPage = lazy(() => import("./pages/admin/shop/AdminShopOffersPage"));
+const AdminShopCouponsPage = lazy(() => import("./pages/admin/shop/AdminShopCouponsPage"));
 const AdminShopReviewsPage = lazy(() => import("./pages/admin/shop/AdminShopReviewsPage"));
 const AdminShopOrdersPage = lazy(() => import("./pages/admin/shop/AdminShopOrdersPage"));
 const AdminShopSettingsPage = lazy(() => import("./pages/admin/shop/AdminShopSettingsPage"));
@@ -215,6 +217,7 @@ export default function App() {
             <Route path="/plans" element={<PlansPage />} />
             <Route path="/products" element={<ProductsPage />} />
             <Route path="/products/:slug" element={<ProductDetailPage />} />
+            <Route path="/offers" element={<OffersPublicPage />} />
             <Route path="/checkout" element={<CheckoutPage />} />
             <Route path="/plans/monthly" element={<MonthlyPlansPage />} />
             <Route path="/plans/society" element={<SocietyPlansPage />} />
@@ -323,6 +326,7 @@ export default function App() {
                 <Route path="groups" element={<AdminShopGroupsPage />} />
                 <Route path="combos" element={<AdminShopCombosPage />} />
                 <Route path="offers" element={<AdminShopOffersPage />} />
+                <Route path="coupons" element={<AdminShopCouponsPage />} />
                 <Route path="reviews" element={<AdminShopReviewsPage />} />
                 <Route path="settings" element={<AdminShopSettingsPage />} />
               </Route>
