@@ -13,7 +13,7 @@ import { INR, groupServices, parseIncludes, priceView, serviceImage, serviceImag
 const NAVY = "#0E1A33";
 const MUTED = "#5F6878";
 const BLUE = "#0A66F0";
-const PRICE_FONT = '"Plus Jakarta Sans", "Inter", sans-serif';
+const PRICE_FONT = 'var(--font-brand), "Plus Jakarta Sans", "Inter", sans-serif';
 const LAST_SERVICE_KEY = "blussit:lastServiceCard";
 // Landing order (founder's call); anything else follows in admin order.
 const CARD_ORDER = [/deep clean/i, /waterless/i, /star/i, /jet/i, /bike|scooty|scooter/i];

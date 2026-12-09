@@ -4,7 +4,7 @@ export const MUTED = "#5F6878";
 export const GOLD = "#B8902B";
 export const IVORY = "#FAF6EC";
 export const RULE = "#EADFC0";
-export const SERIF = '"Cormorant Garamond", "Iowan Old Style", Georgia, serif';
+export const SERIF = 'var(--font-brand), "Cormorant Garamond", "Iowan Old Style", Georgia, serif';
 
 /** The serif is only needed in the shop, so it is fetched only there. */
 export function ensureSerifFont() {

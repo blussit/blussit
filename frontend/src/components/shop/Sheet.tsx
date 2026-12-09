@@ -3,6 +3,7 @@ import { createPortal } from "react-dom";
 import { X } from "lucide-react";
 import { useDialogStack } from "../ui/Modal";
 import { useBodyScrollLock } from "../../hooks/useBodyScrollLock";
+import { SERIF } from "./tokens";
 
 /**
  * A slide-in panel: a bottom sheet on phones, and a centred card (or a right-hand drawer with `side="right"`)
@@ -45,7 +46,7 @@ export function Sheet({ title, onClose, side, children, footer }: { title: strin
       >
         <span className="mx-auto mt-3 block h-1 w-10 shrink-0 rounded-full bg-[#D5DDEA] sm:hidden" aria-hidden="true" />
         <div className="flex shrink-0 items-center justify-between gap-3 px-5 pb-2 pt-3 sm:px-6 sm:pt-5">
-          <h2 className="text-[24px] font-semibold leading-tight text-[#0E1A33]" style={{ fontFamily: '"Cormorant Garamond", "Iowan Old Style", Georgia, serif' }}>
+          <h2 className="text-[24px] font-semibold leading-tight text-[#0E1A33]" style={{ fontFamily: SERIF }}>
             {title}
           </h2>
           <button type="button" onClick={close} aria-label="Close" className="-mr-1 flex h-9 w-9 items-center justify-center rounded-full text-[#5F6878] transition-colors hover:bg-[#F1F5FA] focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#B8902B]">
