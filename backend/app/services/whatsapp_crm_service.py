@@ -64,7 +64,7 @@ DEFAULT_TAGS = [
 # Meta-approved, so these fall back to the generic template until then.
 EVENT_TEMPLATES = {
     "welcome": "blussit_account_created",
-    "booking_confirmed": "blussit_booking_confirmed_v6",
+    "booking_confirmed": "blussit_booking_confirmed_v7",
     "captain_assigned": "blussit_captain_assigned_v5",
     "captain_on_the_way": "blussit_captain_on_the_way_v6",
     # No call site yet (NTF-03): the arrival step should send it with
@@ -126,8 +126,9 @@ EVENT_TEMPLATES = {
 # order (booking_cancelled_v5's wallet line must never land in v4's
 # "vehicle" slot, so it has none).
 EVENT_TEMPLATE_FALLBACKS: dict[str, tuple[str, ...]] = {
-    # v6 adds the service code and the total; until Meta approves it the v5 text (no code / total) keeps going out.
-    "booking_confirmed": ("blussit_booking_confirmed_v5",),
+    # v7 adds "keep water and electricity ready" to v6 (same parameters); until Meta approves it v6 keeps going out,
+    # and v5 (no code / total) behind that.
+    "booking_confirmed": ("blussit_booking_confirmed_v6", "blussit_booking_confirmed_v5"),
     "manager_new_booking": ("blussit_manager_new_booking_v1",),
     "manager_new_booking_v2": ("blussit_manager_new_booking_v1",),
     "subscription_expiring": ("blussit_subscription_expiring",),
@@ -1192,6 +1193,9 @@ CURRENT_TEMPLATE_DEFS: list[dict] = [
     # -- booking lifecycle (button deep-links to the booking) -------------
     _def("blussit_booking_confirmed_v6", "UTILITY",
          "✅ Booking confirmed\n🚗 {{1}} ({{2}})\n📅 {{3}} · {{4}}\n🚙 {{5}}\n🔑 Service code: {{6}}\n💰 Total: ₹{{7}}\nCall us for any query.",
+         [*_BOOKING_EXAMPLE, "4821", "799"], "View Booking", BOOKING_LINK),
+    _def("blussit_booking_confirmed_v7", "UTILITY",
+         "✅ Booking confirmed\n🚗 {{1}} ({{2}})\n📅 {{3}} · {{4}}\n🚙 {{5}}\n🔑 Service code: {{6}}\n💰 Total: ₹{{7}}\n💧 Please keep water and electricity ready for the wash.\nCall us for any query.",
          [*_BOOKING_EXAMPLE, "4821", "799"], "View Booking", BOOKING_LINK),
     _def("blussit_captain_assigned_v5", "UTILITY",
          "🧑‍🔧 Captain assigned\n👤 {{1}}\n🚗 {{2}} ({{3}})\n📅 {{4}} · {{5}}\n🚙 {{6}}\nCall us for any query.",

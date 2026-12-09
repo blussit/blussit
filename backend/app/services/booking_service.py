@@ -1612,7 +1612,7 @@ class BookingService:
         await self.notifications.notify(
             booking["customer_id"],
             "Booking confirmed",
-            f"{wa_services} for your {wa_vehicle} on {wa_date}, {wa_slot} is confirmed. ({reference}){total_line}{plan_line}{code_line}",
+            f"{wa_services} for your {wa_vehicle} on {wa_date}, {wa_slot} is confirmed. ({reference}){total_line}{plan_line}{code_line} Please keep water and electricity ready for the wash.",
             NotificationType.BOOKING,
             booking_id,
             wa_event="booking_confirmed",

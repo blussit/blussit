@@ -275,6 +275,18 @@ export default function ThankYouPage() {
             >
               {message}
             </motion.p>
+            {!isSubscription && (
+              <motion.p
+                custom={0.34}
+                variants={contentVariants}
+                initial={shouldReduceMotion ? false : "hidden"}
+                animate="show"
+                className="mx-auto mt-3 flex max-w-xs items-start justify-center gap-2 rounded-xl bg-[#F7FAFF] px-3 py-2 text-left text-[13px] font-medium text-[#0E1A33]"
+              >
+                <span aria-hidden="true">💧</span>
+                Please keep water and electricity ready for the car wash.
+              </motion.p>
+            )}
             {isSubscription && autoPayFellBack && (
               <motion.p
                 custom={0.32}
