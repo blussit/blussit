@@ -48,6 +48,10 @@ class ServiceIncludeItemService:
         doc["slug"] = slug
         doc["is_system"] = False
         doc["is_active"] = True
+        if not payload.display_order:
+            # A new tile goes to the end of the list, after the defaults and earlier additions.
+            last = await self.db.service_include_items.find_one({"is_deleted": {"$ne": True}}, {"display_order": 1}, sort=[("display_order", -1)])
+            doc["display_order"] = int((last or {}).get("display_order") or 0) + 1
         return serialize_doc(await self.repo.create(doc))
 
     async def update(self, item_id: str, payload: IncludeItemUpdateRequest) -> dict:

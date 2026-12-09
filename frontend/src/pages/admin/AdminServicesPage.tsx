@@ -464,7 +464,6 @@ export default function AdminServicesPage() {
                     setError("");
                     setPhotoBusy(true);
                     try {
-                      setForm((f) => ({ ...f, image: "" }));
                       const url = await adminCatalogApi.uploadImage(file);
                       setForm((f) => ({ ...f, image: url }));
                     } catch (err) {
@@ -490,7 +489,7 @@ export default function AdminServicesPage() {
                     </span>
                   )}
                 </button>
-                {form.image && <p className="mt-1 text-xs text-[var(--color-text-secondary)]">Tap the photo to replace it.</p>}
+                {form.image && <p className="mt-1 text-xs text-[var(--color-text-secondary)]">Click or tap the photo to replace it.</p>}
               </div>
               <ServiceIncludesPicker
                 library={library}

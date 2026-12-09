@@ -1,6 +1,6 @@
 import { useRef, useState } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { Check, ImagePlus, Plus, X } from "lucide-react";
+import { Check, ImagePlus, Pencil, Plus, Trash2, X } from "lucide-react";
 import { Button, Input, Spinner } from "../ui";
 import { adminCatalogApi } from "../../api/admin";
 import { getErrorMessage } from "../../lib/api-client";
@@ -79,8 +79,26 @@ export function ServiceIncludesPicker({
   const [image, setImage] = useState("");
   const [uploading, setUploading] = useState(false);
   const [err, setErr] = useState("");
+  const [manage, setManage] = useState(false);
   const fileRef = useRef<HTMLInputElement>(null);
   const tiles = library.filter((i) => i.is_active);
+  const refresh = () => {
+    void qc.invalidateQueries({ queryKey: ["include-items-admin"] });
+    void qc.invalidateQueries({ queryKey: ["include-items"] });
+  };
+  const rename = useMutation({
+    mutationFn: ({ id, name }: { id: string; name: string }) => adminCatalogApi.updateIncludeItem(id, { name }),
+    onSuccess: refresh,
+    onError: (e) => setErr(getErrorMessage(e)),
+  });
+  const remove = useMutation({
+    mutationFn: (id: string) => adminCatalogApi.deleteIncludeItem(id),
+    onSuccess: (_d, id) => {
+      refresh();
+      onChange({ included: included.filter((x) => x !== id), excluded: excluded.filter((x) => x !== id) });
+    },
+    onError: (e) => setErr(getErrorMessage(e)),
+  });
 
   const toggle = (id: string, list: "in" | "out") => {
     if (list === "in") onChange({ included: included.includes(id) ? included.filter((x) => x !== id) : [...included, id], excluded });
@@ -118,10 +136,25 @@ export function ServiceIncludesPicker({
     const other = list === "in" ? excluded : included;
     return (
       <>
-        <div className="grid max-h-64 grid-cols-3 gap-2 overflow-y-auto pr-1 sm:grid-cols-4">
-          {tiles.map((t) => (
-            <Tile key={t.id} item={t} state={mine.includes(t.id) ? list : "off"} blocked={other.includes(t.id)} onClick={() => toggle(t.id, list)} />
-          ))}
+        <div className="grid grid-cols-3 gap-2 sm:grid-cols-4">
+          {tiles.map((t) =>
+            manage ? (
+              <div key={t.id} className="flex flex-col items-center gap-1 rounded-xl border border-[#E4E9F1] bg-white p-2 text-center text-[12px] font-semibold leading-tight">
+                <img src={t.image} alt="" className="h-12 w-12 object-contain" loading="lazy" />
+                <span>{t.name}</span>
+                <span className="flex gap-1">
+                  <button type="button" aria-label={`Rename ${t.name}`} className="rounded-md p-1.5 hover:bg-gray-100" onClick={() => { const n = window.prompt("New tag for this item", t.name); if (n && n.trim().length >= 2 && n.trim() !== t.name) rename.mutate({ id: t.id, name: n.trim() }); }}>
+                    <Pencil className="h-3.5 w-3.5" />
+                  </button>
+                  <button type="button" aria-label={`Delete ${t.name}`} className="rounded-md p-1.5 text-[var(--color-error)] hover:bg-red-50" onClick={() => { if (window.confirm(`Delete "${t.name}"? It must not be on any service.`)) remove.mutate(t.id); }}>
+                    <Trash2 className="h-3.5 w-3.5" />
+                  </button>
+                </span>
+              </div>
+            ) : (
+              <Tile key={t.id} item={t} state={mine.includes(t.id) ? list : "off"} blocked={other.includes(t.id)} onClick={() => toggle(t.id, list)} />
+            ),
+          )}
           <button
             type="button"
             onClick={() => { setAdding(adding === list ? null : list); setErr(""); }}
@@ -159,6 +192,11 @@ export function ServiceIncludesPicker({
 
   return (
     <div className="space-y-5">
+      <div className="flex items-center justify-between">
+        <span className="text-xs text-[var(--color-text-secondary)]">{manage ? "Rename or delete items. A deleted item must not be on any service." : "Tick the items this service covers and leaves out."}</span>
+        <Button type="button" size="sm" variant="ghost" onClick={() => setManage((m) => !m)}>{manage ? "Done" : "Edit Items"}</Button>
+      </div>
+      {err && <p className="text-xs text-[var(--color-error)]">{err}</p>}
       <div>
         <p className="mb-2 text-sm font-medium text-[var(--color-text-primary)]">What&apos;s Included <span className="font-normal text-[var(--color-text-secondary)]">({included.length} Picked)</span></p>
         {grid("in")}

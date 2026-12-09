@@ -48,6 +48,8 @@ async def test_admin_adds_edits_hides_and_deletes_a_tile(db):
         assert made.status_code == 200, made.text
         item = made.json()["data"]
         assert item["slug"] == "zt-wheel-arch" and item["is_active"] and not item["is_system"]
+        listed = (await c.get("/api/v1/service-includes", headers=h)).json()["data"]
+        assert listed[-1]["id"] == item["id"], "a new tile goes last"
         dup = await c.post("/api/v1/service-includes", json={"name": "zt wheel arch", "image": "https://cdn.example.com/x.png"}, headers=h)
         assert dup.status_code == 409
         upd = await c.put(f"/api/v1/service-includes/{item['id']}", json={"name": "ZT Wheel Arch Clean", "image": "https://cdn.example.com/arch2.png"}, headers=h)
