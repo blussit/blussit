@@ -114,6 +114,20 @@
       "description": "Car shampoo, quick detailer, tyre shine, interior cleaner and microfibre towels from Blussit. Enquire on WhatsApp.",
       "changefreq": "monthly",
       "priority": "0.6"
+    },
+    {
+      "path": "/plans/monthly",
+      "title": "Monthly Car Wash Plan in Indore | Blussit",
+      "description": "A Monthly Pass for regular doorstep car washes in Indore: one car, a set number of washes a month, booked once. Custom plans for more cars.",
+      "changefreq": "weekly",
+      "priority": "0.7"
+    },
+    {
+      "path": "/plans/society",
+      "title": "Society Car Wash Plans in Indore | Blussit",
+      "description": "Daily car washing for your housing society in Indore: a dedicated Blussit captain, one monthly plan per car. Request a plan for your society.",
+      "changefreq": "weekly",
+      "priority": "0.7"
     }
   ]
 }

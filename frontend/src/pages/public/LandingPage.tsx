@@ -4,8 +4,8 @@ import { PublicNavbar } from "../../components/layout/PublicNavbar";
 import { PublicFooter } from "../../components/layout/PublicFooter";
 import { LandingHero } from "../../components/public/LandingHeroNew";
 import { ServicesShowcase } from "../../components/public/landing/ServicesShowcase";
-import { HowItWorksStrip } from "../../components/public/landing/HowItWorksStrip";
-import { PlansShowcase } from "../../components/public/landing/PlansShowcase";
+import { ProductsBand } from "../../components/public/landing/ProductsBand";
+import { PlansBanners } from "../../components/public/landing/PlansBanners";
 import { VideoReviews } from "../../components/public/landing/VideoReviews";
 import { ReviewsShowcase } from "../../components/public/landing/ReviewsShowcase";
 import { FaqSection } from "../../components/public/landing/FaqSection";
@@ -16,8 +16,8 @@ import { useAuth } from "../../context/AuthContext";
 import { scrollToSection } from "../../lib/sections";
 
 /**
- * The home page: hero → services → how it works → plans → video reviews →
- * written reviews → FAQ. The navbar jumps to these sections
+ * The home page: hero → services → products (with how it works) → plans (two banners, each
+ * its own page) → video reviews → written reviews → FAQ. The navbar jumps to these sections
  * (lib/sections.ts); /services, /plans and the other search-landing pages
  * (pages/public/seo) cover the same ground in depth.
  */
@@ -68,8 +68,8 @@ export default function LandingPage() {
       <main>
       <LandingHero onBook={bookService} offer={<OfferBar offers={offers} onBook={bookService} />} />
       <ServicesShowcase row />
-      <HowItWorksStrip />
-      <PlansShowcase />
+      <ProductsBand />
+      <PlansBanners />
       <VideoReviews id="reviews" />
       <ReviewsShowcase />
       <FaqSection />

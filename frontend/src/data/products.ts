@@ -7,7 +7,7 @@
  * `image` path under /public/img and ProductsPage will show it instead of the drawing.
  * "Enquire" opens WhatsApp with the product name filled in, so no checkout is needed yet.
  */
-export type ProductArtKind = "shampoo" | "spray" | "towels" | "tin";
+export type ProductArtKind = "spray" | "pump" | "bottle" | "small" | "towels";
 
 export interface Product {
   id: string;
@@ -24,14 +24,14 @@ export interface Product {
 }
 
 export const PRODUCTS: Product[] = [
-  { id: "foam-shampoo", name: "Foam Car Shampoo", size: "1 L", price: 349, art: "shampoo", tone: "blue" },
-  { id: "microfibre-towels", name: "Microfibre Towel Set", size: "Pack Of 3", price: 299, art: "towels", tone: "yellow" },
-  { id: "quick-detailer", name: "Quick Detailer Spray", size: "500 ml", price: 399, art: "spray", tone: "blue" },
-  { id: "tyre-shine", name: "Tyre And Trim Shine", size: "250 ml", price: 249, art: "tin", tone: "black" },
-  { id: "interior-cleaner", name: "Interior Cleaner", size: "500 ml", price: 369, art: "spray", tone: "green" },
-  { id: "dashboard-polish", name: "Dashboard Polish", size: "200 ml", price: 279, art: "shampoo", tone: "yellow" },
+  { id: "quick-detailer", name: "Quick Detailer Spray", size: "500 ml", price: 399, art: "spray", tone: "black" },
+  { id: "car-polish", name: "Car Polish", size: "500 ml", price: 449, art: "bottle", tone: "black" },
+  { id: "scratch-remover", name: "Scratch Remover", size: "250 ml", price: 349, art: "small", tone: "black" },
+  { id: "foam-shampoo", name: "Foam Car Shampoo", size: "1 L", price: 349, art: "pump", tone: "blue" },
+  { id: "microfibre-towels", name: "Microfibre Towel Set", size: "Pack Of 3", price: 299, art: "towels", tone: "blue" },
+  { id: "tyre-shine", name: "Tyre And Trim Shine", size: "250 ml", price: 249, art: "small", tone: "yellow" },
 ];
 
-/** The products the landing's Products tile shows (the first three picture slots). */
-export const TOP_PRODUCT_IDS = ["foam-shampoo", "quick-detailer", "microfibre-towels"];
+/** The products the landing shows (the group on the podium). */
+export const TOP_PRODUCT_IDS = ["quick-detailer", "car-polish", "scratch-remover"];
 export const TOP_PRODUCTS = TOP_PRODUCT_IDS.map((id) => PRODUCTS.find((p) => p.id === id)).filter((p): p is Product => !!p);

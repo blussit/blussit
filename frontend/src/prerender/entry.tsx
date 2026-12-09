@@ -16,6 +16,8 @@ import AddOnsPage from "../pages/public/seo/AddOnsPage";
 import IndoreCarWashPage from "../pages/public/seo/IndoreCarWashPage";
 import PlansPage from "../pages/public/seo/PlansPage";
 import ProductsPage from "../pages/public/ProductsPage";
+import MonthlyPlansPage from "../pages/public/seo/MonthlyPlansPage";
+import SocietyPlansPage from "../pages/public/seo/SocietyPlansPage";
 import ServicePolicyPage from "../pages/public/ServicePolicyPage";
 import CancellationPolicyPage from "../pages/public/CancellationPolicyPage";
 import PrivacyPolicyPage from "../pages/public/PrivacyPolicyPage";
@@ -71,6 +73,8 @@ function PublicPages() {
       <Route path="/services/:slug" element={<ServiceDetailPage />} />
       <Route path="/plans" element={<PlansPage />} />
       <Route path="/products" element={<ProductsPage />} />
+      <Route path="/plans/monthly" element={<MonthlyPlansPage />} />
+      <Route path="/plans/society" element={<SocietyPlansPage />} />
       <Route path="/doorstep-car-wash-indore" element={<IndoreCarWashPage />} />
       <Route path="/service-policy" element={<ServicePolicyPage />} />
       <Route path="/cancellation-policy" element={<CancellationPolicyPage />} />
