@@ -193,3 +193,50 @@ class ShopSettingsUpdate(BaseModel):
     cod_fee: Optional[float] = Field(default=None, ge=0, le=1000)
     returns_note: Optional[str] = Field(default=None, max_length=600)
     default_low_stock_threshold: Optional[int] = Field(default=None, ge=0, le=100_000)
+
+
+class CollectionCreate(BaseModel):
+    """A hand-picked group of products (for example "Wash Day Essentials") shown as its own section in the shop."""
+    title: str = Field(min_length=2, max_length=80)
+    description: str = Field(default="", max_length=400)
+    image: Optional[str] = Field(default=None, max_length=500)
+    product_ids: list[str] = Field(default_factory=list, max_length=40)
+    show_on_home: bool = False
+    display_order: int = 0
+    is_active: bool = True
+
+
+class CollectionUpdate(BaseModel):
+    title: Optional[str] = Field(default=None, min_length=2, max_length=80)
+    description: Optional[str] = Field(default=None, max_length=400)
+    image: Optional[str] = Field(default=None, max_length=500)
+    product_ids: Optional[list[str]] = Field(default=None, max_length=40)
+    show_on_home: Optional[bool] = None
+    display_order: Optional[int] = None
+    is_active: Optional[bool] = None
+
+
+class ComboItem(BaseModel):
+    product_id: str = Field(min_length=1, max_length=40)
+    qty: int = Field(default=1, ge=1, le=20)
+
+
+class ComboCreate(BaseModel):
+    """A bundle of products sold together at one price."""
+    title: str = Field(min_length=2, max_length=80)
+    description: str = Field(default="", max_length=600)
+    image: Optional[str] = Field(default=None, max_length=500)
+    items: list[ComboItem] = Field(min_length=2, max_length=12)
+    price: float = Field(gt=0, le=1_000_000, description="The bundle price; must not be above the items' regular total")
+    display_order: int = 0
+    is_active: bool = True
+
+
+class ComboUpdate(BaseModel):
+    title: Optional[str] = Field(default=None, min_length=2, max_length=80)
+    description: Optional[str] = Field(default=None, max_length=600)
+    image: Optional[str] = Field(default=None, max_length=500)
+    items: Optional[list[ComboItem]] = Field(default=None, min_length=2, max_length=12)
+    price: Optional[float] = Field(default=None, gt=0, le=1_000_000)
+    display_order: Optional[int] = None
+    is_active: Optional[bool] = None

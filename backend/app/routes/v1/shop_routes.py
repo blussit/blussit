@@ -11,9 +11,11 @@ from app.core.responses import paginated, success
 from app.routes.v1.catalog_routes import upload_catalogue_image
 from app.schemas.shop_schema import (
     AdminReviewCreate, OfferCreate, OfferUpdate, ProductCreate, ProductUpdate, ReviewCreate, ReviewModerate,
+    CollectionCreate, CollectionUpdate, ComboCreate, ComboUpdate,
     ShopCategoryCreate, ShopCategoryUpdate, ShopSettingsUpdate, StockAdjust,
 )
 from app.services.audit_service import AuditService
+from app.services.shop_bundle_service import ShopBundleService
 from app.services.shop_catalog_service import ShopCatalogService
 
 router = APIRouter(prefix="/shop", tags=["Shop"])
@@ -46,6 +48,26 @@ async def storefront_products(
 ):
     rows, total = await ShopCatalogService(db).storefront_list(q, category, sort, min_price, max_price, in_stock, featured, page, page_size)
     return paginated(rows, page, page_size, total)
+
+
+@router.get("/collections")
+async def storefront_collections(home_only: bool = False, db: AsyncIOMotorDatabase = Depends(get_db)):
+    return success(await ShopBundleService(db).storefront_collections(home_only))
+
+
+@router.get("/collections/{slug}")
+async def storefront_collection(slug: str, db: AsyncIOMotorDatabase = Depends(get_db)):
+    return success(await ShopBundleService(db).storefront_collection(slug))
+
+
+@router.get("/combos")
+async def storefront_combos(db: AsyncIOMotorDatabase = Depends(get_db)):
+    return success(await ShopBundleService(db).storefront_combos())
+
+
+@router.get("/combos/{slug}")
+async def storefront_combo(slug: str, db: AsyncIOMotorDatabase = Depends(get_db)):
+    return success(await ShopBundleService(db).storefront_combo(slug))
 
 
 @router.get("/products/{slug}")
@@ -230,3 +252,55 @@ async def admin_update_settings(payload: ShopSettingsUpdate, current_user: Curre
     out = await ShopCatalogService(db).update_settings(payload)
     await _audit(db, current_user, "SHOP_UPDATE_SETTINGS", "shop_settings", "main", {"fields": sorted(payload.model_dump(exclude_unset=True))})
     return success(out, "Shop settings saved")
+
+
+@admin_router.get("/collections")
+async def admin_collections(db: AsyncIOMotorDatabase = Depends(get_db)):
+    return success(await ShopBundleService(db).admin_list_collections())
+
+
+@admin_router.post("/collections")
+async def admin_create_collection(payload: CollectionCreate, current_user: CurrentUser = Depends(get_current_user), db: AsyncIOMotorDatabase = Depends(get_db)):
+    out = await ShopBundleService(db).create_collection(payload)
+    await _audit(db, current_user, "SHOP_CREATE_COLLECTION", "shop_collections", out["id"], {"title": out["title"]})
+    return success(out, "Group added")
+
+
+@admin_router.put("/collections/{collection_id}")
+async def admin_update_collection(collection_id: str, payload: CollectionUpdate, current_user: CurrentUser = Depends(get_current_user), db: AsyncIOMotorDatabase = Depends(get_db)):
+    out = await ShopBundleService(db).update_collection(collection_id, payload)
+    await _audit(db, current_user, "SHOP_UPDATE_COLLECTION", "shop_collections", collection_id, {"fields": sorted(payload.model_dump(exclude_unset=True))})
+    return success(out, "Group updated")
+
+
+@admin_router.delete("/collections/{collection_id}")
+async def admin_delete_collection(collection_id: str, current_user: CurrentUser = Depends(get_current_user), db: AsyncIOMotorDatabase = Depends(get_db)):
+    await ShopBundleService(db).delete_collection(collection_id)
+    await _audit(db, current_user, "SHOP_DELETE_COLLECTION", "shop_collections", collection_id)
+    return success(None, "Group deleted")
+
+
+@admin_router.get("/combos")
+async def admin_combos(db: AsyncIOMotorDatabase = Depends(get_db)):
+    return success(await ShopBundleService(db).admin_list_combos())
+
+
+@admin_router.post("/combos")
+async def admin_create_combo(payload: ComboCreate, current_user: CurrentUser = Depends(get_current_user), db: AsyncIOMotorDatabase = Depends(get_db)):
+    out = await ShopBundleService(db).create_combo(payload)
+    await _audit(db, current_user, "SHOP_CREATE_COMBO", "shop_combos", out["id"], {"title": out["title"], "price": out["price"]})
+    return success(out, "Combo added")
+
+
+@admin_router.put("/combos/{combo_id}")
+async def admin_update_combo(combo_id: str, payload: ComboUpdate, current_user: CurrentUser = Depends(get_current_user), db: AsyncIOMotorDatabase = Depends(get_db)):
+    out = await ShopBundleService(db).update_combo(combo_id, payload)
+    await _audit(db, current_user, "SHOP_UPDATE_COMBO", "shop_combos", combo_id, {"fields": sorted(payload.model_dump(exclude_unset=True))})
+    return success(out, "Combo updated")
+
+
+@admin_router.delete("/combos/{combo_id}")
+async def admin_delete_combo(combo_id: str, current_user: CurrentUser = Depends(get_current_user), db: AsyncIOMotorDatabase = Depends(get_db)):
+    await ShopBundleService(db).delete_combo(combo_id)
+    await _audit(db, current_user, "SHOP_DELETE_COMBO", "shop_combos", combo_id)
+    return success(None, "Combo deleted")
