@@ -173,8 +173,8 @@ function HowLink() {
       href={YOUTUBE_URL}
       target="_blank"
       rel="noopener noreferrer"
-      className="flex min-h-11 items-center justify-center gap-2.5 whitespace-nowrap text-[15px] font-semibold focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0A66F0]"
-      style={{ color: NAVY }}
+      className="flex h-14 w-full items-center justify-center gap-2.5 whitespace-nowrap rounded-xl border-[1.5px] bg-transparent px-6 text-[15px] font-semibold transition-colors duration-200 hover:bg-black/[0.04] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0A66F0] sm:w-auto"
+      style={{ color: NAVY, borderColor: "rgba(11,21,48,0.3)" }}
     >
       <span className="flex h-7 w-7 items-center justify-center rounded-full" style={{ backgroundColor: BLUE }}>
         <Play className="ml-0.5 h-3 w-3 text-white" fill="currentColor" strokeWidth={0} aria-hidden="true" />
