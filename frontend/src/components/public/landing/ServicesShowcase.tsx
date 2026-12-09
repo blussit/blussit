@@ -1,5 +1,4 @@
-import { useState } from "react";
-import { AnimatePresence, motion } from "framer-motion";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { createPortal } from "react-dom";
 import { useNavigate } from "react-router-dom";
@@ -121,7 +120,7 @@ export function ServicesShowcase({ id, title, subtitle }: { row?: boolean; id?: 
           ))}
         </ul>
       </div>
-      <AnimatePresence>{open && <IncludesModal key={open.primary.id} group={open} index={groups.indexOf(open)} all={mains} library={library ?? []} onClose={() => setOpen(null)} />}</AnimatePresence>
+      {open && <IncludesModal key={open.primary.id} group={open} index={groups.indexOf(open)} all={mains} library={library ?? []} onClose={() => setOpen(null)} />}
     </section>
   );
 }
@@ -227,38 +226,52 @@ function tilesFor(service: Service, all: Service[], library: ServiceIncludeItem[
   return { included, left };
 }
 
-/** The popup: a sheet that slides up from the bottom on phones and scales in on laptops, with a fading backdrop; it animates out the same way. */
+/** The popup: a sheet that slides up from the bottom on phones and eases in on laptops, with a fading backdrop; it animates out the same way.
+ *  Pure CSS transitions on transform/opacity only (compositor-run, no JS per frame, no blur). The animation is started two frames after
+ *  mount so the page-scroll lock's one-off reflow finishes first and can't steal the opening frames. */
 function IncludesModal({ group, index, all, library, onClose }: { group: ServiceGroup<Service>; index: number; all: Service[]; library: ServiceIncludeItem[]; onClose: () => void }) {
   const s = group.primary;
   const book = useBook(s);
   const { included, left } = tilesFor(s, all, library);
-  const wide = typeof window !== "undefined" && window.matchMedia("(min-width: 640px)").matches;
-  useDialogStack(true, onClose, `svc-${s.id}`);
+  const [shown, setShown] = useState(false);
+  const closing = useRef(false);
+  const timer = useRef<number | undefined>(undefined);
+  useEffect(() => {
+    let b = 0;
+    const a = requestAnimationFrame(() => {
+      b = requestAnimationFrame(() => setShown(true));
+    });
+    return () => {
+      cancelAnimationFrame(a);
+      cancelAnimationFrame(b);
+      window.clearTimeout(timer.current);
+    };
+  }, []);
+  const close = useCallback(() => {
+    if (closing.current) return;
+    closing.current = true;
+    if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) return onClose();
+    setShown(false);
+    timer.current = window.setTimeout(onClose, 340); // fallback if transitionend never fires
+  }, [onClose]);
+  useDialogStack(true, close, `svc-${s.id}`);
   useBodyScrollLock(true);
 
   return createPortal(
-    <div className="fixed inset-0 z-50 flex items-end justify-center sm:items-center sm:p-4" role="dialog" aria-modal="true" aria-label={titleCase(s.name)}>
-      <motion.div
-        className="absolute inset-0 bg-[#0B1530]/45 backdrop-blur-[3px]"
-        initial={{ opacity: 0 }}
-        animate={{ opacity: 1 }}
-        exit={{ opacity: 0 }}
-        transition={{ duration: 0.25 }}
-        onClick={onClose}
-      />
-      <motion.div
-        className="relative z-10 max-h-[90dvh] w-full overflow-y-auto rounded-t-[28px] bg-white p-5 pb-6 shadow-[0_-18px_60px_rgba(11,21,48,0.3)] sm:max-w-md sm:rounded-[26px] sm:p-6 sm:shadow-[0_30px_80px_rgba(11,21,48,0.35)]"
-        initial={wide ? { opacity: 0, y: 28, scale: 0.95 } : { y: "100%" }}
-        animate={wide ? { opacity: 1, y: 0, scale: 1 } : { y: 0 }}
-        exit={wide ? { opacity: 0, y: 20, scale: 0.96 } : { y: "100%" }}
-        transition={wide ? { type: "spring", damping: 26, stiffness: 340 } : { type: "spring", damping: 34, stiffness: 380, mass: 0.9 }}
+    <div className={`inc-root${shown ? " inc-open" : ""}`} role="dialog" aria-modal="true" aria-label={titleCase(s.name)}>
+      <div className="inc-bd" onClick={close} />
+      <div
+        className="inc-sheet max-h-[90dvh] w-full overflow-y-auto overscroll-contain rounded-t-[28px] bg-white p-5 pb-6 shadow-[0_-18px_60px_rgba(11,21,48,0.3)] sm:max-w-md sm:rounded-[26px] sm:p-6 sm:shadow-[0_30px_80px_rgba(11,21,48,0.35)]"
+        onTransitionEnd={(e) => {
+          if (closing.current && e.target === e.currentTarget && e.propertyName === "transform") onClose();
+        }}
       >
         <span className="mx-auto mb-3 block h-1 w-10 rounded-full bg-[#D5DDEA] sm:hidden" aria-hidden="true" />
         <div className="flex items-start justify-between gap-3">
           <h2 className="font-display text-[20px] font-extrabold leading-tight" style={{ color: NAVY }}>
             {titleCase(s.name)}
           </h2>
-          <button type="button" onClick={onClose} aria-label="Close" className="-mr-1 -mt-1 flex h-9 w-9 items-center justify-center rounded-full text-[#5F6878] transition-colors hover:bg-[#F1F5FA] focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#0A66F0]">
+          <button type="button" onClick={close} aria-label="Close" className="-mr-1 -mt-1 flex h-9 w-9 items-center justify-center rounded-full text-[#5F6878] transition-colors hover:bg-[#F1F5FA] focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#0A66F0]">
             <X className="h-5 w-5" strokeWidth={2.2} />
           </button>
         </div>
@@ -283,7 +296,7 @@ function IncludesModal({ group, index, all, library, onClose }: { group: Service
               {included.map((t) => (
                 <li key={t.key} className="flex flex-col items-center gap-2 rounded-2xl bg-[#F5F8FC] px-2 pb-3 pt-3.5 text-center">
                   {t.image ? (
-                    <img src={t.image} alt="" loading="lazy" className="h-[72px] w-[72px] object-contain" />
+                    <img src={t.image} alt="" decoding="async" className="h-[72px] w-[72px] object-contain" />
                   ) : (
                     <span className="flex h-14 w-14 items-center justify-center rounded-full bg-white text-[#0A66F0] shadow-[0_2px_8px_rgba(15,30,60,0.08)]">
                       {t.Icon && <t.Icon className="h-6 w-6" strokeWidth={2} aria-hidden="true" />}
@@ -324,7 +337,7 @@ function IncludesModal({ group, index, all, library, onClose }: { group: Service
           Book Now
           <ArrowRight className="h-4 w-4" strokeWidth={2.5} aria-hidden="true" />
         </button>
-      </motion.div>
+      </div>
     </div>,
     document.body,
   );

@@ -366,3 +366,21 @@ a[class*="bg-[#E8A900]"]:hover {
     0 16px 38px -8px rgba(232, 169, 0, 0.65),
     0 4px 14px rgba(232, 169, 0, 0.3);
 }
+
+/* "See what's included" popup — transform/opacity transitions only, no blur, nothing per-frame in JS. */
+.inc-root { position: fixed; inset: 0; z-index: 50; display: flex; align-items: flex-end; justify-content: center; }
+.inc-bd { position: absolute; inset: 0; background: rgb(11 21 48 / 0.45); opacity: 0; transition: opacity 0.28s ease; }
+.inc-sheet { position: relative; z-index: 10; transform: translate3d(0, 100%, 0); transition: transform 0.42s cubic-bezier(0.22, 1, 0.36, 1); will-change: transform; }
+.inc-open .inc-bd { opacity: 1; }
+.inc-open .inc-sheet { transform: none; }
+.inc-root:not(.inc-open) .inc-bd { transition-duration: 0.24s; }
+.inc-root:not(.inc-open) .inc-sheet { transition-duration: 0.26s; transition-timing-function: cubic-bezier(0.4, 0, 0.6, 1); }
+@media (min-width: 640px) {
+  .inc-root { align-items: center; padding: 1rem; }
+  .inc-sheet { opacity: 0; transform: translate3d(0, 18px, 0) scale(0.97); transition: transform 0.4s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.28s ease; }
+  .inc-open .inc-sheet { opacity: 1; transform: none; }
+  .inc-root:not(.inc-open) .inc-sheet { transition-duration: 0.24s, 0.2s; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .inc-bd, .inc-sheet { transition: none; }
+}
