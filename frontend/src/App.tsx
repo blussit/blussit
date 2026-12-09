@@ -98,6 +98,11 @@ const AdminShopDashboardPage = lazy(() => import("./pages/admin/shop/AdminShopDa
 const AdminShopProductsPage = lazy(() => import("./pages/admin/shop/AdminShopProductsPage"));
 const AdminShopStockPage = lazy(() => import("./pages/admin/shop/AdminShopStockPage"));
 const AdminShopCategoriesPage = lazy(() => import("./pages/admin/shop/AdminShopCategoriesPage"));
+const AdminShopGroupsPage = lazy(() => import("./pages/admin/shop/AdminShopGroupsPage"));
+const AdminShopCombosPage = lazy(() => import("./pages/admin/shop/AdminShopCombosPage"));
+const AdminShopOffersPage = lazy(() => import("./pages/admin/shop/AdminShopOffersPage"));
+const AdminShopReviewsPage = lazy(() => import("./pages/admin/shop/AdminShopReviewsPage"));
+const AdminShopSettingsPage = lazy(() => import("./pages/admin/shop/AdminShopSettingsPage"));
 const AdminDashboardPage = lazy(() => import("./pages/admin/AdminDashboardPage"));
 const AdminBookingsPage = lazy(() => import("./pages/admin/AdminBookingsPage"));
 const AdminUsersPage = lazy(() => import("./pages/admin/AdminUsersPage"));
@@ -307,6 +312,11 @@ export default function App() {
                 <Route path="products" element={<AdminShopProductsPage />} />
                 <Route path="stock" element={<AdminShopStockPage />} />
                 <Route path="categories" element={<AdminShopCategoriesPage />} />
+                <Route path="groups" element={<AdminShopGroupsPage />} />
+                <Route path="combos" element={<AdminShopCombosPage />} />
+                <Route path="offers" element={<AdminShopOffersPage />} />
+                <Route path="reviews" element={<AdminShopReviewsPage />} />
+                <Route path="settings" element={<AdminShopSettingsPage />} />
               </Route>
               <Route path="/admin" element={<AdminLayout />}>
                 <Route index element={<AdminDashboardPage />} />

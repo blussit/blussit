@@ -8,8 +8,9 @@ cart + Razorpay is the fallback. Courier: Delhivery. Font: Outfit (free).
 |---|---|---|
 | 1 | Catalogue backend: products, categories, stock ledger, offers, reviews, settings | done |
 | 2 | Admin: workspace switch, dashboard, products (full editor, photos), stock + history, categories | done |
-| 3 | Admin: offers, reviews moderation, settings (business details, shipping, COD, GSTIN) | next |
-| 4 | Groups (collections) and combos/bundles: backend + admin | |
+| 3 | Admin: offers, reviews moderation, settings (business details, shipping, COD, GSTIN) | done |
+| 4 | Groups (collections) and combos/bundles: backend + admin | done |
+| 4b | Admin: product bulk import/export (CSV) and variants (pack sizes under one product) | optional, later |
 | 5 | Orders backend: quote, create (stock held), Razorpay, COD, cancel/return (stock back) | |
 | 6 | Admin: orders (status flow, notes), sales dashboard (revenue, orders, top products, by day) | |
 | 7 | Invoices: PDF bill in Blussit's name (plain invoice until a GSTIN is saved, then tax invoice) | |

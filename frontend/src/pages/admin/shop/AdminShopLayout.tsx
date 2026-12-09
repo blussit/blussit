@@ -1,5 +1,5 @@
 import { Outlet } from "react-router-dom";
-import { Boxes, FolderTree, LayoutDashboard, Package } from "lucide-react";
+import { Boxes, FolderTree, Layers, LayoutDashboard, Package, Percent, Settings, Star, Tags } from "lucide-react";
 import { DashboardShell, type NavEntry } from "../../../components/layout/DashboardShell";
 import { WorkspaceSwitch } from "../../../components/admin/WorkspaceSwitch";
 
@@ -9,6 +9,11 @@ const items: NavEntry[] = [
   { label: "Products", to: "/admin/shop/products", icon: Package },
   { label: "Stock", to: "/admin/shop/stock", icon: Boxes },
   { label: "Categories", to: "/admin/shop/categories", icon: FolderTree },
+  { label: "Product Groups", to: "/admin/shop/groups", icon: Layers },
+  { label: "Combos", to: "/admin/shop/combos", icon: Tags },
+  { label: "Offers", to: "/admin/shop/offers", icon: Percent },
+  { label: "Reviews", to: "/admin/shop/reviews", icon: Star },
+  { label: "Shop Settings", to: "/admin/shop/settings", icon: Settings },
 ];
 
 export default function AdminShopLayout() {

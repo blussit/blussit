@@ -1,0 +1,77 @@
+import { useEffect, useState } from "react";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { ErrorState, Input, Spinner, Button } from "../../../components/ui";
+import { Switch } from "../../../components/ui/Switch";
+import { getErrorMessage } from "../../../lib/api-client";
+import { useToast } from "../../../context/ToastContext";
+import { shopAdminApi, type ShopSettings } from "../../../api/shopAdmin";
+
+function Card({ title, hint, children }: { title: string; hint?: string; children: React.ReactNode }) {
+  return (
+    <section className="space-y-4 rounded-xl border border-[#E4E9F1] bg-white p-5">
+      <div>
+        <h2 className="font-bold">{title}</h2>
+        {hint && <p className="text-sm text-[var(--color-text-secondary)]">{hint}</p>}
+      </div>
+      {children}
+    </section>
+  );
+}
+
+export default function AdminShopSettingsPage() {
+  const qc = useQueryClient();
+  const toast = useToast();
+  const { data, isLoading, error, refetch } = useQuery({ queryKey: ["shop-settings"], queryFn: shopAdminApi.settings });
+  const [f, setF] = useState<ShopSettings | null>(null);
+  const [err, setErr] = useState("");
+  useEffect(() => { if (data) setF(data); }, [data]);
+  const save = useMutation({
+    mutationFn: () => shopAdminApi.saveSettings({ ...f!, gstin: (f!.gstin ?? "").trim() || null, shipping_fee: Number(f!.shipping_fee) || 0, free_shipping_above: Number(f!.free_shipping_above) || 0, cod_fee: Number(f!.cod_fee) || 0, default_low_stock_threshold: Number(f!.default_low_stock_threshold) || 0 }),
+    onSuccess: (s) => { qc.setQueryData(["shop-settings"], s); setErr(""); toast.push({ tone: "success", title: "Shop settings saved" }); },
+    onError: (e) => setErr(getErrorMessage(e)),
+  });
+  if (isLoading || !f) return error ? <ErrorState onRetry={refetch} /> : <Spinner />;
+  const set = <K extends keyof ShopSettings>(k: K, v: ShopSettings[K]) => setF((c) => (c ? { ...c, [k]: v } : c));
+  const taxInvoice = !!(f.gstin ?? "").trim();
+  return (
+    <div className="max-w-3xl space-y-5">
+      <div>
+        <h1 className="text-2xl font-bold">Shop Settings</h1>
+        <p className="text-sm text-[var(--color-text-secondary)]">Business details on customer bills, and the shipping and payment rules at checkout.</p>
+      </div>
+      <Card title="Business Details" hint="Printed at the top of every bill.">
+        <Input label="Business Name" value={f.legal_name} onChange={(e) => set("legal_name", e.target.value)} maxLength={120} />
+        <Input label="Address" value={f.address} onChange={(e) => set("address", e.target.value)} maxLength={300} />
+        <div className="grid gap-3 sm:grid-cols-2">
+          <Input label="Phone" value={f.phone} onChange={(e) => set("phone", e.target.value)} maxLength={20} />
+          <Input label="Email" type="email" value={f.email} onChange={(e) => set("email", e.target.value)} maxLength={120} />
+        </div>
+      </Card>
+      <Card title="Bills And Tax" hint={taxInvoice ? "A GSTIN is saved, so bills are issued as tax invoices." : "No GSTIN yet, so bills are issued as plain invoices without tax lines. Add the GSTIN when you register."}>
+        <div className="grid gap-3 sm:grid-cols-2">
+          <Input label="GSTIN (Optional)" value={f.gstin ?? ""} onChange={(e) => set("gstin", e.target.value.toUpperCase())} maxLength={15} placeholder="Leave empty for now" />
+          <Input label="Invoice Number Prefix" value={f.invoice_prefix} onChange={(e) => set("invoice_prefix", e.target.value.toUpperCase())} maxLength={8} hint="Bills read like BLS-0001." />
+        </div>
+      </Card>
+      <Card title="Shipping" hint="Parcels go by courier.">
+        <div className="grid gap-3 sm:grid-cols-2">
+          <Input label="Shipping Fee (₹)" type="number" min={0} value={f.shipping_fee} onChange={(e) => set("shipping_fee", Number(e.target.value))} />
+          <Input label="Free Shipping Above (₹)" type="number" min={0} value={f.free_shipping_above} onChange={(e) => set("free_shipping_above", Number(e.target.value))} hint="0 means shipping is never free." />
+        </div>
+      </Card>
+      <Card title="Payment" hint="Online payment is always on.">
+        <Switch label="Cash On Delivery" description="Let customers pay when the parcel arrives." checked={f.cod_enabled} onChange={(v) => set("cod_enabled", v)} />
+        {f.cod_enabled && <Input label="COD Fee (₹)" type="number" min={0} value={f.cod_fee} onChange={(e) => set("cod_fee", Number(e.target.value))} />}
+      </Card>
+      <Card title="Stock And Returns">
+        <Input label="Default Low Stock Alert" type="number" min={0} value={f.default_low_stock_threshold} onChange={(e) => set("default_low_stock_threshold", Number(e.target.value))} hint="Starting value for new products." />
+        <div>
+          <label className="mb-1.5 block text-sm font-medium" htmlFor="st-ret">Returns Note</label>
+          <textarea id="st-ret" rows={3} value={f.returns_note} onChange={(e) => set("returns_note", e.target.value)} maxLength={600} placeholder="Shown at checkout and on the product page" className="w-full rounded-xl border border-[#D5DDEA] px-3 py-2.5 text-sm outline-none focus:border-[var(--color-primary)]" />
+        </div>
+      </Card>
+      {err && <p className="rounded-lg bg-red-50 px-3 py-2 text-sm text-[var(--color-error)]" role="alert">{err}</p>}
+      <div className="flex justify-end"><Button isLoading={save.isPending} onClick={() => save.mutate()}>Save Settings</Button></div>
+    </div>
+  );
+}
