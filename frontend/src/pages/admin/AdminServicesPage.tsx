@@ -1,9 +1,10 @@
-import { useState, type ReactNode } from "react";
+import { useRef, useState, type ReactNode } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Pencil, Plus, Power, Star, Trash2 } from "lucide-react";
+import { ImagePlus, Pencil, Plus, Power, Star, Trash2 } from "lucide-react";
 import { catalogApi, vehicleTypeApi } from "../../api/catalog";
 import { adminCatalogApi, analyticsApi } from "../../api/admin";
-import { Badge, Button, DataTable, ErrorState, Input, Modal, Select } from "../../components/ui";
+import { Badge, Button, DataTable, ErrorState, Input, Modal, Select, Spinner } from "../../components/ui";
+import { ServiceIncludesPicker, tilesFromDescription } from "../../components/admin/ServiceIncludesPicker";
 import { getErrorMessage } from "../../lib/api-client";
 import { toTitle } from "../../lib/titleCase";
 import { useVehicleTypeNames } from "../../lib/vehicleTypeNames";
@@ -43,6 +44,11 @@ const emptyForm = {
   prepaid_only: false,
   charges_travel: false,
   offer_tag: "",
+  image: "",
+  include_item_ids: [] as string[],
+  exclude_item_ids: [] as string[],
+  /** Old description lines no library tile matched: kept so saving never drops them. */
+  extra_lines: [] as string[],
 };
 
 function toNumberMap(input: Record<string, string>): Record<string, number> {
@@ -69,6 +75,11 @@ export default function AdminServicesPage() {
   const vehicleTypes = vehicleTypesQuery.data;
   const typeNames = useVehicleTypeNames();
   const vehicleTypeName = (id: string) => typeNames.tagged(id);
+
+  const libraryQuery = useQuery({ queryKey: ["include-items-admin"], queryFn: () => catalogApi.includeItems(false) });
+  const library = libraryQuery.data ?? [];
+  const [photoBusy, setPhotoBusy] = useState(false);
+  const photoRef = useRef<HTMLInputElement>(null);
 
   const breakdownQuery = useQuery({ queryKey: ["service-breakdown"], queryFn: () => analyticsApi.serviceBreakdown() });
   const breakdown = breakdownQuery.data;
@@ -98,10 +109,16 @@ export default function AdminServicesPage() {
   // Optional prices / variant fields go as null when blank: the API only
   // clears a field it receives as null (undefined keys vanish from JSON, so
   // a removed first-time price used to keep undercutting the offer price).
+  const descriptionFromPicks = () =>
+    [...form.include_item_ids.map((id) => library.find((i) => i.id === id)?.name).filter((n): n is string => !!n), ...form.extra_lines].join("\n");
+
   const buildPayload = () => ({
     category_id: form.category_id,
     name: form.name,
-    description: form.description || undefined,
+    // The description is written from the picked tiles (the website's other pages read it).
+    description: form.is_addon ? form.description || undefined : descriptionFromPicks() || (editing ? "" : undefined),
+    image: form.image || null,
+    ...(form.is_addon ? {} : { include_item_ids: form.include_item_ids, exclude_item_ids: form.exclude_item_ids }),
     price: form.price,
     discounted_price: form.discounted_price ? Number(form.discounted_price) : null,
     duration_minutes: form.duration_minutes,
@@ -211,6 +228,14 @@ export default function AdminServicesPage() {
       prepaid_only: !!service.prepaid_only,
       charges_travel: !!service.charges_travel,
       offer_tag: service.offer_tag || "",
+      image: service.image || "",
+      ...(Array.isArray(service.include_item_ids)
+        ? { include_item_ids: service.include_item_ids, exclude_item_ids: service.exclude_item_ids ?? [], extra_lines: [] }
+        : (() => {
+            // Never had tiles picked: start from what its description says, so one Save upgrades it.
+            const d = tilesFromDescription(service.description, library);
+            return { include_item_ids: d.ids, exclude_item_ids: service.exclude_item_ids ?? [], extra_lines: d.extra };
+          })()),
     });
     setOpen(true);
   };
@@ -388,6 +413,10 @@ export default function AdminServicesPage() {
           onSubmit={(e) => {
             e.preventDefault();
             setError("");
+            if (!editing && !form.is_addon && !form.image) {
+              setError("Add a photo of the service first");
+              return;
+            }
             editing ? updateServiceMutation.mutate() : createServiceMutation.mutate();
           }}
         >
@@ -403,22 +432,79 @@ export default function AdminServicesPage() {
             <ErrorState message="Couldn't load categories." onRetry={() => void categoriesQuery.refetch()} busy={categoriesQuery.isFetching} className="p-4" />
           )}
           <Input label="Service Name" value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} required />
-          <div className="w-full">
-            <label htmlFor="service-description" className="mb-1.5 block text-sm font-medium text-[var(--color-text-primary)]">
-              What's Included
-            </label>
-            <textarea
-              id="service-description"
-              rows={4}
-              value={form.description}
-              onChange={(e) => setForm({ ...form, description: e.target.value })}
-              placeholder={"One item per line, e.g.\nExterior foam wash\nTyre & rim cleaning\nWindow wipe"}
-              className="w-full rounded-xl border border-gray-300 bg-white px-3.5 py-2.5 text-sm text-[var(--color-text-primary)] placeholder:text-gray-400 transition-colors focus:border-[var(--color-primary)] focus:outline-none focus:ring-2 focus:ring-[var(--color-primary)]"
-            />
-            <p className="mt-1 text-xs text-[var(--color-text-secondary)]">
-              One item per line shows as a checklist on the website's service card. A single sentence shows as plain text.
-            </p>
-          </div>
+          {form.is_addon ? (
+            <div className="w-full">
+              <label htmlFor="service-description" className="mb-1.5 block text-sm font-medium text-[var(--color-text-primary)]">
+                What It Adds
+              </label>
+              <textarea
+                id="service-description"
+                rows={2}
+                value={form.description}
+                onChange={(e) => setForm({ ...form, description: e.target.value })}
+                placeholder="e.g. Normal exterior body polish"
+                className="w-full rounded-xl border border-gray-300 bg-white px-3.5 py-2.5 text-sm text-[var(--color-text-primary)] placeholder:text-gray-400 transition-colors focus:border-[var(--color-primary)] focus:outline-none focus:ring-2 focus:ring-[var(--color-primary)]"
+              />
+            </div>
+          ) : (
+            <>
+              <div>
+                <span className="mb-1.5 block text-sm font-medium text-[var(--color-text-primary)]">
+                  Service Photo {!editing && <span className="text-[var(--color-error)]">*</span>}
+                </span>
+                <input
+                  ref={photoRef}
+                  type="file"
+                  accept="image/jpeg,image/png,image/webp"
+                  className="hidden"
+                  onChange={async (e) => {
+                    const file = e.target.files?.[0];
+                    e.target.value = "";
+                    if (!file) return;
+                    setError("");
+                    setPhotoBusy(true);
+                    try {
+                      setForm((f) => ({ ...f, image: "" }));
+                      const url = await adminCatalogApi.uploadImage(file);
+                      setForm((f) => ({ ...f, image: url }));
+                    } catch (err) {
+                      setError(getErrorMessage(err));
+                    } finally {
+                      setPhotoBusy(false);
+                    }
+                  }}
+                />
+                <button
+                  type="button"
+                  onClick={() => photoRef.current?.click()}
+                  className="flex h-36 w-full items-center justify-center overflow-hidden rounded-xl border border-dashed border-gray-300 bg-[#FAFBFD] text-sm text-[var(--color-text-secondary)] hover:bg-[#F5F8FC]"
+                >
+                  {photoBusy ? (
+                    <Spinner />
+                  ) : form.image ? (
+                    <img src={form.image} alt="Service" className="h-full w-full object-cover" />
+                  ) : (
+                    <span className="flex flex-col items-center gap-1">
+                      <ImagePlus className="h-6 w-6" />
+                      Upload A Photo (JPG, PNG Or WebP, Up To 5 MB)
+                    </span>
+                  )}
+                </button>
+                {form.image && <p className="mt-1 text-xs text-[var(--color-text-secondary)]">Tap the photo to replace it.</p>}
+              </div>
+              <ServiceIncludesPicker
+                library={library}
+                included={form.include_item_ids}
+                excluded={form.exclude_item_ids}
+                onChange={({ included, excluded }) => setForm((f) => ({ ...f, include_item_ids: included, exclude_item_ids: excluded }))}
+              />
+              {form.extra_lines.length > 0 && (
+                <p className="rounded-lg bg-amber-50 p-2.5 text-xs text-amber-800">
+                  Also kept from the old description (no matching item): {form.extra_lines.join(", ")}. Add an item above to replace them.
+                </p>
+              )}
+            </>
+          )}
           <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
             <Input label="Selling Price (₹)" type="number" step="any" value={form.price} onChange={(e) => setForm({ ...form, price: Number(e.target.value) })} required />
             <Input

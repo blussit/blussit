@@ -29,3 +29,7 @@ class ServiceRepository(BaseRepository):
         if search:
             filters.update(build_search_filter(search, ["name", "description"]))
         return await self.find_many(filters, page=page, page_size=page_size, sort_by="display_order", sort_order=1)
+
+
+class ServiceIncludeItemRepository(BaseRepository):
+    collection_name = "service_include_items"

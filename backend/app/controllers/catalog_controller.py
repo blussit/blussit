@@ -7,11 +7,14 @@ from app.schemas.catalog_schema import (
     CategoryUpdateRequest,
     ComboOfferCreateRequest,
     ComboOfferUpdateRequest,
+    IncludeItemCreateRequest,
+    IncludeItemUpdateRequest,
     ServiceCreateRequest,
     ServiceUpdateRequest,
 )
 from app.services.audit_service import AuditService, field_changes
 from app.services.catalog_service import CategoryService, ComboOfferService, ServiceCatalogService, public_service
+from app.services.service_include_service import ServiceIncludeItemService
 
 
 class CategoryController:
@@ -106,3 +109,30 @@ class ComboOfferController:
         await self.service.delete(combo_id)
         await self.audit.log_action(current_user.id, current_user.role, "DELETE_COMBO_OFFER", "combo_offers", combo_id, {"name": (before or {}).get("name")})
         return success(None, "Combo offer deleted successfully")
+
+
+class IncludeItemController:
+    def __init__(self, db: AsyncIOMotorDatabase):
+        self.service = ServiceIncludeItemService(db)
+        self.audit = AuditService(db)
+
+    async def list(self, active_only: bool):
+        return success(await self.service.list_all(active_only))
+
+    async def create(self, current_user: CurrentUser, payload: IncludeItemCreateRequest):
+        result = await self.service.create(payload)
+        await self.audit.log_action(current_user.id, current_user.role, "CREATE_INCLUDE_ITEM", "service_include_items", result["id"], {"name": result["name"]})
+        return success(result, "Item added")
+
+    async def update(self, current_user: CurrentUser, item_id: str, payload: IncludeItemUpdateRequest):
+        before = await self.service.repo.find_by_id(item_id)
+        result = await self.service.update(item_id, payload)
+        changes = field_changes(before, result, [*payload.model_dump(exclude_unset=True), "slug"])
+        await self.audit.log_action(current_user.id, current_user.role, "UPDATE_INCLUDE_ITEM", "service_include_items", item_id, {"changes": changes})
+        return success(result, "Item updated")
+
+    async def delete(self, current_user: CurrentUser, item_id: str):
+        before = await self.service.repo.find_by_id(item_id)
+        await self.service.delete(item_id)
+        await self.audit.log_action(current_user.id, current_user.role, "DELETE_INCLUDE_ITEM", "service_include_items", item_id, {"name": (before or {}).get("name")})
+        return success(None, "Item deleted")

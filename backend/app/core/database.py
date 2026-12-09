@@ -389,6 +389,7 @@ async def create_indexes() -> None:
     await db.services.create_index("category_id")
     await db.services.create_index("slug", unique=True, sparse=True)
     await db.categories.create_index("slug", unique=True, sparse=True)
+    await db.service_include_items.create_index("slug", unique=True, sparse=True)
     await db.vehicle_types.create_index("slug", unique=True, sparse=True)
 
     await db.subscription_plans.create_index("slug", unique=True, sparse=True)

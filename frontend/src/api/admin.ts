@@ -1,6 +1,6 @@
 import { apiClient, UPLOAD_TIMEOUT_MS, type ApiPaginated, type ApiSuccess } from "../lib/api-client";
 import type { AttendanceRecord } from "./staffOps";
-import type { CaptainPayManagedBy, ServiceCenterOperationType, BookingPolicy, CapacityPolicyChange, CapacityPolicyOverview, Category, ComboOffer, ContactMessage, Coupon, CouponStatus, DailyCapacitySummary, HomepageConfig, InventoryItem, PlanEnquiry, PricingConfig, Service, ServiceCenter, SlotCapacityDetail, SubscriptionPlan, User, VehicleTypeOption, VisitorStats } from "../types";
+import type { CaptainPayManagedBy, ServiceCenterOperationType, BookingPolicy, CapacityPolicyChange, CapacityPolicyOverview, Category, ComboOffer, ContactMessage, Coupon, CouponStatus, DailyCapacitySummary, HomepageConfig, InventoryItem, PlanEnquiry, PricingConfig, Service, ServiceCenter, ServiceIncludeItem, SlotCapacityDetail, SubscriptionPlan, User, VehicleTypeOption, VisitorStats } from "../types";
 
 export const adminPricingApi = {
   get: () => apiClient.get<ApiSuccess<PricingConfig>>("/pricing-config").then((r) => r.data.data),
@@ -164,6 +164,20 @@ export const adminCatalogApi = {
   updateService: (id: string, payload: ServicePayload) =>
     apiClient.put<ApiSuccess<Service>>(`/services/${id}`, payload).then((r) => r.data.data),
   deleteService: (id: string) => apiClient.delete(`/services/${id}`).then((r) => r.data),
+
+  /** A service photo or a tile picture (JPG / PNG / WebP up to 5 MB) -> the URL to store on it. */
+  uploadImage: async (file: File): Promise<string> => {
+    const form = new FormData();
+    form.append("file", file);
+    const { data } = await apiClient.post<ApiSuccess<{ url: string }>>("/services/image", form, { headers: { "Content-Type": undefined }, timeout: UPLOAD_TIMEOUT_MS });
+    return data.data.url;
+  },
+
+  // The "what's included" tiles.
+  createIncludeItem: (payload: { name: string; image: string }) => apiClient.post<ApiSuccess<ServiceIncludeItem>>("/service-includes", payload).then((r) => r.data.data),
+  updateIncludeItem: (id: string, payload: Partial<Pick<ServiceIncludeItem, "name" | "image" | "is_active" | "display_order">>) =>
+    apiClient.put<ApiSuccess<ServiceIncludeItem>>(`/service-includes/${id}`, payload).then((r) => r.data.data),
+  deleteIncludeItem: (id: string) => apiClient.delete(`/service-includes/${id}`).then((r) => r.data),
 };
 
 export const adminSubscriptionPlanApi = {

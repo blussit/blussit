@@ -109,11 +109,17 @@ class CategoryService:
 
 
 # Services saved before these fields existed read back with the defaults.
-_SERVICE_DEFAULTS = {"prepaid_only": False, "charges_travel": False, "offer_tag": None}
+_SERVICE_DEFAULTS = {"prepaid_only": False, "charges_travel": False, "offer_tag": None, "include_item_ids": None, "exclude_item_ids": None}
 # Fields where "no value" is a real setting: sent explicitly as null (or a
 # blank offer tag) on edit, they are cleared rather than skipped — a stale
 # first-time price would otherwise keep undercutting an offer price.
 _CLEARABLE_SERVICE_FIELDS = ("offer_tag", "discounted_price", "original_price", "variant_group", "variant_label", "captain_fee")
+
+
+def _items(db):
+    from app.services.service_include_service import ServiceIncludeItemService
+
+    return ServiceIncludeItemService(db)
 
 
 def serialize_service(doc: dict | None) -> dict | None:
@@ -153,6 +159,8 @@ class ServiceCatalogService:
         slug = slugify(payload.name)
         doc = payload.model_dump()
         doc["slug"] = slug
+        if doc.get("include_item_ids") is not None or doc.get("exclude_item_ids") is not None:
+            doc["include_item_ids"], doc["exclude_item_ids"] = await _items(self.repo.db).clean_ids(doc.get("include_item_ids"), doc.get("exclude_item_ids"))
         created = await self.repo.create(doc)
         return serialize_service(created)
 
@@ -161,6 +169,17 @@ class ServiceCatalogService:
         data = {k: v for k, v in sent.items() if v is not None or k in _CLEARABLE_SERVICE_FIELDS}
         if "name" in data:
             data["slug"] = slugify(data["name"])
+        if "include_item_ids" in data or "exclude_item_ids" in data:
+            # Each list is checked against what the service ends up with, so moving an item from one list
+            # to the other in one save works.
+            current = await self.repo.find_by_id(service_id) or {}
+            inc = data.get("include_item_ids", current.get("include_item_ids"))
+            exc = data.get("exclude_item_ids", current.get("exclude_item_ids"))
+            inc, exc = await _items(self.repo.db).clean_ids(inc, exc)
+            if "include_item_ids" in data:
+                data["include_item_ids"] = inc
+            if "exclude_item_ids" in data:
+                data["exclude_item_ids"] = exc
         updated = await self.repo.update_by_id(service_id, data)
         if not updated:
             raise NotFoundException("Service not found")

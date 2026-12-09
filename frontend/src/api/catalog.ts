@@ -1,5 +1,5 @@
 import { apiClient, type ApiPaginated, type ApiSuccess } from "../lib/api-client";
-import type { BookingPolicy, Category, Service, ServiceCenter, SlotAvailability, TravelQuote, VehicleTypeOption } from "../types";
+import type { BookingPolicy, Category, Service, ServiceCenter, ServiceIncludeItem, SlotAvailability, TravelQuote, VehicleTypeOption } from "../types";
 
 export const catalogApi = {
   categories: (activeOnly = true) =>
@@ -9,6 +9,10 @@ export const catalogApi = {
     apiClient.get<ApiPaginated<Service>>("/services", { params }).then((r) => r.data),
 
   service: (id: string) => apiClient.get<ApiSuccess<Service>>(`/services/${id}`).then((r) => r.data.data),
+
+  /** The "what's included" tiles (picture + tag). Visitors get the active ones; admins can ask for all. */
+  includeItems: (activeOnly = true) =>
+    apiClient.get<ApiSuccess<ServiceIncludeItem[]>>("/service-includes", { params: { active_only: activeOnly } }).then((r) => r.data.data),
 };
 
 export const vehicleTypeApi = {

@@ -145,6 +145,20 @@ export interface Service {
    *  the first active main service carrying one is the one the landing
    *  offer popup promotes. Empty = no offer. */
   offer_tag?: string | null;
+  /** Ids of the library tiles this service covers / leaves out. Absent or null = never set (fall back to the description). */
+  include_item_ids?: string[] | null;
+  exclude_item_ids?: string[] | null;
+}
+
+/** One reusable "what's included" tile: a small picture and its tag. */
+export interface ServiceIncludeItem {
+  id: string;
+  name: string;
+  slug: string;
+  image: string;
+  display_order: number;
+  is_active: boolean;
+  is_system?: boolean;
 }
 
 /** Customer distance charge for a location, from the coverage check.

@@ -1,9 +1,10 @@
 from typing import Optional
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, File, UploadFile
 from motor.motor_asyncio import AsyncIOMotorDatabase
 
-from app.controllers.catalog_controller import CategoryController, ComboOfferController, ServiceController
+from app.controllers.upload_controller import UploadController
+from app.controllers.catalog_controller import CategoryController, ComboOfferController, IncludeItemController, ServiceController
 from app.core.dependencies import (
     CurrentUser,
     PaginationParams,
@@ -13,11 +14,16 @@ from app.core.dependencies import (
     is_catalogue_editor,
     require_admin,
 )
+from app.core.exceptions import BadRequestException
+from app.core.responses import success
+from app.core.storage import record_photo_upload, save_photo_upload
 from app.schemas.catalog_schema import (
     CategoryCreateRequest,
     CategoryUpdateRequest,
     ComboOfferCreateRequest,
     ComboOfferUpdateRequest,
+    IncludeItemCreateRequest,
+    IncludeItemUpdateRequest,
     ServiceCreateRequest,
     ServiceUpdateRequest,
 )
@@ -25,6 +31,7 @@ from app.schemas.catalog_schema import (
 category_router = APIRouter(prefix="/categories", tags=["Categories"])
 service_router = APIRouter(prefix="/services", tags=["Services"])
 combo_router = APIRouter(prefix="/combo-offers", tags=["Combo Offers"])
+include_router = APIRouter(prefix="/service-includes", tags=["Service Includes"])
 
 
 # Public catalogue reads: switched-off rows (active_only=false) and internal
@@ -50,6 +57,34 @@ async def update_category(category_id: str, payload: CategoryUpdateRequest, curr
 @category_router.delete("/{category_id}", dependencies=[Depends(require_admin)])
 async def delete_category(category_id: str, current_user: CurrentUser = Depends(get_current_user), db: AsyncIOMotorDatabase = Depends(get_db)):
     return await CategoryController(db).delete(current_user, category_id)
+
+
+_IMAGE_MAGIC = (b"\xff\xd8\xff", b"\x89PNG\r\n\x1a\n", b"RIFF")  # JPEG, PNG, WebP
+_MAX_IMAGE_BYTES = 5 * 1024 * 1024
+
+
+@service_router.post("/image", dependencies=[Depends(require_admin)])
+async def upload_catalogue_image(file: UploadFile = File(...), current_user: CurrentUser = Depends(get_current_user), db: AsyncIOMotorDatabase = Depends(get_db)):
+    """A service photo or a "what's included" tile picture: JPG, PNG or WebP up to 5 MB, on the public
+    image storage. The URL it returns goes on the service / tile."""
+    if (file.content_type or "") not in ("image/jpeg", "image/png", "image/webp"):
+        raise BadRequestException("Only JPG, PNG or WebP images are accepted")
+    size = 0
+    head = b""
+    while chunk := await file.read(1024 * 1024):
+        head = head or chunk[:16]
+        size += len(chunk)
+        if size > _MAX_IMAGE_BYTES:
+            raise BadRequestException("The image is too large - keep it under 5 MB")
+    if size == 0:
+        raise BadRequestException("The uploaded file is empty")
+    if not head.startswith(_IMAGE_MAGIC) or (head.startswith(b"RIFF") and head[8:12] != b"WEBP"):
+        raise BadRequestException("That file is not a real JPG, PNG or WebP image")
+    await file.seek(0)
+    await UploadController(db)._count_upload(current_user.id)
+    url = await save_photo_upload(file)
+    await record_photo_upload(db, url, current_user.id, current_user.role, None)
+    return success({"url": url}, "Image uploaded")
 
 
 @service_router.get("")
@@ -110,3 +145,27 @@ async def update_combo_offer(combo_id: str, payload: ComboOfferUpdateRequest, cu
 @combo_router.delete("/{combo_id}", dependencies=[Depends(require_admin)])
 async def delete_combo_offer(combo_id: str, current_user: CurrentUser = Depends(get_current_user), db: AsyncIOMotorDatabase = Depends(get_db)):
     return await ComboOfferController(db).delete(current_user, combo_id)
+
+
+# The "what's included" tiles (a small picture + a tag). The website reads the active ones; admins
+# add, rename, re-picture or switch off. A tile still on a service can't be deleted.
+@include_router.get("")
+async def list_include_items(
+    active_only: bool = True, viewer: CurrentUser | None = Depends(get_catalogue_viewer), db: AsyncIOMotorDatabase = Depends(get_db),
+):
+    return await IncludeItemController(db).list(active_only or not is_catalogue_editor(viewer))
+
+
+@include_router.post("", dependencies=[Depends(require_admin)])
+async def create_include_item(payload: IncludeItemCreateRequest, current_user: CurrentUser = Depends(get_current_user), db: AsyncIOMotorDatabase = Depends(get_db)):
+    return await IncludeItemController(db).create(current_user, payload)
+
+
+@include_router.put("/{item_id}", dependencies=[Depends(require_admin)])
+async def update_include_item(item_id: str, payload: IncludeItemUpdateRequest, current_user: CurrentUser = Depends(get_current_user), db: AsyncIOMotorDatabase = Depends(get_db)):
+    return await IncludeItemController(db).update(current_user, item_id, payload)
+
+
+@include_router.delete("/{item_id}", dependencies=[Depends(require_admin)])
+async def delete_include_item(item_id: str, current_user: CurrentUser = Depends(get_current_user), db: AsyncIOMotorDatabase = Depends(get_db)):
+    return await IncludeItemController(db).delete(current_user, item_id)

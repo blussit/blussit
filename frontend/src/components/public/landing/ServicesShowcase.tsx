@@ -1,15 +1,16 @@
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useNavigate } from "react-router-dom";
-import { ArrowRight, Bike, Check, CircleDot, DoorOpen, Droplets, Gauge, Layers, Leaf, Sparkles, Wind, X, Armchair, type LucideIcon } from "lucide-react";
+import { ArrowRight, Bike, Check, ChevronRight, CircleDot, Clock, DoorOpen, Droplets, Gauge, Layers, Leaf, Sparkles, Wind, X, Armchair, type LucideIcon } from "lucide-react";
 import { useAuth } from "../../../context/AuthContext";
 import { catalogApi } from "../../../api/catalog";
 import { Modal } from "../../ui/Modal";
-import type { Service } from "../../../types";
+import type { Service, ServiceIncludeItem } from "../../../types";
 import { INR, groupServices, parseIncludes, priceView, serviceImage, serviceImageSrcSet, titleCase, type ServiceGroup } from "./shared";
 
 const NAVY = "#0E1A33";
 const MUTED = "#5F6878";
+const BLUE = "#0A66F0";
 const LAST_SERVICE_KEY = "blussit:lastServiceCard";
 // Landing order (founder's call); anything else follows in admin order.
 const CARD_ORDER = [/deep clean/i, /waterless/i, /star/i, /jet/i, /bike|scooty|scooter/i];
@@ -59,10 +60,21 @@ function notIncluded(service: Service, all: Service[]): string[] {
   return out.slice(0, 4);
 }
 
+/** 45 -> "45 min", 60 -> "1 hr", 90 -> "1 hr 30 min", 120 -> "2 hrs". */
+export function formatDuration(mins: number): string {
+  const m = Math.max(1, Math.round(mins));
+  if (m < 60) return `${m} min`;
+  const h = Math.floor(m / 60);
+  const r = m % 60;
+  return `${h} hr${h > 1 ? "s" : ""}${r ? ` ${r} min` : ""}`;
+}
+
 /**
- * The services: just a picture, the name, the lowest price and one button. "See What's Included"
- * opens a popup with what the service covers (two columns, an icon each), what it leaves out,
- * and the Book button. Phones: one card per row; laptops: a grid.
+ * The services: a clear picture, the name, the time, the lowest price and Book Now; a small
+ * "See What's Included" link under it opens a popup with what the service covers (picture
+ * tiles, two columns), what it leaves out, and Book Now again. One card per row on phones,
+ * a grid on laptops. What a service covers is picked by the admin from the tile library;
+ * a service that never had tiles picked falls back to its description lines.
  */
 export function ServicesShowcase({ id, title, subtitle }: { row?: boolean; id?: string; title?: string; subtitle?: string }) {
   const [open, setOpen] = useState<ServiceGroup<Service> | null>(null);
@@ -70,6 +82,7 @@ export function ServicesShowcase({ id, title, subtitle }: { row?: boolean; id?: 
     queryKey: ["public-services"],
     queryFn: () => catalogApi.services({ page_size: 100 }),
   });
+  const { data: library } = useQuery({ queryKey: ["include-items"], queryFn: () => catalogApi.includeItems(), staleTime: 5 * 60_000 });
   const active = (data?.data ?? []).filter((s) => s.is_active !== false);
   const groups = groupServices(active)
     .map((g, i) => ({ g, i }))
@@ -91,7 +104,7 @@ export function ServicesShowcase({ id, title, subtitle }: { row?: boolean; id?: 
             {subtitle}
           </p>
         )}
-        <ul className="mt-5 grid grid-cols-1 gap-3 sm:grid-cols-2 sm:gap-5 lg:grid-cols-3 xl:grid-cols-5">
+        <ul className="mt-5 grid grid-cols-1 gap-3 sm:mt-6 sm:grid-cols-2 sm:gap-5 lg:grid-cols-3 xl:grid-cols-5">
           {groups.map((g, i) => (
             <li key={g.primary.id} className="flex">
               <ServiceCard group={g} index={i} onOpen={() => setOpen(g)} />
@@ -99,19 +112,46 @@ export function ServicesShowcase({ id, title, subtitle }: { row?: boolean; id?: 
           ))}
         </ul>
       </div>
-      {open && <IncludesModal group={open} index={groups.indexOf(open)} all={mains} onClose={() => setOpen(null)} />}
+      {open && <IncludesModal group={open} index={groups.indexOf(open)} all={mains} library={library ?? []} onClose={() => setOpen(null)} />}
     </section>
+  );
+}
+
+function useBook(s: Service) {
+  const { user } = useAuth();
+  const navigate = useNavigate();
+  return () => {
+    try {
+      sessionStorage.setItem(LAST_SERVICE_KEY, s.id);
+    } catch {
+      /* storage blocked */
+    }
+    navigate(`${user?.role === "customer" ? "/app/book" : "/book"}?service=${encodeURIComponent(s.slug)}`);
+  };
+}
+
+function PriceLine({ s, size = "md" }: { s: Service; size?: "md" | "lg" }) {
+  const pv = priceView(s);
+  return (
+    <p className="flex items-baseline gap-1.5 whitespace-nowrap leading-none">
+      {pv.varies && (
+        <span className="text-[12.5px]" style={{ color: MUTED }}>
+          From
+        </span>
+      )}
+      <span className={`font-extrabold ${size === "lg" ? "text-[26px]" : "text-[21px] sm:text-[24px]"}`} style={{ color: NAVY }}>
+        {INR(pv.final)}
+      </span>
+      {pv.original != null && pv.original > pv.final && <span className="text-[13px] font-medium text-[#94A3B8] line-through">{INR(pv.original)}</span>}
+    </p>
   );
 }
 
 function ServiceCard({ group, index, onOpen }: { group: ServiceGroup<Service>; index: number; onOpen: () => void }) {
   const s = group.primary;
-  const pv = priceView(s);
+  const book = useBook(s);
   return (
-    <article
-      onClick={onOpen}
-      className="group flex w-full cursor-pointer overflow-hidden rounded-[18px] border border-[#EDF0F5] bg-white shadow-[0_4px_16px_rgba(15,30,60,0.05)] transition-all duration-300 hover:-translate-y-0.5 hover:shadow-[0_12px_28px_rgba(15,30,60,0.10)] sm:flex-col"
-    >
+    <article className="flex w-full overflow-hidden rounded-[18px] border border-[#EDF0F5] bg-white shadow-[0_4px_16px_rgba(15,30,60,0.05)] sm:flex-col sm:rounded-[22px] sm:shadow-[0_6px_22px_rgba(15,30,60,0.06)]">
       <div className="w-[40%] shrink-0 overflow-hidden bg-[#F3F6FA] sm:aspect-[4/3] sm:w-full">
         <img
           src={serviceImage(s, index)}
@@ -120,91 +160,103 @@ function ServiceCard({ group, index, onOpen }: { group: ServiceGroup<Service>; i
           alt={titleCase(s.name)}
           loading="lazy"
           decoding="async"
-          className="h-full min-h-[132px] w-full object-cover transition-transform duration-500 group-hover:scale-[1.04] sm:min-h-0"
+          className="h-full min-h-[176px] w-full object-cover sm:min-h-0"
         />
       </div>
-      <div className="flex min-w-0 flex-1 flex-col justify-between gap-3 p-3.5 sm:p-4">
-        <div>
-          <h3 className="text-[17px] font-bold leading-snug" style={{ color: NAVY }}>
-            {titleCase(s.name)}
-          </h3>
-          <p className="mt-1 flex items-baseline gap-1.5 whitespace-nowrap leading-none">
-            {pv.varies && (
-              <span className="text-[12px]" style={{ color: MUTED }}>
-                From
-              </span>
-            )}
-            <span className="text-[22px] font-extrabold" style={{ color: NAVY }}>
-              {INR(pv.final)}
-            </span>
-            {pv.original != null && pv.original > pv.final && <span className="text-[13px] font-medium text-[#94A3B8] line-through">{INR(pv.original)}</span>}
-          </p>
+      <div className="flex min-w-0 flex-1 flex-col p-3.5 sm:p-5">
+        <h3 className="text-[17px] font-bold leading-snug sm:text-[20px]" style={{ color: NAVY }}>
+          {titleCase(s.name)}
+        </h3>
+        <p className="mt-1 flex items-center gap-1.5 text-[12.5px] sm:text-[13.5px]" style={{ color: MUTED }}>
+          <Clock className="h-3.5 w-3.5 sm:h-4 sm:w-4" strokeWidth={2} aria-hidden="true" />
+          {formatDuration(s.duration_minutes || 45)}
+        </p>
+        <div className="mt-2.5 sm:mt-4">
+          <PriceLine s={s} />
         </div>
         <button
           type="button"
-          onClick={(e) => {
-            e.stopPropagation();
-            onOpen();
-          }}
-          className="inline-flex min-h-10 w-full items-center justify-center gap-1.5 rounded-full border border-[#D5DDEA] bg-white px-3 text-[13.5px] font-semibold transition-colors hover:bg-[#F5F8FC] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0A66F0]"
+          onClick={book}
+          className="mt-3 flex h-10 w-full items-center justify-center gap-1.5 rounded-xl bg-[#FFD21F] text-[14px] font-bold shadow-[0_6px_16px_rgba(255,200,0,0.26)] transition-transform hover:-translate-y-0.5 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0A66F0] sm:mt-5 sm:h-12 sm:text-[15px]"
           style={{ color: NAVY }}
         >
-          See What&apos;s Included
-          <ArrowRight className="h-3.5 w-3.5" strokeWidth={2.5} aria-hidden="true" />
+          Book Now
+          <ArrowRight className="h-4 w-4" strokeWidth={2.5} aria-hidden="true" />
+        </button>
+        <button
+          type="button"
+          onClick={onOpen}
+          className="mx-auto mt-1.5 inline-flex min-h-9 items-center gap-0.5 rounded-lg px-2 text-[12px] font-semibold underline decoration-[#0A66F0]/40 underline-offset-4 hover:decoration-[#0A66F0] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0A66F0] sm:mt-3 sm:text-[12.5px]"
+          style={{ color: BLUE }}
+        >
+          See what&apos;s included
+          <ChevronRight className="h-3.5 w-3.5" strokeWidth={2.6} aria-hidden="true" />
         </button>
       </div>
     </article>
   );
 }
 
-function IncludesModal({ group, index, all, onClose }: { group: ServiceGroup<Service>; index: number; all: Service[]; onClose: () => void }) {
-  const { user } = useAuth();
-  const navigate = useNavigate();
-  const s = group.primary;
-  const pv = priceView(s);
-  const items = lines(s);
-  const left = notIncluded(s, all);
+type Tile = { key: string; label: string; image?: string; Icon?: LucideIcon };
 
-  const book = () => {
-    try {
-      sessionStorage.setItem(LAST_SERVICE_KEY, s.id);
-    } catch {
-      /* storage blocked */
-    }
-    navigate(`${user?.role === "customer" ? "/app/book" : "/book"}?service=${encodeURIComponent(s.slug)}`);
-  };
+/** The tiles for one service: the admin's picks from the library; for a service that never had any
+ *  picked, its description lines (with icons) and an inferred "not included". */
+function tilesFor(service: Service, all: Service[], library: ServiceIncludeItem[]): { included: Tile[]; left: Tile[] } {
+  const byId = new Map(library.map((i) => [i.id, i]));
+  const fromIds = (ids: string[]): Tile[] =>
+    ids.flatMap((id) => {
+      const it = byId.get(id);
+      return it ? [{ key: it.id, label: it.name, image: it.image }] : [];
+    });
+  const picked = Array.isArray(service.include_item_ids);
+  const included: Tile[] = picked ? fromIds(service.include_item_ids ?? []) : lines(service).map((l) => ({ key: l, label: titleCase(l), Icon: iconFor(l) }));
+  const left: Tile[] = Array.isArray(service.exclude_item_ids)
+    ? fromIds(service.exclude_item_ids)
+    : picked
+      ? []
+      : notIncluded(service, all).map((t) => ({ key: t, label: t }));
+  return { included, left };
+}
+
+function IncludesModal({ group, index, all, library, onClose }: { group: ServiceGroup<Service>; index: number; all: Service[]; library: ServiceIncludeItem[]; onClose: () => void }) {
+  const s = group.primary;
+  const book = useBook(s);
+  const { included, left } = tilesFor(s, all, library);
 
   return (
     <Modal open onClose={onClose} title={titleCase(s.name)} maxWidth="max-w-md">
       <div className="flex items-center gap-3">
         <img src={serviceImage(s, index)} alt="" className="h-16 w-16 shrink-0 rounded-xl object-cover" />
-        <p className="text-[15px]" style={{ color: MUTED }}>
-          {pv.varies ? "From " : ""}
-          <span className="text-[22px] font-extrabold" style={{ color: NAVY }}>
-            {INR(pv.final)}
-          </span>
-        </p>
+        <div className="space-y-1.5">
+          <PriceLine s={s} size="lg" />
+          <p className="flex items-center gap-1.5 text-[13px]" style={{ color: MUTED }}>
+            <Clock className="h-3.5 w-3.5" strokeWidth={2} aria-hidden="true" />
+            {formatDuration(s.duration_minutes || 45)}
+          </p>
+        </div>
       </div>
 
-      {items.length > 0 && (
+      {included.length > 0 && (
         <section className="mt-5">
           <h3 className="text-[15px] font-bold" style={{ color: NAVY }}>
             What&apos;s Included
           </h3>
           <ul className="mt-3 grid grid-cols-2 gap-2.5">
-            {items.map((item) => {
-              const Icon = iconFor(item);
-              return (
-                <li key={item} className="flex flex-col items-center gap-2 rounded-2xl bg-[#F5F8FC] px-2 py-4 text-center">
-                  <span className="flex h-11 w-11 items-center justify-center rounded-full bg-white text-[#0A66F0] shadow-[0_2px_8px_rgba(15,30,60,0.08)]">
-                    <Icon className="h-5 w-5" strokeWidth={2} aria-hidden="true" />
+            {included.map((t) => (
+              <li key={t.key} className="flex flex-col items-center gap-2 rounded-2xl bg-[#F5F8FC] px-2 pb-3 pt-3.5 text-center">
+                {t.image ? (
+                  <img src={t.image} alt="" loading="lazy" className="h-[72px] w-[72px] object-contain" />
+                ) : (
+                  <span className="flex h-14 w-14 items-center justify-center rounded-full bg-white text-[#0A66F0] shadow-[0_2px_8px_rgba(15,30,60,0.08)]">
+                    {t.Icon && <t.Icon className="h-6 w-6" strokeWidth={2} aria-hidden="true" />}
                   </span>
-                  <span className="text-[13px] font-semibold leading-tight" style={{ color: NAVY }}>
-                    {titleCase(item)}
-                  </span>
-                </li>
-              );
-            })}
+                )}
+                <span className="flex items-start gap-1 text-[12.5px] font-semibold leading-tight" style={{ color: NAVY }}>
+                  <Check className="mt-[1px] h-3.5 w-3.5 shrink-0 text-[#16A34A]" strokeWidth={3} aria-hidden="true" />
+                  {t.label}
+                </span>
+              </li>
+            ))}
           </ul>
         </section>
       )}
@@ -216,9 +268,9 @@ function IncludesModal({ group, index, all, onClose }: { group: ServiceGroup<Ser
           </h3>
           <ul className="mt-2.5 space-y-2">
             {left.map((t) => (
-              <li key={t} className="flex items-center gap-2.5 text-[14px]" style={{ color: "#3A4456" }}>
+              <li key={t.key} className="flex items-center gap-2.5 text-[14px]" style={{ color: "#3A4456" }}>
                 <X className="h-4 w-4 shrink-0 text-[#E5484D]" strokeWidth={2.6} aria-hidden="true" />
-                {t}
+                {t.label}
               </li>
             ))}
           </ul>
@@ -243,11 +295,11 @@ function SkeletonSection({ id }: { id?: string }) {
     <section id={id || "services"} className="bg-white py-8 md:py-12">
       <div className="container-page animate-pulse">
         <div className="h-8 w-56 max-w-full rounded bg-[#EEF1F5]" />
-        <div className="mt-5 grid grid-cols-1 gap-3 sm:grid-cols-2 sm:gap-5 lg:grid-cols-3 xl:grid-cols-5">
+        <div className="mt-6 grid grid-cols-1 gap-5 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5">
           {[0, 1, 2, 3, 4].map((i) => (
-            <div key={i} className="flex overflow-hidden rounded-[18px] border border-[#EDF0F5] sm:flex-col">
-              <div className="min-h-[148px] w-[38%] bg-[#F3F6FA] sm:aspect-[16/10] sm:w-full sm:min-h-0" />
-              <div className="flex-1 space-y-2 p-4">
+            <div key={i} className="flex flex-col overflow-hidden rounded-[22px] border border-[#EDF0F5]">
+              <div className="aspect-[4/3] bg-[#F3F6FA]" />
+              <div className="flex-1 space-y-2 p-5">
                 <div className="h-4 w-3/4 rounded bg-[#EEF1F5]" />
                 <div className="h-3 w-full rounded bg-[#EEF1F5]" />
                 <div className="h-3 w-1/2 rounded bg-[#EEF1F5]" />

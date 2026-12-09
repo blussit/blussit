@@ -46,6 +46,8 @@ class ServiceCreateRequest(BaseModel):
     captain_fee: Optional[float] = Field(default=None, ge=0, description="Flat ₹ paid to captain for this service; falls back to admin default if unset")
     duration_minutes: int = Field(default=30, gt=0)
     image: Optional[str] = None
+    include_item_ids: Optional[list[str]] = Field(default=None, max_length=24, description="Library items this service covers, in display order")
+    exclude_item_ids: Optional[list[str]] = Field(default=None, max_length=24, description="Library items this service leaves out")
     is_active: bool = True
     is_featured: bool = False
     display_order: int = 0
@@ -76,11 +78,27 @@ class ServiceUpdateRequest(BaseModel):
     captain_fee: Optional[float] = Field(default=None, ge=0)
     duration_minutes: Optional[int] = Field(default=None, gt=0)
     image: Optional[str] = None
+    include_item_ids: Optional[list[str]] = Field(default=None, max_length=24)
+    exclude_item_ids: Optional[list[str]] = Field(default=None, max_length=24)
     is_active: Optional[bool] = None
     is_featured: Optional[bool] = None
     display_order: Optional[int] = None
 
     _offer_tag = field_validator("offer_tag", mode="before")(_clean_offer_tag)
+
+
+class IncludeItemCreateRequest(BaseModel):
+    """A new "what's included" tile: the tag and a small picture (uploaded first, then its URL here)."""
+    name: str = Field(min_length=2, max_length=60)
+    image: str = Field(min_length=1, max_length=500)
+    display_order: int = 0
+
+
+class IncludeItemUpdateRequest(BaseModel):
+    name: Optional[str] = Field(default=None, min_length=2, max_length=60)
+    image: Optional[str] = Field(default=None, min_length=1, max_length=500)
+    is_active: Optional[bool] = None
+    display_order: Optional[int] = None
 
 
 class ComboOfferCreateRequest(BaseModel):

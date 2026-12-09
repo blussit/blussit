@@ -64,9 +64,26 @@ class ServiceModel(BusinessRecordBase):
     captain_fee: Optional[float] = None
     duration_minutes: int = 30
     image: Optional[str] = None
+    # What the service covers / leaves out, as ids of the admin's library of
+    # `service_include_items` (a picture + a tag each). None = never set (the
+    # website falls back to the description lines); [] = set, and empty.
+    include_item_ids: Optional[list[str]] = None
+    exclude_item_ids: Optional[list[str]] = None
     is_active: bool = True
     is_featured: bool = False
     display_order: int = 0
+
+
+class ServiceIncludeItemModel(BusinessRecordBase):
+    """One reusable "what's included" tile: a small picture and its tag ("Tyre Polish").
+    The admin picks these when adding a service, and can add new ones."""
+    name: str
+    slug: str
+    image: str
+    display_order: int = 0
+    is_active: bool = True
+    # Seeded defaults (their pictures ship with the website). Editable like any other.
+    is_system: bool = False
 
 
 class ComboOfferModel(BusinessRecordBase):

@@ -248,6 +248,7 @@ _BODY_LIMITS: tuple[tuple[str, int], ...] = (
     (f"{settings.API_V1_PREFIX}/uploads/", STORAGE_MAX_UPLOAD_BYTES + _BODY_LIMIT_MARGIN),
     (f"{settings.API_V1_PREFIX}/whatsapp/crm/media", whatsapp_crm_routes.MAX_UPLOAD_BYTES + _BODY_LIMIT_MARGIN),
     (f"{settings.API_V1_PREFIX}/whatsapp/campaigns/image", whatsapp_campaign_routes.MAX_IMAGE_BYTES + _BODY_LIMIT_MARGIN),
+    (f"{settings.API_V1_PREFIX}/services/image", 5 * 1024 * 1024 + _BODY_LIMIT_MARGIN),
     # Coupon bundles: the CSV upload (+ framing) and the "add selected" JSON
     # carrying up to COUPON_BUNDLE_MAX_ROWS codes of <= 32 characters.
     (
@@ -1368,6 +1369,11 @@ _OPTIONAL_BOOT_TASKS: tuple[tuple[str, tuple[tuple[str, str], ...]], ...] = (
         (("app.services.customer_location_service", "boot_backfill_customer_locations"),),
     ),
     (
+        # CATALOGUE: the default "what's included" tiles (picture + tag) a service is built from.
+        "service include tiles",
+        (("app.services.service_include_service", "seed_default_include_items"),),
+    ),
+    (
         # NAMES: vehicle types deleted before soft delete existed get a
         # soft-deleted stub (original name from stored labels) so no screen
         # ever prints a raw id for them.
@@ -1860,6 +1866,7 @@ def include_business_routers(target: FastAPI) -> None:
     target.include_router(catalog_routes.category_router, prefix=api_prefix)
     target.include_router(catalog_routes.service_router, prefix=api_prefix)
     target.include_router(catalog_routes.combo_router, prefix=api_prefix)
+    target.include_router(catalog_routes.include_router, prefix=api_prefix)
     target.include_router(service_center_routes.router, prefix=api_prefix)
     target.include_router(booking_routes.router, prefix=api_prefix)
     target.include_router(booking_routes.charge_router, prefix=api_prefix)
