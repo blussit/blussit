@@ -23,7 +23,8 @@
 .sp-shine::after{content:"";position:absolute;top:-10%;bottom:-10%;left:0;width:34%;background:linear-gradient(100deg,transparent 0,rgba(255,255,255,.98) 50%,transparent 100%);transform:skewX(-18deg) translateX(-130%);animation:spsh 1.1s cubic-bezier(.45,.05,.3,1) 1.7s both}
 .sp-rule{display:block;width:52px;height:1px;margin-top:12px;background:linear-gradient(90deg,transparent,#B8902B,transparent);animation:spl .7s ease .9s both}
 .sp-tag{margin:8px 0 0;font:italic 500 16.5px/1.3 "Cormorant Garamond","Iowan Old Style",Georgia,serif;letter-spacing:.06em;color:#4B5568;animation:spl .7s cubic-bezier(.2,.7,.2,1) 1s both;transition:opacity .3s ease}
-#splash.out .sp-tag,#splash.out .sp-rule,#splash.out .sp-car{opacity:0;transition:opacity .4s ease}
+#splash.out .sp-tag,#splash.out .sp-rule{animation:none;opacity:0;transition:opacity .25s ease}
+#splash.out .sp-car{opacity:0;transition:opacity .4s ease}
 #splash.out .sp-car{animation:none}
 @keyframes spz{from{transform:scale(1)}to{transform:scale(1.045)}}
 @keyframes spwet{from{opacity:0}to{opacity:1}}
