@@ -97,8 +97,8 @@ export function LandingHero({ onBook, offer }: { onBook: (serviceSlug?: string) 
         <div className="w-full lg:w-[40%] xl:w-[38%]">
           <h1
             id="hero-title"
-            className="font-display text-[36px] font-extrabold leading-[1.06] tracking-[-0.03em] min-[400px]:text-[40px] lg:text-[52px] xl:text-[62px]"
-            style={{ color: NAVY }}
+            className="text-[27px] font-bold leading-[1.18] tracking-[-0.02em] min-[400px]:text-[30px] lg:text-[38px] xl:text-[46px]"
+            style={{ color: NAVY, fontFamily: '"Unbounded", "Sora", sans-serif' }}
           >
             Car Wash At
             <br />

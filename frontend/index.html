@@ -101,6 +101,14 @@
     <noscript>
       <link href="https://fonts.googleapis.com/css2?family=Sora:wght@400;500;600;700;800&family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600;800&display=swap" rel="stylesheet" />
     </noscript>
+    <!-- The landing headline's display face (Unbounded), cut down to the letters of that one
+         headline (&text=) so it weighs a couple of KB. -->
+    <link
+      rel="preload"
+      as="style"
+      href="https://fonts.googleapis.com/css2?family=Unbounded:wght@700&display=swap&text=Car%20Wash%20At%20Your%20Doorstep"
+      onload="this.onload=null;this.rel='stylesheet'"
+    />
 
     <!-- Structured data. Deliberately factual only: no ratings, awards or
          certifications we can't substantiate (and no review/rating markup —
