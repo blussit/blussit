@@ -108,7 +108,7 @@ export default function ShopOrderDetailPage() {
       </section>
 
       <div className="flex flex-wrap gap-2">
-        {o.has_invoice && <button type="button" onClick={download} disabled={downloading} className="inline-flex h-11 items-center gap-2 rounded-xl bg-[#0A66F0] px-4 text-sm font-semibold text-white disabled:opacity-60"><Download className="h-4 w-4" />{downloading ? "Preparing" : `Download Bill${o.invoice ? ` (${o.invoice.number})` : ""}`}</button>}
+        {o.has_invoice ? <button type="button" onClick={download} disabled={downloading} className="inline-flex h-11 items-center gap-2 rounded-xl bg-[#0A66F0] px-4 text-sm font-semibold text-white disabled:opacity-60"><Download className="h-4 w-4" />{downloading ? "Preparing" : `Download Bill${o.invoice ? ` (${o.invoice.number})` : ""}`}</button> : !["cancelled", "returned"].includes(o.status) && <p className="flex h-11 items-center rounded-xl bg-[#F7FAFF] px-4 text-sm text-[#5F6878]">Your bill is available once the order is delivered.</p>}
         <button type="button" onClick={buyAgain} className="inline-flex h-11 items-center gap-2 rounded-xl border border-[#CFDCF0] bg-white px-4 text-sm font-semibold text-[#0E1A33]"><RotateCcw className="h-4 w-4" />Buy Again</button>
         {canCancel && <button type="button" disabled={cancel.isPending} onClick={async () => (await confirm({ title: "Cancel this order?", message: o.payment.status === "paid" ? "You will get a full refund to your payment method." : "Nothing has been charged.", confirmLabel: "Cancel Order", tone: "danger" })) && cancel.mutate()} className="inline-flex h-11 items-center rounded-xl px-4 text-sm font-semibold text-[#B42318] hover:bg-red-50">Cancel Order</button>}
       </div>

@@ -21,11 +21,21 @@ async def _clean(db):
     await wipe()
 
 
-async def _cod_order(c, h, ch, product_id, qty=2, **kw):
+async def _deliver(c, h, order_id):
+    for st in ("packed", "shipped", "delivered"):
+        r = await c.post(f"/api/v1/admin/shop/orders/{order_id}/status", json={"status": st}, headers=h)
+        assert r.status_code == 200, r.text
+
+
+async def _cod_order(c, h, ch, product_id, qty=2, deliver=True, **kw):
+    """A COD order; delivered by default, because a bill only exists once the order is delivered."""
     await _set(c, h, cod_enabled=True, shipping_fee=50, free_shipping_above=0, **kw)
     r = await c.post("/api/v1/shop/orders", json={"items": _items((product_id, qty)), "address": MP, "payment_method": "cod"}, headers=ch)
     assert r.status_code == 200, r.text
-    return r.json()["data"]["order"]
+    order = r.json()["data"]["order"]
+    if deliver:
+        await _deliver(c, h, order["id"])
+    return order
 
 
 async def test_plain_invoice_without_a_gstin_and_it_is_frozen_once_issued(db):
@@ -34,7 +44,7 @@ async def test_plain_invoice_without_a_gstin_and_it_is_frozen_once_issued(db):
     async with _client() as c:
         a = await _product(c, h, name="ZT A", price=300, stock_qty=9)
         order = await _cod_order(c, h, ch, a["id"], legal_name="Blussit Car Care", address="Office, Indore", phone="9999900000")
-        assert order["has_invoice"] is True and order["invoice"] is None  # not issued until someone asks
+        assert (await c.get(f"/api/v1/shop/orders/{order['id']}", headers=ch)).json()["data"]["has_invoice"] is True and order["invoice"] is None  # delivered, but the number is issued only when someone asks
         r = await c.get(f"/api/v1/shop/orders/{order['id']}/invoice", headers=ch)
         assert r.status_code == 200 and r.headers["content-type"] == "application/pdf" and r.content[:5] == b"%PDF-" and len(r.content) > 2000
         assert 'filename="Blussit-Invoice-BLS-000001.pdf"' in r.headers["content-disposition"]
@@ -82,8 +92,9 @@ async def test_invoice_access_rules(db):
         admin_copy = await c.get(f"/api/v1/admin/shop/orders/{order['id']}/invoice", headers=h)
         assert admin_copy.status_code == 200 and admin_copy.content[:4] == b"%PDF"
         assert (await c.get(f"/api/v1/admin/shop/orders/{order['id']}/invoice", headers=ch1)).status_code == 403
-        await c.post(f"/api/v1/shop/orders/{order['id']}/cancel", json={}, headers=ch1)
-        assert (await c.get(f"/api/v1/shop/orders/{order['id']}/invoice", headers=ch1)).status_code == 409  # a cancelled order has no bill
+        gone = await _cod_order(c, h, ch1, a["id"], qty=1, deliver=False)
+        await c.post(f"/api/v1/shop/orders/{gone['id']}/cancel", json={}, headers=ch1)
+        assert (await c.get(f"/api/v1/shop/orders/{gone['id']}/invoice", headers=ch1)).status_code == 409  # a cancelled order has no bill
 
 
 async def test_unpaid_online_order_has_no_bill_yet(db, gw):
@@ -143,3 +154,38 @@ async def test_last_address_is_reused_for_the_next_order(db):
         await _cod_order(c, h, ch, a["id"])
         got = (await c.get("/api/v1/shop/orders/last-address/me", headers=ch)).json()["data"]
         assert got["pincode"] == "452001" and got["city"] == "Indore"
+
+
+async def test_the_bill_exists_only_once_the_order_is_delivered(db):
+    h = await _admin(db)
+    ch, _ = await _customer_headers(db)
+    async with _client() as c:
+        a = await _product(c, h, name="ZT A", price=300, stock_qty=9)
+        order = await _cod_order(c, h, ch, a["id"], deliver=False)
+        url = f"/api/v1/shop/orders/{order['id']}/invoice"
+        admin_url = f"/api/v1/admin/shop/orders/{order['id']}/invoice"
+        for step in ("confirmed", "packed", "shipped"):
+            if step != "confirmed":
+                await c.post(f"/api/v1/admin/shop/orders/{order['id']}/status", json={"status": step}, headers=h)
+            shown = (await c.get(f"/api/v1/shop/orders/{order['id']}", headers=ch)).json()["data"]
+            assert shown["has_invoice"] is False, step
+            assert (await c.get(url, headers=ch)).status_code == 409, step
+            assert (await c.get(admin_url, headers=h)).status_code == 409, step  # not for the admin either: no number is issued early
+        assert await db.shop_counters.find_one({"_id": "invoice"}) is None  # nothing was numbered
+        await c.post(f"/api/v1/admin/shop/orders/{order['id']}/status", json={"status": "delivered"}, headers=h)
+        assert (await c.get(f"/api/v1/shop/orders/{order['id']}", headers=ch)).json()["data"]["has_invoice"] is True
+        assert (await c.get(url, headers=ch)).status_code == 200
+        # A return after delivery keeps the bill the customer already has.
+        await c.post(f"/api/v1/admin/shop/orders/{order['id']}/status", json={"status": "returned", "restock": True}, headers=h)
+        assert (await c.get(url, headers=ch)).status_code == 200
+
+
+async def test_returned_before_delivery_has_no_bill(db):
+    h = await _admin(db)
+    ch, _ = await _customer_headers(db)
+    async with _client() as c:
+        a = await _product(c, h, name="ZT A", price=300, stock_qty=9)
+        order = await _cod_order(c, h, ch, a["id"], deliver=False)
+        for st in ("shipped", "returned"):  # came back undelivered
+            await c.post(f"/api/v1/admin/shop/orders/{order['id']}/status", json={"status": st}, headers=h)
+        assert (await c.get(f"/api/v1/shop/orders/{order['id']}/invoice", headers=ch)).status_code == 409

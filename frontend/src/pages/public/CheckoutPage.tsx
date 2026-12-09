@@ -300,7 +300,7 @@ export default function CheckoutPage() {
           <div className="space-y-4">
             {priceCol}
             <button type="button" onClick={pay} disabled={payDisabled} className="btn-gold hidden min-h-[52px] w-full items-center justify-center rounded-xl text-[16px] font-bold disabled:opacity-60 md:flex" style={{ color: NAVY }}>{payLabel}</button>
-            <p className="flex items-center justify-center gap-1.5 text-center text-[12.5px]" style={{ color: MUTED }}><ShieldCheck className="h-4 w-4" aria-hidden="true" />Your bill is in My Orders after payment.</p>
+            <p className="flex items-center justify-center gap-1.5 text-center text-[12.5px]" style={{ color: MUTED }}><ShieldCheck className="h-4 w-4" aria-hidden="true" />Your bill is in My Orders once the order is delivered.</p>
           </div>
         </div>
       )}

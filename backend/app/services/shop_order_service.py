@@ -21,6 +21,7 @@ from app.services.payment_service import _expected_signature, _razorpay_client, 
 from app.services.shop_bundle_service import ShopBundleService
 from app.services.shop_catalog_service import ShopCatalogService, best_offer, now, offer_covers, offer_discount, offer_is_live
 from app.services.shop_geo import check_destination, effective_states
+from app.services.shop_invoice_service import bill_ready
 from app.utils.serializers import serialize_doc, serialize_list
 
 logger = logging.getLogger(__name__)
@@ -155,7 +156,7 @@ class ShopOrderService:
         out["status_label"] = STATUS_LABEL.get(doc["status"], doc["status"])
         inv = doc.get("invoice")
         out["invoice"] = {"number": inv["number"], "issued_at": inv["issued_at"]} if inv else None
-        out["has_invoice"] = doc["status"] in ("confirmed", "packed", "shipped", "delivered", "returned")
+        out["has_invoice"] = bill_ready(doc)
         for k in ("razorpay_signature",):
             out.pop(k, None)
         out["payment"] = {k: v for k, v in (out.get("payment") or {}).items() if admin or k in ("method", "status", "paid_at", "refund_status")}

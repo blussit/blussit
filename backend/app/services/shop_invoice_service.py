@@ -18,7 +18,12 @@ from app.core.exceptions import ConflictException, NotFoundException
 from app.services.shop_catalog_service import ShopCatalogService, now
 
 FONT_DIR = Path(__file__).resolve().parent.parent / "assets" / "fonts"
-INVOICE_STATUSES = ("confirmed", "packed", "shipped", "delivered", "returned")
+
+
+def bill_ready(order: dict) -> bool:
+    """A bill exists only for an order that was delivered (a later return keeps it; a cancelled or returned-to-sender order never had one)."""
+    return order["status"] == "delivered" or (order["status"] == "returned" and any(e.get("status") == "delivered" for e in order.get("timeline") or []))
+
 GST_STATE_CODES = {
     "Jammu and Kashmir": "01", "Himachal Pradesh": "02", "Punjab": "03", "Chandigarh": "04", "Uttarakhand": "05", "Haryana": "06", "Delhi": "07", "Rajasthan": "08",
     "Uttar Pradesh": "09", "Bihar": "10", "Sikkim": "11", "Arunachal Pradesh": "12", "Nagaland": "13", "Manipur": "14", "Mizoram": "15", "Tripura": "16",
@@ -92,8 +97,8 @@ class ShopInvoiceService:
 
     async def ensure(self, order: dict) -> dict:
         """The order's invoice record; issued (number + frozen seller details) the first time it is needed and never changed after."""
-        if order["status"] not in INVOICE_STATUSES:
-            raise ConflictException("A bill is available once the order is confirmed")
+        if not bill_ready(order):
+            raise ConflictException("Your bill is available once the order is delivered")
         if order.get("invoice"):
             return order["invoice"]
         cfg = await self.catalog.get_settings()
