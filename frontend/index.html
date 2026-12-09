@@ -257,7 +257,7 @@
           var ok = location.pathname === "/" && !location.hash && !sessionStorage.getItem("blussit:splash") &&
             !matchMedia("(prefers-reduced-motion: reduce)").matches && !/bot|crawl|spider|lighthouse|prerender/i.test(navigator.userAgent);
           if (location.search.indexOf("splash=1") !== -1) ok = true;
-          if (ok) { document.documentElement.className += " splash-on"; sessionStorage.setItem("blussit:splash", "1"); var l = document.createElement("link"); l.rel = "preload"; l.as = "image"; l.href = "/img/welcome-sprite.webp"; document.head.appendChild(l); }
+          if (ok) { document.documentElement.className += " splash-on"; sessionStorage.setItem("blussit:splash", "1"); var l = document.createElement("link"); l.rel = "preload"; l.as = "image"; l.href = "/img/welcome-wet.webp"; document.head.appendChild(l); }
         } catch (e) {}
       })();
     </script>
@@ -301,12 +301,12 @@
             if (started) return;
             started = true;
             box.className = (box.className ? box.className + " " : "") + "go";
-            setTimeout(fly, 3200);
+            setTimeout(fly, 3000);
           }
           var im = new Image();
           im.onload = go;
           im.onerror = go;
-          im.src = "/img/welcome-sprite.webp";
+          im.src = "/img/welcome-wet.webp";
           setTimeout(go, 2500); // a slow network never holds the page back
         };
         x.onerror = done;
