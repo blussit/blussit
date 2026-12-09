@@ -47,6 +47,9 @@ function BlussitLogo({ onClick }: { onClick?: (e: React.MouseEvent) => void }) {
         alt="Blussit"
         className="h-6 md:h-7 w-auto object-contain transition-transform duration-500 group-hover:-rotate-2 group-hover:scale-105"
       />
+      <span className="mt-0.5 block whitespace-nowrap text-[9.5px] font-semibold leading-none tracking-[0.01em] text-[#0E1A33]/70 md:text-[10.5px]">
+        Premium Car Wash At Your Doorstep
+      </span>
 
     </Link>
   );
@@ -262,7 +265,7 @@ export function PublicNavbar({ overlay = false }: { overlay?: boolean }) {
         </div>
 
         {/* Mobile: location only — notifications live in the dashboards. */}
-        <div className="flex items-center xl:hidden">
+        <div className="flex items-center max-[349px]:hidden xl:hidden">
           <LocationChip compact />
         </div>
       </div>

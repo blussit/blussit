@@ -91,11 +91,10 @@ export function LandingHero({ onBook, offer }: { onBook: (serviceSlug?: string) 
         <div className="relative aspect-[520/280] w-full overflow-hidden lg:aspect-auto lg:h-full lg:overflow-visible">
           <HeroWashScene />
         </div>
-        <ProgressPill />
       </div>
 
       {/* ------------------------------- the copy ------------------------------- */}
-      <div className="container-page relative z-10 w-full min-w-0 bg-white pb-8 pt-12 lg:flex lg:min-h-[inherit] lg:items-center lg:bg-transparent lg:px-6 lg:pb-10 lg:pt-[96px]">
+      <div className="container-page relative z-10 w-full min-w-0 bg-white pb-8 pt-6 lg:flex lg:min-h-[inherit] lg:items-center lg:bg-transparent lg:px-6 lg:pb-10 lg:pt-[96px]">
         <div className="w-full lg:w-[40%] xl:w-[38%]">
           <h1
             id="hero-title"
@@ -132,34 +131,6 @@ export function LandingHero({ onBook, offer }: { onBook: (serviceSlug?: string) 
         </div>
       </div>
     </section>
-  );
-}
-
-/** What the picture is doing right now, as dark glass on the driveway: four steps lit in turn
- *  and a gold bar, all on the scene's own CSS clock. */
-function ProgressPill() {
-  return (
-    <div
-      className="absolute bottom-0 left-4 z-20 translate-y-1/2 rounded-2xl bg-[#0B1530]/90 px-3.5 py-2.5 text-white shadow-[0_12px_32px_rgba(11,21,48,0.35)] ring-1 ring-white/10 backdrop-blur-md lg:bottom-4 lg:left-auto lg:right-5 lg:translate-y-0 lg:bg-[#0B1530]/80"
-      aria-hidden="true"
-    >
-      <div className="flex items-center gap-2">
-        <span className="relative flex h-2 w-2 shrink-0">
-          <span className="ws-ping absolute inline-flex h-full w-full rounded-full bg-[#22C55E] opacity-70" />
-          <span className="relative inline-flex h-2 w-2 rounded-full bg-[#22C55E]" />
-        </span>
-        <span className="text-[11px] font-semibold text-white/75">At Your Doorstep</span>
-      </div>
-      <ol className="mt-1.5 flex gap-3 text-[12.5px] font-bold leading-none">
-        <li className="ws-s1">Arrive</li>
-        <li className="ws-s2">Foam</li>
-        <li className="ws-s3">Rinse</li>
-        <li className="ws-s4">Shine</li>
-      </ol>
-      <div className="mt-2 h-[3px] overflow-hidden rounded-full bg-white/15">
-        <div className="ws-bar h-full w-full rounded-full bg-[#FFD21F]" />
-      </div>
-    </div>
   );
 }
 

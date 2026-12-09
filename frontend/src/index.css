@@ -174,7 +174,7 @@ section[id] {
 }
 
 /* Hero wash scene (components/public/HeroWashScene.tsx): one 8 s loop - muddy, foam, rinse,
-   clean + sparkle. Transforms and opacity only. The status bar (.ws-s1-4, .ws-bar) shares the clock.
+   clean + sparkle. Transforms and opacity only.
    Timeline: arrive 0-10% | foam 10-46% | swap under the foam 40-44% | rinse 47-68% | shine 68-94% | settle 94-100%. */
 .hero-sky-m, .hero-sky-d { --sky: linear-gradient(180deg, #CFE5FF 0%, #E3F0FF 46%, #F4F9FF 82%, #FFFFFF 100%); }
 @media (max-width: 1023.98px) { .hero-sky-m { background: var(--sky); } }
@@ -241,26 +241,10 @@ section[id] {
 @keyframes ws-cloud { from { transform: translateX(0); } to { transform: translateX(46px); } }
 .ws-cloud { animation: ws-cloud 40s linear infinite alternate; }
 .ws-cloud-b { animation-direction: alternate-reverse; animation-duration: 55s; }
-/* The status bar: four steps and a bar, on the scene's own 8 s clock. */
-@keyframes ws-s1 { 0%, 9% { opacity: 1; color: #FFD21F; } 11%, 96% { opacity: 0.85; color: #fff; } 100% { opacity: 1; color: #FFD21F; } }
-@keyframes ws-s2 { 0%, 9% { opacity: 0.5; color: #fff; } 11%, 45% { opacity: 1; color: #FFD21F; } 47%, 96% { opacity: 0.85; color: #fff; } 100% { opacity: 0.5; color: #fff; } }
-@keyframes ws-s3 { 0%, 45% { opacity: 0.5; color: #fff; } 47%, 67% { opacity: 1; color: #FFD21F; } 69%, 96% { opacity: 0.85; color: #fff; } 100% { opacity: 0.5; color: #fff; } }
-@keyframes ws-s4 { 0%, 67% { opacity: 0.5; color: #fff; } 69%, 95% { opacity: 1; color: #FFD21F; } 98%, 100% { opacity: 0.5; color: #fff; } }
-.ws-s1 { animation: ws-s1 8s ease-in-out infinite; }
-.ws-s2 { opacity: 0.5; animation: ws-s2 8s ease-in-out infinite; }
-.ws-s3 { opacity: 0.5; animation: ws-s3 8s ease-in-out infinite; }
-.ws-s4 { opacity: 0.5; animation: ws-s4 8s ease-in-out infinite; }
-@keyframes ws-bar { 0% { transform: scaleX(0); } 96%, 100% { transform: scaleX(1); } }
-.ws-bar { transform-origin: left center; animation: ws-bar 8s linear infinite; }
-@keyframes ws-ping { 75%, 100% { transform: scale(2.2); opacity: 0; } }
-.ws-ping { animation: ws-ping 1.6s cubic-bezier(0, 0, 0.2, 1) infinite; }
 @media (prefers-reduced-motion: reduce) {
-  .ws-scene *, .ws-s1, .ws-s2, .ws-s3, .ws-s4, .ws-bar, .ws-ping { animation: none !important; }
+  .ws-scene * { animation: none !important; }
   .ws-clean { opacity: 1; }
   .ws-dirt, .ws-blanket, .ws-pop, .ws-jet, .ws-drops, .ws-mist, .ws-run, .ws-gloss, .ws-star, .ws-puddle { opacity: 0; }
-  .ws-s1, .ws-s2, .ws-s3 { opacity: 0.85; color: #fff; }
-  .ws-s4 { opacity: 1; color: #FFD21F; }
-  .ws-bar { transform: none; }
 }
 
 @keyframes offer-fade {
