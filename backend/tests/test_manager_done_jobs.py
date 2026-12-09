@@ -206,7 +206,11 @@ async def test_bad_times_are_refused_and_leave_no_customer_behind(rig, cleanup, 
             _log(rig, phone, scheduled_date=_day(date_offset), service_time=time),
             manager_id=rig["manager_id"], manager_center_id=rig["center_id"],
         )
-    assert fragment in str(exc.value.message if hasattr(exc.value, "message") else exc.value)
+    text = str(exc.value.message if hasattr(exc.value, "message") else exc.value)
+    assert fragment in text
+    if fragment == "working hours":
+        # A person reads this: 12-hour clock, never "08:00–20:00".
+        assert " AM" in text and " PM" in text and ":00–" not in text
     assert await db.users.find_one({"phone": phone}) is None
     assert await db.bookings.count_documents({"customer_phone": phone}) == 0
 

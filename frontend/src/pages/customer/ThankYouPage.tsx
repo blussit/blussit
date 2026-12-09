@@ -378,7 +378,7 @@ export default function ThankYouPage() {
                   </>
                 ) : (
                   <p className="rounded-xl border border-[#F3E5B5] px-4 py-3 text-xs text-gray-600">
-                    Payment link unavailable right now. Open this booking under My Bookings to pay.
+                    Payment link unavailable right now. {user ? "Open" : "Log in and open"} this booking under My Bookings to pay.
                   </p>
                 )}
               </motion.div>

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { slotHoldApi } from "../../api/catalog";
+import { getErrorMessage } from "../../lib/api-client";
 
 /** Renewals stop this long after the customer picked the slot, so a
  *  forgotten tab can't keep a seat away from everyone else all day. */
@@ -81,7 +82,10 @@ export function useSlotHold({
         held.current = null;
         setSecondsLeft(null);
         queryClient.invalidateQueries({ queryKey: ["available-slots", center, day] });
-        onLostRef.current("That time was just taken — please pick another.");
+        // The server says why ("fully booked", "isn't available at this
+        // center") — "just taken" is only right for the first of those.
+        const why = status === 400 ? getErrorMessage(err) : "";
+        onLostRef.current(why && why.length < 140 ? why : "That time was just taken — please pick another.");
       } finally {
         renewing.current = false;
       }

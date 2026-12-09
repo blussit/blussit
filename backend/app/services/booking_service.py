@@ -27,7 +27,7 @@ from app.repositories.vehicle_repository import VehicleRepository
 from app.repositories.vehicle_type_repository import VehicleTypeRepository
 from app.services.customer_location_service import note_booking_created
 from app.utils.coupon_codes import mask_code
-from app.utils.slots import format_slot_12h, generate_slots
+from app.utils.slots import format_slot_12h, format_time_12h, generate_slots
 from app.utils.text import normalize_plate
 from app.schemas.booking_schema import (
     BookingGroupCreateRequest,
@@ -813,6 +813,12 @@ class BookingService:
         for s in services:
             svc_classes = classes_of(s)
             if booking_class in svc_classes:
+                # Same class is not enough: a service the admin limited to
+                # some car types is not sold to the others (the booking page
+                # hides it; a hand-made request must not get it either).
+                listed = s.get("vehicle_types") or []
+                if listed and vehicle_type_id is not None and vehicle_type_id not in listed and not adds_bikes(s):
+                    raise BadRequestException(f"{s['name']} isn't offered for this vehicle type.")
                 continue
             if adds_bikes(s):
                 continue  # the add-a-bike line rides on both classes
@@ -2487,7 +2493,7 @@ class BookingService:
         open_at, close_at = center_hours(center)
         slot = next((sl for sl in center_slots(center, policy) if sl["start"] <= payload.service_time < sl["end"]), None)
         if not slot:
-            raise BadRequestException(f"Pick a time within working hours ({open_at}–{close_at}).")
+            raise BadRequestException(f"Pick a time within working hours ({format_time_12h(open_at)} – {format_time_12h(close_at)}).")
 
         # Only now — every check that can refuse the job has passed, so a
         # refusal never leaves a stray customer profile behind.

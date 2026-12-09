@@ -4,7 +4,7 @@ import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tansta
 import { useSearchParams } from "react-router-dom";
 import { AlertTriangle, ChevronLeft, ChevronRight, ClipboardEdit, LogOut, Pencil, RotateCcw, ShieldCheck, Star, Trash2 } from "lucide-react";
 import { bookingApi } from "../../api/booking";
-import { analyticsApi } from "../../api/admin";
+import { analyticsApi, staffDirectoryApi } from "../../api/admin";
 import { centerLabel } from "../../lib/centerLabel";
 import { reviewApi } from "../../api/engagement";
 import { Badge, Button, Card, DataTable, ErrorState, Select, StatusBadge } from "../../components/ui";
@@ -194,6 +194,14 @@ function CenterBookings({ centerId, onBack, onShowRecycleBin }: { centerId: stri
   const { data: centers } = useQuery({ queryKey: ["admin-center-summaries"], queryFn: analyticsApi.serviceCenterSummaries });
   const centerRow = centers?.find((c) => c.service_center_id === centerId);
   const centerName = centerRow ? (centerRow.status && centerRow.status !== "active" ? centerLabel(centerRow) : centerRow.name) : undefined;
+
+  // The drawer names the captain; same list (and cache key) the manager queue uses.
+  const captainsQuery = useQuery({
+    queryKey: ["center-captains-list", centerId],
+    queryFn: () => staffDirectoryApi.captainsForCenter(centerId, { page: 1, page_size: 100 }),
+    staleTime: 60_000,
+  });
+  const captainNameOf = (id?: string | null) => (id ? captainsQuery.data?.data.find((c) => c.id === id)?.full_name ?? null : null);
 
   const reviewsQuery = useQuery({
     queryKey: ["admin-center-bookings-reviews", centerId],
@@ -472,6 +480,7 @@ function CenterBookings({ centerId, onBack, onShowRecycleBin }: { centerId: stri
         booking={selectedBooking}
         onClose={() => setSelectedBooking(null)}
         centerName={centerName}
+        captainName={selectedBooking ? captainNameOf(selectedBooking.captain_id) : null}
         onEdit={openEdit}
         onDelete={requestDelete}
         onCancel={(b) => {

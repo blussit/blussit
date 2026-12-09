@@ -21,7 +21,7 @@ import { SlotPicker } from "../../components/shared/SlotPicker";
 import { useAuth } from "../../context/AuthContext";
 import { useConfirm } from "../../context/ConfirmContext";
 import { useToast } from "../../context/ToastContext";
-import { format, minutesUntilSlotStart, URGENT_ASSIGNMENT_MINUTES, formatSlot } from "../../lib/date";
+import { format, minutesUntilSlotStart, URGENT_ASSIGNMENT_MINUTES, formatSlot, todayIST } from "../../lib/date";
 import { getErrorMessage } from "../../lib/api-client";
 import { hasLocationWarning, isArrivalLocked, isOpenIssue, issueLabel, needsCaptain } from "../../lib/constants";
 import type { SortOrder } from "../../lib/useBookingFilters";
@@ -588,7 +588,9 @@ export default function BookingQueuePage({ centerIdOverride }: { centerIdOverrid
   const canCancel = (b: Booking) => !["completed", "cancelled"].includes(b.status);
   // Mirrors the backend: only a job the captain hasn't started can be closed
   // by the manager — once a captain is on the way or working, they finish it.
-  const canMarkDone = (b: Booking) => ["pending", "rescheduled", "assigned"].includes(b.status);
+  // A job can only be marked done on its day or later — the API refuses earlier,
+  // so don't offer the button for a visit that is still days away.
+  const canMarkDone = (b: Booking) => ["pending", "rescheduled", "assigned"].includes(b.status) && b.scheduled_date.slice(0, 10) <= todayIST();
   const openMarkDone = (b: Booking) => {
     setDoneBooking(b);
     setDoneWhatsApp(true);

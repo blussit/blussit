@@ -230,3 +230,16 @@ async def test_customer_cannot_cancel_once_the_captain_heads_out(rig, db):
     await db.bookings.update_one({"_id": ObjectId(assigned["id"])}, {"$set": {"status": "assigned"}})
     out = await bs.cancel_booking(assigned["id"], BookingCancelRequest(reason="test"), rig["customer_id"], "customer")
     assert out["status"] == "cancelled"
+
+
+async def test_service_limited_to_some_car_types_is_refused_for_others(db):
+    """A service the admin listed for Hatchback only is not sold to a Sedan,
+    even by a hand-made request (the booking page just hides it)."""
+    hatch = await get_hatchback_type_id(db)
+    sedan = await db.vehicle_types.find_one({"name": {"$regex": "^sedan", "$options": "i"}})
+    star = await _svc(db, "Star Wash")
+    limited = {**star, "vehicle_types": [hatch]}
+    svc = BookingService(db)
+    assert await svc._validate_service_mix([limited], hatch, {})
+    with pytest.raises(BadRequestException, match="isn't offered for this vehicle type"):
+        await svc._validate_service_mix([limited], str(sedan["_id"]), {})
