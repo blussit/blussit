@@ -93,6 +93,11 @@ const ManagerCustomPlansPage = lazy(() => import("./pages/manager/ManagerCustomP
 const ManagerSalaryPage = lazy(() => import("./pages/manager/ManagerSalaryPage"));
 
 const AdminLayout = lazy(() => import("./pages/admin/AdminLayout"));
+const AdminShopLayout = lazy(() => import("./pages/admin/shop/AdminShopLayout"));
+const AdminShopDashboardPage = lazy(() => import("./pages/admin/shop/AdminShopDashboardPage"));
+const AdminShopProductsPage = lazy(() => import("./pages/admin/shop/AdminShopProductsPage"));
+const AdminShopStockPage = lazy(() => import("./pages/admin/shop/AdminShopStockPage"));
+const AdminShopCategoriesPage = lazy(() => import("./pages/admin/shop/AdminShopCategoriesPage"));
 const AdminDashboardPage = lazy(() => import("./pages/admin/AdminDashboardPage"));
 const AdminBookingsPage = lazy(() => import("./pages/admin/AdminBookingsPage"));
 const AdminUsersPage = lazy(() => import("./pages/admin/AdminUsersPage"));
@@ -296,6 +301,13 @@ export default function App() {
 
             {/* Admin portal */}
             <Route element={<ProtectedRoute allowedRoles={["admin"]} />}>
+              {/* The Shop workspace: separate layout and pages from the Bookings admin below. */}
+              <Route path="/admin/shop" element={<AdminShopLayout />}>
+                <Route index element={<AdminShopDashboardPage />} />
+                <Route path="products" element={<AdminShopProductsPage />} />
+                <Route path="stock" element={<AdminShopStockPage />} />
+                <Route path="categories" element={<AdminShopCategoriesPage />} />
+              </Route>
               <Route path="/admin" element={<AdminLayout />}>
                 <Route index element={<AdminDashboardPage />} />
                 <Route path="bookings" element={<AdminBookingsPage />} />

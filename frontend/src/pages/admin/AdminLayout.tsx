@@ -36,6 +36,7 @@ import {
 import { DashboardShell, type NavEntry, type NavGroup, type NavItem } from "../../components/layout/DashboardShell";
 import { CustomerLookup } from "../../components/shared/CustomerLookup";
 import { useSocietyEnabled } from "../../hooks/useFeatures";
+import { WorkspaceSwitch } from "../../components/admin/WorkspaceSwitch";
 
 // Dashboard, WhatsApp and Bookings stay on top as plain links; everything else
 // sits in a collapsible group (every page appears exactly once).
@@ -155,7 +156,7 @@ export default function AdminLayout() {
     ...groups.map((g) => withMarkers({ ...g, children: g.children.filter((c) => societyOn || !SOCIETY_PATHS.includes(c.to)) }, markers)),
   ];
   return (
-    <DashboardShell navItems={items} portalLabel="Super Admin" headerRight={<CustomerLookup />}>
+    <DashboardShell navItems={items} portalLabel="Super Admin" headerRight={<CustomerLookup />} workspaceSwitch={<WorkspaceSwitch current="bookings" />}>
       <Outlet />
     </DashboardShell>
   );

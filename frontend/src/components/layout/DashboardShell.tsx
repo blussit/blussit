@@ -34,6 +34,7 @@ export function DashboardShell({
   navItems,
   portalLabel,
   headerRight,
+  workspaceSwitch,
   children,
 }: {
   /** Plain links, or collapsible groups of links (see SidebarNav). */
@@ -41,6 +42,8 @@ export function DashboardShell({
   portalLabel: string;
   /** Custom element to render in the header next to the notification bell. */
   headerRight?: ReactNode;
+  /** Optional switcher shown under the portal label (the admin's Bookings | Shop toggle). */
+  workspaceSwitch?: ReactNode;
   children: ReactNode;
 }) {
   const { user, logout } = useAuth();
@@ -271,6 +274,7 @@ export function DashboardShell({
           <span className="inline-flex items-center rounded-full bg-[#EEF3FA] px-2.5 py-1 text-xs font-semibold text-[#0E1A33]">
             {portalLabel}
           </span>
+          {workspaceSwitch && <div className="mt-3">{workspaceSwitch}</div>}
         </div>
         {/* min-h-0 is required alongside flex-1 or overflow-y-auto silently
             does nothing inside a flex column — without it this <nav> just

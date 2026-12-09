@@ -1,0 +1,128 @@
+import { useEffect, useState } from "react";
+import { useSearchParams } from "react-router-dom";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { Eye, EyeOff, Pencil, Plus, Search, Star, Trash2 } from "lucide-react";
+import { Badge, Button, DataTable, Input, Select } from "../../../components/ui";
+import { getErrorMessage } from "../../../lib/api-client";
+import { useConfirm } from "../../../context/ConfirmContext";
+import { useToast } from "../../../context/ToastContext";
+import { shopAdminApi, type ShopProductAdmin } from "../../../api/shopAdmin";
+import { ProductEditor } from "./ProductEditor";
+
+const INR = (n: number) => `₹${Math.round(n).toLocaleString("en-IN")}`;
+
+export function StockBadge({ p }: { p: Pick<ShopProductAdmin, "track_stock" | "stock_qty" | "low_stock_threshold"> }) {
+  if (!p.track_stock) return <Badge tone="neutral">Not Tracked</Badge>;
+  if (p.stock_qty <= 0) return <Badge tone="error">Out Of Stock</Badge>;
+  if (p.stock_qty <= p.low_stock_threshold) return <Badge tone="warning">{p.stock_qty} Left</Badge>;
+  return <Badge tone="success">{p.stock_qty} In Stock</Badge>;
+}
+
+export default function AdminShopProductsPage() {
+  const [params, setParams] = useSearchParams();
+  const qc = useQueryClient();
+  const confirm = useConfirm();
+  const toast = useToast();
+  const [q, setQ] = useState("");
+  const [debounced, setDebounced] = useState("");
+  const [category, setCategory] = useState("");
+  const [status, setStatus] = useState(params.get("status") ?? "");
+  const [page, setPage] = useState(1);
+  const [editing, setEditing] = useState<ShopProductAdmin | "new" | null>(params.get("new") ? "new" : null);
+  useEffect(() => {
+    const t = setTimeout(() => {
+      setDebounced(q);
+      setPage(1);
+    }, 300);
+    return () => clearTimeout(t);
+  }, [q]);
+
+  const { data: cats = [] } = useQuery({ queryKey: ["shop-categories"], queryFn: shopAdminApi.categories });
+  const list = useQuery({ queryKey: ["shop-products", debounced, category, status, page], queryFn: () => shopAdminApi.products({ q: debounced, category_id: category, status, page, page_size: 15 }), placeholderData: (prev) => prev });
+  const catName = (id?: string | null) => cats.find((c) => c.id === id)?.name ?? "—";
+  const refresh = () => {
+    qc.invalidateQueries({ queryKey: ["shop-products"] });
+    qc.invalidateQueries({ queryKey: ["shop-summary"] });
+  };
+  const toggle = useMutation({ mutationFn: (p: ShopProductAdmin) => shopAdminApi.updateProduct(p.id, { is_active: !p.is_active }), onSuccess: refresh, onError: (e) => toast.push({ tone: "error", title: getErrorMessage(e) }) });
+  const remove = useMutation({ mutationFn: (id: string) => shopAdminApi.deleteProduct(id), onSuccess: refresh, onError: (e) => toast.push({ tone: "error", title: getErrorMessage(e) }) });
+  const close = () => {
+    setEditing(null);
+    if (params.get("new")) setParams({}, { replace: true });
+  };
+  const meta = (list.data as { meta?: { total_pages?: number; total?: number } } | undefined)?.meta;
+
+  return (
+    <div className="space-y-5">
+      <div className="flex flex-wrap items-end justify-between gap-3">
+        <div>
+          <h1 className="text-2xl font-bold">Products</h1>
+          <p className="text-sm text-[var(--color-text-secondary)]">Everything you sell. Click a row to edit it.</p>
+        </div>
+        <Button onClick={() => setEditing("new")}><Plus className="mr-1.5 h-4 w-4" />Add Product</Button>
+      </div>
+
+      <div className="grid gap-3 sm:grid-cols-[1fr_200px_180px]">
+        <div className="relative">
+          <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-gray-400" aria-hidden="true" />
+          <Input aria-label="Search products" placeholder="Search name or SKU" value={q} onChange={(e) => setQ(e.target.value)} className="pl-9" />
+        </div>
+        <Select aria-label="Category" compact value={category} onChange={(e) => { setCategory(e.target.value); setPage(1); }}>
+          <option value="">All Categories</option>
+          {cats.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
+        </Select>
+        <Select aria-label="Status" compact value={status} onChange={(e) => { setStatus(e.target.value); setPage(1); }}>
+          <option value="">Any Status</option>
+          <option value="active">Visible</option>
+          <option value="hidden">Hidden</option>
+          <option value="low">Low Stock</option>
+          <option value="out">Out Of Stock</option>
+        </Select>
+      </div>
+
+      <DataTable<ShopProductAdmin>
+        data={list.data?.data ?? []}
+        isLoading={list.isLoading}
+        error={list.error}
+        onRetry={list.refetch}
+        onRowClick={(p) => setEditing(p)}
+        emptyTitle="No Products Found"
+        emptyDescription="Add your first product, or change the filters."
+        columns={[
+          { header: "Product", accessor: (p) => (
+            <div className="flex items-center gap-3">
+              {p.images[0] ? <img src={p.images[0]} alt="" className="h-11 w-11 rounded-lg object-cover" /> : <span className="h-11 w-11 shrink-0 rounded-lg bg-gray-100" />}
+              <div className="min-w-0">
+                <p className="flex items-center gap-1 truncate font-medium">{p.name}{p.is_featured && <Star className="h-3.5 w-3.5 fill-amber-400 text-amber-400" aria-label="Featured" />}</p>
+                <p className="text-xs text-[var(--color-text-secondary)]">{p.sku}{p.size_label ? ` · ${p.size_label}` : ""}</p>
+              </div>
+            </div>
+          ) },
+          { header: "Category", accessor: (p) => catName(p.category_id) },
+          { header: "Price", accessor: (p) => <span className="font-mono-num">{INR(p.price)}{p.mrp ? <span className="ml-1.5 text-xs text-gray-400 line-through">{INR(p.mrp)}</span> : null}</span> },
+          { header: "Stock", accessor: (p) => <StockBadge p={p} /> },
+          { header: "Status", accessor: (p) => <Badge tone={p.is_active ? "success" : "neutral"}>{p.is_active ? "Visible" : "Hidden"}</Badge> },
+          { header: "", className: "text-right", accessor: (p) => (
+            <div className="flex justify-end gap-1" onClick={(e) => e.stopPropagation()}>
+              <Button variant="ghost" size="sm" aria-label="Edit" onClick={() => setEditing(p)}><Pencil className="h-3.5 w-3.5" /></Button>
+              <Button variant="ghost" size="sm" aria-label={p.is_active ? "Hide from shop" : "Show in shop"} onClick={() => toggle.mutate(p)}>{p.is_active ? <Eye className="h-3.5 w-3.5" /> : <EyeOff className="h-3.5 w-3.5 opacity-50" />}</Button>
+              <Button variant="ghost" size="sm" aria-label="Delete" onClick={async () => (await confirm({ title: `Delete "${p.name}"?`, message: "It disappears from the shop. Past orders keep their copy.", tone: "danger" })) && remove.mutate(p.id)}><Trash2 className="h-3.5 w-3.5 text-[var(--color-error)]" /></Button>
+            </div>
+          ) },
+        ]}
+      />
+
+      {(meta?.total_pages ?? 1) > 1 && (
+        <div className="flex items-center justify-between text-sm">
+          <span className="text-[var(--color-text-secondary)]">{meta?.total} products</span>
+          <div className="flex gap-2">
+            <Button variant="outline" size="sm" disabled={page <= 1} onClick={() => setPage(page - 1)}>Previous</Button>
+            <Button variant="outline" size="sm" disabled={page >= (meta?.total_pages ?? 1)} onClick={() => setPage(page + 1)}>Next</Button>
+          </div>
+        </div>
+      )}
+
+      {editing && <ProductEditor key={editing === "new" ? "new" : editing.id} product={editing} onClose={close} />}
+    </div>
+  );
+}
