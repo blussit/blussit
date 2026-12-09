@@ -1,11 +1,12 @@
 import { Outlet } from "react-router-dom";
-import { Boxes, FolderTree, Layers, LayoutDashboard, Package, Percent, Settings, Star, Tags } from "lucide-react";
+import { Boxes, FolderTree, Layers, LayoutDashboard, Package, Percent, Receipt, Settings, Star, Tags } from "lucide-react";
 import { DashboardShell, type NavEntry } from "../../../components/layout/DashboardShell";
 import { WorkspaceSwitch } from "../../../components/admin/WorkspaceSwitch";
 
 // The Shop workspace: its own sidebar, its own pages. Nothing here touches bookings.
 const items: NavEntry[] = [
   { label: "Shop Dashboard", to: "/admin/shop", icon: LayoutDashboard, end: true },
+  { label: "Orders", to: "/admin/shop/orders", icon: Receipt },
   { label: "Products", to: "/admin/shop/products", icon: Package },
   { label: "Stock", to: "/admin/shop/stock", icon: Boxes },
   { label: "Categories", to: "/admin/shop/categories", icon: FolderTree },

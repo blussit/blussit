@@ -5,6 +5,7 @@ import { Switch } from "../../../components/ui/Switch";
 import { getErrorMessage } from "../../../lib/api-client";
 import { useToast } from "../../../context/ToastContext";
 import { shopAdminApi, type ShopSettings } from "../../../api/shopAdmin";
+import { INDIAN_STATES } from "../../../lib/indianStates";
 
 function Card({ title, hint, children }: { title: string; hint?: string; children: React.ReactNode }) {
   return (
@@ -58,6 +59,20 @@ export default function AdminShopSettingsPage() {
           <Input label="Shipping Fee (₹)" type="number" min={0} value={f.shipping_fee} onChange={(e) => set("shipping_fee", Number(e.target.value))} />
           <Input label="Free Shipping Above (₹)" type="number" min={0} value={f.free_shipping_above} onChange={(e) => set("free_shipping_above", Number(e.target.value))} hint="0 means shipping is never free." />
         </div>
+      </Card>
+      <Card title="Where We Deliver" hint={taxInvoice ? "Pick the states you deliver to. Leave all unticked to deliver across India." : "Until a GSTIN is saved, the shop delivers only within Madhya Pradesh (GST registration is generally needed to sell goods to other states). Checkout refuses other addresses."}>
+        {taxInvoice ? (
+          <div className="grid max-h-60 gap-x-4 overflow-y-auto rounded-xl border border-[#E4E9F1] p-3 sm:grid-cols-2 lg:grid-cols-3">
+            {INDIAN_STATES.map((st) => (
+              <label key={st} className="flex min-h-9 cursor-pointer items-center gap-2 text-sm">
+                <input type="checkbox" checked={(f.delivery_states ?? []).includes(st)} onChange={() => set("delivery_states", (f.delivery_states ?? []).includes(st) ? (f.delivery_states ?? []).filter((x) => x !== st) : [...(f.delivery_states ?? []), st])} />
+                {st}
+              </label>
+            ))}
+          </div>
+        ) : (
+          <p className="rounded-xl bg-gray-50 px-3 py-2.5 text-sm">Delivering to: <b>Madhya Pradesh</b> only</p>
+        )}
       </Card>
       <Card title="Payment" hint="Online payment is always on.">
         <Switch label="Cash On Delivery" description="Let customers pay when the parcel arrives." checked={f.cod_enabled} onChange={(v) => set("cod_enabled", v)} />

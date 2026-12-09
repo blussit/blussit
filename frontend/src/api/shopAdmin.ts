@@ -105,6 +105,7 @@ export interface ShopSettings {
   cod_fee: number;
   returns_note: string;
   default_low_stock_threshold: number;
+  delivery_states: string[];
 }
 
 export interface ShopCollection {
@@ -139,6 +140,41 @@ export interface ShopCombo {
   in_stock: boolean;
   raw_items: ComboItemInput[];
   items: { product_id: string; qty: number; name: string; size_label: string; image?: string | null; price: number }[];
+}
+
+export type OrderStatus = "pending_payment" | "confirmed" | "packed" | "shipped" | "delivered" | "cancelled" | "returned";
+
+export interface ShopOrder {
+  id: string;
+  order_no: string;
+  status: OrderStatus;
+  status_label: string;
+  customer_name?: string;
+  items: { kind: string; name: string; size_label: string; image?: string | null; qty: number; unit_price: number; line_total: number }[];
+  subtotal: number;
+  discount: number;
+  discount_label?: string | null;
+  shipping_fee: number;
+  cod_fee: number;
+  total: number;
+  address: { name: string; phone: string; line1: string; landmark: string; city: string; state: string; pincode: string };
+  payment: { method: "online" | "cod"; status: string; razorpay_payment_id?: string; paid_at?: string; refund_status?: string };
+  timeline: { status: string; at: string; by?: string; note?: string }[];
+  needs_attention?: string;
+  cancel_reason?: string;
+  created_at: string;
+}
+
+export interface ShopSales {
+  days: number;
+  revenue: number;
+  orders: number;
+  avg_order: number;
+  by_day: { day: string; revenue: number; orders: number }[];
+  top_products: { product_id: string; name: string; units: number }[];
+  status_counts: Record<string, number>;
+  to_pack: number;
+  needs_attention: number;
 }
 
 const get = <T>(url: string, params?: object) => apiClient.get<ApiSuccess<T>>(url, { params }).then((r) => r.data.data);
@@ -180,6 +216,13 @@ export const shopAdminApi = {
   createCombo: (b: { title: string; description?: string; image?: string | null; items: ComboItemInput[]; price: number; display_order?: number; is_active?: boolean }) => apiClient.post<ApiSuccess<ShopCombo>>("/admin/shop/combos", b).then((r) => r.data.data),
   updateCombo: (id: string, b: Partial<{ title: string; description: string; image: string | null; items: ComboItemInput[]; price: number; display_order: number; is_active: boolean }>) => apiClient.put<ApiSuccess<ShopCombo>>(`/admin/shop/combos/${id}`, b).then((r) => r.data.data),
   deleteCombo: (id: string) => apiClient.delete(`/admin/shop/combos/${id}`),
+
+  orders: (params: { status?: string; q?: string; page?: number; page_size?: number }) => apiClient.get<ApiPaginated<ShopOrder>>("/admin/shop/orders", { params }).then((r) => r.data),
+  order: (id: string) => get<ShopOrder>(`/admin/shop/orders/${id}`),
+  setOrderStatus: (id: string, b: { status: string; note?: string; restock?: boolean }) => apiClient.post<ApiSuccess<ShopOrder>>(`/admin/shop/orders/${id}/status`, b).then((r) => r.data.data),
+  cancelOrder: (id: string, reason: string) => apiClient.post<ApiSuccess<ShopOrder>>(`/admin/shop/orders/${id}/cancel`, { reason }).then((r) => r.data.data),
+  refundOrder: (id: string) => apiClient.post<ApiSuccess<ShopOrder>>(`/admin/shop/orders/${id}/refund`).then((r) => r.data.data),
+  sales: (days = 30) => get<ShopSales>("/admin/shop/sales", { days }),
 
   uploadImage: async (file: File): Promise<string> => {
     const form = new FormData();

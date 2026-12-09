@@ -102,6 +102,7 @@ const AdminShopGroupsPage = lazy(() => import("./pages/admin/shop/AdminShopGroup
 const AdminShopCombosPage = lazy(() => import("./pages/admin/shop/AdminShopCombosPage"));
 const AdminShopOffersPage = lazy(() => import("./pages/admin/shop/AdminShopOffersPage"));
 const AdminShopReviewsPage = lazy(() => import("./pages/admin/shop/AdminShopReviewsPage"));
+const AdminShopOrdersPage = lazy(() => import("./pages/admin/shop/AdminShopOrdersPage"));
 const AdminShopSettingsPage = lazy(() => import("./pages/admin/shop/AdminShopSettingsPage"));
 const AdminDashboardPage = lazy(() => import("./pages/admin/AdminDashboardPage"));
 const AdminBookingsPage = lazy(() => import("./pages/admin/AdminBookingsPage"));
@@ -309,6 +310,7 @@ export default function App() {
               {/* The Shop workspace: separate layout and pages from the Bookings admin below. */}
               <Route path="/admin/shop" element={<AdminShopLayout />}>
                 <Route index element={<AdminShopDashboardPage />} />
+                <Route path="orders" element={<AdminShopOrdersPage />} />
                 <Route path="products" element={<AdminShopProductsPage />} />
                 <Route path="stock" element={<AdminShopStockPage />} />
                 <Route path="categories" element={<AdminShopCategoriesPage />} />
