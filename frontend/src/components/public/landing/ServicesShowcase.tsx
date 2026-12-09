@@ -64,11 +64,9 @@ function notIncluded(service: Service, all: Service[]): string[] {
   return out.slice(0, 4);
 }
 
-/** 45 -> "45 min"; 90 -> "1:30 hr = 90 min"; 60 -> "1:00 hr = 60 min". */
+/** The time on a card: always in minutes (45 -> "45 min", 90 -> "90 min"). */
 export function durationLabel(mins: number): string {
-  const m = Math.max(1, Math.round(mins));
-  if (m < 60) return `${m} min`;
-  return `${Math.floor(m / 60)}:${String(m % 60).padStart(2, "0")} hr = ${m} min`;
+  return `${Math.max(1, Math.round(mins))} min`;
 }
 
 /** 45 -> "45 min", 60 -> "1 hr", 90 -> "1 hr 30 min", 120 -> "2 hrs". */
