@@ -2,7 +2,7 @@
 Separate from the bookings catalogue; the admin panel shows it as its own "Shop" workspace."""
 from typing import Optional
 
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Depends, Query, Response
 from motor.motor_asyncio import AsyncIOMotorDatabase
 
 from app.core.dependencies import CurrentUser, get_current_user, get_db, require_admin
@@ -17,7 +17,9 @@ from app.schemas.shop_schema import (
 from app.services.audit_service import AuditService
 from app.services.shop_bundle_service import ShopBundleService
 from app.services.shop_catalog_service import ShopCatalogService
+from app.services.shop_invoice_service import ShopInvoiceService
 from app.services.shop_order_service import ShopOrderService
+from app.services.shop_wishlist_service import ShopWishlistService
 
 router = APIRouter(prefix="/shop", tags=["Shop"])
 admin_router = APIRouter(prefix="/admin/shop", tags=["Shop Admin"], dependencies=[Depends(require_admin)])
@@ -98,6 +100,38 @@ async def my_orders(current_user: CurrentUser = Depends(get_current_user), db: A
 @router.get("/orders/{order_id}")
 async def my_order(order_id: str, current_user: CurrentUser = Depends(get_current_user), db: AsyncIOMotorDatabase = Depends(get_db)):
     return success(await ShopOrderService(db).my_order(current_user.id, order_id))
+
+
+@router.get("/orders/last-address/me")
+async def last_address(current_user: CurrentUser = Depends(get_current_user), db: AsyncIOMotorDatabase = Depends(get_db)):
+    return success(await ShopOrderService(db).last_address(current_user.id))
+
+
+@router.get("/orders/{order_id}/invoice")
+async def my_invoice(order_id: str, current_user: CurrentUser = Depends(get_current_user), db: AsyncIOMotorDatabase = Depends(get_db)):
+    pdf, name = await ShopInvoiceService(db).pdf_for(order_id, customer_id=current_user.id)
+    return Response(pdf, media_type="application/pdf", headers={"Content-Disposition": f'attachment; filename="{name}"', "Cache-Control": "private, no-store"})
+
+
+@router.get("/wishlist")
+async def my_wishlist(current_user: CurrentUser = Depends(get_current_user), db: AsyncIOMotorDatabase = Depends(get_db)):
+    svc = ShopWishlistService(db)
+    return success({"ids": await svc.ids(current_user.id), "products": await svc.products(current_user.id)})
+
+
+@router.get("/wishlist/ids")
+async def my_wishlist_ids(current_user: CurrentUser = Depends(get_current_user), db: AsyncIOMotorDatabase = Depends(get_db)):
+    return success(await ShopWishlistService(db).ids(current_user.id))
+
+
+@router.put("/wishlist/{product_id}")
+async def wishlist_add(product_id: str, current_user: CurrentUser = Depends(get_current_user), db: AsyncIOMotorDatabase = Depends(get_db)):
+    return success(await ShopWishlistService(db).add(current_user.id, product_id))
+
+
+@router.delete("/wishlist/{product_id}")
+async def wishlist_remove(product_id: str, current_user: CurrentUser = Depends(get_current_user), db: AsyncIOMotorDatabase = Depends(get_db)):
+    return success(await ShopWishlistService(db).remove(current_user.id, product_id))
 
 
 @router.post("/orders/{order_id}/verify-payment")
@@ -389,3 +423,9 @@ async def admin_refund_order(order_id: str, current_user: CurrentUser = Depends(
 @admin_router.get("/sales")
 async def admin_sales(days: int = Query(30, ge=1, le=365), db: AsyncIOMotorDatabase = Depends(get_db)):
     return success(await ShopOrderService(db).sales(days))
+
+
+@admin_router.get("/orders/{order_id}/invoice")
+async def admin_invoice(order_id: str, db: AsyncIOMotorDatabase = Depends(get_db)):
+    pdf, name = await ShopInvoiceService(db).pdf_for(order_id)
+    return Response(pdf, media_type="application/pdf", headers={"Content-Disposition": f'attachment; filename="{name}"', "Cache-Control": "private, no-store"})

@@ -64,7 +64,7 @@ class ShopOrderService:
                 if not p:
                     raise BadRequestException("An item in your cart is no longer available")
                 _, unit = best_offer(p, offers)
-                lines.append({"kind": "product", "id": ident, "name": p["name"], "size_label": p.get("size_label", ""), "image": (p.get("images") or [None])[0], "qty": qty, "unit_price": unit, "mrp": round(float(p["mrp"])) if p.get("mrp") else None, "line_total": unit * qty, "category_id": p.get("category_id")})
+                lines.append({"kind": "product", "id": ident, "name": p["name"], "size_label": p.get("size_label", ""), "image": (p.get("images") or [None])[0], "qty": qty, "unit_price": unit, "mrp": round(float(p["mrp"])) if p.get("mrp") else None, "line_total": unit * qty, "category_id": p.get("category_id"), "slug": p.get("slug"), "hsn": p.get("hsn_code"), "gst_rate": float(p.get("gst_rate") or 0)})
                 names[ident] = p["name"]
                 if p.get("track_stock", True):
                     stock[ident] = stock.get(ident, 0) + qty
@@ -75,10 +75,14 @@ class ShopOrderService:
                 view = (await self.bundles._combo_views([c]))[0]
                 if not view["items"] or len(view["items"]) < len(c["items"]):
                     raise BadRequestException(f"{c['title']} is not available right now")
-                lines.append({"kind": "combo", "id": ident, "name": c["title"], "size_label": f"{len(c['items'])} products", "image": c.get("image") or (view["items"][0].get("image")), "qty": qty, "unit_price": view["price"], "mrp": view["regular_total"], "line_total": view["price"] * qty, "category_id": None, "components": [{"product_id": i["product_id"], "name": i["name"], "qty": i["qty"]} for i in view["items"]]})
+                lines.append({"kind": "combo", "id": ident, "name": c["title"], "size_label": f"{len(c['items'])} products", "image": c.get("image") or (view["items"][0].get("image")), "qty": qty, "unit_price": view["price"], "mrp": view["regular_total"], "line_total": view["price"] * qty, "category_id": None, "components": [{"product_id": i["product_id"], "name": i["name"], "qty": i["qty"], "price": i["price"]} for i in view["items"]]})
                 for comp in c["items"]:
                     prod = await self.db.shop_products.find_one({"_id": ObjectId(comp["product_id"])})
                     names[comp["product_id"]] = prod["name"] if prod else "an item"
+                    for cc in lines[-1]["components"]:
+                        if cc["product_id"] == comp["product_id"]:
+                            cc["gst_rate"] = float(prod.get("gst_rate") or 0) if prod else 0.0
+                            cc["hsn"] = (prod or {}).get("hsn_code")
                     if prod and prod.get("track_stock", True):
                         stock[comp["product_id"]] = stock.get(comp["product_id"], 0) + comp["qty"] * qty
         for pid, need in stock.items():
@@ -149,6 +153,9 @@ class ShopOrderService:
     def _view(self, doc: dict, admin: bool = False) -> dict:
         out = serialize_doc(doc)
         out["status_label"] = STATUS_LABEL.get(doc["status"], doc["status"])
+        inv = doc.get("invoice")
+        out["invoice"] = {"number": inv["number"], "issued_at": inv["issued_at"]} if inv else None
+        out["has_invoice"] = doc["status"] in ("confirmed", "packed", "shipped", "delivered", "returned")
         for k in ("razorpay_signature",):
             out.pop(k, None)
         out["payment"] = {k: v for k, v in (out.get("payment") or {}).items() if admin or k in ("method", "status", "paid_at", "refund_status")}
@@ -363,6 +370,10 @@ class ShopOrderService:
     async def my_orders(self, user_id: str) -> list[dict]:
         rows = await self.db.shop_orders.find({"customer_id": user_id}).sort("created_at", -1).to_list(100)
         return [self._view(r) for r in rows]
+
+    async def last_address(self, user_id: str) -> Optional[dict]:
+        row = await self.db.shop_orders.find_one({"customer_id": user_id}, {"address": 1}, sort=[("created_at", -1)])
+        return (row or {}).get("address")
 
     async def my_order(self, user_id: str, order_id: str) -> dict:
         row = await self.db.shop_orders.find_one({"_id": _oid(order_id), "customer_id": user_id})
