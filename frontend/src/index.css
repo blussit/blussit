@@ -173,6 +173,39 @@ section[id] {
   .animate-hero-zoom { animation: none; }
 }
 
+/* Hero wash motion (components/public/HeroMotion.tsx): transforms + opacity only. */
+.hm-el { transform-box: fill-box; transform-origin: center; }
+@keyframes hm-drop {
+  0% { opacity: 0; transform: translate(0, 0) scale(0.5); }
+  12% { opacity: 0.95; }
+  100% { opacity: 0; transform: translate(var(--dx), var(--dy)) scale(1.1); }
+}
+.hm-drop { opacity: 0; animation: hm-drop 1.3s ease-out infinite; }
+@keyframes hm-foam {
+  0% { opacity: 0; transform: translateY(0) scale(0.5); }
+  25% { opacity: 0.9; }
+  100% { opacity: 0; transform: translateY(var(--rise)) scale(1.15); }
+}
+.hm-foam { opacity: 0; animation: hm-foam 3s ease-out infinite; }
+@keyframes hm-jet { to { stroke-dashoffset: -3.6; } }
+.hm-jet { animation: hm-jet 0.45s linear infinite; }
+@keyframes hm-cone { 0%, 100% { opacity: 0.1; } 50% { opacity: 0.32; } }
+.hm-cone { animation: hm-cone 0.9s ease-in-out infinite; }
+@keyframes hm-star {
+  0% { opacity: 0; transform: scale(0) rotate(0deg); }
+  6% { opacity: 1; transform: scale(1) rotate(25deg); }
+  14%, 100% { opacity: 0; transform: scale(0) rotate(70deg); }
+}
+.hm-star { opacity: 0; animation: hm-star 5.2s ease-in-out infinite; filter: drop-shadow(0 0 1.2px #FFD21F); }
+@keyframes hm-step { from { opacity: 0; transform: translateY(5px); } to { opacity: 1; transform: none; } }
+.hm-step { animation: hm-step 0.35s ease-out; }
+@keyframes hm-ping { 75%, 100% { transform: scale(2.2); opacity: 0; } }
+.hm-ping { animation: hm-ping 1.6s cubic-bezier(0, 0, 0.2, 1) infinite; }
+@media (prefers-reduced-motion: reduce) {
+  .hm-layer { display: none; }
+  .hm-ping, .hm-step { animation: none; }
+}
+
 @keyframes offer-fade {
   from { opacity: 0; transform: translateY(4px); }
   to { opacity: 1; transform: none; }
