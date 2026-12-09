@@ -176,21 +176,21 @@ function ServiceCard({ group, index, onOpen }: { group: ServiceGroup<Service>; i
         </div>
         <button
           type="button"
-          onClick={book}
-          className="mt-3 flex h-10 w-full items-center justify-center gap-1.5 rounded-xl bg-[#FFD21F] text-[14px] font-bold shadow-[0_6px_16px_rgba(255,200,0,0.26)] transition-transform hover:-translate-y-0.5 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0A66F0] sm:mt-5 sm:h-12 sm:text-[15px]"
-          style={{ color: NAVY }}
-        >
-          Book Now
-          <ArrowRight className="h-4 w-4" strokeWidth={2.5} aria-hidden="true" />
-        </button>
-        <button
-          type="button"
           onClick={onOpen}
-          className="mx-auto mt-1.5 inline-flex min-h-9 items-center gap-0.5 rounded-lg px-2 text-[12px] font-semibold underline decoration-[#0A66F0]/40 underline-offset-4 hover:decoration-[#0A66F0] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0A66F0] sm:mt-3 sm:text-[12.5px]"
+          className="mx-auto mt-2 inline-flex min-h-9 items-center gap-0.5 rounded-lg px-2 text-[12px] font-semibold underline decoration-[#0A66F0]/40 underline-offset-4 hover:decoration-[#0A66F0] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0A66F0] sm:mt-4 sm:text-[12.5px]"
           style={{ color: BLUE }}
         >
           See what&apos;s included
           <ChevronRight className="h-3.5 w-3.5" strokeWidth={2.6} aria-hidden="true" />
+        </button>
+        <button
+          type="button"
+          onClick={book}
+          className="mt-1 flex h-10 w-full items-center justify-center gap-1.5 rounded-xl bg-[#FFD21F] text-[14px] font-bold shadow-[0_6px_16px_rgba(255,200,0,0.26)] transition-transform hover:-translate-y-0.5 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0A66F0] sm:mt-2 sm:h-12 sm:text-[15px]"
+          style={{ color: NAVY }}
+        >
+          Book Now
+          <ArrowRight className="h-4 w-4" strokeWidth={2.5} aria-hidden="true" />
         </button>
       </div>
     </article>
