@@ -1,3 +1,4 @@
+import { AvailableCoupons } from "./AvailableCoupons";
 import { useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useLocation, useNavigate, useSearchParams } from "react-router-dom";
@@ -2249,7 +2250,7 @@ export function QuickBookFlow({ mode, layout }: { mode: Mode; layout?: "page" | 
         <div className="max-w-sm" data-testid="coupon-box">
           <p className={SECTION_LABEL}>Have A Coupon Code?</p>
           {couponCode ? (
-            <div className="rounded-xl border border-[#F3E5B5] bg-[#FFFCF0] p-3">
+            <div className={`rounded-xl border p-3 ${liveQuote?.coupon_error ? "border-[#F6D3D3] bg-[#FFF5F5]" : "border-[#F3E5B5] bg-[#FFFCF0]"}`}>
               <div className="flex items-center justify-between gap-3">
                 <span className="font-mono-num text-sm font-semibold text-[#0E1A33]">{couponCode}</span>
                 <button
@@ -2260,11 +2261,11 @@ export function QuickBookFlow({ mode, layout }: { mode: Mode; layout?: "page" | 
                   }}
                   className="text-xs font-semibold text-[#5F6878] underline underline-offset-2 hover:text-[#0E1A33]"
                 >
-                  Remove Coupon
+                  {liveQuote?.coupon_error ? "Try Another Code" : "Remove Coupon"}
                 </button>
               </div>
               {liveQuote?.coupon_error ? (
-                <p className="mt-1 text-xs text-[var(--color-error)]" role="alert">{liveQuote.coupon_error}</p>
+                <p className="mt-1 text-xs font-semibold text-[var(--color-error)]" role="alert">{liveQuote.coupon_error} — Not Applied</p>
               ) : liveQuote && liveQuote.coupon_discount > 0 ? (
                 <p className="mt-1 text-xs font-semibold text-[var(--color-success)]">You Save ₹{liveQuote.coupon_discount} With This Coupon</p>
               ) : (
@@ -2297,6 +2298,7 @@ export function QuickBookFlow({ mode, layout }: { mode: Mode; layout?: "page" | 
               </Button>
             </form>
           )}
+          {!couponCode && <AvailableCoupons onPick={(code) => setCouponCode(code)} />}
         </div>
       ) : null;
   // ---- console wizard (manager + log) -----------------------------------------

@@ -5,7 +5,7 @@ from motor.motor_asyncio import AsyncIOMotorDatabase
 
 from app.controllers.coupon_controller import CouponController
 from app.routes.v1.coupon_bundle_routes import router as bundle_router
-from app.core.dependencies import CurrentUser, PaginationParams, get_current_user, get_db, require_admin, require_customer
+from app.core.dependencies import CurrentUser, PaginationParams, get_current_user, get_db, get_optional_user, require_admin, require_customer
 from app.schemas.coupon_schema import CouponCreateRequest, CouponUpdateRequest, CouponValidateRequest
 
 router = APIRouter(prefix="/coupons", tags=["Coupons"])
@@ -16,6 +16,12 @@ router.include_router(bundle_router)
 @router.get("", dependencies=[Depends(require_admin)])
 async def list_coupons(active_only: bool = False, status: Optional[Literal["active", "scheduled", "inactive", "used_up", "expired"]] = None, pagination: PaginationParams = Depends(), db: AsyncIOMotorDatabase = Depends(get_db)):
     return await CouponController(db).list(pagination, active_only, status)
+
+
+@router.get("/available")
+async def available_coupons(current_user: Optional[CurrentUser] = Depends(get_optional_user), db: AsyncIOMotorDatabase = Depends(get_db)):
+    """Coupons the admin chose to show — for the offers page, signed in or not."""
+    return await CouponController(db).available(current_user.id if current_user and current_user.role == "customer" else None)
 
 
 @router.get("/public/{code}")

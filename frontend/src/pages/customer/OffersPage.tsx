@@ -11,6 +11,8 @@ import { ArrowRight, Gift, Tag } from "lucide-react";
 import { useActiveOffers } from "../../components/public/LaunchOfferPopup";
 import { serviceImage, titleCase } from "../../components/public/landing/shared";
 import { btn, card, PageHeader } from "../../components/customer/ui";
+import { usePublicCoupons } from "../../api/coupons";
+import { COUPON_HOW_TO, CouponCard } from "../../components/shared/CouponCard";
 
 export default function OffersPage() {
   const offers = useActiveOffers();
@@ -18,9 +20,37 @@ export default function OffersPage() {
   // shown as "No offers right now".
   const services = useQuery({ queryKey: ["public-services"], queryFn: () => catalogApi.services({ page_size: 100 }) });
 
+  const coupons = usePublicCoupons();
+
   return (
     <div className="mx-auto max-w-3xl space-y-5">
       <PageHeader back="/app/profile" title="Offers" />
+
+      {coupons.isError && !coupons.data ? (
+        <ErrorState message="Couldn't load the coupon codes." busy={coupons.isFetching} onRetry={() => void coupons.refetch()} />
+      ) : coupons.data?.length ? (
+        <section aria-label="Coupon Codes" className="space-y-3">
+          <div>
+            <h2 className="font-display text-[17px] font-bold text-[#0E1A33]">Coupon Codes</h2>
+            <p className="text-sm text-[#5F6878]">{COUPON_HOW_TO}</p>
+          </div>
+          <div className="grid gap-4 sm:grid-cols-2">
+            {coupons.data.map((c) => (
+              <CouponCard
+                key={c.id}
+                coupon={c}
+                action={
+                  <Link to="/app/book" className={btn("primary", "sm", "rounded-full px-4")}>
+                    Book Now <ArrowRight className="h-4 w-4" />
+                  </Link>
+                }
+              />
+            ))}
+          </div>
+        </section>
+      ) : null}
+
+      {!!offers.length && !!coupons.data?.length && <h2 className="font-display text-[17px] font-bold text-[#0E1A33]">Service Offers</h2>}
 
       {!offers.length && services.isError && !services.data ? (
         <ErrorState message="Couldn't load the offers." busy={services.isFetching} onRetry={() => void services.refetch()} />
@@ -50,7 +80,7 @@ export default function OffersPage() {
             </div>
           ))}
         </div>
-      ) : (
+      ) : coupons.data?.length ? null : (
         <div className="rounded-2xl border border-dashed border-[#CFDCF0] bg-[#F7FAFF] px-6 py-8 text-center">
           <p className="font-display text-base font-bold text-[#0E1A33]">No Offers Right Now</p>
           <p className="mt-1 text-sm text-[#5F6878]">New ones show up here first.</p>

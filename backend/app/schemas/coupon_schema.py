@@ -34,6 +34,9 @@ class CouponCreateRequest(RulesCreate):
     # coupon always failed with "Invalid coupon code" until someone opened
     # it and flipped the (already-on-looking) toggle off and back on.
     is_active: bool = True
+    # Listed on the customer Offers page and the public offers page. Off by
+    # default: a coupon is a secret code until the admin chooses to show it.
+    is_public: bool = False
 
     @field_validator("code")
     @classmethod
@@ -74,6 +77,7 @@ class CouponUpdateRequest(RulesUpdate):
     valid_from: Optional[datetime] = None
     valid_until: Optional[datetime] = None
     is_active: Optional[bool] = None
+    is_public: Optional[bool] = None
     offer_kind: Optional[Literal["standard", "free_addon_with_service"]] = None
     eligible_service_keywords: Optional[list[str]] = None
     free_addon_keywords: Optional[list[str]] = None

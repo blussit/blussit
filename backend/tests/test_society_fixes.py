@@ -314,7 +314,7 @@ async def test_manager_remove_coupon_and_resident_coupon_rechecked(db, cleanup, 
         cars=[{"vehicle_type": hatch, "registration_number": plate()}], coupon_code=code), resident, source="form")
     # The coupon expires before the manager collects: refused with the reason…
     await db.coupons.update_one({"code": code}, {"$set": {"valid_until": datetime.now(timezone.utc) - timedelta(minutes=1)}})
-    with pytest.raises(BadRequestException, match="expired"):
+    with pytest.raises(BadRequestException, match="(?i)expired"):
         await service.activate(await service.get_enrollment(view["id"]), method="cash", actor_id=rig["manager"], expected_revision=view["revision"])
     # …and the manager can drop it and collect the full price.
     result = await service.activate(await service.get_enrollment(view["id"]), method="cash", actor_id=rig["manager"],

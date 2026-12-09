@@ -25,6 +25,7 @@ from app.utils.coupon_codes import mask_code
 from bson import ObjectId
 from app.schemas.coupon_schema import CouponCreateRequest, CouponUpdateRequest
 from app.utils.serializers import serialize_doc
+from app.utils.slots import format_time_12h
 from app.utils.timezone import from_stored, now_ist
 from app.utils.money import round_rupees
 
@@ -38,6 +39,11 @@ BUNDLE_USED = "This Coupon Has Already Been Used"
 # The least a plan / society sale may cost after a coupon (Razorpay cannot
 # charge less than one rupee, and a coupon must never give a plan away).
 MIN_NET_PLAN_PRICE = 1
+
+def _starts_on(valid_from: datetime) -> str:
+    """"This Coupon Starts On 12 Dec 2026" (valid_from already in IST) — a coupon that isn't live yet."""
+    return f"This Coupon Starts On {valid_from:%-d %b %Y}"
+
 
 NOT_FOR_USE = {
     "services": "This Coupon Is Not Valid For Bookings",
@@ -332,8 +338,10 @@ class CouponService:
         else:
             valid_from = from_stored(coupon["valid_from"])
             valid_until = from_stored(coupon["valid_until"])
-            if now < valid_from or now > valid_until:
-                await self._refuse(user_id, coupon["code"], "This coupon has expired or is not yet active")
+            if now > valid_until:
+                await self._refuse(user_id, coupon["code"], BUNDLE_EXPIRED)
+            if now < valid_from:
+                await self._refuse(user_id, coupon["code"], _starts_on(valid_from))
 
             if order_value < coupon.get("min_order_value", 0):
                 await self._refuse(user_id, coupon["code"], f"Minimum order value of ₹{coupon['min_order_value']:g} required for this coupon")
@@ -389,7 +397,7 @@ class CouponService:
         if coupon.get("valid_until") is not None and now >= from_stored(coupon["valid_until"]):
             await self._refuse(user_id, code, BUNDLE_EXPIRED)
         if coupon.get("valid_from") is not None and now < from_stored(coupon["valid_from"]):
-            await self._refuse(user_id, code, "This coupon has expired or is not yet active")
+            await self._refuse(user_id, code, _starts_on(from_stored(coupon["valid_from"])))
         if user_id:
             mine = await self.usage_repo.count_for_user(str(coupon["_id"]), user_id)
             if mine >= int(coupon.get("usage_limit_per_user") or 1):
@@ -524,6 +532,89 @@ class CouponService:
             await self._refuse(None, code, "Invalid coupon code")
         coupon = serialize_doc(coupon)
         return {k: coupon.get(k) for k in self._PUBLIC_OFFER_FIELDS}
+
+    # ------------------------------------------------------------------
+    # The public offers list: coupons the admin ticked "Show On Offers Page".
+    # Plain-word terms only — never counters, limits left, or admin notes.
+    # Bundle codes are single-use secrets and are never listed.
+    # ------------------------------------------------------------------
+    async def list_public(self, user_id: str | None = None) -> list[dict]:
+        now = now_ist()
+        rows = await self.db.coupons.find(
+            {"is_public": True, "is_active": True, "is_deleted": {"$ne": True}}
+        ).sort("valid_until", 1).to_list(length=100)
+        live = [c for c in rows if coupon_status(c, now) == "active"]
+        live = [c for c in live if "services" in rules_of(c)["applies_to"] and not rules_of(c)["allowed_customer_phones"]]
+        if not live:
+            return []
+
+        ids: list[ObjectId] = []
+        for c in live:
+            r = rules_of(c)
+            for key in ("applicable_service_ids", "applicable_vehicle_types"):
+                ids += [ObjectId(i) for i in r[key] if ObjectId.is_valid(i)]
+        names: dict[str, str] = {}
+        if ids:
+            for coll in ("services", "vehicle_types"):
+                async for d in self.db[coll].find({"_id": {"$in": ids}}, {"name": 1}):
+                    names[str(d["_id"])] = d.get("name") or ""
+
+        mine: dict[str, int] = {}
+        has_history = False
+        if user_id:
+            for c in live:
+                mine[str(c["_id"])] = await self.usage_repo.count_for_user(str(c["_id"]), user_id)
+            user = await self.db.users.find_one({"_id": ObjectId(user_id)}, {"phone": 1}) if ObjectId.is_valid(user_id) else None
+            who = [{"customer_id": user_id}] + ([{"customer_phone": user["phone"]}] if user and user.get("phone") else [])
+            has_history = bool(await self.db.bookings.find_one({"$or": who, "is_deleted": {"$ne": True}}, {"_id": 1}))
+
+        out = []
+        for c in live:
+            r = rules_of(c)
+            kind = c.get("offer_kind") or "standard"
+            if kind == "free_addon_with_service":
+                benefit = "Free Add-On With Selected Service"
+            elif c.get("coupon_type") == CouponType.PERCENTAGE.value:
+                benefit = f"{c['value']:g}% Off" + (f" Up To ₹{c['max_discount_amount']:g}" if c.get("max_discount_amount") else "")
+            else:
+                benefit = f"₹{c['value']:g} Off"
+            terms: list[str] = []
+            if (c.get("min_order_value") or 0) > 0:
+                terms.append(f"Minimum Order ₹{c['min_order_value']:g}")
+            if kind == "free_addon_with_service":
+                terms.append(f"Free: {', '.join(k.title() for k in c.get('free_addon_keywords') or [])} With {', '.join(k.title() for k in c.get('eligible_service_keywords') or [])}")
+            if r["applicable_service_ids"]:
+                terms.append("On: " + ", ".join(names.get(i, "Selected Service") for i in r["applicable_service_ids"]))
+            if r["applicable_vehicle_types"]:
+                terms.append("For: " + ", ".join(names.get(i, "Selected Car Type") for i in r["applicable_vehicle_types"]))
+            if r["new_customers_only"]:
+                terms.append("New Customers Only")
+            elif r["first_booking_only"]:
+                terms.append("First Booking Only")
+            if r["allowed_weekdays"]:
+                terms.append("Valid On " + ", ".join(WEEKDAYS[d][:3] for d in sorted(r["allowed_weekdays"])))
+            if r["time_window_start"] and r["time_window_end"]:
+                terms.append(f"Slots Starting {format_time_12h(r['time_window_start'])} – {format_time_12h(r['time_window_end'])}")
+            if not r["stackable_with_offers"]:
+                terms.append("Not Valid With The First Wash Offer")
+            if (c.get("usage_limit_per_user") or 1) == 1:
+                terms.append("One Use Per Customer")
+            else:
+                terms.append(f"Up To {int(c['usage_limit_per_user'])} Uses Per Customer")
+            used = mine.get(str(c["_id"]), 0)
+            reason = None
+            if user_id and used >= int(c.get("usage_limit_per_user") or 1):
+                reason = "You Have Already Used This Coupon"
+            elif user_id and has_history and (r["new_customers_only"] or r["first_booking_only"]):
+                reason = "Only For New Customers" if r["new_customers_only"] else "Only For A First Booking"
+            out.append({
+                "id": str(c["_id"]), "code": c["code"], "benefit": benefit,
+                "description": c.get("description"), "terms": terms,
+                "min_order_value": c.get("min_order_value") or 0,
+                "valid_until": serialize_doc({"v": c["valid_until"]})["v"],
+                "unavailable_reason": reason,
+            })
+        return out
 
     async def validate_and_compute_booking_discount(
         self,

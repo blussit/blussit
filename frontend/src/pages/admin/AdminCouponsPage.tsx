@@ -2,7 +2,7 @@ import { useState } from "react";
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Pencil, Plus, Power, Trash2 } from "lucide-react";
 import { adminCouponApi } from "../../api/admin";
-import { Badge, Button, DataTable, Input, Modal, Select } from "../../components/ui";
+import { Badge, Button, DataTable, Input, Modal, Select, Switch } from "../../components/ui";
 import { useConfirm } from "../../context/ConfirmContext";
 import { useToast } from "../../context/ToastContext";
 import { Pager } from "../../components/shared/ListControls";
@@ -46,6 +46,7 @@ const emptyForm = {
   max_discount_amount: "",
   total_usage_limit: "",
   usage_limit_per_user: "1",
+  is_public: true,
 };
 
 export default function AdminCouponsPage() {
@@ -100,6 +101,7 @@ export default function AdminCouponsPage() {
       max_discount_amount: c.max_discount_amount != null ? String(c.max_discount_amount) : "",
       total_usage_limit: c.total_usage_limit != null ? String(c.total_usage_limit) : "",
       usage_limit_per_user: String(c.usage_limit_per_user ?? 1),
+      is_public: !!c.is_public,
     });
     setRules(rulesFromRecord(c));
     setOpen(true);
@@ -112,6 +114,7 @@ export default function AdminCouponsPage() {
     usage_limit_per_user: Math.max(1, Number(form.usage_limit_per_user) || 1),
     // null (not omitted) so a cleared description actually clears.
     description: form.description.trim() || null,
+    is_public: form.is_public,
     offer_kind: form.offer_kind,
     coupon_type: form.coupon_type,
     value: form.offer_kind === "free_addon_with_service" ? 0 : form.value,
@@ -226,6 +229,7 @@ export default function AdminCouponsPage() {
               return bits.length ? bits.join(" · ") : "None";
             },
           },
+          { header: "Listed", accessor: (c) => (c.is_public ? "Yes" : "No") },
           { header: "Used", accessor: (c) => <span className="font-mono-num">{c.total_used ?? 0}{c.total_usage_limit ? ` / ${c.total_usage_limit}` : ""}</span> },
           { header: "Valid Until", accessor: (c) => <span className="whitespace-nowrap">{format(c.valid_until)}</span> },
           {
@@ -299,7 +303,7 @@ export default function AdminCouponsPage() {
             hint={editingId ? "Code can't be changed after creation." : "3 to 20 characters: letters, numbers, - and _ only."}
             required
           />
-          <Input label="Description" value={form.description} onChange={(e) => setForm({ ...form, description: e.target.value })} placeholder="Optional admin note" />
+          <Input label="Description" value={form.description} onChange={(e) => setForm({ ...form, description: e.target.value })} placeholder="Short line for customers (optional)" hint="Shown on the offers page when the coupon is listed." />
           <Select label="Offer Type" value={form.offer_kind} onChange={(e) => setForm({ ...form, offer_kind: e.target.value as "standard" | "free_addon_with_service" })}>
             <option value="standard">Standard Discount</option>
             <option value="free_addon_with_service">Free Add-On With Selected Service</option>
@@ -349,6 +353,12 @@ export default function AdminCouponsPage() {
             <Input label="Valid From" type="date" value={form.valid_from} onChange={(e) => setForm({ ...form, valid_from: e.target.value })} required />
             <Input label="Valid Until" type="date" value={form.valid_until} onChange={(e) => setForm({ ...form, valid_until: e.target.value })} required />
           </div>
+          <Switch
+            label="Show On Offers Page"
+            description="On: customers and visitors can see this code, its rules and a Copy Code button. Off: only people you give the code to can use it."
+            checked={form.is_public}
+            onChange={(v) => setForm({ ...form, is_public: v })}
+          />
           <CouponRulesFields rules={rules} setRules={setRules} />
           {error && <p className="text-sm text-[var(--color-error)]">{error}</p>}
           <Button type="submit" className="w-full" isLoading={editingId ? updateMutation.isPending : createMutation.isPending}>

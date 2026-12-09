@@ -42,3 +42,6 @@ class CouponController:
     async def public_offer(self, code: str):
         coupon = await self.service.validate_public_offer(code)
         return success(coupon, "Offer is active")
+
+    async def available(self, user_id: str | None):
+        return success(await self.service.list_public(user_id), "Offers loaded")
