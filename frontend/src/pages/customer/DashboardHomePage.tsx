@@ -10,6 +10,7 @@
  * with the booking flow) catalogue.
  */
 import { useState, type ReactNode } from "react";
+import { ShopHomeTile } from "../../components/shop/ShopHomeTile";
 import { useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useNavigate } from "react-router-dom";
 import { ArrowRight, Bike, CarFront, ChevronRight, Droplets, Gift, Plus, RefreshCw, RotateCcw, Sparkles, SprayCan, Star, UserRound, Wallet, Wind, type LucideIcon } from "lucide-react";
@@ -613,6 +614,7 @@ export default function CustomerDashboardPage() {
         <div className="space-y-6 lg:col-span-2">
           {quickSection}
           {subsQuery.isSuccess && !hasLivePass && !rebuy && planBanner}
+          <ShopHomeTile />
         </div>
       </div>
 

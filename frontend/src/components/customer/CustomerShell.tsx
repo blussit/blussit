@@ -13,7 +13,7 @@ import { type ReactNode, useEffect, useRef } from "react";
 import { Link, NavLink, useLocation, useNavigate } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { Helmet } from "react-helmet-async";
-import { Bell, Building2, CalendarDays, CarFront, Gift, Heart, Home, LifeBuoy, LogOut, Package, Plus, Tag, User as UserIcon, Wallet, type LucideIcon } from "lucide-react";
+import { Bell, Building2, CalendarDays, CarFront, Gift, Heart, Home, LifeBuoy, LogOut, Package, Plus, Store, Tag, User as UserIcon, Wallet, type LucideIcon } from "lucide-react";
 import { MandatoryGates } from "../shared/MandatoryGates";
 import { notificationApi, subscriptionApi } from "../../api/engagement";
 import { isSocietyPass, societyPassPath } from "../../lib/passState";
@@ -40,13 +40,15 @@ const TABS: Tab[] = [
   { label: "Home", to: "/app", icon: Home },
   { label: "Bookings", to: "/app/bookings", icon: CalendarDays },
   { label: "Plans", to: "/app/subscriptions", icon: Gift },
-  { label: "Profile", to: "/app/profile", icon: UserIcon, also: ["/app/garage", "/app/settings", "/app/addresses", "/app/support", "/app/notifications", "/app/offers", "/app/wallet", "/app/shop"] },
+  { label: "Products", to: "/products", icon: Store, also: ["/checkout", "/app/shop"] },
+  { label: "Profile", to: "/app/profile", icon: UserIcon, also: ["/app/garage", "/app/settings", "/app/addresses", "/app/support", "/app/notifications", "/app/offers", "/app/wallet"] },
 ];
 
 const SIDEBAR: Tab[] = [
   { label: "Home", to: "/app", icon: Home },
   { label: "My Bookings", to: "/app/bookings", icon: CalendarDays },
   { label: "My Plans", to: "/app/subscriptions", icon: Gift },
+  { label: "Products", to: "/products", icon: Store, also: ["/checkout"] },
   { label: "My Wallet", to: "/app/wallet", icon: Wallet },
   { label: "Shop Orders", to: "/app/shop/orders", icon: Package },
   { label: "Wishlist", to: "/app/shop/wishlist", icon: Heart },
@@ -246,9 +248,9 @@ export function CustomerShell({ children }: { children: ReactNode }) {
       <nav
         aria-label="Main"
         className={cn(
-          "fixed inset-x-0 bottom-0 z-40 grid border-t border-[#E4E9F1] bg-white/95 px-2 pb-[max(0.5rem,env(safe-area-inset-bottom))] pt-1.5 backdrop-blur lg:hidden",
-          tabs.length > 4 ? "grid-cols-5" : "grid-cols-4"
+          "fixed inset-x-0 bottom-0 z-40 grid border-t border-[#E4E9F1] bg-white/95 px-1 pb-[max(0.5rem,env(safe-area-inset-bottom))] pt-1.5 backdrop-blur lg:hidden"
         )}
+        style={{ gridTemplateColumns: `repeat(${tabs.length}, minmax(0, 1fr))` }}
       >
         {tabs.map((tab) => {
           const active = isActive(tab, pathname);

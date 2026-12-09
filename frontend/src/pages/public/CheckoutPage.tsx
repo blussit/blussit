@@ -2,8 +2,9 @@ import { useEffect, useState } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { Helmet } from "react-helmet-async";
-import { ArrowLeft, Banknote, Check, CreditCard, Heart, LogOut, MapPin, Package, Pencil, ShieldCheck, User } from "lucide-react";
+import { ArrowLeft, Banknote, Check, CreditCard, MapPin, Pencil, ShieldCheck } from "lucide-react";
 import { CheckoutLogin } from "../../components/shop/checkout/CheckoutLogin";
+import { ShopFrame } from "../../components/shop/ShopFrame";
 import { ShopProductArt } from "../../components/shop/ShopProductArt";
 import { Stepper } from "../../components/shop/ProductCard";
 import { INR } from "../../components/public/landing/shared";
@@ -40,7 +41,7 @@ function PriceDetails({ q, count }: { q: Quote; count: number }) {
 /** /checkout - three steps in one place: 1 Login (mobile + code), 2 Address, 3 Payment and review. Then Razorpay, then the order. */
 export default function CheckoutPage() {
   const { lines, quote: cartQuote, setQty, remove, clear, count } = useCart();
-  const { user, logout } = useAuth();
+  const { user } = useAuth();
   const toast = useToast();
   const navigate = useNavigate();
   const [params, setParams] = useSearchParams();
@@ -123,33 +124,54 @@ export default function CheckoutPage() {
     </div>
   );
 
-  const shell = (body: React.ReactNode, bar?: React.ReactNode) => (
-    <div className="min-h-screen" style={{ color: NAVY, backgroundColor: "#FBFAF6" }}>
-      <Helmet><title>Checkout | Blussit</title><meta name="robots" content="noindex" /></Helmet>
-      <header className="sticky top-0 z-30 border-b bg-white" style={{ borderColor: RULE }}>
-        <div className="container-page flex h-14 items-center gap-3">
-          <button type="button" aria-label="Back" onClick={() => (step > 1 && isCustomer ? (step === 3 ? go(2) : navigate("/products")) : navigate("/products"))} className="-ml-2 flex h-10 w-10 items-center justify-center rounded-full hover:bg-gray-100"><ArrowLeft className="h-5 w-5" /></button>
-          <Link to="/" aria-label="Blussit home"><img src="/img/blussit-logo-480.webp" alt="BLUSSIT" className="h-6 w-auto" /></Link>
-          <span className="ml-auto flex items-center gap-1.5 text-[12px] font-semibold" style={{ color: MUTED }}><ShieldCheck className="h-4 w-4 text-[#15803D]" aria-hidden="true" />100% Secure</span>
-        </div>
-        <ol className="container-page flex items-center justify-center gap-2 pb-3 text-[12px] font-bold uppercase tracking-wide" aria-label="Checkout steps">
-          {STEPS.map((s, i) => {
-            const n = i + 1;
-            const done = n < step;
-            return (
-              <li key={s} className="flex items-center gap-2" aria-current={n === step ? "step" : undefined} style={{ color: n <= step ? NAVY : "#9AA3B2" }}>
-                {i > 0 && <span className="h-px w-6 sm:w-12" style={{ backgroundColor: n <= step ? NAVY : RULE }} aria-hidden="true" />}
-                <span className="flex h-6 w-6 items-center justify-center rounded-full text-[11px]" style={{ backgroundColor: done ? "#15803D" : n === step ? NAVY : "#EEF0F4", color: n <= step ? "#fff" : "#9AA3B2" }}>{done ? <Check className="h-3.5 w-3.5" strokeWidth={3} /> : n}</span>
-                {s}
-              </li>
-            );
-          })}
-        </ol>
-      </header>
-      <main className="container-page pb-40 pt-5 md:pb-16 md:pt-8">{body}</main>
-      {bar}
-    </div>
+  const onBack = () => (step === 3 ? go(2) : navigate("/products"));
+  const tracker = (
+    <ol className="flex items-center justify-center gap-2 text-[12px] font-bold uppercase tracking-wide" aria-label="Checkout steps">
+      {STEPS.map((s, i) => {
+        const n = i + 1;
+        const done = n < step;
+        return (
+          <li key={s} className="flex items-center gap-2" aria-current={n === step ? "step" : undefined} style={{ color: n <= step ? NAVY : "#9AA3B2" }}>
+            {i > 0 && <span className="h-px w-6 sm:w-12" style={{ backgroundColor: n <= step ? NAVY : RULE }} aria-hidden="true" />}
+            <span className="flex h-6 w-6 items-center justify-center rounded-full text-[11px]" style={{ backgroundColor: done ? "#15803D" : n === step ? NAVY : "#EEF0F4", color: n <= step ? "#fff" : "#9AA3B2" }}>{done ? <Check className="h-3.5 w-3.5" strokeWidth={3} /> : n}</span>
+            {s}
+          </li>
+        );
+      })}
+    </ol>
   );
+  const head = <Helmet><title>Checkout | Blussit</title><meta name="robots" content="noindex" /></Helmet>;
+  // Signed in: the checkout is a page of the customer app (same bottom bar). Signed out: a focused page with just the steps.
+  const shell = (body: React.ReactNode, bar?: React.ReactNode) =>
+    isCustomer ? (
+      <ShopFrame>
+        {head}
+        <div className="mx-auto max-w-4xl pb-24 lg:pb-4">
+          <div className="mb-3 flex items-center gap-2">
+            <button type="button" aria-label="Back" onClick={onBack} className="-ml-2 flex h-10 w-10 items-center justify-center rounded-full hover:bg-gray-100"><ArrowLeft className="h-5 w-5" /></button>
+            <span className="text-[17px] font-bold">Checkout</span>
+            <span className="ml-auto flex items-center gap-1.5 text-[12px] font-semibold" style={{ color: MUTED }}><ShieldCheck className="h-4 w-4 text-[#15803D]" aria-hidden="true" />100% Secure</span>
+          </div>
+          <div className="mb-5">{tracker}</div>
+          {body}
+        </div>
+        {bar}
+      </ShopFrame>
+    ) : (
+      <div className="min-h-screen" style={{ color: NAVY, backgroundColor: "#FBFAF6" }}>
+        {head}
+        <header className="sticky top-0 z-30 border-b bg-white" style={{ borderColor: RULE }}>
+          <div className="container-page flex h-14 items-center gap-3">
+            <button type="button" aria-label="Back" onClick={onBack} className="-ml-2 flex h-10 w-10 items-center justify-center rounded-full hover:bg-gray-100"><ArrowLeft className="h-5 w-5" /></button>
+            <Link to="/" aria-label="Blussit home"><img src="/img/blussit-logo-480.webp" alt="BLUSSIT" className="h-6 w-auto" /></Link>
+            <span className="ml-auto flex items-center gap-1.5 text-[12px] font-semibold" style={{ color: MUTED }}><ShieldCheck className="h-4 w-4 text-[#15803D]" aria-hidden="true" />100% Secure</span>
+          </div>
+          <div className="container-page pb-3">{tracker}</div>
+        </header>
+        <main className="container-page pb-40 pt-5 md:pb-16 md:pt-8">{body}</main>
+        {bar}
+      </div>
+    );
 
   if (lines.length === 0) {
     return shell(
@@ -159,19 +181,6 @@ export default function CheckoutPage() {
       </div>,
     );
   }
-
-  const account = isCustomer && (
-    <div className="mb-5 flex flex-wrap items-center gap-x-4 gap-y-2 rounded-[16px] border bg-white px-4 py-3" style={{ borderColor: RULE }}>
-      <span className="flex h-9 w-9 items-center justify-center rounded-full text-[14px] font-bold text-white" style={{ backgroundColor: NAVY }}>{(user?.full_name || "U").charAt(0).toUpperCase()}</span>
-      <span className="min-w-0 flex-1 text-[14px]"><b className="block truncate">Hi, {(user?.full_name || "there").split(" ")[0]}</b><span className="text-[12px]" style={{ color: MUTED }}>Logged in{user?.phone ? ` as +91 ${user.phone.replace(/\D/g, "").slice(-10)}` : ""}</span></span>
-      <nav className="flex flex-wrap items-center gap-1.5 text-[12.5px] font-semibold" aria-label="Your account">
-        <Link to="/app/shop/orders" className="inline-flex h-8 items-center gap-1 rounded-full border px-3" style={{ borderColor: RULE }}><Package className="h-3.5 w-3.5" />Orders</Link>
-        <Link to="/app/shop/wishlist" className="inline-flex h-8 items-center gap-1 rounded-full border px-3" style={{ borderColor: RULE }}><Heart className="h-3.5 w-3.5" />Wishlist</Link>
-        <Link to="/app/profile" className="inline-flex h-8 items-center gap-1 rounded-full border px-3" style={{ borderColor: RULE }}><User className="h-3.5 w-3.5" />Profile</Link>
-        <button type="button" onClick={() => void logout()} className="inline-flex h-8 items-center gap-1 rounded-full px-2" style={{ color: MUTED }}><LogOut className="h-3.5 w-3.5" />Log Out</button>
-      </nav>
-    </div>
-  );
 
   const addressCard = (
     <div className="rounded-[20px] border-2 bg-white p-4" style={{ borderColor: NAVY }}>
@@ -201,7 +210,7 @@ export default function CheckoutPage() {
   );
 
   const bar = (label: string, onClick: () => void, disabled: boolean) => (
-    <div className="fixed inset-x-0 bottom-0 z-30 border-t bg-white px-4 pb-[max(0.75rem,env(safe-area-inset-bottom))] pt-3 shadow-[0_-8px_24px_rgba(14,26,51,0.08)] md:hidden" style={{ borderColor: RULE }}>
+    <div className={`fixed inset-x-0 border-t bg-white px-4 pt-3 shadow-[0_-8px_24px_rgba(14,26,51,0.08)] md:hidden ${isCustomer ? "bottom-[calc(4.1rem+env(safe-area-inset-bottom))] z-[41] pb-3" : "bottom-0 z-30 pb-[max(0.75rem,env(safe-area-inset-bottom))]"}`} style={{ borderColor: RULE }}>
       <div className="mx-auto flex max-w-md items-center gap-3">
         <div className="min-w-0"><p className="text-[11px] font-semibold uppercase" style={{ color: MUTED }}>Total</p><p className="text-[20px] font-bold leading-tight">{q ? INR(q.total) : "..."}</p></div>
         <button type="button" onClick={onClick} disabled={disabled} className="btn-gold h-12 min-w-0 flex-1 rounded-xl text-[15px] font-bold disabled:opacity-60" style={{ color: NAVY }}>{label}</button>
@@ -237,7 +246,6 @@ export default function CheckoutPage() {
       {step === 2 && (
         <div className="mx-auto grid max-w-4xl gap-6 md:grid-cols-[1fr_340px]">
           <div>
-            {account}
             <h1 className="mb-3 text-[24px] font-semibold" style={{ fontFamily: SERIF }}>Delivery Address</h1>
             {showCard ? addressCard : addressForm}
             {pinOk && quote?.delivery_error && <p className="mt-3 rounded-xl bg-[#FEF3F2] px-4 py-3 text-[13.5px] text-[#B42318]" role="alert">{quote.delivery_error}.{quote.allowed_states.length === 1 ? ` We deliver only within ${quote.allowed_states[0]} for now.` : ""}</p>}
@@ -250,7 +258,6 @@ export default function CheckoutPage() {
       {step === 3 && q && (
         <div className="mx-auto grid max-w-4xl gap-6 md:grid-cols-[1fr_340px]">
           <div className="space-y-5">
-            {account}
             <section aria-label="Delivering to" className="flex items-start gap-3 rounded-[16px] border bg-white p-4" style={{ borderColor: RULE }}>
               <MapPin className="mt-0.5 h-5 w-5 shrink-0" aria-hidden="true" />
               <p className="min-w-0 flex-1 text-[14px] leading-snug"><b>Deliver to {f.name}</b><br /><span style={{ color: MUTED }}>{f.line1}, {f.city}, {f.state} {f.pincode}</span></p>

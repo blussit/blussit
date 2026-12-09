@@ -11,7 +11,7 @@ export default function WishlistPage() {
   const { data, isLoading, error, refetch } = useQuery({ queryKey: ["shop-wishlist"], queryFn: shopApi.wishlist });
   return (
     <div className="mx-auto max-w-4xl space-y-5">
-      <PageHeader back="/app/shop/orders" title="Wishlist" />
+      <PageHeader back="/products" title="Wishlist" />
       {isLoading ? <Spinner /> : error ? <ErrorState message="Couldn't load your wishlist." onRetry={() => void refetch()} /> : !data?.products.length ? (
         <div className="rounded-2xl border border-dashed border-[#CFDCF0] bg-[#F7FAFF] px-6 py-10 text-center">
           <p className="font-display text-base font-bold text-[#0E1A33]">Nothing Saved Yet</p>

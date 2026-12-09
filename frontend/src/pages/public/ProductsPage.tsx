@@ -2,12 +2,12 @@ import { useEffect, useMemo, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { MessageCircle, Search, SlidersHorizontal, X } from "lucide-react";
-import { SeoPage } from "./seo/SeoKit";
+import { ShopFrame, useInApp } from "../../components/shop/ShopFrame";
+import { WishlistButton } from "../../components/shop/WishlistButton";
 import { openBlussitWhatsApp } from "../../components/public/WhatsAppFloatingButton";
 import { ProductCard } from "../../components/shop/ProductCard";
 import { ShopHero } from "../../components/shop/ShopHero";
 import { CartDrawer } from "../../components/shop/CartDrawer";
-import { ShopBottomBar } from "../../components/shop/ShopBottomBar";
 import { CartButton } from "../../components/shop/CartButton";
 import { FilterSheet } from "../../components/shop/FilterSheet";
 import { GOLD, IVORY, MUTED, NAVY, RULE, SERIF } from "../../components/shop/tokens";
@@ -17,6 +17,7 @@ import { DEFAULT_FILTERS, activeFilterCount, filterProducts, type ShopFilters } 
 
 /** /products - the Blussit shop: hero slides, search, category chips, filters, product grid, cart. */
 export default function ProductsPage() {
+  const inApp = useInApp();
   const [params, setParams] = useSearchParams();
   const [filters, setFilters] = useState<ShopFilters>({ ...DEFAULT_FILTERS, q: params.get("q") ?? "", category: params.get("cat") ?? "all" });
   const [filtersOpen, setFiltersOpen] = useState(false);
@@ -43,8 +44,8 @@ export default function ProductsPage() {
   };
 
   return (
-    <SeoPage path="/products" crumbs={[{ label: "Products", path: "/products" }]}>
-      <div className="container-page pb-16 pt-4 md:pt-6">
+    <ShopFrame seo={{ path: "/products", crumbs: [{ label: "Products", path: "/products" }] }}>
+      <div className={inApp ? "pb-6" : "container-page pb-16 pt-4 md:pt-6"}>
         {/* Search + cart */}
         <div className="flex items-center gap-2.5">
           <label className="relative min-w-0 flex-1">
@@ -64,6 +65,7 @@ export default function ProductsPage() {
               </button>
             )}
           </label>
+          <WishlistButton />
           <CartButton />
         </div>
 
@@ -188,7 +190,6 @@ export default function ProductsPage() {
 
       {filtersOpen && <FilterSheet filters={filters} onChange={setFilters} onClose={() => setFiltersOpen(false)} resultCount={shown.length} />}
       <CartDrawer />
-      <ShopBottomBar />
-    </SeoPage>
+    </ShopFrame>
   );
 }

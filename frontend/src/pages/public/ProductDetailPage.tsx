@@ -2,15 +2,14 @@ import { useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Helmet } from "react-helmet-async";
-import { BadgeCheck, Check, ChevronRight, ShoppingBag, Star } from "lucide-react";
+import { ArrowLeft, BadgeCheck, Check, ChevronRight, ShoppingBag, Star } from "lucide-react";
 import { JsonLd, SITE } from "./seo/SeoKit";
-import { PublicNavbar } from "../../components/layout/PublicNavbar";
-import { PublicFooter } from "../../components/layout/PublicFooter";
+import { ShopFrame, useInApp } from "../../components/shop/ShopFrame";
+import { WishlistButton } from "../../components/shop/WishlistButton";
 import { ProductCard, PriceBlock, Stepper } from "../../components/shop/ProductCard";
 import { ShopProductArt } from "../../components/shop/ShopProductArt";
 import { WishlistHeart } from "../../components/shop/WishlistHeart";
 import { CartDrawer } from "../../components/shop/CartDrawer";
-import { ShopBottomBar } from "../../components/shop/ShopBottomBar";
 import { CartButton } from "../../components/shop/CartButton";
 import { GOLD, IVORY, MUTED, NAVY, RULE, SERIF } from "../../components/shop/tokens";
 import { useCart } from "../../context/CartContext";
@@ -60,13 +59,9 @@ export default function ProductDetailPage() {
   const navigate = useNavigate();
   const [photo, setPhoto] = useState(0);
 
-  const shell = (children: React.ReactNode) => (
-    <div className="min-h-screen bg-white" style={{ color: NAVY }}>
-      <PublicNavbar />
-      {children}
-      <PublicFooter />
-    </div>
-  );
+  const inApp = useInApp();
+  const shell = (children: React.ReactNode) => <ShopFrame>{children}</ShopFrame>;
+  const back = () => (window.history.length > 1 ? navigate(-1) : navigate("/products"));
   if (isLoading) return shell(<main className="container-page py-24 text-center text-[14px]" style={{ color: MUTED }}>Loading</main>);
   if (isError || !p) {
     return shell(
@@ -81,17 +76,17 @@ export default function ProductDetailPage() {
   const url = `${SITE}/products/${p.slug}`;
   const images = p.images.length ? p.images : [];
   return (
-    <div className="min-h-screen bg-white" style={{ color: NAVY }}>
+    <ShopFrame>
       <Helmet>
         <title>{`${p.name} ${p.size_label} | Blussit Car Care`}</title>
         <meta name="description" content={`${p.short_description || p.description.slice(0, 140)} Buy ${p.name} from Blussit.`} />
         <link rel="canonical" href={url} />
       </Helmet>
       <JsonLd data={{ "@context": "https://schema.org", "@type": "Product", name: `${p.name} ${p.size_label}`.trim(), description: p.description || p.short_description, image: images, brand: { "@type": "Brand", name: p.brand }, ...(p.rating_count ? { aggregateRating: { "@type": "AggregateRating", ratingValue: p.rating_avg, reviewCount: p.rating_count } } : {}), offers: { "@type": "Offer", priceCurrency: "INR", price: unitPrice(p), availability: p.in_stock ? "https://schema.org/InStock" : "https://schema.org/OutOfStock", url } }} />
-      <PublicNavbar />
-      <main className="container-page pb-16 pt-5 md:pt-6">
+      <main className={inApp ? "pb-6" : "container-page pb-16 pt-5 md:pt-6"}>
         <div className="flex items-center justify-between gap-3">
-          <nav aria-label="Breadcrumb" className="min-w-0 text-[13px]" style={{ color: MUTED }}>
+          <button type="button" onClick={back} aria-label="Back" className="-ml-2 flex h-10 w-10 shrink-0 items-center justify-center rounded-full hover:bg-gray-100"><ArrowLeft className="h-5 w-5" /></button>
+          <nav aria-label="Breadcrumb" className="hidden min-w-0 flex-1 text-[13px] sm:block" style={{ color: MUTED }}>
             <ol className="flex flex-wrap items-center gap-1">
               <li><Link to="/" className="hover:underline">Home</Link></li>
               <ChevronRight className="h-3.5 w-3.5" aria-hidden="true" />
@@ -100,6 +95,8 @@ export default function ProductDetailPage() {
               <li aria-current="page" className="truncate font-semibold" style={{ color: NAVY }}>{p.name}</li>
             </ol>
           </nav>
+          <span className="flex-1 sm:hidden" />
+          <WishlistButton className="!h-11 !w-11" />
           <CartButton className="!h-11 !w-11" />
         </div>
 
@@ -187,9 +184,7 @@ export default function ProductDetailPage() {
           </section>
         )}
       </main>
-      <PublicFooter />
       <CartDrawer />
-      <ShopBottomBar />
-    </div>
+    </ShopFrame>
   );
 }

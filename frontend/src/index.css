@@ -403,8 +403,3 @@ a[class*="bg-[#E8A900]"]:hover {
   .inc-root--right.inc-open .inc-sheet { transform: none; }
   .inc-root--right:not(.inc-open) .inc-sheet { transition-duration: 0.26s; }
 }
-
-/* The shop's bottom bar is up: keep the floating Call / WhatsApp buttons clear of it on phones. */
-@media (max-width: 767px) {
-  html[data-shopbar] .floating-contact { bottom: 5.5rem; }
-}
