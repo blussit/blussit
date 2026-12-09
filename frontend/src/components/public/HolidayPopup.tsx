@@ -108,7 +108,7 @@ export function HolidayCard({
       <button
         type="button"
         onClick={onBook}
-        className="mt-5 flex h-[50px] w-full items-center justify-center gap-2 rounded-[14px] bg-[#FFD21F] px-4 font-display text-[16px] font-bold text-[#0E1A33] shadow-[0_8px_20px_-10px_rgba(232,169,0,0.7)] transition hover:bg-[#F5C400] active:scale-[0.99]"
+        className="mt-5 flex h-[50px] w-full items-center justify-center gap-2 rounded-[14px] btn-gold px-4 font-display text-[16px] font-bold text-[#0E1A33] shadow-[0_8px_20px_-10px_rgba(232,169,0,0.7)] transition hover:bg-[#F5C400] active:scale-[0.99]"
       >
         Book For {holiday.resume_day}
         <ArrowRight className="h-[18px] w-[18px]" strokeWidth={2.4} />

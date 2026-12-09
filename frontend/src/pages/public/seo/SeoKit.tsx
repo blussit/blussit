@@ -105,7 +105,7 @@ export function PageHero({ eyebrow, title, intro, children }: { eyebrow?: string
 export function BookButtons({ bookHref, label = "Book Now" }: { bookHref: string; label?: string }) {
   return (
     <div className="mt-6 flex flex-wrap gap-3">
-      <Link to={bookHref} className="inline-flex h-12 items-center justify-center rounded-full bg-[#FFD21F] px-7 text-[15px] font-bold shadow-sm hover:bg-[#F5C400]" style={{ color: NAVY }}>
+      <Link to={bookHref} className="inline-flex h-12 items-center justify-center rounded-full btn-gold px-7 text-[15px] font-bold shadow-sm " style={{ color: NAVY }}>
         {label}
       </Link>
       <a
@@ -180,7 +180,7 @@ export function CtaBand({ bookHref, title = "Book A Doorstep Wash In Indore", te
         <div className="rounded-[24px] px-6 py-9 text-white md:px-10 md:py-12" style={{ backgroundColor: NAVY }}>
           <h2 className="font-display text-[24px] font-extrabold leading-[1.15] sm:text-[30px]">{title}</h2>
           <p className="mt-2 max-w-xl text-[15px] leading-[1.6] text-white/75">{text}</p>
-          <Link to={bookHref} className="mt-6 inline-flex h-12 items-center justify-center rounded-full bg-[#FFD21F] px-7 text-[15px] font-bold hover:bg-[#F5C400]" style={{ color: NAVY }}>
+          <Link to={bookHref} className="mt-6 inline-flex h-12 items-center justify-center rounded-full btn-gold px-7 text-[15px] font-bold " style={{ color: NAVY }}>
             Book Now
           </Link>
         </div>

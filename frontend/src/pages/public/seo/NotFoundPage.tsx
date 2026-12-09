@@ -26,7 +26,7 @@ export default function NotFoundPage() {
           This page doesn't exist. You can book a doorstep wash, see our services, or go back to the home page.
         </p>
         <div className="mt-7 flex flex-wrap justify-center gap-3">
-          <Link to="/book" className="inline-flex h-12 items-center rounded-full bg-[#FFD21F] px-7 text-[15px] font-bold" style={{ color: NAVY }}>
+          <Link to="/book" className="inline-flex h-12 items-center rounded-full btn-gold px-7 text-[15px] font-bold" style={{ color: NAVY }}>
             Book A Wash
           </Link>
           <Link to="/services" className="inline-flex h-12 items-center rounded-full border border-[#D6DEEA] px-6 text-[15px] font-semibold">

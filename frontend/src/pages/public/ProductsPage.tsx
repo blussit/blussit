@@ -84,7 +84,7 @@ export default function ProductsPage() {
           <button
             type="button"
             onClick={() => openBlussitWhatsApp("Hi Blussit, can you help me choose car care products?")}
-            className="mt-5 inline-flex min-h-12 items-center gap-2 rounded-xl bg-[#FFD21F] px-6 text-[15px] font-bold shadow-[0_8px_20px_rgba(255,200,0,0.28)] transition-transform hover:-translate-y-0.5"
+            className="mt-5 inline-flex min-h-12 items-center gap-2 rounded-xl btn-gold px-6 text-[15px] font-bold shadow-[0_8px_20px_rgba(255,200,0,0.28)] transition-transform hover:-translate-y-0.5"
             style={{ color: NAVY }}
           >
             <MessageCircle className="h-5 w-5" aria-hidden="true" />
