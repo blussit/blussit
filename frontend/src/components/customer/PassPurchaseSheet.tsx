@@ -73,8 +73,15 @@ export function PassPurchaseSheet({
   const types = useMemo(() => {
     const all = (vehicleTypes || []).filter((t) => t.is_active !== false).sort((a, b) => a.display_order - b.display_order);
     const allowed = plan?.vehicle_types || [];
-    return allowed.length ? all.filter((t) => allowed.includes(t.id)) : all;
-  }, [vehicleTypes, plan]);
+    const sold = allowed.length ? all.filter((t) => allowed.includes(t.id)) : all;
+    // Once the catalogue is in, hide types none of this plan's washes is offered for.
+    const catalogue = servicesData?.data;
+    if (!catalogue) return sold;
+    const ids = plan?.included_service_ids || [];
+    const onMenu = ids.length ? catalogue.filter((s) => ids.includes(s.id)) : catalogue;
+    const withWash = sold.filter((t) => baseGroups(onMenu, t.id).length > 0);
+    return withWash.length ? withWash : sold;
+  }, [vehicleTypes, plan, servicesData]);
 
   // The services this pass may cover: the plan's own menu, narrowed to what
   // is actually offered for the chosen type. baseGroups collapses variant
@@ -93,6 +100,11 @@ export function PassPurchaseSheet({
     if (!servicesData || !vehicleTypes) return;
     if (serviceId && !menu.some((s) => s.id === serviceId)) setServiceId(null);
   }, [menu, serviceId, servicesData, vehicleTypes]);
+
+  // A plan with only one wash on offer: nothing to choose, so it's picked.
+  useEffect(() => {
+    if (open && menu.length === 1 && !serviceId) setServiceId(menu[0].id);
+  }, [open, menu, serviceId]);
 
   // Each opening starts from the prefill ("Buy again") or a clean sheet.
   const prefillType = prefill?.vehicleType ?? null;
@@ -131,7 +143,7 @@ export function PassPurchaseSheet({
         {/* ---- 1. Which vehicle type ---- */}
         <div>
           <p className="text-sm font-semibold text-[#0E1A33]">1. Which Vehicle Is This Pass For?</p>
-          <p className="mt-0.5 text-xs text-gray-500">Just the type — it applies to any {chosenType ? chosenType.name.toLowerCase() : "vehicle of that type"} you book.</p>
+          <p className="mt-0.5 text-xs text-gray-500">Just the type — it applies to any {chosenType ? titleCase(chosenType.name) : "vehicle of that type"} you book.</p>
           <div className="mt-2.5 flex flex-wrap gap-2">
             {types.map((t) => (
               <button

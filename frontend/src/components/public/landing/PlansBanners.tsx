@@ -31,12 +31,12 @@ export function PlansBanners({ id = "plans" }: { id?: string }) {
                 decoding="async"
                 className={`pointer-events-none absolute inset-y-0 right-0 h-full w-[58%] object-cover [mask-image:linear-gradient(to_right,transparent,#000_55%)] transition-transform duration-700 group-hover:scale-105 ${dark ? "opacity-45 mix-blend-luminosity" : "opacity-80"}`}
               />
-              <span className="relative z-10 flex min-w-0 items-center gap-4">
-                <span className={`flex h-14 w-14 shrink-0 items-center justify-center rounded-2xl ${dark ? "bg-white/15 ring-1 ring-white/25" : "bg-white shadow-[0_4px_14px_rgba(10,102,240,0.16)]"}`}>
+              <span className="relative z-10 flex min-w-0 items-center gap-4 max-[359px]:gap-3">
+                <span className={`flex h-14 w-14 max-[359px]:h-12 max-[359px]:w-12 shrink-0 items-center justify-center rounded-2xl ${dark ? "bg-white/15 ring-1 ring-white/25" : "bg-white shadow-[0_4px_14px_rgba(10,102,240,0.16)]"}`}>
                   <Icon className={`h-7 w-7 ${dark ? "text-white" : "text-[#0A66F0]"}`} strokeWidth={1.9} aria-hidden="true" />
                 </span>
                 <span className="min-w-0">
-                  <span className="block font-display text-[21px] font-extrabold leading-tight md:text-[24px]">{title}</span>
+                  <span className="block font-display text-[21px] max-[359px]:text-[19px] font-extrabold leading-tight md:text-[24px]">{title}</span>
                 </span>
               </span>
               <span className={`relative z-10 ml-auto flex h-10 w-10 shrink-0 items-center justify-center rounded-full transition-transform group-hover:translate-x-0.5 ${dark ? "bg-white text-[#0A3FA8]" : "bg-[#0A66F0] text-white"}`} aria-hidden="true">

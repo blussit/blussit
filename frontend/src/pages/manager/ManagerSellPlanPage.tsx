@@ -14,7 +14,8 @@ import { getErrorMessage } from "../../lib/api-client";
 import { baseGroups } from "../../lib/serviceMix";
 import { validateIndianMobile } from "../../lib/validators";
 import { carAndService, toTitle } from "../../lib/titleCase";
-import type { SubscriptionPlan } from "../../types";
+import { passFromPrice } from "../../lib/passPricing";
+import type { Service, SubscriptionPlan, VehicleTypeOption } from "../../types";
 
 type DiscountMode = "none" | "amount" | "coupon";
 
@@ -112,8 +113,15 @@ export default function ManagerSellPlanPage() {
   const types = useMemo(() => {
     const all = (vehicleTypes || []).filter((t) => t.is_active !== false).sort((a, b) => a.display_order - b.display_order);
     const allowed = plan?.vehicle_types || [];
-    return allowed.length ? all.filter((t) => allowed.includes(t.id)) : all;
-  }, [vehicleTypes, plan]);
+    const sold = allowed.length ? all.filter((t) => allowed.includes(t.id)) : all;
+    // Hide types none of this plan's washes is offered for (e.g. Bike on a car-wash plan).
+    const catalogue = servicesData?.data;
+    if (!catalogue) return sold;
+    const ids = plan?.included_service_ids || [];
+    const onMenu = ids.length ? catalogue.filter((s) => ids.includes(s.id)) : catalogue;
+    const withWash = sold.filter((t) => baseGroups(onMenu, t.id).length > 0);
+    return withWash.length ? withWash : sold;
+  }, [vehicleTypes, plan, servicesData]);
 
   // The services this pass may cover, narrowed to what's actually offered
   // for the chosen type — same collapsing logic the customer sheet uses.
@@ -140,6 +148,14 @@ export default function ManagerSellPlanPage() {
   }, [types, vehicleType]);
   useEffect(() => {
     if (serviceId && !menu.some((s) => s.id === serviceId)) setServiceId(null);
+  }, [menu, serviceId]);
+  // A failed attempt's message belongs to that attempt — drop it when the way of paying changes.
+  useEffect(() => {
+    setError("");
+  }, [paymentMethod, recurring]);
+  // One wash on the plan: nothing to choose, so it's picked.
+  useEffect(() => {
+    if (!serviceId && menu.length === 1) setServiceId(menu[0].id);
   }, [menu, serviceId]);
   useEffect(() => {
     if (recurring) setDiscountMode("none");
@@ -579,7 +595,7 @@ export default function ManagerSellPlanPage() {
         </div>
       )}
 
-      <ActivePlansList plans={plans} canDiscontinue={user?.role === "admin"} />
+      <ActivePlansList plans={plans} services={servicesData?.data || []} vehicleTypes={vehicleTypes} canDiscontinue={user?.role === "admin"} />
     </div>
   );
 }
@@ -587,7 +603,7 @@ export default function ManagerSellPlanPage() {
 /** The plans on sale right now. "Stop selling" is ADMIN-only (a plan is sold
  * by every center, so the server refuses a manager) — managers just see the
  * list. */
-function ActivePlansList({ plans, canDiscontinue }: { plans: SubscriptionPlan[] | undefined; canDiscontinue: boolean }) {
+function ActivePlansList({ plans, services, vehicleTypes, canDiscontinue }: { plans: SubscriptionPlan[] | undefined; services: Service[]; vehicleTypes: VehicleTypeOption[] | undefined; canDiscontinue: boolean }) {
   const queryClient = useQueryClient();
   const { push: pushToast } = useToast();
   const confirm = useConfirm();
@@ -616,7 +632,15 @@ function ActivePlansList({ plans, canDiscontinue }: { plans: SubscriptionPlan[] 
           <div key={p.id} className="flex items-center justify-between gap-3 px-4 py-3">
             <div className="min-w-0">
               <p className="truncate text-sm font-medium text-[#0E1A33]">{toTitle(p.name)}</p>
-              <p className="text-xs text-[var(--color-text-secondary)]">₹{p.discounted_price ?? p.price} · {toTitle(p.billing_cycle)}</p>
+              {(() => {
+                // The real pass price depends on the car and the wash — show the lowest, like the admin list.
+                const from = passFromPrice(p, services, vehicleTypes);
+                return (
+                  <p className="text-xs text-[var(--color-text-secondary)]">
+                    {from != null ? `From ₹${from}` : `₹${p.discounted_price ?? p.price}`} · {toTitle(p.billing_cycle)} · {p.total_service_count} {p.total_service_count === 1 ? "Wash" : "Washes"}
+                  </p>
+                );
+              })()}
             </div>
             <div className="flex items-center gap-2">
               <Badge tone="success">Active</Badge>

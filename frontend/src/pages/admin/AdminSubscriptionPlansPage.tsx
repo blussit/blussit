@@ -198,14 +198,14 @@ export default function AdminSubscriptionPlansPage() {
 
   return (
     <div className="space-y-6">
-      <div className="flex items-center justify-between">
-        <div>
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="min-w-0 flex-1 basis-60">
           <h1 className="text-2xl font-bold text-[var(--color-text-primary)]">Subscription Plans</h1>
           <p className="mt-1 text-sm text-[var(--color-text-secondary)]">
             Define what each plan actually covers — e.g. 4 normal washes + 1 deep clean + 1 foaming per month.
           </p>
         </div>
-        <Button onClick={() => setOpen(true)}>
+        <Button className="shrink-0 whitespace-nowrap" onClick={() => setOpen(true)}>
           <Plus className="h-4 w-4" /> Add Plan
         </Button>
       </div>
@@ -270,7 +270,7 @@ export default function AdminSubscriptionPlansPage() {
                   title={p.is_active ? "Deactivate" : "Activate"}
                   isLoading={toggleActiveMutation.isPending}
                   onClick={async () => {
-                    if (p.is_active && !(await confirm({ title: `Deactivate "${toTitle(p.name)}"?`, message: "It disappears from the booking pages until you activate it again.", confirmLabel: "Deactivate", tone: "danger" }))) return;
+                    if (p.is_active && !(await confirm({ title: `Deactivate "${toTitle(p.name)}"?`, message: "It stops being sold until you activate it again. Customers who already have it keep it.", confirmLabel: "Deactivate", tone: "danger" }))) return;
                     toggleActiveMutation.mutate(p);
                   }}
                 >

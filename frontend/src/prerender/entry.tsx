@@ -58,6 +58,8 @@ const FULL_ROUTES: { pattern: RegExp; data: QueryName[] }[] = [
   { pattern: /^\/services\/[a-z0-9-]+$/, data: SERVICES_DATA },
   { pattern: /^\/doorstep-car-wash-indore$/, data: SERVICES_DATA },
   { pattern: /^\/plans$/, data: ["plans", "services", "vehicleTypes", "societyPitch"] },
+  { pattern: /^\/plans\/monthly$/, data: ["plans", "services", "vehicleTypes"] },
+  { pattern: /^\/plans\/society$/, data: ["societyPitch"] },
   // The policies are trust content people (and Google) read in full.
   { pattern: /^\/service-policy$/, data: SERVICES_DATA },
   { pattern: /^\/cancellation-policy$/, data: ["policy"] },

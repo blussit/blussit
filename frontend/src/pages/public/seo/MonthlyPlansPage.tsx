@@ -1,30 +1,32 @@
 import { Link } from "react-router-dom";
-import { PlansShowcase } from "../../../components/public/landing/PlansShowcase";
+import { CustomPlanStrip, MONTHLY_STEPS, MonthlyPlanPicker, PlanSteps } from "../../../components/public/landing/PlansShowcase";
 import { PLANS_FAQS } from "../../../seo/content";
-import { BLUE, CtaBand, FaqList, MUTED, PageHero, SeoPage, Section, useBookHref } from "./SeoKit";
+import { BLUE, FaqList, MUTED, PageHero, SeoPage, Section } from "./SeoKit";
 
-/** /plans/monthly - the Monthly Pass in detail (and a custom plan for more cars), opened from the landing's Monthly Plans banner. */
+/** /plans/monthly - pick a car type, see one card per plan, subscribe. */
 export default function MonthlyPlansPage() {
-  const bookHref = useBookHref();
   return (
     <SeoPage path="/plans/monthly" crumbs={[{ label: "Plans", path: "/plans" }, { label: "Monthly Plans", path: "/plans/monthly" }]}>
-      <PageHero
-        eyebrow="Monthly Plans"
-        title="Keep Your Car Clean, Every Month"
-        intro="A Monthly Pass covers one car with a set number of doorstep washes, so you don't book and pay for every wash. Need more cars or a fixed schedule? Ask for a custom plan."
-      />
-      <PlansShowcase only={["monthly", "custom"]} />
+      <PageHero eyebrow="Monthly Plans" title="Keep Your Car Clean, Every Month" intro="Pick your car, pick a plan. A set number of doorstep washes every month, at one fixed price." />
+      <section className="container-page pb-10 md:pb-14">
+        <MonthlyPlanPicker />
+      </section>
+      <Section title="How It Works" tint>
+        <PlanSteps steps={MONTHLY_STEPS} />
+      </Section>
+      <Section title="Need Something Else?">
+        <CustomPlanStrip other={{ to: "/plans/society", label: "Society Plans", text: "A captain washes the cars in your housing society every morning." }} />
+      </Section>
       <Section title="Plan Questions" tint>
         <FaqList faqs={PLANS_FAQS} />
         <p className="mt-5 text-[15px]" style={{ color: MUTED }}>
-          Looking for daily washes in your housing society?{" "}
-          <Link to="/plans/society" className="font-semibold underline" style={{ color: BLUE }}>
-            See Society Plans
+          Want a single wash instead?{" "}
+          <Link to="/services" className="font-semibold underline" style={{ color: BLUE }}>
+            See All Services And Prices
           </Link>
           .
         </p>
       </Section>
-      <CtaBand bookHref={bookHref} />
     </SeoPage>
   );
 }

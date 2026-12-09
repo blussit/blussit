@@ -1,181 +1,436 @@
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { useNavigate } from "react-router-dom";
-import { ArrowRight, Droplet, Car, CalendarCheck, Users, CalendarClock, FileText } from "lucide-react";
-import type { LucideIcon } from "lucide-react";
+import { Link, useNavigate } from "react-router-dom";
+import { ArrowRight, Building2, CalendarCheck, Check, CarFront, Users } from "lucide-react";
+import type { ReactNode } from "react";
 import { subscriptionApi } from "../../../api/engagement";
 import { catalogApi, vehicleTypeApi } from "../../../api/catalog";
+import { societyLeadApi } from "../../../api/society";
 import { useAuth } from "../../../context/AuthContext";
 import { CustomPlanEnquiryModal } from "../../shared/CustomPlanEnquiryModal";
-import { bikeTypeIds } from "../../../lib/serviceMix";
-import { cheapestMonthlyPassPrice } from "../../../lib/passPricing";
-import { SocietyRequestCard } from "./SocietyRequestCard";
-
-const MONTHLY_IMG = "/img/plans-card1-800.webp";
-const CUSTOM_IMG = "/img/plans-card2-800.webp";
+import { baseGroups, bikeTypeIds } from "../../../lib/serviceMix";
+import { passPriceFor } from "../../../lib/passPricing";
+import type { Service, SubscriptionPlan } from "../../../types";
+import { SocietyRequestModal } from "./SocietyRequestCard";
+import { INR, parseIncludes, titleCase } from "./shared";
 
 /**
- * Three cards, always: the monthly pass, housing societies, and a custom plan.
- * A pass is bought for ONE car and covers ONE wash, so the price is only a "from".
+ * The three plan pages (/plans, /plans/monthly, /plans/society) are built from
+ * the same few blocks so they look like one family: a car-type picker with one
+ * card per plan, three plain steps, and a small "need something else" strip.
+ * Every price here is the shop-window figure from lib/passPricing (the server
+ * quotes the real one at checkout), never typed in.
  */
-type PlanKind = "monthly" | "society" | "custom";
+const NAVY = "#0E1A33";
+const BLUE = "#0A66F0";
+const MUTED = "#5F6878";
+const FALLBACK_SOCIETY_FROM = 1649;
 
-/** `only` shows just some of the cards (the Monthly Plans and Society Plans pages); no `only` = all three. */
-export function PlansShowcase({ id = "plans", only }: { id?: string; showEmpty?: boolean; only?: PlanKind[] }) {
-  const show = (k: PlanKind) => !only || only.includes(k);
+const CARD = "rounded-[20px] border border-[#E4E9F1] bg-white shadow-[0_6px_22px_rgba(15,30,60,0.05)]";
+const GOLD_BTN = "btn-gold inline-flex h-12 w-full items-center justify-center gap-2 rounded-full px-6 text-[15px] font-bold";
+const OUTLINE_BTN =
+  "inline-flex h-12 w-full items-center justify-center gap-2 rounded-full border border-[#D6DEEA] bg-white px-6 text-[15px] font-semibold transition hover:border-[#0E1A33] sm:w-auto";
+
+/** What one plan costs for one car type: the cheapest of the washes it offers for that type. */
+interface PlanOption {
+  plan: SubscriptionPlan;
+  washes: Service[];
+  price: number;
+  /** True when the plan offers several washes at different prices. */
+  varies: boolean;
+}
+
+function useMonthlyPlans() {
+  const plansQ = useQuery({ queryKey: ["public-plans"], queryFn: () => subscriptionApi.plans(true) });
+  const servicesQ = useQuery({ queryKey: ["public-services"], queryFn: () => catalogApi.services({ page_size: 100 }) });
+  const typesQ = useQuery({ queryKey: ["vehicle-types"], queryFn: () => vehicleTypeApi.list() });
+
+  return useMemo(() => {
+    const services = servicesQ.data?.data ?? [];
+    const bikes = bikeTypeIds(typesQ.data);
+    const plans = (plansQ.data ?? []).filter((p) => p.is_active !== false && (p.billing_cycle || "monthly") === "monthly");
+    const types = (typesQ.data ?? [])
+      .filter((t) => t.is_active !== false && !bikes.has(t.id))
+      .sort((a, b) => (a.display_order ?? 0) - (b.display_order ?? 0));
+
+    const optionFor = (plan: SubscriptionPlan, typeId: string): PlanOption | null => {
+      if (plan.vehicle_types?.length && !plan.vehicle_types.includes(typeId)) return null;
+      const ids = plan.included_service_ids ?? [];
+      const menu = ids.length ? services.filter((s) => ids.includes(s.id)) : services;
+      const washes = baseGroups(menu, typeId).map((g) => g.primary);
+      if (!washes.length) return null;
+      const prices = washes.map((s) => passPriceFor(plan, s, typeId));
+      const price = Math.min(...prices);
+      return { plan, washes, price, varies: new Set(prices).size > 1 };
+    };
+
+    // Only car types somebody can actually buy a pass for.
+    const sellable = types.filter((t) => plans.some((p) => optionFor(p, t.id)));
+    return {
+      loading: plansQ.isLoading || servicesQ.isLoading || typesQ.isLoading,
+      plans,
+      types: sellable,
+      optionFor,
+    };
+  }, [plansQ.data, plansQ.isLoading, servicesQ.data, servicesQ.isLoading, typesQ.data, typesQ.isLoading]);
+}
+
+/** The cheapest monthly pass for any car, for the "From ₹X" on the /plans overview. */
+export function useMonthlyFromPrice(): number | null {
+  const { plans, types, optionFor } = useMonthlyPlans();
+  const prices = plans.flatMap((p) => types.map((t) => optionFor(p, t.id)?.price).filter((x): x is number => x != null));
+  return prices.length ? Math.min(...prices) : null;
+}
+
+/** Car-type chips, then one card per monthly plan priced for that car. */
+export function MonthlyPlanPicker({ id = "monthly-plans" }: { id?: string }) {
   const navigate = useNavigate();
   const { user } = useAuth();
-  const [enquiryOpen, setEnquiryOpen] = useState(false);
+  const { loading, plans, types, optionFor } = useMonthlyPlans();
+  const [picked, setPicked] = useState<string | null>(null);
+  const typeId = picked && types.some((t) => t.id === picked) ? picked : types[0]?.id;
 
-  const { data: plans, isLoading } = useQuery({ queryKey: ["public-plans"], queryFn: () => subscriptionApi.plans(true) });
-  const { data: servicesData } = useQuery({
-    queryKey: ["public-services"],
-    queryFn: () => catalogApi.services({ page_size: 100 }),
-  });
-  const { data: vehicleTypes } = useQuery({ queryKey: ["vehicle-types"], queryFn: () => vehicleTypeApi.list() });
+  const subscribe = (planId: string) => {
+    const target = `/app/subscriptions?plan=${encodeURIComponent(planId)}${typeId ? `&type=${encodeURIComponent(typeId)}` : ""}`;
+    if (user?.role === "customer") navigate(target);
+    else {
+      const [pathname, search] = target.split("?");
+      navigate("/login", { state: { from: { pathname, search: `?${search}` } } });
+    }
+  };
 
-  const services = servicesData?.data ?? [];
-  const active = (plans ?? []).filter((p) => p.is_active !== false);
+  if (loading) {
+    return (
+      <div id={id} className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3" aria-hidden="true">
+        {[0, 1, 2].map((i) => (
+          <div key={i} className={`${CARD} h-[320px] animate-pulse`} />
+        ))}
+      </div>
+    );
+  }
 
-  // No monthly pass on sale: the cards will still render (showing fallback pricing if needed),
-  // so the user can always see the Monthly Pass and Custom Plan options alongside the Society block.
+  if (!plans.length || !types.length || !typeId) {
+    return (
+      <div id={id} className={`${CARD} p-6 text-center`}>
+        <p className="font-display text-[18px] font-extrabold">Monthly Plans Are Not On Sale Right Now</p>
+        <p className="mt-1 text-[14.5px]" style={{ color: MUTED }}>
+          Ask for a custom plan and we will call you back.
+        </p>
+      </div>
+    );
+  }
 
-  const choose = () =>
-    user?.role === "customer" ? navigate("/app/subscriptions") : navigate("/login", { state: { from: { pathname: "/app/subscriptions" } } });
-
-  // Bike-only vehicle types are excluded so the headline always reflects a car wash.
-  const bikeIds = bikeTypeIds(vehicleTypes);
-
-  // Per MONTH: a quarterly/yearly plan's count (12, 48) isn't a monthly figure.
-  const maxWashesAMonth = Math.max(0, ...active.filter((p) => (p.billing_cycle || "monthly") === "monthly").map((p) => p.total_service_count || 0));
-  // The real, buyable minimum from the live plans (pre-rendered into the
-  // HTML at build time) — never a typed-in figure. No plan on sale: no price.
-  const fromPrice = cheapestMonthlyPassPrice(active, services, vehicleTypes, bikeIds);
-  const washesLine = maxWashesAMonth > 0 ? `Up to ${maxWashesAMonth} washes a month` : "Washes every month";
+  const options = plans.map((p) => optionFor(p, typeId)).filter((o): o is PlanOption => !!o);
 
   return (
-    <section id={id || "plans"} className="bg-white pt-4 pb-4 md:pt-6 md:pb-6 lg:pt-8 lg:pb-8">
-      <div className="mx-auto w-full max-w-[1440px] px-4 md:px-6">
-        {/* Header */}
-        {!only && <h2 className="font-display text-[26px] font-extrabold leading-[1.15] text-[#071A3D] sm:text-[30px] lg:text-[34px]">Plans</h2>}
-
-        {/* Cards */}
-        {/* Three equal columns, equal heights — every button lines up on one row. */}
-        <div className={`hide-scrollbar -mx-4 mt-5 flex snap-x snap-mandatory items-stretch gap-4 overflow-x-auto px-4 pb-3 sm:mx-0 sm:grid ${only ? "sm:grid-cols-[repeat(auto-fit,minmax(290px,420px))]" : "sm:grid-cols-[repeat(auto-fit,minmax(290px,1fr))]"} sm:gap-5 sm:overflow-visible sm:px-0 sm:pb-0 lg:mt-7 lg:gap-6 [&>*]:w-[84%] [&>*]:shrink-0 [&>*]:snap-start sm:[&>*]:w-auto sm:[&>*]:shrink`}>
-          {!show("monthly") ? null : isLoading ? (
-            <div className="h-[380px] animate-pulse rounded-[22px] lg:h-full border border-[#E4E9F0] bg-white" aria-hidden="true" />
-          ) : (
-            <div className="group relative flex flex-col overflow-hidden rounded-[22px] border border-[#E4E9F0] bg-white text-[#071A3D] shadow-[0_6px_22px_rgba(15,30,60,0.05)] sm:flex-row lg:h-full lg:flex-col">
-              <div className="relative z-10 flex flex-1 flex-col p-5 sm:w-[56%] sm:flex-none sm:p-6 lg:w-full lg:flex-1 lg:p-7">
-                <h3 className="font-display text-[22px] font-extrabold leading-tight sm:text-[26px]">Monthly Pass</h3>
-
-                {fromPrice != null && (
-                  <div className="mt-1.5 flex items-baseline gap-1.5">
-                    <span className="text-[13px] text-[#64748B]">From</span>
-                    <span className="font-display text-[36px] font-extrabold leading-none text-[#1677FF] sm:text-[40px]">₹{fromPrice}</span>
-                    <span className="text-[13px] text-[#64748B]">/ Month</span>
-                  </div>
-                )}
-
-                <ul className="my-3 space-y-1.5">
-                  <PlanLine Icon={Droplet} title="Choose Your Service" />
-                  <PlanLine Icon={Car} title="One Car Per Pass" sub={washesLine} />
-                  <PlanLine Icon={CalendarCheck} title="At Your Doorstep" />
-                </ul>
-
-                <button
-                  type="button"
-                  onClick={choose}
-                  className="mt-auto inline-flex w-full items-center justify-center gap-2 rounded-full border border-[#1677FF]/50 bg-white py-3 text-[14.5px] font-bold text-[#1677FF] transition-all duration-200 hover:-translate-y-0.5 hover:bg-[#F4F8FF]"
-                >
-                  Subscribe Now
-                  <ArrowRight className="h-4 w-4" strokeWidth={2.5} />
-                </button>
-              </div>
-
-              <div
-                className="relative order-first h-[160px] w-full shrink-0 overflow-hidden [mask-image:linear-gradient(to_bottom,black_55%,transparent)] sm:absolute sm:inset-y-0 sm:right-0 sm:order-none sm:h-auto sm:w-[52%] sm:[mask-image:linear-gradient(to_right,transparent,black_48%)] lg:relative lg:h-[180px] lg:w-full lg:order-first lg:[mask-image:linear-gradient(to_bottom,black_55%,transparent)]"
-              >
-                {/* An <img>, not a CSS background: it's below the fold, and a
-                    background downloads at once — stealing bandwidth from the
-                    hero photo on a phone. Lazy, it waits until scrolled near. */}
-                <img
-                  src={MONTHLY_IMG}
-                  alt="Monthly car wash plan card"
-                  loading="lazy"
-                  decoding="async"
-                  className="absolute inset-0 h-full w-full object-cover object-center transition-transform duration-700 group-hover:scale-105"
-                />
-              </div>
-            </div>
-          )}
-
-          {show("society") && <SocietyRequestCard />}
-
-          {/* Custom plan */}
-          {show("custom") && (
-          <div id="custom-plan" className="group relative flex scroll-mt-24 flex-col overflow-hidden rounded-[22px] border border-[#E4E9F0] bg-white text-[#071A3D] shadow-[0_6px_22px_rgba(15,30,60,0.05)] sm:flex-row lg:h-full lg:flex-col">
-            <div className="relative z-10 flex flex-1 flex-col p-5 sm:w-[56%] sm:flex-none sm:p-6 lg:w-full lg:flex-1 lg:p-7">
-              <h3 className="font-display text-[22px] font-extrabold leading-tight sm:text-[24px]">Custom Plan</h3>
-              <p className="mt-1 text-[13px] leading-snug text-[#64748B]">
-                More cars or a fixed schedule? We'll build a plan for you.
-              </p>
-
-              <ul className="mb-5 mt-5 space-y-3">
-                <PlanLine Icon={Users} title="Any Number Of Vehicles" />
-                <PlanLine Icon={CalendarClock} title="Your Own Schedule" />
-                <PlanLine Icon={FileText} title="We Call You Back" />
-              </ul>
-
-              <button
-                type="button"
-                onClick={() => setEnquiryOpen(true)}
-                className="mt-auto inline-flex w-full items-center justify-center gap-2 rounded-full border border-[#1677FF]/50 bg-white py-3 text-[14.5px] font-bold text-[#1677FF] transition-all duration-200 hover:-translate-y-0.5 hover:bg-[#F4F8FF]"
-              >
-                Request Custom Plan
-                <ArrowRight className="h-4 w-4" strokeWidth={2.5} />
-              </button>
-            </div>
-
-            <div
-                className="relative order-first h-[160px] w-full shrink-0 overflow-hidden [mask-image:linear-gradient(to_bottom,black_55%,transparent)] sm:absolute sm:inset-y-0 sm:right-0 sm:order-none sm:h-auto sm:w-[52%] sm:[mask-image:linear-gradient(to_right,transparent,black_48%)] lg:relative lg:h-[180px] lg:w-full lg:order-first lg:[mask-image:linear-gradient(to_bottom,black_55%,transparent)]"
-              >
-                {/* An <img>, not a CSS background: it's below the fold, and a
-                    background downloads at once — stealing bandwidth from the
-                    hero photo on a phone. Lazy, it waits until scrolled near. */}
-                <img
-                  src={CUSTOM_IMG}
-                  alt="Custom multi-car plan card"
-                  loading="lazy"
-                  decoding="async"
-                  className="absolute inset-0 h-full w-full object-cover object-center transition-transform duration-700 group-hover:scale-105"
-                />
-              </div>
-          </div>
-          )}
-        </div>
+    <div id={id}>
+      <p className="text-[13px] font-extrabold uppercase tracking-[0.08em]" style={{ color: MUTED }}>
+        Your Car
+      </p>
+      <div role="group" aria-label="Car type" className="mt-2.5 flex flex-wrap gap-2">
+        {types.map((t) => {
+          const on = t.id === typeId;
+          return (
+            <button
+              key={t.id}
+              type="button"
+              aria-pressed={on}
+              onClick={() => setPicked(t.id)}
+              className={`inline-flex h-11 items-center gap-2 rounded-full border px-4 text-[14.5px] font-semibold transition-colors ${
+                on ? "border-[#0A66F0] bg-[#EEF4FF] text-[#0E1A33]" : "border-[#D6DEEA] bg-white text-[#3A4660] hover:border-[#0E1A33]"
+              }`}
+            >
+              <CarFront className="h-4 w-4" aria-hidden="true" style={{ color: on ? BLUE : MUTED }} />
+              {titleCase(t.name)}
+              {on && <Check className="h-4 w-4" style={{ color: BLUE }} aria-hidden="true" />}
+            </button>
+          );
+        })}
       </div>
 
-      <CustomPlanEnquiryModal
-        open={enquiryOpen}
-        onClose={() => setEnquiryOpen(false)}
-        defaultName={user?.full_name}
-        defaultPhone={user?.phone}
-      />
-    </section>
+      <div className="mt-6 grid gap-4 sm:grid-cols-2 lg:grid-cols-3 lg:gap-5">
+        {options.map((o) => (
+          <PlanCard key={o.plan.id} option={o} onSubscribe={() => subscribe(o.plan.id)} />
+        ))}
+      </div>
+      <p className="mt-4 text-[13.5px]" style={{ color: MUTED }}>
+        Paid online when you subscribe. Add-ons are extra. Unused washes do not carry over.
+      </p>
+    </div>
   );
 }
 
-function PlanLine({ Icon, title, sub }: { Icon: LucideIcon; title: string; sub?: string }) {
+function PlanCard({ option, onSubscribe }: { option: PlanOption; onSubscribe: () => void }) {
+  const { plan, washes, price, varies } = option;
+  const visits = plan.total_service_count || 1;
+  const single = washes.length === 1 ? washes[0] : null;
+  const items = single ? parseIncludes(single.description).items.slice(0, 4) : [];
+  const summary = single ? parseIncludes(single.description).summary : null;
   return (
-    <li className="flex items-center gap-3">
-      <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-[#EEF4FF]">
-        <Icon className="h-[18px] w-[18px] text-[#1677FF]" strokeWidth={1.8} />
+    <div className={`${CARD} relative flex flex-col p-5 sm:p-6`} data-testid="monthly-plan-card">
+      {plan.is_popular && (
+        <span className="absolute right-4 top-4 rounded-full bg-[#FFF3C4] px-2.5 py-1 text-[11px] font-bold" style={{ color: NAVY }}>
+          Most Popular
+        </span>
+      )}
+      <h3 className="pr-24 font-display text-[20px] font-extrabold leading-tight">{titleCase(plan.name)}</h3>
+      <p className="mt-3 flex items-baseline gap-1.5">
+        {varies && (
+          <span className="text-[13px]" style={{ color: MUTED }}>
+            From
+          </span>
+        )}
+        <span className="font-display text-[34px] font-extrabold leading-none" style={{ color: BLUE }}>
+          {INR(price)}
+        </span>
+        <span className="text-[13px]" style={{ color: MUTED }}>
+          / Month
+        </span>
+      </p>
+      <p className="mt-1.5 text-[14px] font-semibold">
+        {visits} {visits === 1 ? "Wash" : "Washes"} A Month
+        <span className="font-normal" style={{ color: MUTED }}>
+          {" "}
+          · {INR(price / visits)} Each
+        </span>
+      </p>
+
+      <div className="mt-4 flex-1 border-t border-[#EDF1F7] pt-4">
+        {single ? (
+          <>
+            <p className="text-[13px] font-bold" style={{ color: MUTED }}>
+              Every Wash: {titleCase(single.name)}
+            </p>
+            {items.length > 0 ? (
+              <ul className="mt-2 space-y-1.5">
+                {items.map((it) => (
+                  <li key={it} className="flex items-start gap-2 text-[14px] leading-snug">
+                    <Check className="mt-0.5 h-4 w-4 shrink-0" style={{ color: BLUE }} strokeWidth={2.6} aria-hidden="true" />
+                    {it}
+                  </li>
+                ))}
+              </ul>
+            ) : (
+              summary && (
+                <p className="mt-2 text-[14px] leading-snug" style={{ color: MUTED }}>
+                  {summary}
+                </p>
+              )
+            )}
+          </>
+        ) : (
+          <>
+            <p className="text-[13px] font-bold" style={{ color: MUTED }}>
+              Pick One Wash For Every Visit
+            </p>
+            <ul className="mt-2 space-y-1.5">
+              {washes.map((s) => (
+                <li key={s.id} className="flex items-start gap-2 text-[14px] leading-snug">
+                  <Check className="mt-0.5 h-4 w-4 shrink-0" style={{ color: BLUE }} strokeWidth={2.6} aria-hidden="true" />
+                  {titleCase(s.name)}
+                </li>
+              ))}
+            </ul>
+          </>
+        )}
+      </div>
+
+      <button type="button" onClick={onSubscribe} className={`${GOLD_BTN} mt-5`} style={{ color: NAVY }}>
+        Subscribe
+        <ArrowRight className="h-4 w-4" strokeWidth={2.5} aria-hidden="true" />
+      </button>
+    </div>
+  );
+}
+
+/** Three short steps; each page passes its own. */
+export function PlanSteps({ steps }: { steps: { title: string; text: string }[] }) {
+  return (
+    <ol className="grid gap-3 sm:grid-cols-3 sm:gap-4">
+      {steps.map((s, i) => (
+        <li key={s.title} className={`${CARD} flex gap-3.5 p-4 sm:flex-col sm:p-5`}>
+          <span
+            className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-[#EEF4FF] font-display text-[16px] font-extrabold"
+            style={{ color: BLUE }}
+            aria-hidden="true"
+          >
+            {i + 1}
+          </span>
+          <div>
+            <p className="font-display text-[16.5px] font-extrabold leading-tight">{s.title}</p>
+            <p className="mt-1 text-[14px] leading-snug" style={{ color: MUTED }}>
+              {s.text}
+            </p>
+          </div>
+        </li>
+      ))}
+    </ol>
+  );
+}
+
+export const MONTHLY_STEPS = [
+  { title: "Pick Your Plan", text: "Choose your car type and a plan." },
+  { title: "Pay Online", text: "Your washes start right away." },
+  { title: "Book Each Wash", text: "Pick a day and time. We come to your door." },
+];
+
+export const SOCIETY_STEPS = [
+  { title: "Tell Us About Your Society", text: "Share the name, area and how many cars." },
+  { title: "We Call You", text: "We visit, agree a price and set a start date." },
+  { title: "Daily Washes Begin", text: "Your captain washes cars every morning." },
+];
+
+/** "More cars or a fixed schedule?" — a small strip that opens the enquiry form. */
+export function CustomPlanStrip({ other }: { other?: { to: string; label: string; text: string } }) {
+  const { user } = useAuth();
+  const [open, setOpen] = useState(false);
+  return (
+    <div className="grid gap-4 sm:grid-cols-2">
+      <div className={`${CARD} flex flex-col p-5 sm:p-6`}>
+        <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-[#EEF4FF]" aria-hidden="true">
+          <Users className="h-5 w-5" style={{ color: BLUE }} />
+        </span>
+        <h3 className="mt-3 font-display text-[18px] font-extrabold">Custom Plan</h3>
+        <p className="mt-1 flex-1 text-[14.5px] leading-snug" style={{ color: MUTED }}>
+          More cars or a fixed schedule? Tell us what you need and we will call you back.
+        </p>
+        <button type="button" onClick={() => setOpen(true)} className={`${OUTLINE_BTN} mt-4`}>
+          Request Custom Plan
+        </button>
+      </div>
+      {other && (
+        <div className={`${CARD} flex flex-col p-5 sm:p-6`}>
+          <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-[#EEF4FF]" aria-hidden="true">
+            <Building2 className="h-5 w-5" style={{ color: BLUE }} />
+          </span>
+          <h3 className="mt-3 font-display text-[18px] font-extrabold">{other.label}</h3>
+          <p className="mt-1 flex-1 text-[14.5px] leading-snug" style={{ color: MUTED }}>
+            {other.text}
+          </p>
+          <Link to={other.to} className={`${OUTLINE_BTN} mt-4`}>
+            See {other.label}
+          </Link>
+        </div>
+      )}
+      <CustomPlanEnquiryModal open={open} onClose={() => setOpen(false)} defaultName={user?.full_name} defaultPhone={user?.phone} />
+    </div>
+  );
+}
+
+/** Society Plans: one card with the from-price, three lines and the request form. */
+export function SocietyPlanCard() {
+  const [open, setOpen] = useState(false);
+  const info = useQuery({ queryKey: ["society-pitch"], queryFn: societyLeadApi.info, staleTime: 10 * 60 * 1000, retry: false });
+  const from = info.data?.from_price ?? FALLBACK_SOCIETY_FROM;
+  return (
+    <div id="society" className={`${CARD} max-w-xl scroll-mt-24 p-5 sm:p-7`} data-testid="society-plan-card">
+      <span className="inline-flex items-center gap-1.5 rounded-full bg-[#EEF4FF] px-3 py-1 text-[12px] font-bold uppercase tracking-[0.06em]" style={{ color: BLUE }}>
+        <Building2 className="h-3.5 w-3.5" aria-hidden="true" /> For Housing Societies
       </span>
-      <span className="min-w-0 leading-tight">
-        <span className="block text-[13.5px] font-bold text-[#071A3D]">{title}</span>
-        {sub && <span className="mt-0.5 block text-[12px] text-[#64748B]">{sub}</span>}
+      <p className="mt-4 flex items-baseline gap-1.5">
+        <span className="text-[13px]" style={{ color: MUTED }}>
+          From
+        </span>
+        <span className="font-display text-[34px] font-extrabold leading-none" style={{ color: BLUE }}>
+          {INR(from)}
+        </span>
+        <span className="text-[13px]" style={{ color: MUTED }}>
+          / Car / Month
+        </span>
+      </p>
+      <ul className="mt-4 space-y-2 border-t border-[#EDF1F7] pt-4">
+        {["A dedicated captain washes cars every morning", "Star Wash or Deep Cleaning included each month", "One plan per car, paid monthly"].map((t) => (
+          <li key={t} className="flex items-start gap-2 text-[14.5px] leading-snug">
+            <Check className="mt-0.5 h-4 w-4 shrink-0" style={{ color: BLUE }} strokeWidth={2.6} aria-hidden="true" />
+            {t}
+          </li>
+        ))}
+      </ul>
+      <button type="button" onClick={() => setOpen(true)} className={`${GOLD_BTN} mt-6`} style={{ color: NAVY }}>
+        Request For Your Society
+        <ArrowRight className="h-4 w-4" strokeWidth={2.5} aria-hidden="true" />
+      </button>
+      <SocietyRequestModal open={open} onClose={() => setOpen(false)} />
+    </div>
+  );
+}
+
+/** The /plans overview: three plain options, each with its own button. */
+export function PlanOptions() {
+  const from = useMonthlyFromPrice();
+  const societyInfo = useQuery({ queryKey: ["society-pitch"], queryFn: societyLeadApi.info, staleTime: 10 * 60 * 1000, retry: false });
+  const societyFrom = societyInfo.data?.from_price ?? FALLBACK_SOCIETY_FROM;
+  const [enquiry, setEnquiry] = useState(false);
+  const { user } = useAuth();
+  const cards: { title: string; price: ReactNode; text: string; Icon: typeof CarFront; action: ReactNode }[] = [
+    {
+      title: "Monthly Plan",
+      price: from != null ? <Price prefix="From" amount={INR(from)} unit="/ Month" /> : null,
+      text: "One car, a set number of washes every month.",
+      Icon: CarFront,
+      action: (
+        <Link to="/plans/monthly" className={GOLD_BTN} style={{ color: NAVY }}>
+          See Monthly Plans <ArrowRight className="h-4 w-4" strokeWidth={2.5} aria-hidden="true" />
+        </Link>
+      ),
+    },
+    {
+      title: "Society Plan",
+      price: <Price prefix="From" amount={INR(societyFrom)} unit="/ Car / Month" />,
+      text: "A captain washes your society's cars every morning.",
+      Icon: Building2,
+      action: (
+        <Link to="/plans/society" className={OUTLINE_BTN.replace("sm:w-auto", "")}>
+          See Society Plans
+        </Link>
+      ),
+    },
+    {
+      title: "Custom Plan",
+      price: null,
+      text: "More cars or a fixed schedule. We build it around you.",
+      Icon: CalendarCheck,
+      action: (
+        <button type="button" onClick={() => setEnquiry(true)} className={OUTLINE_BTN.replace("sm:w-auto", "")}>
+          Request Custom Plan
+        </button>
+      ),
+    },
+  ];
+  return (
+    <>
+      <div className="grid gap-4 md:grid-cols-3 md:gap-5">
+        {cards.map(({ title, price, text, Icon, action }) => (
+          <div key={title} className={`${CARD} flex flex-col p-5 sm:p-6`}>
+            <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-[#EEF4FF]" aria-hidden="true">
+              <Icon className="h-5 w-5" style={{ color: BLUE }} />
+            </span>
+            <h3 className="mt-3 font-display text-[20px] font-extrabold leading-tight">{title}</h3>
+            {price && <div className="mt-2">{price}</div>}
+            <p className="mt-2 flex-1 text-[14.5px] leading-snug" style={{ color: MUTED }}>
+              {text}
+            </p>
+            <div className="mt-5">{action}</div>
+          </div>
+        ))}
+      </div>
+      <CustomPlanEnquiryModal open={enquiry} onClose={() => setEnquiry(false)} defaultName={user?.full_name} defaultPhone={user?.phone} />
+    </>
+  );
+}
+
+function Price({ prefix, amount, unit }: { prefix: string; amount: string; unit: string }) {
+  return (
+    <p className="flex items-baseline gap-1.5">
+      <span className="text-[13px]" style={{ color: MUTED }}>
+        {prefix}
       </span>
-    </li>
+      <span className="font-display text-[28px] font-extrabold leading-none" style={{ color: BLUE }}>
+        {amount}
+      </span>
+      <span className="text-[13px]" style={{ color: MUTED }}>
+        {unit}
+      </span>
+    </p>
   );
 }

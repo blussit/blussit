@@ -57,7 +57,7 @@ export function CustomPlanEnquiryModal({
       {sent ? (
         <div className="space-y-4">
           <p className="text-sm text-gray-700">
-            Thanks. We Have Your Details And We'll Call You To Work Out A Plan That Fits.
+            Thanks. We have your details and will call you to work out a plan that fits.
           </p>
           <Button className="w-full" onClick={() => { onClose(); setSent(false); }}>
             Done
@@ -65,7 +65,7 @@ export function CustomPlanEnquiryModal({
         </div>
       ) : (
         <div className="space-y-4">
-          <p className="text-sm text-gray-600">Tell Us What You Need And We'll Price It For You.</p>
+          <p className="text-sm text-gray-600">Tell us what you need and we will price it for you.</p>
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <Input label="Your Name" value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} required />
             <Input label="Phone" value={form.phone} onChange={(e) => setForm({ ...form, phone: e.target.value })} required />

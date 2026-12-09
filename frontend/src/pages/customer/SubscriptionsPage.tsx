@@ -95,6 +95,20 @@ export default function SubscriptionsPage() {
     setSearchParams(next, { replace: true });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [bookParam, mySubs]);
+  // /plans/monthly sends buyers here with ?plan=<id>&type=<vehicle type id>:
+  // open that plan's purchase sheet with the car type already picked.
+  const planParam = searchParams.get("plan");
+  const typeParam = searchParams.get("type");
+  useEffect(() => {
+    if (!planParam || !plans) return;
+    const plan = plans.find((p) => p.id === planParam);
+    const next = new URLSearchParams(searchParams);
+    next.delete("plan");
+    next.delete("type");
+    setSearchParams(next, { replace: true });
+    if (plan) purchase.start(plan, typeParam ? { vehicleType: typeParam } : null);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [planParam, plans]);
   // A pass action (cancel, auto-pay off) that failed — shown on that pass's card.
   const [passError, setPassError] = useState<{ id: string; text: string } | null>(null);
 
@@ -357,6 +371,8 @@ export default function SubscriptionsPage() {
                       title: "Cancel This Pass?",
                       message: `${left} unused wash${left === 1 ? "" : "es"} will be lost${sub.auto_renew ? ", and auto-pay stops immediately" : ""} — this can't be undone.`,
                       tone: "danger",
+                      confirmLabel: "Cancel Pass",
+                      cancelLabel: "Keep Pass",
                     })
                   )
                     cancelMutation.mutate(sub.id);
