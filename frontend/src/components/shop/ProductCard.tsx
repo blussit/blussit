@@ -1,9 +1,10 @@
 import { Link } from "react-router-dom";
 import { Minus, Plus, ShoppingBag } from "lucide-react";
-import { ProductArt } from "../public/ProductArt";
+import { ShopProductArt } from "./ShopProductArt";
+import { WishlistHeart } from "./WishlistHeart";
 import { INR } from "../public/landing/shared";
 import { useCart, MAX_QTY } from "../../context/CartContext";
-import type { Product } from "../../data/products";
+import type { ShopProduct } from "../../api/shop";
 import { GOLD, IVORY, MUTED, NAVY, RULE, SERIF } from "./tokens";
 
 export function Stepper({ qty, onChange, size = "md" }: { qty: number; onChange: (q: number) => void; size?: "sm" | "md" }) {
@@ -23,47 +24,59 @@ export function Stepper({ qty, onChange, size = "md" }: { qty: number; onChange:
   );
 }
 
-export function PriceBlock({ p, big }: { p: Product; big?: boolean }) {
+export function PriceBlock({ p, big }: { p: ShopProduct; big?: boolean }) {
+  const now = p.offer_price ?? p.price;
+  const was = p.offer_price != null ? p.price : p.mrp;
   return (
     <p className="flex flex-wrap items-baseline gap-x-2 leading-none">
       <span className={`font-bold ${big ? "text-[28px]" : "text-[18px] sm:text-[20px]"}`} style={{ color: NAVY }}>
-        {INR(p.price)}
+        {INR(now)}
       </span>
-      {p.mrp != null && p.mrp > p.price && (
+      {was != null && was > now && (
         <>
-          <span className={`${big ? "text-[15px]" : "text-[12.5px]"} font-medium text-[#94A3B8] line-through`}>{INR(p.mrp)}</span>
-          <span className={`${big ? "text-[13px]" : "text-[11.5px]"} font-bold text-[#15803D]`}>{Math.round(((p.mrp - p.price) / p.mrp) * 100)}% Off</span>
+          <span className={`${big ? "text-[15px]" : "text-[12.5px]"} font-medium text-[#94A3B8] line-through`}>{INR(was)}</span>
+          <span className={`${big ? "text-[13px]" : "text-[11.5px]"} font-bold text-[#15803D]`}>{Math.round(((was - now) / was) * 100)}% Off</span>
         </>
       )}
     </p>
   );
 }
 
-export function ProductCard({ p }: { p: Product }) {
+export function ProductCard({ p }: { p: ShopProduct }) {
   const { qtyOf, add, setQty, setOpen } = useCart();
   const qty = qtyOf(p.id);
   return (
     <article className="group flex h-full flex-col overflow-hidden rounded-[20px] border bg-white transition-shadow duration-300 hover:shadow-[0_18px_40px_rgba(14,26,51,0.10)]" style={{ borderColor: RULE }}>
-      <Link to={`/products/${p.id}`} className="block" aria-label={`${p.name}, ${p.size}`}>
-        <div className="relative flex items-end justify-center px-4 pb-4 pt-8 sm:pt-10" style={{ backgroundColor: IVORY }}>
-          {!p.inStock && <span className="absolute left-3 top-3 rounded-full bg-white px-2.5 py-1 text-[11px] font-bold text-[#B42318] shadow-sm">Out Of Stock</span>}
-          <ProductArt product={p} className="h-[140px] w-auto transition-transform duration-500 group-hover:-translate-y-1 sm:h-[190px]" />
+      <Link to={`/products/${p.slug}`} className="block" aria-label={`${p.name}, ${p.size_label}`}>
+        <div className="relative flex h-[190px] items-end justify-center px-4 pb-4 pt-8 sm:h-[240px] sm:pt-10" style={{ backgroundColor: IVORY }}>
+          {!p.in_stock && <span className="absolute left-3 top-3 rounded-full bg-white px-2.5 py-1 text-[11px] font-bold text-[#B42318] shadow-sm">Out Of Stock</span>}
+          {p.in_stock && p.offer_label && <span className="absolute left-3 top-3 rounded-full bg-[#0E1A33] px-2.5 py-1 text-[11px] font-bold text-white">{p.offer_label}</span>}
+          <WishlistHeart productId={p.id} className="absolute right-3 top-3" />
+          <ShopProductArt p={p} className="h-full w-auto max-w-full transition-transform duration-500 group-hover:-translate-y-1" />
         </div>
       </Link>
       <div className="flex flex-1 flex-col border-t p-3.5 sm:p-5" style={{ borderColor: RULE }}>
-        <Link to={`/products/${p.id}`} className="focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#B8902B]">
-          <h2 className="text-[19px] font-semibold leading-tight sm:text-[22px]" style={{ color: NAVY, fontFamily: SERIF }}>
+        <Link to={`/products/${p.slug}`} className="focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#B8902B]">
+          <h2 className="text-[17px] font-semibold leading-tight sm:text-[20px]" style={{ color: NAVY, fontFamily: SERIF }}>
             {p.name}
           </h2>
         </Link>
-        <p className="mt-0.5 text-[12.5px] sm:text-[13.5px]" style={{ color: MUTED }}>
-          {p.size}
-        </p>
+        {p.size_label && (
+          <p className="mt-0.5 text-[12.5px] sm:text-[13.5px]" style={{ color: MUTED }}>
+            {p.size_label}
+          </p>
+        )}
+        {p.rating_count > 0 && (
+          <p className="mt-1 text-[12px]" style={{ color: MUTED }}>
+            <span className="font-bold text-[#B8902B]">★ {p.rating_avg.toFixed(1)}</span> ({p.rating_count})
+          </p>
+        )}
         <div className="mt-2.5">
           <PriceBlock p={p} />
         </div>
+        {p.low_stock != null && <p className="mt-1 text-[12px] font-semibold text-[#B45309]">Only {p.low_stock} left</p>}
         <div className="mt-auto pt-3.5">
-          {!p.inStock ? (
+          {!p.in_stock ? (
             <button type="button" disabled className="h-10 w-full rounded-full border text-[13px] font-semibold opacity-60" style={{ borderColor: RULE, color: MUTED }}>
               Currently Unavailable
             </button>

@@ -1,14 +1,14 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ArrowRight, ChevronLeft, ChevronRight } from "lucide-react";
 import { ProductArt } from "../public/ProductArt";
-import { getProduct, type CategoryId, type Product } from "../../data/products";
+import { getProduct, type Product } from "../../data/products";
 import { SERIF } from "./tokens";
 
 interface Slide {
   title: string;
   line: string;
   cta: string;
-  category: CategoryId | "all";
+  query: string;
   bg: string;
   ink: string;
   products: string[];
@@ -16,13 +16,13 @@ interface Slide {
 
 // Copy makes no price or delivery promises: that stays in the catalogue and checkout.
 const SLIDES: Slide[] = [
-  { title: "Showroom Shine,\nAt Home", line: "Professional polish for your car.", cta: "Shop Polish", category: "polish", bg: "linear-gradient(115deg,#0E1A33 0%,#16294F 55%,#1F3A6E 100%)", ink: "#FFFFFF", products: ["car-polish", "quick-detailer"] },
-  { title: "Wash Day\nEssentials", line: "Shampoo, towels and more.", cta: "Shop Wash Care", category: "wash", bg: "linear-gradient(115deg,#FAF6EC 0%,#F3E5B5 100%)", ink: "#0E1A33", products: ["foam-shampoo", "microfibre-towels"] },
-  { title: "Fresh Inside\nOut", line: "Care for seats, dash and glass.", cta: "Shop Interior", category: "interior", bg: "linear-gradient(115deg,#14301F 0%,#1D4A31 100%)", ink: "#FFFFFF", products: ["leather-conditioner", "interior-cleaner"] },
+  { title: "Showroom Shine,\nAt Home", line: "Professional polish for your car.", cta: "Shop Polish", query: "polish", bg: "linear-gradient(115deg,#0E1A33 0%,#16294F 55%,#1F3A6E 100%)", ink: "#FFFFFF", products: ["car-polish", "quick-detailer"] },
+  { title: "Wash Day\nEssentials", line: "Shampoo, towels and more.", cta: "Shop Wash Care", query: "shampoo", bg: "linear-gradient(115deg,#FAF6EC 0%,#F3E5B5 100%)", ink: "#0E1A33", products: ["foam-shampoo", "microfibre-towels"] },
+  { title: "Fresh Inside\nOut", line: "Care for seats, dash and glass.", cta: "Shop Interior", query: "interior", bg: "linear-gradient(115deg,#14301F 0%,#1D4A31 100%)", ink: "#FFFFFF", products: ["leather-conditioner", "interior-cleaner"] },
 ];
 
 /** The shop's hero: horizontally swipeable slides (CSS scroll-snap, no animation library) with dots, arrows and a slow autoplay. */
-export function ShopHero({ onPick }: { onPick: (c: CategoryId | "all") => void }) {
+export function ShopHero({ onPick }: { onPick: (query: string) => void }) {
   const track = useRef<HTMLDivElement>(null);
   const [active, setActive] = useState(0);
   const paused = useRef(false);
@@ -73,7 +73,7 @@ export function ShopHero({ onPick }: { onPick: (c: CategoryId | "all") => void }
               </h2>
               <span className="mt-3 block h-px w-12" style={{ backgroundColor: "#D4AF4A" }} aria-hidden="true" />
               <p className="mt-3 text-[13.5px] opacity-85 sm:text-[16px]">{s.line}</p>
-              <button type="button" onClick={() => onPick(s.category)} className="btn-gold mt-4 inline-flex h-10 items-center gap-2 rounded-full px-5 text-[13.5px] font-bold sm:h-11 sm:text-[14.5px]" style={{ color: "#0E1A33" }}>
+              <button type="button" onClick={() => onPick(s.query)} className="btn-gold mt-4 inline-flex h-10 items-center gap-2 rounded-full px-5 text-[13.5px] font-bold sm:h-11 sm:text-[14.5px]" style={{ color: "#0E1A33" }}>
                 {s.cta}
                 <ArrowRight className="h-4 w-4" strokeWidth={2.5} aria-hidden="true" />
               </button>

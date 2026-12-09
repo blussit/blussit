@@ -28,6 +28,9 @@ import AddOnsPage from "./pages/public/seo/AddOnsPage";
 import IndoreCarWashPage from "./pages/public/seo/IndoreCarWashPage";
 import PlansPage from "./pages/public/seo/PlansPage";
 import ProductsPage from "./pages/public/ProductsPage";
+const ShopOrdersPage = lazy(() => import("./pages/customer/ShopOrdersPage"));
+const ShopOrderDetailPage = lazy(() => import("./pages/customer/ShopOrderDetailPage"));
+const WishlistPage = lazy(() => import("./pages/customer/WishlistPage"));
 const ProductDetailPage = lazy(() => import("./pages/public/ProductDetailPage"));
 const CheckoutPage = lazy(() => import("./pages/public/CheckoutPage"));
 import MonthlyPlansPage from "./pages/public/seo/MonthlyPlansPage";
@@ -255,6 +258,9 @@ export default function App() {
                 <Route path="settings" element={<SettingsPage />} />
                 <Route path="offers" element={<OffersPage />} />
                 <Route path="wallet" element={<WalletPage />} />
+                <Route path="shop/orders" element={<ShopOrdersPage />} />
+                <Route path="shop/orders/:id" element={<ShopOrderDetailPage />} />
+                <Route path="shop/wishlist" element={<WishlistPage />} />
                 <Route path="notifications" element={<NotificationsPage />} />
               </Route>
             </Route>

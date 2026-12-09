@@ -1,0 +1,194 @@
+import { apiClient, type ApiPaginated, type ApiSuccess } from "../lib/api-client";
+
+/** A product as customers see it (the server never sends stock counts, SKUs or tax data). */
+export interface ShopProduct {
+  id: string;
+  name: string;
+  slug: string;
+  brand: string;
+  size_label: string;
+  short_description: string;
+  description: string;
+  highlights: string[];
+  images: string[];
+  price: number;
+  mrp: number | null;
+  offer_price: number | null;
+  offer_label: string | null;
+  in_stock: boolean;
+  low_stock: number | null;
+  is_featured: boolean;
+  tags: string[];
+  category: { id: string; name: string; slug: string } | null;
+  rating_avg: number;
+  rating_count: number;
+  related?: ShopProduct[];
+}
+
+/** What the customer pays per unit: the offer price when there is one. */
+export const unitPrice = (p: Pick<ShopProduct, "price" | "offer_price">) => p.offer_price ?? p.price;
+
+export interface ShopCategoryPublic {
+  id: string;
+  name: string;
+  slug: string;
+  image?: string | null;
+}
+
+export interface ShopCollectionPublic {
+  id: string;
+  title: string;
+  slug: string;
+  description: string;
+  image?: string | null;
+  products: ShopProduct[];
+}
+
+export interface ShopComboPublic {
+  id: string;
+  title: string;
+  slug: string;
+  description: string;
+  image?: string | null;
+  price: number;
+  regular_total: number;
+  savings: number;
+  in_stock: boolean;
+  items: { product_id: string; qty: number; name: string; size_label: string; image?: string | null; price: number }[];
+}
+
+export interface ShopPublicSettings {
+  shipping_fee: number;
+  free_shipping_above: number;
+  cod_enabled: boolean;
+  cod_fee: number;
+  returns_note: string;
+  delivery_states: string[];
+}
+
+export interface CartLineInput {
+  kind: "product" | "combo";
+  id: string;
+  qty: number;
+}
+
+export interface QuoteLine {
+  kind: "product" | "combo";
+  id: string;
+  name: string;
+  size_label: string;
+  image?: string | null;
+  qty: number;
+  unit_price: number;
+  mrp: number | null;
+  line_total: number;
+}
+
+export interface Quote {
+  lines: QuoteLine[];
+  subtotal: number;
+  discount: number;
+  discount_label: string | null;
+  shipping_fee: number;
+  cod_fee: number;
+  total: number;
+  free_shipping_above: number;
+  allowed_states: string[];
+  delivery_error: string | null;
+  issues: { id: string; message: string }[];
+  can_order: boolean;
+}
+
+export interface DeliveryAddress {
+  name: string;
+  phone: string;
+  line1: string;
+  landmark: string;
+  city: string;
+  state: string;
+  pincode: string;
+}
+
+export interface CustomerOrder {
+  id: string;
+  order_no: string;
+  status: string;
+  status_label: string;
+  items: (QuoteLine & { slug?: string })[];
+  subtotal: number;
+  discount: number;
+  discount_label?: string | null;
+  shipping_fee: number;
+  cod_fee: number;
+  total: number;
+  address: DeliveryAddress;
+  payment: { method: "online" | "cod"; status: string; paid_at?: string; refund_status?: string };
+  timeline: { status: string; label: string; at: string }[];
+  has_invoice: boolean;
+  invoice: { number: string; issued_at: string } | null;
+  created_at: string;
+}
+
+export interface Checkout {
+  order_id: string;
+  amount: number;
+  currency: string;
+  key_id: string;
+  mode: string;
+  description: string;
+}
+
+export interface PublicReview {
+  id: string;
+  name: string;
+  rating: number;
+  title: string;
+  body: string;
+  verified: boolean;
+  reply?: string | null;
+  created_at: string;
+}
+
+const get = <T>(url: string, params?: object) => apiClient.get<ApiSuccess<T>>(url, { params }).then((r) => r.data.data);
+
+export const shopApi = {
+  categories: () => get<ShopCategoryPublic[]>("/shop/categories"),
+  products: (params?: { q?: string; category?: string; sort?: string; page_size?: number }) => apiClient.get<ApiPaginated<ShopProduct>>("/shop/products", { params: { page_size: 60, ...params } }).then((r) => r.data.data),
+  product: (slug: string) => get<ShopProduct>(`/shop/products/${slug}`),
+  reviews: (slug: string) => get<PublicReview[]>(`/shop/products/${slug}/reviews`),
+  addReview: (slug: string, b: { rating: number; title?: string; body?: string }) => apiClient.post<ApiSuccess<null>>(`/shop/products/${slug}/reviews`, b).then((r) => r.data),
+  collections: (homeOnly = false) => get<ShopCollectionPublic[]>("/shop/collections", { home_only: homeOnly }),
+  combos: () => get<ShopComboPublic[]>("/shop/combos"),
+  settings: () => get<ShopPublicSettings>("/shop/settings"),
+
+  quote: (b: { items: CartLineInput[]; state?: string; pincode?: string; payment_method?: "online" | "cod" }) => apiClient.post<ApiSuccess<Quote>>("/shop/cart/quote", b).then((r) => r.data.data),
+  createOrder: (b: { items: CartLineInput[]; address: DeliveryAddress; payment_method: "online" | "cod" }) => apiClient.post<ApiSuccess<{ order: CustomerOrder; checkout: Checkout | null }>>("/shop/orders", b).then((r) => r.data.data),
+  verifyPayment: (orderId: string, b: { razorpay_order_id: string; razorpay_payment_id: string; razorpay_signature: string }) => apiClient.post<ApiSuccess<CustomerOrder>>(`/shop/orders/${orderId}/verify-payment`, b).then((r) => r.data.data),
+  orders: () => get<CustomerOrder[]>("/shop/orders"),
+  order: (id: string) => get<CustomerOrder>(`/shop/orders/${id}`),
+  cancelOrder: (id: string, reason = "") => apiClient.post<ApiSuccess<CustomerOrder>>(`/shop/orders/${id}/cancel`, { reason }).then((r) => r.data.data),
+  lastAddress: () => get<DeliveryAddress | null>("/shop/orders/last-address/me"),
+  /** The bill as a PDF; fetched with the sign-in token, then saved by the browser. */
+  invoice: async (id: string): Promise<{ blob: Blob; filename: string }> => {
+    const r = await apiClient.get(`/shop/orders/${id}/invoice`, { responseType: "blob" });
+    const name = /filename="?([^";]+)"?/.exec(String(r.headers["content-disposition"] ?? ""))?.[1] ?? "Blussit-Invoice.pdf";
+    return { blob: r.data as Blob, filename: name };
+  },
+
+  wishlist: () => get<{ ids: string[]; products: ShopProduct[] }>("/shop/wishlist"),
+  wishlistIds: () => get<string[]>("/shop/wishlist/ids"),
+  wishlistAdd: (id: string) => apiClient.put<ApiSuccess<string[]>>(`/shop/wishlist/${id}`).then((r) => r.data.data),
+  wishlistRemove: (id: string) => apiClient.delete<ApiSuccess<string[]>>(`/shop/wishlist/${id}`).then((r) => r.data.data),
+};
+
+/** Save a Blob under a file name (the bill download). */
+export function saveBlob(blob: Blob, filename: string) {
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 10_000);
+}

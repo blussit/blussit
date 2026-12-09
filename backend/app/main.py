@@ -336,6 +336,7 @@ app.add_middleware(
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
+    expose_headers=["Content-Disposition"],  # so the browser can read the bill's file name
 )
 # JSON compresses ~5x; on a phone connection that is the difference between
 # one packet and several for the catalogue responses.

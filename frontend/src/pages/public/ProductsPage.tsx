@@ -10,17 +10,14 @@ import { CartDrawer } from "../../components/shop/CartDrawer";
 import { CartButton } from "../../components/shop/CartButton";
 import { FilterSheet } from "../../components/shop/FilterSheet";
 import { GOLD, IVORY, MUTED, NAVY, RULE, SERIF } from "../../components/shop/tokens";
-import { productsApi } from "../../api/products";
-import { CATEGORIES, PRODUCTS, type CategoryId } from "../../data/products";
+import { shopApi } from "../../api/shop";
+import { ComboCard } from "../../components/shop/ComboCard";
 import { DEFAULT_FILTERS, activeFilterCount, filterProducts, type ShopFilters } from "../../lib/shop";
-
-const CAT_IDS = new Set<string>(CATEGORIES.map((c) => c.id));
 
 /** /products - the Blussit shop: hero slides, search, category chips, filters, product grid, cart. */
 export default function ProductsPage() {
   const [params, setParams] = useSearchParams();
-  const initialCat = params.get("cat");
-  const [filters, setFilters] = useState<ShopFilters>({ ...DEFAULT_FILTERS, q: params.get("q") ?? "", category: initialCat && CAT_IDS.has(initialCat) ? (initialCat as CategoryId) : "all" });
+  const [filters, setFilters] = useState<ShopFilters>({ ...DEFAULT_FILTERS, q: params.get("q") ?? "", category: params.get("cat") ?? "all" });
   const [filtersOpen, setFiltersOpen] = useState(false);
 
   // Keep the address bar shareable: ?q=polish&cat=polish
@@ -31,13 +28,16 @@ export default function ProductsPage() {
     setParams(next, { replace: true });
   }, [filters.q, filters.category, setParams]);
 
-  // Prerender and first paint use the local catalogue directly; the query keeps this the single swap point for a real API.
-  const { data } = useQuery({ queryKey: ["shop-products"], queryFn: productsApi.list, initialData: PRODUCTS, staleTime: 60_000 });
+  const productsQ = useQuery({ queryKey: ["shop-products"], queryFn: () => shopApi.products(), staleTime: 60_000 });
+  const { data: categories = [] } = useQuery({ queryKey: ["shop-categories-public"], queryFn: shopApi.categories, staleTime: 300_000 });
+  const { data: collections = [] } = useQuery({ queryKey: ["shop-collections-home"], queryFn: () => shopApi.collections(true), staleTime: 300_000 });
+  const { data: combos = [] } = useQuery({ queryKey: ["shop-combos"], queryFn: shopApi.combos, staleTime: 300_000 });
+  const data = productsQ.data ?? [];
   const shown = useMemo(() => filterProducts(data, filters), [data, filters]);
   const nActive = activeFilterCount(filters);
   const searching = filters.q.trim().length > 0 || filters.category !== "all" || nActive > 0;
-  const pickCategory = (c: CategoryId | "all") => {
-    setFilters((f) => ({ ...f, category: c }));
+  const pickQuery = (q: string) => {
+    setFilters((f) => ({ ...f, q, category: "all" }));
     document.getElementById("shop-grid")?.scrollIntoView({ behavior: "smooth", block: "start" });
   };
 
@@ -68,8 +68,27 @@ export default function ProductsPage() {
 
         {/* Hero */}
         <div className="mt-4 md:mt-5">
-          <ShopHero onPick={pickCategory} />
+          <ShopHero onPick={pickQuery} />
         </div>
+
+        {!searching && collections.map((c) => (
+          <section key={c.id} className="pt-9 md:pt-12" aria-label={c.title}>
+            <h2 className="text-[24px] font-semibold md:text-[32px]" style={{ color: NAVY, fontFamily: SERIF }}>{c.title}</h2>
+            {c.description && <p className="mt-1 text-[14px]" style={{ color: MUTED }}>{c.description}</p>}
+            <ul className="-mx-4 mt-4 flex snap-x gap-3 overflow-x-auto px-4 pb-2 [-ms-overflow-style:none] [scrollbar-width:none] md:mx-0 md:grid md:grid-cols-3 md:gap-5 md:overflow-visible md:px-0 lg:grid-cols-4 [&::-webkit-scrollbar]:hidden">
+              {c.products.slice(0, 8).map((p) => <li key={p.id} className="w-[210px] shrink-0 snap-start md:w-auto"><ProductCard p={p} /></li>)}
+            </ul>
+          </section>
+        ))}
+        {!searching && combos.length > 0 && (
+          <section className="pt-9 md:pt-12" aria-label="Combos">
+            <h2 className="text-[24px] font-semibold md:text-[32px]" style={{ color: NAVY, fontFamily: SERIF }}>Combos</h2>
+            <p className="mt-1 text-[14px]" style={{ color: MUTED }}>Products bundled at one price.</p>
+            <ul className="-mx-4 mt-4 flex snap-x gap-3 overflow-x-auto px-4 pb-2 [-ms-overflow-style:none] [scrollbar-width:none] md:mx-0 md:grid md:grid-cols-3 md:gap-5 md:overflow-visible md:px-0 [&::-webkit-scrollbar]:hidden">
+              {combos.map((c) => <li key={c.id} className="snap-start md:w-auto"><ComboCard c={c} /></li>)}
+            </ul>
+          </section>
+        )}
 
         {/* Title + filters */}
         <div id="shop-grid" className="scroll-mt-24 pt-9 md:pt-12">
@@ -94,11 +113,11 @@ export default function ProductsPage() {
           {/* Category chips */}
           <div className="-mx-4 mt-5 overflow-x-auto px-4 [-ms-overflow-style:none] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden md:mx-0 md:px-0" role="tablist" aria-label="Categories">
             <div className="flex w-max gap-2 md:w-auto md:flex-wrap">
-              {[{ id: "all" as const, label: "All Products" }, ...CATEGORIES].map((c) => {
-                const on = filters.category === c.id;
+              {[{ slug: "all", name: "All Products" }, ...categories].map((c) => {
+                const on = filters.category === c.slug;
                 return (
-                  <button key={c.id} type="button" role="tab" aria-selected={on} onClick={() => setFilters((f) => ({ ...f, category: c.id }))} className="inline-flex min-h-10 items-center whitespace-nowrap rounded-full border px-4 text-[13.5px] font-semibold transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#B8902B]" style={on ? { backgroundColor: NAVY, borderColor: NAVY, color: "#fff" } : { borderColor: RULE, color: NAVY, backgroundColor: "#fff" }}>
-                    {c.label}
+                  <button key={c.slug} type="button" role="tab" aria-selected={on} onClick={() => setFilters((f) => ({ ...f, category: c.slug }))} className="inline-flex min-h-10 items-center whitespace-nowrap rounded-full border px-4 text-[13.5px] font-semibold transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#B8902B]" style={on ? { backgroundColor: NAVY, borderColor: NAVY, color: "#fff" } : { borderColor: RULE, color: NAVY, backgroundColor: "#fff" }}>
+                    {c.name}
                   </button>
                 );
               })}
@@ -116,7 +135,14 @@ export default function ProductsPage() {
         </div>
 
         {/* Grid */}
-        {shown.length > 0 ? (
+        {productsQ.isLoading ? (
+          <p className="mt-8 text-center text-[14px]" style={{ color: MUTED }}>Loading products</p>
+        ) : data.length === 0 ? (
+          <div className="mt-6 rounded-[24px] border px-6 py-14 text-center" style={{ borderColor: RULE, backgroundColor: IVORY }}>
+            <p className="text-[26px] font-semibold" style={{ color: NAVY, fontFamily: SERIF }}>Our Shop Is Getting Ready</p>
+            <p className="mt-1 text-[14.5px]" style={{ color: MUTED }}>New products are being added. Ask us on WhatsApp for anything you need.</p>
+          </div>
+        ) : shown.length > 0 ? (
           <ul className="mt-4 grid grid-cols-2 gap-3 sm:gap-5 lg:grid-cols-3 lg:gap-7 xl:grid-cols-4">
             {shown.map((p) => (
               <li key={p.id}>

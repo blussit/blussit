@@ -1,11 +1,12 @@
-import type { CategoryId, Product } from "../data/products";
+import { unitPrice, type ShopProduct } from "../api/shop";
 
 export type SortKey = "popular" | "price-asc" | "price-desc";
 export type PriceBand = "any" | "under-300" | "300-400" | "above-400";
 
 export interface ShopFilters {
   q: string;
-  category: CategoryId | "all";
+  /** A category slug, or "all". */
+  category: string;
   sort: SortKey;
   price: PriceBand;
   inStockOnly: boolean;
@@ -18,12 +19,12 @@ export const PRICE_LABELS: Record<PriceBand, string> = { any: "Any Price", "unde
 
 const inBand = (price: number, band: PriceBand) => band === "any" || (band === "under-300" ? price < 300 : band === "300-400" ? price >= 300 && price <= 400 : price > 400);
 
-/** Pure filter + sort, so the same function works on local data now and API results later. */
-export function filterProducts(all: Product[], f: ShopFilters): Product[] {
+/** Pure filter + sort over what the server returned (the server already orders "popular": featured first, then the admin's order). */
+export function filterProducts(all: ShopProduct[], f: ShopFilters): ShopProduct[] {
   const q = f.q.trim().toLowerCase();
-  const out = all.filter((p) => (f.category === "all" || p.category === f.category) && inBand(p.price, f.price) && (!f.inStockOnly || p.inStock) && (!q || `${p.name} ${p.size} ${p.description}`.toLowerCase().includes(q)));
-  if (f.sort === "price-asc") out.sort((a, b) => a.price - b.price);
-  else if (f.sort === "price-desc") out.sort((a, b) => b.price - a.price);
+  const out = all.filter((p) => (f.category === "all" || p.category?.slug === f.category) && inBand(unitPrice(p), f.price) && (!f.inStockOnly || p.in_stock) && (!q || `${p.name} ${p.size_label} ${p.short_description} ${p.tags.join(" ")}`.toLowerCase().includes(q)));
+  if (f.sort === "price-asc") out.sort((a, b) => unitPrice(a) - unitPrice(b));
+  else if (f.sort === "price-desc") out.sort((a, b) => unitPrice(b) - unitPrice(a));
   return out;
 }
 
