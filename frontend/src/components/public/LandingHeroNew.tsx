@@ -6,7 +6,6 @@ import { HeroWashScene } from "./HeroWashScene";
 // Brand palette (the approved v2 mockup): navy ink, one blue, one yellow for the action.
 const NAVY = "#0E1A33";
 const BLUE = "#0A66F0";
-const MUTED = "#5F6878";
 const YELLOW = "#FFD21F";
 const LINE = "#E4E9F1";
 
@@ -88,7 +87,7 @@ export function LandingHero({ onBook, offer }: { onBook: (serviceSlug?: string) 
 
       {/* ------------------------------ the wash ------------------------------ */}
       <div className="hero-sky-m relative pt-[60px] lg:absolute lg:inset-y-0 lg:right-0 lg:w-[60%] lg:pt-[72px] lg:[mask-image:linear-gradient(90deg,transparent_0,#000_12%)]">
-        <div className="relative aspect-[520/280] w-full overflow-hidden lg:aspect-auto lg:h-full lg:overflow-visible">
+        <div className="relative aspect-[400/372] w-full overflow-hidden sm:aspect-[520/280] lg:aspect-auto lg:h-full lg:overflow-visible">
           <HeroWashScene />
         </div>
       </div>
@@ -105,11 +104,7 @@ export function LandingHero({ onBook, offer }: { onBook: (serviceSlug?: string) 
             <br />
             Your Doorstep
           </h1>
-          <p className="mt-3 max-w-[32ch] text-balance text-[16px] leading-[1.5] lg:mt-4 lg:text-[18px]" style={{ color: MUTED }}>
-            Professional wash at your parking spot in Indore.
-          </p>
-
-          <div className="mt-6 flex flex-col gap-3 sm:flex-row sm:items-center sm:gap-5 lg:mt-8">
+          <div className="mt-5 flex flex-col gap-3 sm:flex-row sm:items-center sm:gap-5 lg:mt-8">
             <BookButton onClick={() => onBook()} className="h-14 w-full text-[17px] sm:w-[240px]" />
             <HowLink />
           </div>

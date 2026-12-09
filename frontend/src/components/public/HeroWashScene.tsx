@@ -52,19 +52,19 @@ const DROPS = Array.from({ length: 16 }, (_, i) => ({
 }));
 const RUN = Array.from({ length: 8 }, (_, i) => ({ x: 130 + seq(i, 19) * 280, d: (seq(i, 20) * 1.8).toFixed(2), r: 0.9 + seq(i, 21) * 0.9 }));
 
-function Wheel({ x, y }: { x: number; y: number }) {
+function Wheel({ x, y, p }: { x: number; y: number; p: string }) {
   return (
     <g transform={`translate(${x} ${y})`}>
       <circle r="44" fill="#141925" />
       <circle r="44" fill="none" stroke="#0A0D15" strokeWidth="5" />
       <circle r="37" fill="none" stroke="#222A3A" strokeWidth="1.5" />
-      <circle r="31" fill="url(#ws-rim)" />
+      <circle r="31" fill={`url(#${p}-rim)`} />
       <circle r="26" fill="#C9D2DF" />
       <circle r="23" fill="#4B5568" />
       <path d="M13 -25 A28 28 0 0 1 27 -9 L21 -6 A22 22 0 0 0 11 -19Z" fill="#E5484D" />
       {[0, 60, 120, 180, 240, 300].map((a) => (
         <g key={a} transform={`rotate(${a})`}>
-          <path d="M-3.4 -9 L3.4 -9 L5.6 -27 Q0 -29 -5.6 -27 Z" fill="url(#ws-spoke)" />
+          <path d="M-3.4 -9 L3.4 -9 L5.6 -27 Q0 -29 -5.6 -27 Z" fill={`url(#${p}-spoke)`} />
           <path d="M-3.4 -9 L-5.6 -27" stroke="#fff" strokeOpacity="0.55" strokeWidth="1" />
         </g>
       ))}
@@ -80,80 +80,78 @@ function Wheel({ x, y }: { x: number; y: number }) {
   );
 }
 
-export function HeroWashScene({ className = "" }: { className?: string }) {
+function Defs({ p }: { p: string }) {
   return (
-    <svg
-      viewBox="-50 0 570 280"
-      className={`ws-scene block h-auto w-[109.6%] max-w-none -ml-[9.6%] lg:ml-0 lg:h-full lg:w-full ${className}`}
-      role="img"
-      aria-label="A Blussit captain washing a muddy SUV outside a home: foam, then rinse, then gleaming clean"
-      preserveAspectRatio="xMaxYMax meet"
-    >
-      <defs>
-        <radialGradient id="ws-sun" cx="0.5" cy="0.5" r="0.5">
+    <defs>
+        <radialGradient id={`${p}-sun`} cx="0.5" cy="0.5" r="0.5">
           <stop offset="0" stopColor="#FFF1B8" stopOpacity="0.95" />
           <stop offset="1" stopColor="#FFF1B8" stopOpacity="0" />
         </radialGradient>
-        <linearGradient id="ws-paint" x1="0" x2="0" y1="0" y2="1">
+        <linearGradient id={`${p}-paint`} x1="0" x2="0" y1="0" y2="1">
           <stop offset="0" stopColor="#FFFFFF" />
           <stop offset="0.38" stopColor="#F5F8FC" />
           <stop offset="0.72" stopColor="#E1E9F3" />
           <stop offset="1" stopColor="#B9C7D9" />
         </linearGradient>
-        <linearGradient id="ws-mudpaint" x1="0" x2="0" y1="0" y2="1">
+        <linearGradient id={`${p}-mudpaint`} x1="0" x2="0" y1="0" y2="1">
           <stop offset="0" stopColor="#D6C9B0" />
           <stop offset="0.55" stopColor="#B9A887" />
           <stop offset="1" stopColor="#8A7556" />
         </linearGradient>
-        <linearGradient id="ws-mud" x1="0" x2="0" y1="0" y2="1">
+        <linearGradient id={`${p}-mud`} x1="0" x2="0" y1="0" y2="1">
           <stop offset="0" stopColor="#7A5A3B" />
           <stop offset="1" stopColor="#3F2E1E" />
         </linearGradient>
-        <linearGradient id="ws-glass" x1="0" x2="1" y1="0" y2="1">
+        <linearGradient id={`${p}-glass`} x1="0" x2="1" y1="0" y2="1">
           <stop offset="0" stopColor="#7FA9D6" />
           <stop offset="0.55" stopColor="#BFD8F0" />
           <stop offset="1" stopColor="#E7F1FC" />
         </linearGradient>
-        <linearGradient id="ws-rim" x1="0" x2="1" y1="0" y2="1">
+        <linearGradient id={`${p}-rim`} x1="0" x2="1" y1="0" y2="1">
           <stop offset="0" stopColor="#F2F5FA" />
           <stop offset="1" stopColor="#8E9AAE" />
         </linearGradient>
-        <linearGradient id="ws-spoke" x1="0" x2="1" y1="0" y2="0">
+        <linearGradient id={`${p}-spoke`} x1="0" x2="1" y1="0" y2="0">
           <stop offset="0" stopColor="#E6ECF4" />
           <stop offset="1" stopColor="#8794A9" />
         </linearGradient>
-        <linearGradient id="ws-lamp" x1="0" x2="1" y1="0" y2="1">
+        <linearGradient id={`${p}-lamp`} x1="0" x2="1" y1="0" y2="1">
           <stop offset="0" stopColor="#FFFFFF" />
           <stop offset="1" stopColor="#CFE0F3" />
         </linearGradient>
-        <linearGradient id="ws-tail" x1="0" x2="0" y1="0" y2="1">
+        <linearGradient id={`${p}-tail`} x1="0" x2="0" y1="0" y2="1">
           <stop offset="0" stopColor="#FF5A5F" />
           <stop offset="1" stopColor="#A6121C" />
         </linearGradient>
-        <linearGradient id="ws-gloss" x1="0" x2="1" y1="0" y2="0">
+        <linearGradient id={`${p}-gloss`} x1="0" x2="1" y1="0" y2="0">
           <stop offset="0" stopColor="#fff" stopOpacity="0" />
           <stop offset="0.5" stopColor="#fff" stopOpacity="0.95" />
           <stop offset="1" stopColor="#fff" stopOpacity="0" />
         </linearGradient>
-        <linearGradient id="ws-ground" x1="0" x2="0" y1="0" y2="1">
+        <linearGradient id={`${p}-ground`} x1="0" x2="0" y1="0" y2="1">
           <stop offset="0" stopColor="#E7ECF3" />
           <stop offset="1" stopColor="#D7DFEA" />
         </linearGradient>
-        <radialGradient id="ws-shadow" cx="0.5" cy="0.5" r="0.5">
+        <radialGradient id={`${p}-shadow`} cx="0.5" cy="0.5" r="0.5">
           <stop offset="0" stopColor="#0E1A33" stopOpacity="0.45" />
           <stop offset="1" stopColor="#0E1A33" stopOpacity="0" />
         </radialGradient>
-        <clipPath id="ws-body">
+        <clipPath id={`${p}-body`}>
           <path d={BODY} />
         </clipPath>
-        <clipPath id="ws-greenhouse">
+        <clipPath id={`${p}-greenhouse`}>
           <path d={WIN_REAR} />
           <path d={WIN_FRONT} />
         </clipPath>
-      </defs>
+    </defs>
+  );
+}
 
+function Sky({ p }: { p: string }) {
+  return (
+    <>
       {/* ---------------- sky, far away ---------------- */}
-      <circle className="ws-sun" cx="436" cy="52" r="64" fill="url(#ws-sun)" />
+      <circle className="ws-sun" cx="436" cy="52" r="64" fill={`url(#${p}-sun)`} />
       <circle cx="436" cy="52" r="19" fill="#FFE9A0" />
       <g className="ws-cloud" fill="#fff" opacity="0.92">
         <ellipse cx="250" cy="46" rx="38" ry="10" />
@@ -165,6 +163,13 @@ export function HeroWashScene({ className = "" }: { className?: string }) {
         <ellipse cx="370" cy="86" rx="17" ry="8.5" />
       </g>
 
+    </>
+  );
+}
+
+function Background() {
+  return (
+    <>
       {/* trees behind the wall */}
       <g>
         <rect x="476" y="136" width="7" height="80" fill="#7A5A3C" />
@@ -219,8 +224,15 @@ export function HeroWashScene({ className = "" }: { className?: string }) {
         <rect key={x} x={x} y="172" width="8" height="44" fill="#E2E8F0" />
       ))}
 
+    </>
+  );
+}
+
+function GroundWide({ p }: { p: string }) {
+  return (
+    <>
       {/* ---------------- the ground ---------------- */}
-      <rect x="-60" y="214" width="600" height="66" fill="url(#ws-ground)" />
+      <rect x="-60" y="214" width="600" height="66" fill={`url(#${p}-ground)`} />
       <rect x="-60" y="214" width="600" height="3" fill="#C9D2DF" />
       <g stroke="#CBD4E1" strokeWidth="1.2">
         <line x1="-60" y1="246" x2="540" y2="246" />
@@ -229,7 +241,14 @@ export function HeroWashScene({ className = "" }: { className?: string }) {
         <line x1="330" y1="217" x2="334" y2="280" />
         <line x1="460" y1="217" x2="490" y2="280" />
       </g>
-      <ellipse cx="255" cy="222" rx="170" ry="11" fill="url(#ws-shadow)" />
+    </>
+  );
+}
+
+function Unit({ p }: { p: string }) {
+  return (
+    <>
+      <ellipse cx="255" cy="222" rx="170" ry="11" fill={`url(#${p}-shadow)`} />
       <ellipse cx="177" cy="222.5" rx="25" ry="3.2" fill="#0E1A33" opacity="0.35" />
       <ellipse cx="337" cy="222.5" rx="25" ry="3.2" fill="#0E1A33" opacity="0.35" />
       {/* run-off collecting on the drive after the rinse */}
@@ -239,12 +258,12 @@ export function HeroWashScene({ className = "" }: { className?: string }) {
       {/* ---------------- the SUV ---------------- */}
       <g transform="translate(100 102) scale(0.5)">
         {/* two coats of paint: muddy underneath, clean fading in over it while the foam hides it */}
-        <path d={BODY} fill="url(#ws-mudpaint)" />
+        <path d={BODY} fill={`url(#${p}-mudpaint)`} />
         <path d={BODY} fill="none" stroke="#6F5C42" strokeWidth="1.6" strokeLinejoin="round" />
         <g className="ws-clean">
-          <path d={BODY} fill="url(#ws-paint)" />
+          <path d={BODY} fill={`url(#${p}-paint)`} />
           <path d={BODY} fill="none" stroke="#8C9DB6" strokeWidth="1.6" strokeLinejoin="round" />
-          <g clipPath="url(#ws-body)">
+          <g clipPath={`url(#${p}-body)`}>
             <path d="M22 156 C160 124 360 118 580 142 L580 154 C360 132 160 138 22 168Z" fill="#fff" opacity="0.85" />
             <path d="M150 190 L520 192 L520 210 L150 210Z" fill="#8FA3BF" opacity="0.22" />
             <path d="M40 214 C200 205 420 205 600 214" stroke="#fff" strokeOpacity="0.5" strokeWidth="2" fill="none" />
@@ -252,7 +271,7 @@ export function HeroWashScene({ className = "" }: { className?: string }) {
         </g>
 
         {/* the dark plastic that frames a real car */}
-        <g clipPath="url(#ws-body)">
+        <g clipPath={`url(#${p}-body)`}>
           <path d="M206 192 L418 192 L418 216 L206 216Z" fill="#202837" />
           <path d="M206 192 L418 192" stroke="#8793A8" strokeWidth="1.5" />
           <path d="M540 196 L604 196 L604 216 L540 216Z" fill="#202837" />
@@ -276,9 +295,9 @@ export function HeroWashScene({ className = "" }: { className?: string }) {
         ))}
 
         {/* glass */}
-        <path d={WIN_REAR} fill="url(#ws-glass)" />
-        <path d={WIN_FRONT} fill="url(#ws-glass)" />
-        <g clipPath="url(#ws-greenhouse)" opacity="0.4">
+        <path d={WIN_REAR} fill={`url(#${p}-glass)`} />
+        <path d={WIN_FRONT} fill={`url(#${p}-glass)`} />
+        <g clipPath={`url(#${p}-greenhouse)`} opacity="0.4">
           <path d="M120 112 L168 54 L196 54 L148 112Z" fill="#fff" />
           <path d="M262 112 L312 54 L330 54 L280 112Z" fill="#fff" />
           <path d="M340 112 L380 66 L392 70 L360 112Z" fill="#fff" />
@@ -301,13 +320,13 @@ export function HeroWashScene({ className = "" }: { className?: string }) {
           <rect x="332" y="128" width="34" height="2.4" rx="1.2" fill="#D9E1EC" />
         </g>
         <path d="M404 106 L434 101 Q446 103 443 115 L412 122 Q403 120 404 106 Z" fill="#F4F7FB" stroke="#9AA6BA" strokeWidth="1.2" />
-        <path d="M412 108 L434 104 Q440 106 438 112 L414 117Z" fill="url(#ws-glass)" />
+        <path d="M412 108 L434 104 Q440 106 438 112 L414 117Z" fill={`url(#${p}-glass)`} />
 
         {/* lamps and grille */}
-        <path d="M18 124 L32 122 L34 154 L20 156 Z" fill="url(#ws-tail)" stroke="#6E0C14" strokeWidth="1" />
+        <path d="M18 124 L32 122 L34 154 L20 156 Z" fill={`url(#${p}-tail)`} stroke="#6E0C14" strokeWidth="1" />
         <path d="M22 130 L28 129 L29 148 L23 149Z" fill="#fff" opacity="0.35" />
         <rect x="19" y="184" width="22" height="6" rx="2" fill="#C8202A" />
-        <path d="M546 126 C570 130 594 140 603 152 C605 158 603 164 597 166 L556 154 C547 150 544 138 546 126 Z" fill="url(#ws-lamp)" stroke="#9AA6BA" strokeWidth="1.2" />
+        <path d="M546 126 C570 130 594 140 603 152 C605 158 603 164 597 166 L556 154 C547 150 544 138 546 126 Z" fill={`url(#${p}-lamp)`} stroke="#9AA6BA" strokeWidth="1.2" />
         <path d="M556 134 C574 138 590 146 598 154" stroke="#7DB7FF" strokeWidth="2.4" fill="none" strokeLinecap="round" />
         <circle cx="574" cy="148" r="4.5" fill="#1B2336" />
         <circle cx="574" cy="148" r="2" fill="#6EA8E8" />
@@ -321,10 +340,10 @@ export function HeroWashScene({ className = "" }: { className?: string }) {
         {/* ---- mud, dust, grime: visible and heavy, and gone after the rinse ---- */}
         <g className="ws-dirt">
           <path d={BODY} fill="#9C8A6D" opacity="0.3" />
-          <g clipPath="url(#ws-body)">
+          <g clipPath={`url(#${p}-body)`}>
             <path
               d="M16 214 L16 186 C34 176 52 192 76 182 C98 173 112 190 140 184 C160 180 176 168 198 178 C222 188 240 172 266 180 C290 188 308 170 334 176 C360 182 380 168 404 178 C428 188 446 172 470 180 C494 188 512 172 538 178 C562 184 584 170 604 176 L604 214 Z"
-              fill="url(#ws-mud)"
+              fill={`url(#${p}-mud)`}
               opacity="0.92"
             />
             <path
@@ -341,7 +360,7 @@ export function HeroWashScene({ className = "" }: { className?: string }) {
           </g>
           <path d={WIN_REAR} fill="#B9A987" opacity="0.62" />
           <path d={WIN_FRONT} fill="#B9A987" opacity="0.62" />
-          <g clipPath="url(#ws-greenhouse)" opacity="0.7">
+          <g clipPath={`url(#${p}-greenhouse)`} opacity="0.7">
             <path d="M270 112 q10 -30 40 -50" stroke="#EFE6D2" strokeWidth="9" strokeLinecap="round" fill="none" opacity="0.6" />
             <path d="M150 112 q8 -24 26 -44" stroke="#EFE6D2" strokeWidth="8" strokeLinecap="round" fill="none" opacity="0.5" />
           </g>
@@ -350,11 +369,11 @@ export function HeroWashScene({ className = "" }: { className?: string }) {
 
         {/* wheels */}
         {WHEELS.map(([x, y]) => (
-          <Wheel key={x} x={x} y={y} />
+          <Wheel key={x} x={x} y={y} p={p} />
         ))}
 
         {/* foam, clipped to the car, popping up front-to-back and washing away the same way */}
-        <g clipPath="url(#ws-body)">
+        <g clipPath={`url(#${p}-body)`}>
           <path className="ws-blanket" d={BODY} fill="#fff" />
           {FOAM.map((f, i) => (
             <g key={i}>
@@ -364,8 +383,8 @@ export function HeroWashScene({ className = "" }: { className?: string }) {
         </g>
 
         {/* the glint that runs along clean paint, then a few stars */}
-        <g clipPath="url(#ws-body)">
-          <rect className="ws-gloss" x="-90" y="20" width="110" height="220" fill="url(#ws-gloss)" transform="skewX(-22)" />
+        <g clipPath={`url(#${p}-body)`}>
+          <rect className="ws-gloss" x="-90" y="20" width="110" height="220" fill={`url(#${p}-gloss)`} transform="skewX(-22)" />
         </g>
         {SPARKS.map(([x, y, d], i) => (
           <g key={i} transform={`translate(${x} ${y})`}>
@@ -454,6 +473,75 @@ export function HeroWashScene({ className = "" }: { className?: string }) {
           />
         ))}
       </g>
+    </>
+  );
+}
+
+/** The portrait ground for phones: the drive recedes behind the car to the garden wall. */
+function GroundTall({ p }: { p: string }) {
+  return (
+    <>
+      <rect x="-10" y="254" width="420" height="130" fill={`url(#${p}-ground)`} />
+      <rect x="-10" y="254" width="420" height="3" fill="#C9D2DF" />
+      <g stroke="#CBD4E1" strokeWidth="1.2">
+        <line x1="-10" y1="306" x2="410" y2="306" />
+        <line x1="-10" y1="346" x2="410" y2="346" />
+        <line x1="70" y1="257" x2="14" y2="372" />
+        <line x1="170" y1="257" x2="140" y2="372" />
+        <line x1="270" y1="257" x2="290" y2="372" />
+        <line x1="350" y1="257" x2="404" y2="372" />
+      </g>
+    </>
+  );
+}
+
+/**
+ * `wide` (tablets, laptops) is the street seen side-on; `tall` (phones) is a taller picture
+ * with the same car, captain and washer drawn larger and the house standing behind them.
+ */
+function Scene({ layout, className }: { layout: "wide" | "tall"; className: string }) {
+  const tall = layout === "tall";
+  const p = tall ? "t" : "w";
+  return (
+    <svg
+      viewBox={tall ? "0 0 400 372" : "-50 0 570 280"}
+      className={`ws-scene ${className}`}
+      role="img"
+      aria-label="A Blussit captain washing a muddy SUV outside a home: foam, then rinse, then gleaming clean"
+      preserveAspectRatio={tall ? "xMidYMax meet" : "xMaxYMax meet"}
+    >
+      <Defs p={p} />
+      {tall ? (
+        <>
+          <g transform="translate(-118 24)">
+            <Sky p={p} />
+          </g>
+          <g transform="translate(6 80.8) scale(0.78)">
+            <Background />
+          </g>
+          <GroundTall p={p} />
+          <g transform="translate(-80 107.5) scale(0.93)">
+            <Unit p={p} />
+          </g>
+        </>
+      ) : (
+        <>
+          <Sky p={p} />
+          <Background />
+          <GroundWide p={p} />
+          <Unit p={p} />
+        </>
+      )}
     </svg>
+  );
+}
+
+/** Both pictures are in the page; CSS shows the one for the screen (each has its own gradient ids). */
+export function HeroWashScene() {
+  return (
+    <>
+      <Scene layout="tall" className="block h-auto w-full sm:hidden" />
+      <Scene layout="wide" className="hidden h-auto w-[109.6%] max-w-none -ml-[9.6%] sm:block lg:ml-0 lg:h-full lg:w-full" />
+    </>
   );
 }

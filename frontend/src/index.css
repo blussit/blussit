@@ -235,7 +235,7 @@ section[id] {
 }
 .ws-star { opacity: 0; animation: ws-star 8s ease-in-out infinite; filter: drop-shadow(0 0 4px #FFD21F); }
 @keyframes ws-arm { from { transform: rotate(-3deg); } to { transform: rotate(2.5deg); } }
-.ws-arm { transform-origin: 429px 131px; animation: ws-arm 1.6s ease-in-out infinite alternate; }
+.ws-arm { transform-box: fill-box; transform-origin: 92% 6%; animation: ws-arm 1.6s ease-in-out infinite alternate; }
 @keyframes ws-sun { from { transform: scale(1); } to { transform: scale(1.1); } }
 .ws-sun { transform-box: fill-box; transform-origin: center; animation: ws-sun 5s ease-in-out infinite alternate; }
 @keyframes ws-cloud { from { transform: translateX(0); } to { transform: translateX(46px); } }
