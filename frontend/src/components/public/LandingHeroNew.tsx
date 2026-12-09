@@ -157,11 +157,13 @@ function BookButton({ onClick, className = "" }: { onClick: () => void; classNam
     <button
       type="button"
       onClick={onClick}
-      className={`flex items-center justify-center gap-2 whitespace-nowrap rounded-xl font-bold shadow-[0_8px_20px_rgba(255,200,0,0.32)] transition-transform hover:-translate-y-0.5 active:translate-y-0 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0A66F0] ${className}`}
-      style={{ backgroundColor: YELLOW, color: NAVY }}
+      className={`btn-gold flex items-center justify-center gap-3 whitespace-nowrap rounded-xl font-bold hover:-translate-y-0.5 active:translate-y-0 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0A66F0] ${className}`}
+      style={{ color: NAVY }}
     >
       Book A Wash
-      <ArrowRight className="h-[1.1em] w-[1.1em]" strokeWidth={2.5} aria-hidden="true" />
+      <span className="flex h-8 w-8 items-center justify-center rounded-full shadow-[0_2px_6px_rgba(14,26,51,0.35)]" style={{ backgroundColor: NAVY, color: YELLOW }}>
+        <ArrowRight className="h-4 w-4" strokeWidth={2.6} aria-hidden="true" />
+      </span>
     </button>
   );
 }
