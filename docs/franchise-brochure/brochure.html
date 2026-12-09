@@ -1,0 +1,314 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Blussit Franchise Partner</title>
+<style>
+@page{size:1440px 810px;margin:0}
+:root{--y:#FCB501;--yd:#E8A900;--k:#0B0B0B;--g:#5F6368;--line:#F3E5B5;--tint:#FFF8E1;--soft:#FAFAFA}
+*{box-sizing:border-box;margin:0;padding:0}
+html,body{font-family:Inter,'Helvetica Neue',Arial,sans-serif;color:var(--k);-webkit-print-color-adjust:exact;print-color-adjust:exact}
+.pg{width:1440px;height:810px;position:relative;overflow:hidden;background:#fff;page-break-after:always;break-after:page}
+.pg:last-child{page-break-after:auto}
+.logo{position:absolute;left:64px;top:44px;height:30px}
+.pn{position:absolute;right:64px;bottom:34px;font-size:13px;color:#9a9a9a;letter-spacing:.12em}
+.foot{position:absolute;left:64px;bottom:30px;font-size:13px;color:#8a8a8a;display:flex;gap:10px;align-items:center}
+.foot i{width:8px;height:8px;border-radius:50%;background:var(--y);display:inline-block}
+h1,h2{font-weight:800;letter-spacing:-.025em;line-height:1.02}
+h2{font-size:60px}
+h2 em,h1 em{font-style:normal;color:var(--yd)}
+.bar{width:64px;height:6px;border-radius:3px;background:var(--y);margin:22px 0}
+.sub{font-size:21px;color:var(--g);line-height:1.45}
+.eyebrow{font-size:14px;font-weight:700;letter-spacing:.2em;text-transform:uppercase;color:var(--yd);margin-bottom:14px}
+.card{border:1.5px solid var(--line);border-radius:22px;background:#fff}
+.ph{background-size:cover;background-position:center}
+.chip{display:inline-block;background:var(--y);color:var(--k);font-weight:800;font-size:15px;padding:8px 16px;border-radius:999px}
+
+/* 1 cover */
+.cover .photo{position:absolute;right:0;top:0;width:740px;height:810px;clip-path:polygon(150px 0,100% 0,100% 100%,0 100%);}
+.cover .stripe{position:absolute;right:780px;top:0;width:80px;height:810px;background:var(--y);clip-path:polygon(70px 0,80px 0,10px 100%,0 100%);opacity:0}
+.cover .edge{position:absolute;left:660px;top:0;width:260px;height:810px;background:var(--y);clip-path:polygon(150px 0,166px 0,16px 810px,0 810px)}
+.cover .logo{height:40px;top:64px;left:80px}
+.cover .t{position:absolute;left:80px;top:215px;width:620px}
+.cover h1{font-size:132px;letter-spacing:-.04em}
+.cover h1 span{display:block;font-size:66px;margin-top:14px;letter-spacing:-.03em}
+.cover .tag{font-size:24px;color:var(--g);line-height:1.45;margin-top:4px}
+.cover .tag b{color:var(--k)}
+.cover .badge{position:absolute;left:80px;bottom:70px;display:flex;gap:14px;align-items:center;font-size:19px;font-weight:600}
+.cover .badge .ic{width:44px;height:44px;border-radius:12px;background:var(--y);display:grid;place-items:center;font-weight:800}
+
+/* 2 about */
+.about .l{position:absolute;left:64px;top:100px;width:640px}
+.about .stats{position:absolute;left:64px;top:530px;width:640px;display:grid;grid-template-columns:1fr 1fr;gap:18px}
+.stat{padding:18px 24px}
+.stat b{font-size:50px;letter-spacing:-.03em;display:block;line-height:1}
+.stat span{font-size:16px;color:var(--g);display:block;margin-top:8px}
+.about .r{position:absolute;right:0;top:0;width:620px;height:810px;clip-path:polygon(110px 0,100% 0,100% 100%,0 100%)}
+.about .why{position:absolute;right:48px;bottom:48px;width:470px;padding:22px 26px;background:#fff;border-radius:20px;font-size:19px;line-height:1.45;box-shadow:0 10px 30px rgba(0,0,0,.18)}
+.about .why b{color:var(--yd)}
+
+/* 3 services */
+.svc .hd{position:absolute;left:64px;top:110px}
+.svcg{position:absolute;left:64px;right:64px;top:285px;display:grid;grid-template-columns:repeat(4,1fr);gap:20px}
+.sc{overflow:hidden}
+.sc .im{height:165px}
+.sc .bd{padding:20px 22px 24px}
+.sc h3{font-size:25px;font-weight:800;letter-spacing:-.01em}
+.sc p{font-size:15px;color:var(--g);margin-top:6px;line-height:1.4;min-height:40px}
+.sc .pr{margin-top:10px;font-size:32px;font-weight:800;letter-spacing:-.02em}
+.sc .pr small{font-size:15px;font-weight:600;color:var(--g)}
+.polish{position:absolute;left:64px;right:64px;bottom:72px;background:var(--k);color:#fff;border-radius:20px;padding:20px 30px;display:flex;align-items:center;gap:26px}
+.polish b{font-size:22px}
+.polish .p{margin-left:auto;font-size:34px;font-weight:800;color:var(--y);letter-spacing:-.02em;white-space:nowrap}
+.polish span{font-size:16px;color:#cfcfcf}
+
+/* 4 offer */
+.offer .l{position:absolute;left:64px;top:96px;width:640px}
+.offer h2{font-size:52px}
+.price{margin-top:-4px;font-size:92px;font-weight:800;letter-spacing:-.04em;line-height:1}
+.price small{display:block;font-size:20px;font-weight:600;color:var(--g);letter-spacing:0;margin-top:6px}
+.kit{margin-top:30px;display:grid;grid-template-columns:1fr 1fr;gap:14px}
+.ki{display:flex;gap:14px;align-items:flex-start;padding:18px 20px}
+.ki .n{flex:none;width:34px;height:34px;border-radius:50%;background:var(--y);display:grid;place-items:center;font-weight:800;font-size:15px}
+.ki b{font-size:18px;display:block}
+.ki span{font-size:14px;color:var(--g);display:block;margin-top:2px;line-height:1.35}
+.offer .r{position:absolute;right:0;top:0;width:640px;height:810px;clip-path:polygon(110px 0,100% 0,100% 100%,0 100%)}
+.offer .cap{position:absolute;right:48px;bottom:48px;width:460px;background:var(--k);color:#fff;border-radius:20px;padding:22px 26px;font-size:19px;line-height:1.45}
+.offer .cap b{color:var(--y)}
+
+/* 5 earnings */
+.earn .hd{position:absolute;left:64px;top:100px}
+.flow{position:absolute;left:64px;right:64px;top:270px;display:flex;align-items:center;gap:14px}
+.fb{flex:1;padding:24px 22px;text-align:center}
+.fb small{display:block;font-size:14px;color:var(--g);font-weight:600;margin-bottom:10px;letter-spacing:.04em;text-transform:uppercase}
+.fb b{font-size:42px;letter-spacing:-.03em;line-height:1}
+.fb span{display:block;font-size:14px;color:var(--g);margin-top:8px}
+.fb.hl{background:var(--y);border-color:var(--y)}
+.fb.hl small,.fb.hl span{color:#3b2e00}
+.fb.bk{background:var(--k);border-color:var(--k);color:#fff}
+.fb.bk small,.fb.bk span{color:#bdbdbd}
+.op{font-size:32px;font-weight:800;color:#bbb}
+.tbl{position:absolute;left:64px;right:64px;top:445px;display:grid;grid-template-columns:1fr 1fr;gap:20px}
+.tb{padding:22px 28px}
+.tb h4{font-size:17px;font-weight:800;letter-spacing:.02em;margin-bottom:12px;display:flex;justify-content:space-between}
+.tb h4 .chip{font-size:13px;padding:5px 12px}
+.row{display:flex;justify-content:space-between;font-size:17px;padding:8px 0;border-bottom:1px dashed #eadfb8}
+.row:last-child{border:0}
+.row.t{font-weight:800;font-size:20px;padding-top:12px}
+.row.t b{color:var(--yd)}
+.note{position:absolute;left:64px;right:64px;bottom:44px;font-size:13px;color:#8a8a8a;line-height:1.5}
+
+/* 6 roi */
+.roi .hd{position:absolute;left:64px;top:100px}
+.chart{position:absolute;left:64px;top:285px;width:860px;height:400px;padding:28px 32px 20px}
+.plot{position:absolute;left:100px;right:36px;top:34px;bottom:52px;border-left:2px solid #ddd;border-bottom:2px solid #ddd;display:flex;align-items:flex-end;justify-content:space-around}
+.col{position:relative;width:78px;display:flex;flex-direction:column;align-items:center;justify-content:flex-end;height:100%}
+.col .b{width:100%;border-radius:10px 10px 0 0;background:#f1e3ad;position:relative}
+.col .b.on{background:var(--y)}
+.col .v{position:absolute;top:-24px;left:50%;transform:translateX(-50%);font-size:14px;font-weight:800;white-space:nowrap}
+.col .m{position:absolute;bottom:-34px;font-size:14px;color:var(--g);font-weight:600}
+.inv{position:absolute;left:0;right:0;border-top:2.5px dashed var(--k)}
+.inv span{position:absolute;left:8px;top:-26px;background:#fff;font-size:13px;font-weight:800;padding:0 6px}
+.yl{position:absolute;left:30px;top:24px;font-size:12px;color:var(--g);font-weight:600;letter-spacing:.06em}
+.side{position:absolute;right:64px;top:285px;width:400px;display:flex;flex-direction:column;gap:16px}
+.sd{padding:18px 24px}
+.sd b{font-size:34px;letter-spacing:-.03em;display:block;line-height:1}
+.sd span{font-size:15.5px;color:var(--g);margin-top:8px;display:block;line-height:1.4}
+.sd.k{background:var(--k);border-color:var(--k);color:#fff}.sd.k span{color:#cfcfcf}.sd.k b{color:var(--y)}
+
+/* 7 support */
+.sup .hd{position:absolute;left:64px;top:100px}
+.sg{position:absolute;left:64px;right:64px;top:290px;display:grid;grid-template-columns:repeat(4,1fr);gap:18px}
+.si{padding:24px 22px;min-height:200px}
+.si .ic{width:50px;height:50px;border-radius:14px;background:var(--tint);border:1.5px solid var(--line);display:grid;place-items:center;margin-bottom:16px}
+.si .ic svg{width:26px;height:26px;stroke:var(--k);fill:none;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+.si b{font-size:19px;display:block;letter-spacing:-.01em}
+.si span{font-size:14.5px;color:var(--g);margin-top:7px;display:block;line-height:1.4}
+.sup .ph{position:absolute;right:0;top:0;width:560px;height:230px;clip-path:polygon(90px 0,100% 0,100% 100%,0 100%)}
+
+/* 8 start */
+.go .l{position:absolute;left:64px;top:96px;width:760px}
+.go h2{font-size:54px}
+.steps{margin-top:24px;display:flex;flex-direction:column;gap:11px}
+.st{display:flex;gap:20px;align-items:center;padding:13px 24px}
+.st .n{flex:none;width:48px;height:48px;border-radius:50%;background:var(--y);display:grid;place-items:center;font-weight:800;font-size:21px}
+.st b{font-size:21px;display:block}
+.st span{font-size:15px;color:var(--g);display:block;margin-top:3px}
+.go .r{position:absolute;right:0;top:0;width:600px;height:810px;clip-path:polygon(110px 0,100% 0,100% 100%,0 100%)}
+.ct{position:absolute;right:48px;bottom:48px;width:470px;background:#fff;border-radius:20px;padding:26px 28px;box-shadow:0 10px 30px rgba(0,0,0,.2)}
+.ct .logo2{height:26px;margin-bottom:16px}
+.ct div{font-size:17px;margin-top:9px;line-height:1.4}
+.ct div b{display:inline-block;width:78px;color:var(--yd);font-size:13px;letter-spacing:.14em;text-transform:uppercase}
+.disc{position:absolute;left:64px;width:760px;bottom:34px;font-size:12px;color:#8a8a8a;line-height:1.5}
+</style></head><body>
+
+<!-- 1 COVER -->
+<section class="pg cover">
+  <img class="logo" src="img/logo.png">
+  <div class="photo ph" style="background-image:url(img/cover.jpg);background-position:60% center"></div>
+  <div class="edge"></div>
+  <div class="t">
+    <div class="eyebrow">Partnership Opportunity · Indore</div>
+    <h1>BLUSSIT<span>Franchise <em>Partner</em></span></h1>
+    <div class="bar"></div>
+    <div class="tag"><b>Own a Blussit kit.</b> Run a doorstep car &amp; bike<br>care business with confirmed bookings.</div>
+  </div>
+  <div class="badge"><div class="ic">B</div>www.blussit.com</div>
+</section>
+
+<!-- 2 ABOUT -->
+<section class="pg about">
+  <img class="logo" src="img/logo.png">
+  <div class="l">
+    <div class="eyebrow" style="margin-top:50px">About Blussit</div>
+    <h2>Indore's Doorstep<br>Car &amp; Bike <em>Care</em></h2>
+    <div class="bar"></div>
+    <p class="sub">We wash, clean and polish vehicles right at the customer's home or society. Customers book on our platform, and a trained Blussit captain arrives with a complete kit. No garage visit, no waiting.</p>
+  </div>
+  <div class="stats">
+    <div class="card stat"><b>1000+</b><span>Happy customers on the platform</span></div>
+    <div class="card stat"><b>4</b><span>Core services, cars &amp; bikes</span></div>
+    <div class="card stat"><b style="font-size:40px;padding-top:10px">7 AM – 7 PM</b><span>Doorstep service hours</span></div>
+    <div class="card stat"><b>100%</b><span>Digital booking, tracking &amp; payments</span></div>
+  </div>
+  <div class="r ph" style="background-image:url(img/hero5.jpg);background-position:42% center"></div>
+  <div class="why"><b>Why this works:</b> people have less time and more vehicles every year. Doorstep care is a daily need, not a luxury.</div>
+</section>
+
+<!-- 3 SERVICES -->
+<section class="pg svc">
+  <img class="logo" src="img/logo.png">
+  <div class="hd">
+    <div class="eyebrow">What You'll Sell</div>
+    <h2>Our Services <em>&amp; Pricing</em></h2>
+    <p class="sub" style="margin-top:14px">Indore price ranges. Prices in other cities vary with the local market.</p>
+  </div>
+  <div class="svcg">
+    <div class="card sc"><div class="im ph" style="background-image:url(img/jet.jpg)"></div><div class="bd"><h3>Jet Wash</h3><p>Quick pressure wash for a fresh, clean car.</p><div class="pr">₹250–300</div></div></div>
+    <div class="card sc"><div class="im ph" style="background-image:url(img/star.jpg)"></div><div class="bd"><h3>Star Wash</h3><p>Foam wash with detailed exterior finish.</p><div class="pr">₹350–450</div></div></div>
+    <div class="card sc"><div class="im ph" style="background-image:url(img/waterless.jpg)"></div><div class="bd"><h3>Waterless Wash</h3><p>Eco-friendly wash that saves water, no hose needed.</p><div class="pr">₹350–450</div></div></div>
+    <div class="card sc"><div class="im ph" style="background-image:url(img/deep.jpg)"></div><div class="bd"><h3>Deep Cleaning</h3><p>Interior vacuum, seats and dashboard care.</p><div class="pr">₹700–1,000</div></div></div>
+  </div>
+  <div class="polish"><div><b>Rubbing &amp; Polishing</b><br><span>Premium add-on that lifts the average booking value</span></div><div class="p">₹1,499 – 1,999</div></div>
+  <div class="foot"><i></i>blussit.com</div><div class="pn">03</div>
+</section>
+
+<!-- 4 OFFER -->
+<section class="pg offer">
+  <img class="logo" src="img/logo.png">
+  <div class="l">
+    <div class="eyebrow" style="margin-top:40px">The Franchise Offer</div>
+    <h2>One Kit. One Captain.<br><em>One Business.</em></h2>
+    <div class="price">₹2,00,000<small>one-time investment</small></div>
+    <div class="kit">
+      <div class="card ki"><div class="n">1</div><div><b>Jet Pressure Machine</b><span>Professional-grade washer</span></div></div>
+      <div class="card ki"><div class="n">2</div><div><b>Vacuum Cleaner</b><span>For deep interior cleaning</span></div></div>
+      <div class="card ki"><div class="n">3</div><div><b>Polisher &amp; Cloths</b><span>Rubbing, polishing, finishing</span></div></div>
+      <div class="card ki"><div class="n">4</div><div><b>Starter Chemicals</b><span>One-time stock, washes ~100 cars</span></div></div>
+      <div class="card ki" style="grid-column:span 2"><div class="n">5</div><div><b>Complete Staff Training</b><span>We train the captain you hire, on every service and on the Blussit app</span></div></div>
+    </div>
+  </div>
+  <div class="r ph" style="background-image:url(img/star.jpg);background-position:62% center"></div>
+  <div class="cap"><b>1 kit needs 1 captain.</b> You hire the captain, we train them. The kit is ready to earn from day one.</div>
+</section>
+
+<!-- 5 EARNINGS -->
+<section class="pg earn">
+  <img class="logo" src="img/logo.png">
+  <div class="hd">
+    <div class="eyebrow">Your Earnings</div>
+    <h2>Simple Math. <em>70% Is Yours.</em></h2>
+    <p class="sub" style="margin-top:14px">Average booking value is about ₹800, including rubbing &amp; polishing jobs.</p>
+  </div>
+  <div class="flow">
+    <div class="card fb"><small>Washes / month</small><b>90</b><span>minimum per kit</span></div><div class="op">×</div>
+    <div class="card fb"><small>Avg. booking</small><b>₹800</b><span>per wash</span></div><div class="op">=</div>
+    <div class="card fb bk"><small>Monthly revenue</small><b>₹72,000</b><span>at 90 washes</span></div><div class="op">→</div>
+    <div class="card fb hl"><small>Your share · 70%</small><b>₹50,400</b><span>Blussit keeps 30%</span></div>
+  </div>
+  <div class="tbl">
+    <div class="card tb"><h4>AT 90 WASHES / MONTH <span class="chip">Minimum</span></h4>
+      <div class="row"><span>Revenue (90 × ₹800)</span><span>₹72,000</span></div>
+      <div class="row"><span>Your 70% share</span><span>₹50,400</span></div>
+      <div class="row"><span>Captain salary</span><span>− ₹15,000</span></div>
+      <div class="row t"><span>Balance in hand*</span><b>₹35,400</b></div></div>
+    <div class="card tb"><h4>AT 100 WASHES / MONTH <span class="chip">Achievable</span></h4>
+      <div class="row"><span>Revenue (100 × ₹800)</span><span>₹80,000</span></div>
+      <div class="row"><span>Your 70% share</span><span>₹56,000</span></div>
+      <div class="row"><span>Captain salary</span><span>− ₹15,000</span></div>
+      <div class="row t"><span>Balance in hand*</span><b>₹41,000</b></div></div>
+  </div>
+  <div class="note">*Before chemical refills and other running costs, which are borne by the partner. Starter chemicals for ~100 washes are included in the kit. Figures are projections based on current Indore pricing and booking volumes, not guaranteed returns.</div>
+  <div class="pn">05</div>
+</section>
+
+<!-- 6 ROI -->
+<section class="pg roi">
+  <img class="logo" src="img/logo.png">
+  <div class="hd">
+    <div class="eyebrow">Return On Investment</div>
+    <h2>Investment Back <em>In 6 Months</em></h2>
+    <p class="sub" style="margin-top:14px">Cumulative balance in hand at 90 washes / month, against your ₹2,00,000 investment.</p>
+  </div>
+  <div class="card chart"><div class="yl">CUMULATIVE BALANCE (₹)</div>
+    <div class="plot">
+      <!-- scale: 250000 = 100% -->
+      <div class="inv" style="bottom:80%"><span>Investment ₹2,00,000</span></div>
+      <div class="col"><div class="b" style="height:14.16%"><div class="v">₹35k</div></div><div class="m">Month 1</div></div>
+      <div class="col"><div class="b" style="height:28.32%"><div class="v">₹71k</div></div><div class="m">Month 2</div></div>
+      <div class="col"><div class="b" style="height:42.48%"><div class="v">₹1.06L</div></div><div class="m">Month 3</div></div>
+      <div class="col"><div class="b" style="height:56.64%"><div class="v">₹1.42L</div></div><div class="m">Month 4</div></div>
+      <div class="col"><div class="b" style="height:70.8%"><div class="v">₹1.77L</div></div><div class="m">Month 5</div></div>
+      <div class="col"><div class="b on" style="height:84.96%"><div class="v">₹2.12L</div></div><div class="m">Month 6</div></div>
+    </div></div>
+  <div class="side">
+    <div class="card sd k"><b>~6 months</b><span>to recover your full ₹2,00,000 at the minimum of 90 washes a month.</span></div>
+    <div class="card sd"><b>~5 months</b><span>at 100 washes a month (₹41,000 balance × 5 = ₹2,05,000).</span></div>
+    <div class="card sd"><b>Then, Pure Profit</b><span>Once the kit has paid for itself, the balance each month is your profit.</span></div>
+  </div>
+  <div class="note"><span style="display:block;width:860px">Projection only, based on the earnings model on the previous page. Actual results depend on bookings handled, service mix, running costs and operations.</span></div>
+  <div class="pn">06</div>
+</section>
+
+<!-- 7 SUPPORT -->
+<section class="pg sup">
+  <img class="logo" src="img/logo.png">
+  <div class="ph" style="background-image:url(img/banner.jpg);background-position:center 40%"></div>
+  <div class="hd">
+    <div class="eyebrow">What You Get From Blussit</div>
+    <h2>We Bring The Customers.<br><em>You Run The Kit.</em></h2>
+  </div>
+  <div class="sg">
+    <div class="card si"><div class="ic"><svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="17" rx="3"/><path d="M8 2v4M16 2v4M3 10h18M8 15l3 3 5-6"/></svg></div><b>Confirmed Bookings</b><span>Customers book on our platform. Jobs are assigned to your kit, no cold calling.</span></div>
+    <div class="card si"><div class="ic"><svg viewBox="0 0 24 24"><rect x="7" y="2" width="10" height="20" rx="3"/><path d="M11 18h2"/></svg></div><b>Digital Platform</b><span>Booking app, captain app and a manager dashboard to track every job and payment.</span></div>
+    <div class="card si"><div class="ic"><svg viewBox="0 0 24 24"><path d="M2 9l10-5 10 5-10 5z"/><path d="M6 11v5c3 3 9 3 12 0v-5"/></svg></div><b>Staff Training</b><span>Hands-on training for your captain on every service, tools and customer handling.</span></div>
+    <div class="card si"><div class="ic"><svg viewBox="0 0 24 24"><path d="M3 12h4l3-8 4 16 3-8h4"/></svg></div><b>High Earning</b><span>Premium add-ons like polishing lift your average booking to around ₹800.</span></div>
+    <div class="card si"><div class="ic"><svg viewBox="0 0 24 24"><path d="M12 3l8 3v6c0 5-3.5 8-8 9-4.5-1-8-4-8-9V6z"/><path d="M8.5 12l2.5 2.5 4.5-5"/></svg></div><b>Complete Management</b><span>Scheduling, quality checks, customer support and billing handled by our team.</span></div>
+    <div class="card si"><div class="ic"><svg viewBox="0 0 24 24"><path d="M4 13v-1a8 8 0 0116 0v1"/><rect x="2" y="13" width="5" height="7" rx="2"/><rect x="17" y="13" width="5" height="7" rx="2"/></svg></div><b>Continuous Support</b><span>A dedicated team to help with operations, issues and growth, always on call.</span></div>
+    <div class="card si"><div class="ic"><svg viewBox="0 0 24 24"><path d="M3 11v3a1 1 0 001 1h3l6 4V6L7 10H4a1 1 0 00-1 1z"/><path d="M17 9a4 4 0 010 6"/></svg></div><b>Brand &amp; Marketing</b><span>Ride on the Blussit name, online presence, offers and campaigns that drive demand.</span></div>
+    <div class="card si"><div class="ic"><svg viewBox="0 0 24 24"><path d="M3 12a9 9 0 0115-6.7L21 8"/><path d="M21 3v5h-5M21 12a9 9 0 01-15 6.7L3 16"/><path d="M3 21v-5h5"/></svg></div><b>Repeat Revenue</b><span>Subscription plans and society packages turn one-time customers into regulars.</span></div>
+  </div>
+  <div class="foot"><i></i>blussit.com</div><div class="pn">07</div>
+</section>
+
+<!-- 8 START -->
+<section class="pg go">
+  <img class="logo" src="img/logo.png">
+  <div class="l">
+    <div class="eyebrow" style="margin-top:46px">Get Started</div>
+    <h2>Become A Blussit<br><em>Franchise Partner</em></h2>
+    <div class="steps">
+      <div class="card st"><div class="n">1</div><div><b>Talk To Us</b><span>Call or WhatsApp. We explain the model and answer every question.</span></div></div>
+      <div class="card st"><div class="n">2</div><div><b>Sign &amp; Invest</b><span>Partnership agreement and the one-time ₹2,00,000.</span></div></div>
+      <div class="card st"><div class="n">3</div><div><b>Hire &amp; Train</b><span>You hire one captain. We train them and hand over your kit.</span></div></div>
+      <div class="card st"><div class="n">4</div><div><b>Go Live &amp; Earn</b><span>Bookings start flowing to your kit through the Blussit platform.</span></div></div>
+    </div>
+  </div>
+  <div class="r ph" style="background-image:url(img/hero1.jpg);background-position:70% center"></div>
+  <div class="ct">
+    <img class="logo2" src="img/logo.png">
+    <div><b>Call</b>+91 89622 88774</div>
+    <div><b>Web</b>www.blussit.com</div>
+    <div><b>Insta</b>@blussitwash</div>
+    <div><b>Office</b>88 Shivampuri Colony, Bhawarkuwa, Indore 452001</div>
+  </div>
+  <div class="disc">Franchise terms are subject to the final partnership agreement. Prices are indicative Indore ranges. Earnings shown are projections and not a guarantee of returns.</div>
+</section>
+</body></html>

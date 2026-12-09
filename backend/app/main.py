@@ -30,6 +30,7 @@ from app.routes.v1 import (
     auth_routes,
     booking_routes,
     catalog_routes,
+    shop_routes,
     complaint_routes,
     content_routes,
     coupon_routes,
@@ -249,6 +250,7 @@ _BODY_LIMITS: tuple[tuple[str, int], ...] = (
     (f"{settings.API_V1_PREFIX}/whatsapp/crm/media", whatsapp_crm_routes.MAX_UPLOAD_BYTES + _BODY_LIMIT_MARGIN),
     (f"{settings.API_V1_PREFIX}/whatsapp/campaigns/image", whatsapp_campaign_routes.MAX_IMAGE_BYTES + _BODY_LIMIT_MARGIN),
     (f"{settings.API_V1_PREFIX}/services/image", 5 * 1024 * 1024 + _BODY_LIMIT_MARGIN),
+    (f"{settings.API_V1_PREFIX}/admin/shop/image", 5 * 1024 * 1024 + _BODY_LIMIT_MARGIN),
     # Coupon bundles: the CSV upload (+ framing) and the "add selected" JSON
     # carrying up to COUPON_BUNDLE_MAX_ROWS codes of <= 32 characters.
     (
@@ -1867,6 +1869,8 @@ def include_business_routers(target: FastAPI) -> None:
     target.include_router(catalog_routes.service_router, prefix=api_prefix)
     target.include_router(catalog_routes.combo_router, prefix=api_prefix)
     target.include_router(catalog_routes.include_router, prefix=api_prefix)
+    target.include_router(shop_routes.router, prefix=api_prefix)
+    target.include_router(shop_routes.admin_router, prefix=api_prefix)
     target.include_router(service_center_routes.router, prefix=api_prefix)
     target.include_router(booking_routes.router, prefix=api_prefix)
     target.include_router(booking_routes.charge_router, prefix=api_prefix)

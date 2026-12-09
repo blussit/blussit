@@ -1,0 +1,195 @@
+"""Request bodies for the shop (products) module. Kept apart from the bookings catalogue on purpose."""
+from datetime import datetime
+from typing import Literal, Optional
+
+from pydantic import BaseModel, Field, field_validator
+
+
+def _clean_list(values: Optional[list[str]], limit: int, each: int) -> Optional[list[str]]:
+    if values is None:
+        return None
+    out = [v.strip()[:each] for v in values if isinstance(v, str) and v.strip()]
+    return out[:limit]
+
+
+class ShopCategoryCreate(BaseModel):
+    name: str = Field(min_length=2, max_length=60)
+    image: Optional[str] = Field(default=None, max_length=500)
+    display_order: int = 0
+
+
+class ShopCategoryUpdate(BaseModel):
+    name: Optional[str] = Field(default=None, min_length=2, max_length=60)
+    image: Optional[str] = Field(default=None, max_length=500)
+    display_order: Optional[int] = None
+    is_active: Optional[bool] = None
+
+
+class ProductCreate(BaseModel):
+    name: str = Field(min_length=2, max_length=120)
+    category_id: Optional[str] = None
+    brand: str = Field(default="Blussit", max_length=60)
+    sku: Optional[str] = Field(default=None, max_length=40)
+    size_label: str = Field(default="", max_length=40, description='Pack size shown to customers, e.g. "500 ml"')
+    short_description: str = Field(default="", max_length=200)
+    description: str = Field(default="", max_length=4000)
+    highlights: list[str] = Field(default_factory=list)
+    images: list[str] = Field(default_factory=list)
+    price: float = Field(gt=0, le=1_000_000, description="Selling price in rupees")
+    mrp: Optional[float] = Field(default=None, gt=0, le=1_000_000, description="Struck-through price; display only")
+    weight_grams: int = Field(default=500, gt=0, le=50_000, description="Packed weight, used for the courier")
+    length_cm: Optional[float] = Field(default=None, gt=0, le=200)
+    width_cm: Optional[float] = Field(default=None, gt=0, le=200)
+    height_cm: Optional[float] = Field(default=None, gt=0, le=200)
+    hsn_code: Optional[str] = Field(default=None, max_length=12)
+    gst_rate: float = Field(default=0, ge=0, le=28, description="Percent included in the price; 0 until a GSTIN is registered")
+    stock_qty: int = Field(default=0, ge=0, le=1_000_000)
+    low_stock_threshold: int = Field(default=5, ge=0, le=100_000)
+    track_stock: bool = True
+    is_active: bool = True
+    is_featured: bool = False
+    tags: list[str] = Field(default_factory=list)
+    related_ids: list[str] = Field(default_factory=list)
+    display_order: int = 0
+
+    @field_validator("highlights")
+    @classmethod
+    def _h(cls, v):
+        return _clean_list(v, 8, 80)
+
+    @field_validator("images")
+    @classmethod
+    def _i(cls, v):
+        return _clean_list(v, 8, 500)
+
+    @field_validator("tags")
+    @classmethod
+    def _t(cls, v):
+        return _clean_list(v, 12, 30)
+
+    @field_validator("related_ids")
+    @classmethod
+    def _r(cls, v):
+        return _clean_list(v, 8, 40)
+
+
+class ProductUpdate(BaseModel):
+    name: Optional[str] = Field(default=None, min_length=2, max_length=120)
+    category_id: Optional[str] = None
+    brand: Optional[str] = Field(default=None, max_length=60)
+    sku: Optional[str] = Field(default=None, max_length=40)
+    size_label: Optional[str] = Field(default=None, max_length=40)
+    short_description: Optional[str] = Field(default=None, max_length=200)
+    description: Optional[str] = Field(default=None, max_length=4000)
+    highlights: Optional[list[str]] = None
+    images: Optional[list[str]] = None
+    price: Optional[float] = Field(default=None, gt=0, le=1_000_000)
+    mrp: Optional[float] = Field(default=None, ge=0, le=1_000_000)
+    weight_grams: Optional[int] = Field(default=None, gt=0, le=50_000)
+    length_cm: Optional[float] = Field(default=None, gt=0, le=200)
+    width_cm: Optional[float] = Field(default=None, gt=0, le=200)
+    height_cm: Optional[float] = Field(default=None, gt=0, le=200)
+    hsn_code: Optional[str] = Field(default=None, max_length=12)
+    gst_rate: Optional[float] = Field(default=None, ge=0, le=28)
+    low_stock_threshold: Optional[int] = Field(default=None, ge=0, le=100_000)
+    track_stock: Optional[bool] = None
+    is_active: Optional[bool] = None
+    is_featured: Optional[bool] = None
+    tags: Optional[list[str]] = None
+    related_ids: Optional[list[str]] = None
+    display_order: Optional[int] = None
+
+    @field_validator("highlights")
+    @classmethod
+    def _h(cls, v):
+        return _clean_list(v, 8, 80)
+
+    @field_validator("images")
+    @classmethod
+    def _i(cls, v):
+        return _clean_list(v, 8, 500)
+
+    @field_validator("tags")
+    @classmethod
+    def _t(cls, v):
+        return _clean_list(v, 12, 30)
+
+    @field_validator("related_ids")
+    @classmethod
+    def _r(cls, v):
+        return _clean_list(v, 8, 40)
+
+
+StockReason = Literal["restock", "adjustment", "damage", "return", "correction"]
+
+
+class StockAdjust(BaseModel):
+    """delta is signed: +20 for a delivery from the supplier, -2 for damaged units."""
+    delta: int = Field(ge=-100_000, le=100_000)
+    reason: StockReason = "adjustment"
+    note: str = Field(default="", max_length=200)
+
+    @field_validator("delta")
+    @classmethod
+    def _nz(cls, v):
+        if v == 0:
+            raise ValueError("Change must not be zero")
+        return v
+
+
+class OfferCreate(BaseModel):
+    title: str = Field(min_length=2, max_length=60)
+    badge_text: str = Field(default="", max_length=24)
+    kind: Literal["percent", "flat"]
+    value: float = Field(gt=0, le=100_000)
+    scope: Literal["all", "category", "product"] = "all"
+    target_ids: list[str] = Field(default_factory=list)
+    min_cart_value: float = Field(default=0, ge=0)
+    starts_at: Optional[datetime] = None
+    ends_at: Optional[datetime] = None
+    is_active: bool = True
+
+
+class OfferUpdate(BaseModel):
+    title: Optional[str] = Field(default=None, min_length=2, max_length=60)
+    badge_text: Optional[str] = Field(default=None, max_length=24)
+    kind: Optional[Literal["percent", "flat"]] = None
+    value: Optional[float] = Field(default=None, gt=0, le=100_000)
+    scope: Optional[Literal["all", "category", "product"]] = None
+    target_ids: Optional[list[str]] = None
+    min_cart_value: Optional[float] = Field(default=None, ge=0)
+    starts_at: Optional[datetime] = None
+    ends_at: Optional[datetime] = None
+    is_active: Optional[bool] = None
+
+
+class ReviewCreate(BaseModel):
+    rating: int = Field(ge=1, le=5)
+    title: str = Field(default="", max_length=80)
+    body: str = Field(default="", max_length=1500)
+
+
+class AdminReviewCreate(ReviewCreate):
+    """The admin can add a review by hand (for example one received on WhatsApp)."""
+    reviewer_name: str = Field(min_length=2, max_length=60)
+
+
+class ReviewModerate(BaseModel):
+    status: Optional[Literal["approved", "hidden", "pending"]] = None
+    admin_reply: Optional[str] = Field(default=None, max_length=600)
+
+
+class ShopSettingsUpdate(BaseModel):
+    """Business details printed on bills, plus the shipping and COD rules the checkout reads."""
+    legal_name: Optional[str] = Field(default=None, min_length=2, max_length=120)
+    address: Optional[str] = Field(default=None, max_length=300)
+    phone: Optional[str] = Field(default=None, max_length=20)
+    email: Optional[str] = Field(default=None, max_length=120)
+    gstin: Optional[str] = Field(default=None, max_length=15, description="Leave empty until registered; bills switch to tax invoices when set")
+    invoice_prefix: Optional[str] = Field(default=None, min_length=2, max_length=8)
+    shipping_fee: Optional[float] = Field(default=None, ge=0, le=5000)
+    free_shipping_above: Optional[float] = Field(default=None, ge=0, le=1_000_000)
+    cod_enabled: Optional[bool] = None
+    cod_fee: Optional[float] = Field(default=None, ge=0, le=1000)
+    returns_note: Optional[str] = Field(default=None, max_length=600)
+    default_low_stock_threshold: Optional[int] = Field(default=None, ge=0, le=100_000)

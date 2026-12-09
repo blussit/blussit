@@ -390,6 +390,13 @@ async def create_indexes() -> None:
     await db.services.create_index("slug", unique=True, sparse=True)
     await db.categories.create_index("slug", unique=True, sparse=True)
     await db.service_include_items.create_index("slug", unique=True, sparse=True)
+    # Shop (products): slugs/SKUs are kept unique by the service (soft-deleted rows keep theirs), so these are plain indexes.
+    await db.shop_products.create_index("slug")
+    await db.shop_products.create_index([("is_active", 1), ("category_id", 1), ("display_order", 1)])
+    await db.shop_categories.create_index("slug")
+    await db.shop_reviews.create_index([("product_id", 1), ("status", 1), ("created_at", -1)])
+    await db.shop_stock_moves.create_index([("product_id", 1), ("created_at", -1)])
+    await db.shop_offers.create_index([("is_active", 1), ("ends_at", 1)])
     await db.vehicle_types.create_index("slug", unique=True, sparse=True)
 
     await db.subscription_plans.create_index("slug", unique=True, sparse=True)

@@ -1,0 +1,208 @@
+"""Shop catalogue: products, stock, offers, reviews and settings - admin API and the public storefront."""
+from datetime import datetime, timedelta, timezone
+
+import pytest
+from bson import ObjectId
+
+from tests.test_whatsapp_campaigns import _auth, _client
+
+pytestmark = pytest.mark.asyncio
+
+COLLS = ("shop_products", "shop_categories", "shop_offers", "shop_reviews", "shop_stock_moves", "shop_orders", "shop_settings")
+
+
+@pytest.fixture(autouse=True)
+async def _clean(db):
+    async def wipe():
+        for c in COLLS:
+            await db[c].delete_many({})
+
+    await wipe()
+    yield
+    await wipe()
+
+
+async def _admin(db):
+    admin = await db.users.find_one({"role": "admin"})
+    return _auth(str(admin["_id"]), "admin", None, admin.get("token_version", 0))
+
+
+async def _customer_headers(db):
+    from tests.factories import make_customer
+
+    cid = await make_customer(db, name="Rita Shah")
+    cust = await db.users.find_one({"_id": ObjectId(cid)})
+    return _auth(cid, "customer", None, cust.get("token_version", 0)), cust
+
+
+async def _product(c, h, **over):
+    body = {"name": "ZT Car Polish", "price": 449, "mrp": 549, "stock_qty": 10, "size_label": "500 ml", **over}
+    r = await c.post("/api/v1/admin/shop/products", json=body, headers=h)
+    assert r.status_code == 200, r.text
+    return r.json()["data"]
+
+
+async def test_admin_only(db):
+    async with _client() as c:
+        assert (await c.get("/api/v1/admin/shop/summary")).status_code in (401, 403)
+        h, _ = await _customer_headers(db)
+        assert (await c.get("/api/v1/admin/shop/summary", headers=h)).status_code == 403
+        assert (await c.post("/api/v1/admin/shop/products", json={"name": "x", "price": 1}, headers=h)).status_code == 403
+
+
+async def test_create_product_slug_sku_opening_stock_and_validation(db):
+    h = await _admin(db)
+    async with _client() as c:
+        p = await _product(c, h)
+        assert p["slug"] == "zt-car-polish" and p["sku"].startswith("BLS-") and p["stock_qty"] == 10
+        again = await _product(c, h)  # same name: the slug gets a suffix, never collides
+        assert again["slug"] == "zt-car-polish-2"
+        moves = (await c.get(f"/api/v1/admin/shop/products/{p['id']}/stock-moves", headers=h)).json()["data"]
+        assert moves[0]["delta"] == 10 and moves[0]["reason"] == "restock"
+        bad = await c.post("/api/v1/admin/shop/products", json={"name": "ZT Cheap", "price": 500, "mrp": 400}, headers=h)
+        assert bad.status_code == 400  # MRP below the selling price
+        dup = await c.post("/api/v1/admin/shop/products", json={"name": "ZT Other", "price": 10, "sku": p["sku"]}, headers=h)
+        assert dup.status_code == 409
+
+
+async def test_stock_adjust_is_atomic_and_never_negative(db):
+    h = await _admin(db)
+    async with _client() as c:
+        p = await _product(c, h, stock_qty=5)
+        ok = await c.post(f"/api/v1/admin/shop/products/{p['id']}/stock", json={"delta": -3, "reason": "damage"}, headers=h)
+        assert ok.json()["data"]["stock_qty"] == 2
+        over = await c.post(f"/api/v1/admin/shop/products/{p['id']}/stock", json={"delta": -3, "reason": "damage"}, headers=h)
+        assert over.status_code == 409
+        assert (await db.shop_products.find_one({"_id": ObjectId(p["id"])}))["stock_qty"] == 2
+        zero = await c.post(f"/api/v1/admin/shop/products/{p['id']}/stock", json={"delta": 0}, headers=h)
+        assert zero.status_code == 422
+        restock = await c.post(f"/api/v1/admin/shop/products/{p['id']}/stock", json={"delta": 20, "reason": "restock", "note": "PO 14"}, headers=h)
+        assert restock.json()["data"]["stock_qty"] == 22
+        log = (await c.get(f"/api/v1/admin/shop/products/{p['id']}/stock-moves", headers=h)).json()["data"]
+        assert [m["delta"] for m in log] == [20, -3, 5] and log[0]["qty_after"] == 22
+
+
+async def test_storefront_hides_private_fields_and_inactive_products(db):
+    h = await _admin(db)
+    async with _client() as c:
+        live = await _product(c, h, name="ZT Live", stock_qty=3, hsn_code="3405")
+        await _product(c, h, name="ZT Hidden", is_active=False)
+        await _product(c, h, name="ZT Gone", stock_qty=0)
+        rows = (await c.get("/api/v1/shop/products")).json()["data"]
+        names = {r["name"] for r in rows}
+        assert names == {"ZT Live", "ZT Gone"}
+        row = next(r for r in rows if r["name"] == "ZT Live")
+        assert row["in_stock"] is True and row["low_stock"] == 3
+        for secret in ("stock_qty", "sku", "hsn_code", "gst_rate", "low_stock_threshold"):
+            assert secret not in row
+        assert next(r for r in rows if r["name"] == "ZT Gone")["in_stock"] is False
+        only = (await c.get("/api/v1/shop/products?in_stock=true")).json()["data"]
+        assert [r["name"] for r in only] == ["ZT Live"]
+        assert (await c.get(f"/api/v1/shop/products/{live['slug']}")).status_code == 200
+        assert (await c.get("/api/v1/shop/products/zt-hidden")).status_code == 404
+
+
+async def test_storefront_search_sort_and_price_filter(db):
+    h = await _admin(db)
+    async with _client() as c:
+        await _product(c, h, name="ZT Shampoo", price=349, tags=["wash"])
+        await _product(c, h, name="ZT Polish", price=449)
+        await _product(c, h, name="ZT Towels", price=299)
+        assert [r["name"] for r in (await c.get("/api/v1/shop/products?q=shampoo")).json()["data"]] == ["ZT Shampoo"]
+        assert [r["name"] for r in (await c.get("/api/v1/shop/products?q=wash")).json()["data"]] == ["ZT Shampoo"]  # tag match
+        asc = (await c.get("/api/v1/shop/products?sort=price-asc")).json()["data"]
+        assert [r["price"] for r in asc] == [299, 349, 449]
+        mid = (await c.get("/api/v1/shop/products?min_price=300&max_price=400")).json()["data"]
+        assert [r["name"] for r in mid] == ["ZT Shampoo"]
+        # regex characters in a search are taken literally (no error, no injection)
+        assert (await c.get("/api/v1/shop/products?q=.*(")).status_code == 200
+
+
+async def test_offers_apply_by_scope_and_window(db):
+    h = await _admin(db)
+    async with _client() as c:
+        cat = (await c.post("/api/v1/admin/shop/categories", json={"name": "ZT Polish Care"}, headers=h)).json()["data"]
+        a = await _product(c, h, name="ZT A", price=1000, mrp=None, category_id=cat["id"])
+        b = await _product(c, h, name="ZT B", price=1000, mrp=None)
+        now = datetime.now(timezone.utc)
+        o = await c.post("/api/v1/admin/shop/offers", json={"title": "Polish Week", "badge_text": "20% Off", "kind": "percent", "value": 20, "scope": "category", "target_ids": [cat["id"]]}, headers=h)
+        assert o.status_code == 200, o.text
+        flat = await c.post("/api/v1/admin/shop/offers", json={"title": "Flat 150", "kind": "flat", "value": 150, "scope": "product", "target_ids": [a["id"]]}, headers=h)
+        past = await c.post("/api/v1/admin/shop/offers", json={"title": "Old", "kind": "percent", "value": 50, "ends_at": (now - timedelta(days=1)).isoformat()}, headers=h)
+        assert past.status_code == 200
+        rows = {r["name"]: r for r in (await c.get("/api/v1/shop/products")).json()["data"]}
+        assert rows["ZT A"]["offer_price"] == 800 and rows["ZT A"]["offer_label"] == "20% Off"  # best of the two live offers
+        assert rows["ZT B"]["offer_price"] is None  # the expired site-wide offer does not apply
+        listed = {x["title"]: x["is_live"] for x in (await c.get("/api/v1/admin/shop/offers", headers=h)).json()["data"]}
+        assert listed == {"Polish Week": True, "Flat 150": True, "Old": False}
+        assert (await c.post("/api/v1/admin/shop/offers", json={"title": "Too Big", "kind": "percent", "value": 95}, headers=h)).status_code == 400
+        assert (await c.post("/api/v1/admin/shop/offers", json={"title": "Empty", "kind": "flat", "value": 10, "scope": "product"}, headers=h)).status_code == 400
+        assert (await c.delete(f"/api/v1/admin/shop/offers/{o.json()['data']['id']}", headers=h)).status_code == 200
+
+
+async def test_suggestions_admin_picks_then_same_category(db):
+    h = await _admin(db)
+    async with _client() as c:
+        cat = (await c.post("/api/v1/admin/shop/categories", json={"name": "ZT Cat"}, headers=h)).json()["data"]
+        main = await _product(c, h, name="ZT Main", category_id=cat["id"])
+        pick = await _product(c, h, name="ZT Picked")
+        await _product(c, h, name="ZT Sibling", category_id=cat["id"])
+        await c.put(f"/api/v1/admin/shop/products/{main['id']}", json={"related_ids": [pick["id"]]}, headers=h)
+        got = (await c.get(f"/api/v1/shop/products/{main['slug']}")).json()["data"]
+        assert [r["name"] for r in got["related"]] == ["ZT Picked", "ZT Sibling"]
+        bad = await c.put(f"/api/v1/admin/shop/products/{main['id']}", json={"related_ids": [str(ObjectId())]}, headers=h)
+        assert bad.status_code == 400
+
+
+async def test_reviews_need_a_delivered_order_and_admin_moderates(db):
+    h = await _admin(db)
+    ch, cust = await _customer_headers(db)
+    async with _client() as c:
+        p = await _product(c, h)
+        url = f"/api/v1/shop/products/{p['slug']}/reviews"
+        assert (await c.post(url, json={"rating": 5, "body": "Great"}, headers=ch)).status_code == 400  # never bought it
+        await db.shop_orders.insert_one({"customer_id": str(cust["_id"]), "status": "delivered", "items": [{"product_id": p["id"]}]})
+        ok = await c.post(url, json={"rating": 4, "title": "Good", "body": "Shiny"}, headers=ch)
+        assert ok.status_code == 200, ok.text
+        assert (await c.post(url, json={"rating": 5}, headers=ch)).status_code == 409  # one review each
+        assert (await c.get(url)).json()["data"] == []  # pending reviews are not public
+        pending = (await c.get("/api/v1/admin/shop/reviews?status=pending", headers=h)).json()["data"]
+        assert len(pending) == 1 and pending[0]["product_name"] == "ZT Car Polish"
+        await c.put(f"/api/v1/admin/shop/reviews/{pending[0]['id']}", json={"status": "approved", "admin_reply": "Thank you!"}, headers=h)
+        added = await c.post(f"/api/v1/admin/shop/products/{p['id']}/reviews", json={"reviewer_name": "Amit", "rating": 5, "body": "From WhatsApp"}, headers=h)
+        assert added.status_code == 200
+        shown = (await c.get(url)).json()["data"]
+        assert len(shown) == 2 and {r["reply"] for r in shown} == {"Thank you!", None}
+        prod = (await c.get(f"/api/v1/shop/products/{p['slug']}")).json()["data"]
+        assert prod["rating_avg"] == 4.5 and prod["rating_count"] == 2
+        await c.put(f"/api/v1/admin/shop/reviews/{pending[0]['id']}", json={"status": "hidden"}, headers=h)
+        assert (await c.get(f"/api/v1/shop/products/{p['slug']}")).json()["data"]["rating_count"] == 1
+
+
+async def test_settings_gstin_validation_and_public_subset(db):
+    h = await _admin(db)
+    async with _client() as c:
+        s = (await c.get("/api/v1/admin/shop/settings", headers=h)).json()["data"]
+        assert s["gstin"] is None and s["legal_name"] == "Blussit"
+        assert (await c.put("/api/v1/admin/shop/settings", json={"gstin": "NOTAGSTIN"}, headers=h)).status_code == 400
+        ok = await c.put("/api/v1/admin/shop/settings", json={"gstin": "23abcde1234f1z5", "shipping_fee": 60, "cod_enabled": True, "cod_fee": 30}, headers=h)
+        assert ok.json()["data"]["gstin"] == "23ABCDE1234F1Z5"
+        cleared = await c.put("/api/v1/admin/shop/settings", json={"gstin": ""}, headers=h)
+        assert cleared.json()["data"]["gstin"] is None
+        pub = (await c.get("/api/v1/shop/settings")).json()["data"]
+        assert pub == {"shipping_fee": 60, "free_shipping_above": 499, "cod_enabled": True, "cod_fee": 30, "returns_note": ""}
+
+
+async def test_summary_and_category_delete_guard(db):
+    h = await _admin(db)
+    async with _client() as c:
+        cat = (await c.post("/api/v1/admin/shop/categories", json={"name": "ZT Guard"}, headers=h)).json()["data"]
+        p = await _product(c, h, name="ZT Low", stock_qty=2, category_id=cat["id"], low_stock_threshold=5)
+        await _product(c, h, name="ZT Out", stock_qty=0)
+        s = (await c.get("/api/v1/admin/shop/summary", headers=h)).json()["data"]
+        assert s["products"] == 2 and s["low_stock"] == 1 and s["out_of_stock"] == 1 and s["stock_value"] == 2 * 449
+        assert (await c.delete(f"/api/v1/admin/shop/categories/{cat['id']}", headers=h)).status_code == 409
+        assert (await c.delete(f"/api/v1/admin/shop/products/{p['id']}", headers=h)).status_code == 200
+        assert (await c.delete(f"/api/v1/admin/shop/categories/{cat['id']}", headers=h)).status_code == 200
+        low = (await c.get("/api/v1/admin/shop/products?status=out", headers=h)).json()["data"]
+        assert [r["name"] for r in low] == ["ZT Out"]

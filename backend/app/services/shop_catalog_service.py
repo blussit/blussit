@@ -1,0 +1,454 @@
+"""The shop's catalogue: products, categories, offers, stock, reviews and settings.
+
+Deliberately separate from the bookings catalogue (services / categories): its own collections
+(`shop_*`), its own routes (`/shop`, `/admin/shop`). Orders, payment and shipping build on top of this
+(see shop_order_service). Money is whole rupees, like the rest of the platform.
+"""
+import re
+import secrets
+from datetime import datetime, timezone
+from typing import Any, Optional
+
+from bson import ObjectId
+from motor.motor_asyncio import AsyncIOMotorDatabase
+from pymongo import ReturnDocument
+
+from app.core.exceptions import BadRequestException, ConflictException, NotFoundException
+from app.schemas.shop_schema import (
+    AdminReviewCreate, OfferCreate, OfferUpdate, ProductCreate, ProductUpdate, ReviewCreate, ReviewModerate,
+    ShopCategoryCreate, ShopCategoryUpdate, ShopSettingsUpdate, StockAdjust,
+)
+from app.utils.serializers import serialize_doc, serialize_list
+from app.utils.text import slugify
+
+DEFAULT_SETTINGS: dict[str, Any] = {
+    "legal_name": "Blussit",
+    "address": "",
+    "phone": "",
+    "email": "",
+    "gstin": None,  # no GSTIN yet: bills are plain invoices; setting this switches them to tax invoices
+    "invoice_prefix": "BLS",
+    "shipping_fee": 49,
+    "free_shipping_above": 499,
+    "cod_enabled": False,
+    "cod_fee": 0,
+    "returns_note": "",
+    "default_low_stock_threshold": 5,
+}
+LOW_STOCK_HINT = 5  # "Only N left" shows on the storefront at or below this many
+
+
+def now() -> datetime:
+    return datetime.now(timezone.utc)
+
+
+def _aware(dt: Optional[datetime]) -> Optional[datetime]:
+    return dt if dt is None or dt.tzinfo else dt.replace(tzinfo=timezone.utc)
+
+
+def _oid(value: str, what: str = "Item") -> ObjectId:
+    if not isinstance(value, str) or not ObjectId.is_valid(value):
+        raise NotFoundException(f"{what} not found")
+    return ObjectId(value)
+
+
+# ───────────────────────── offers ─────────────────────────
+def offer_is_live(o: dict, at: Optional[datetime] = None) -> bool:
+    at = at or now()
+    if not o.get("is_active", True) or o.get("is_deleted"):
+        return False
+    start, end = _aware(o.get("starts_at")), _aware(o.get("ends_at"))
+    return not ((start and at < start) or (end and at > end))
+
+
+def offer_covers(o: dict, product: dict) -> bool:
+    scope = o.get("scope", "all")
+    if scope == "all":
+        return True
+    ids = {str(i) for i in o.get("target_ids") or []}
+    return str(product["_id"]) in ids if scope == "product" else str(product.get("category_id")) in ids
+
+
+def offer_discount(o: dict, price: float) -> float:
+    d = price * float(o["value"]) / 100 if o.get("kind") == "percent" else float(o["value"])
+    return max(0.0, min(d, price * 0.9))  # an offer can never take more than 90% off
+
+
+def best_offer(product: dict, offers: list[dict]) -> tuple[Optional[dict], int]:
+    """The live offer that gives the lowest price for this product (cart-minimum offers apply at checkout, not here)."""
+    price = float(product["price"])
+    best, best_price = None, round(price)
+    for o in offers:
+        if float(o.get("min_cart_value") or 0) > 0 or not offer_is_live(o) or not offer_covers(o, product):
+            continue
+        final = round(price - offer_discount(o, price))
+        if final < best_price:
+            best, best_price = o, final
+    return best, best_price
+
+
+# ───────────────────────── views ─────────────────────────
+def public_product(p: dict, offers: list[dict], category: Optional[dict] = None) -> dict:
+    doc = serialize_doc(p)
+    offer, final = best_offer(p, offers)
+    qty = int(p.get("stock_qty") or 0)
+    tracked = bool(p.get("track_stock", True))
+    doc["price"] = round(float(p["price"]))
+    doc["mrp"] = round(float(p["mrp"])) if p.get("mrp") else None
+    doc["offer_price"] = final if offer else None
+    doc["offer_label"] = (offer.get("badge_text") or offer.get("title")) if offer else None
+    doc["in_stock"] = (qty > 0) if tracked else True
+    doc["low_stock"] = qty if tracked and 0 < qty <= LOW_STOCK_HINT else None
+    doc["category"] = {"id": str(category["_id"]), "name": category["name"], "slug": category["slug"]} if category else None
+    for private in ("stock_qty", "low_stock_threshold", "track_stock", "hsn_code", "gst_rate", "sku", "is_deleted", "length_cm", "width_cm", "height_cm"):
+        doc.pop(private, None)
+    return doc
+
+
+class ShopCatalogService:
+    def __init__(self, db: AsyncIOMotorDatabase):
+        self.db = db
+
+    # ── categories
+    async def list_categories(self, active_only: bool = True) -> list[dict]:
+        q: dict = {"is_deleted": {"$ne": True}}
+        if active_only:
+            q["is_active"] = True
+        return serialize_list(await self.db.shop_categories.find(q).sort([("display_order", 1), ("name", 1)]).to_list(200))
+
+    async def create_category(self, p: ShopCategoryCreate) -> dict:
+        slug = slugify(p.name)
+        if not slug:
+            raise BadRequestException("Give the category a name")
+        if await self.db.shop_categories.find_one({"slug": slug, "is_deleted": {"$ne": True}}):
+            raise ConflictException("A category with this name already exists")
+        doc = {**p.model_dump(), "name": p.name.strip(), "slug": slug, "is_active": True, "is_deleted": False, "created_at": now(), "updated_at": now()}
+        res = await self.db.shop_categories.insert_one(doc)
+        return serialize_doc(await self.db.shop_categories.find_one({"_id": res.inserted_id}))
+
+    async def update_category(self, cid: str, p: ShopCategoryUpdate) -> dict:
+        data = {k: v for k, v in p.model_dump(exclude_unset=True).items() if v is not None or k == "image"}
+        if "name" in data:
+            data["name"] = data["name"].strip()
+            data["slug"] = slugify(data["name"])
+            clash = await self.db.shop_categories.find_one({"slug": data["slug"], "is_deleted": {"$ne": True}})
+            if clash and str(clash["_id"]) != cid:
+                raise ConflictException("A category with this name already exists")
+        data["updated_at"] = now()
+        row = await self.db.shop_categories.find_one_and_update({"_id": _oid(cid, "Category"), "is_deleted": {"$ne": True}}, {"$set": data}, return_document=ReturnDocument.AFTER)
+        if not row:
+            raise NotFoundException("Category not found")
+        return serialize_doc(row)
+
+    async def delete_category(self, cid: str) -> None:
+        used = await self.db.shop_products.count_documents({"category_id": cid, "is_deleted": {"$ne": True}})
+        if used:
+            raise ConflictException(f"{used} product(s) use this category - move them first")
+        res = await self.db.shop_categories.update_one({"_id": _oid(cid, "Category"), "is_deleted": {"$ne": True}}, {"$set": {"is_deleted": True, "updated_at": now()}})
+        if not res.matched_count:
+            raise NotFoundException("Category not found")
+
+    # ── offers
+    async def _live_offers(self) -> list[dict]:
+        rows = await self.db.shop_offers.find({"is_deleted": {"$ne": True}, "is_active": True}).to_list(200)
+        return [o for o in rows if offer_is_live(o)]
+
+    async def list_offers(self) -> list[dict]:
+        rows = await self.db.shop_offers.find({"is_deleted": {"$ne": True}}).sort("created_at", -1).to_list(200)
+        out = serialize_list(rows)
+        for raw, doc in zip(rows, out):
+            doc["is_live"] = offer_is_live(raw)
+        return out
+
+    async def _check_offer(self, scope: str, target_ids: list[str], kind: str, value: float) -> None:
+        if kind == "percent" and value > 90:
+            raise BadRequestException("A percentage offer can be at most 90%")
+        if scope != "all":
+            if not target_ids:
+                raise BadRequestException("Pick the products or categories this offer applies to")
+            coll = self.db.shop_products if scope == "product" else self.db.shop_categories
+            if any(not ObjectId.is_valid(i) for i in target_ids) or await coll.count_documents({"_id": {"$in": [ObjectId(i) for i in target_ids]}, "is_deleted": {"$ne": True}}) != len(set(target_ids)):
+                raise BadRequestException("One of the chosen items no longer exists")
+
+    async def create_offer(self, p: OfferCreate) -> dict:
+        await self._check_offer(p.scope, p.target_ids, p.kind, p.value)
+        if p.starts_at and p.ends_at and p.ends_at <= p.starts_at:
+            raise BadRequestException("The end date must be after the start date")
+        doc = {**p.model_dump(), "is_deleted": False, "created_at": now(), "updated_at": now()}
+        res = await self.db.shop_offers.insert_one(doc)
+        return serialize_doc(await self.db.shop_offers.find_one({"_id": res.inserted_id}))
+
+    async def update_offer(self, oid: str, p: OfferUpdate) -> dict:
+        cur = await self.db.shop_offers.find_one({"_id": _oid(oid, "Offer"), "is_deleted": {"$ne": True}})
+        if not cur:
+            raise NotFoundException("Offer not found")
+        data = {k: v for k, v in p.model_dump(exclude_unset=True).items()}
+        merged = {**cur, **data}
+        await self._check_offer(merged["scope"], merged.get("target_ids") or [], merged["kind"], float(merged["value"]))
+        if _aware(merged.get("starts_at")) and _aware(merged.get("ends_at")) and _aware(merged["ends_at"]) <= _aware(merged["starts_at"]):
+            raise BadRequestException("The end date must be after the start date")
+        data["updated_at"] = now()
+        row = await self.db.shop_offers.find_one_and_update({"_id": cur["_id"]}, {"$set": data}, return_document=ReturnDocument.AFTER)
+        return serialize_doc(row)
+
+    async def delete_offer(self, oid: str) -> None:
+        res = await self.db.shop_offers.update_one({"_id": _oid(oid, "Offer"), "is_deleted": {"$ne": True}}, {"$set": {"is_deleted": True, "updated_at": now()}})
+        if not res.matched_count:
+            raise NotFoundException("Offer not found")
+
+    # ── products (admin)
+    async def _check_refs(self, category_id: Optional[str], related_ids: Optional[list[str]], self_id: Optional[str] = None) -> None:
+        if category_id and not await self.db.shop_categories.find_one({"_id": _oid(category_id, "Category"), "is_deleted": {"$ne": True}}):
+            raise BadRequestException("That category no longer exists")
+        if related_ids:
+            ids = [i for i in related_ids if i != self_id]
+            if any(not ObjectId.is_valid(i) for i in ids) or await self.db.shop_products.count_documents({"_id": {"$in": [ObjectId(i) for i in ids]}, "is_deleted": {"$ne": True}}) != len(set(ids)):
+                raise BadRequestException("One of the suggested products no longer exists")
+
+    async def _unique_slug(self, name: str, exclude_id: Optional[str] = None) -> str:
+        base = slugify(name) or "product"
+        slug, n = base, 1
+        while True:
+            clash = await self.db.shop_products.find_one({"slug": slug, "is_deleted": {"$ne": True}}, {"_id": 1})
+            if not clash or str(clash["_id"]) == exclude_id:
+                return slug
+            n += 1
+            slug = f"{base}-{n}"
+
+    async def create_product(self, p: ProductCreate, actor_id: str) -> dict:
+        if p.mrp is not None and p.mrp < p.price:
+            raise BadRequestException("The struck-through price (MRP) cannot be lower than the selling price")
+        await self._check_refs(p.category_id, p.related_ids)
+        doc = p.model_dump()
+        doc["name"] = p.name.strip()
+        doc["slug"] = await self._unique_slug(p.name)
+        sku = (p.sku or "").strip().upper() or f"BLS-{secrets.token_hex(3).upper()}"
+        if await self.db.shop_products.find_one({"sku": sku, "is_deleted": {"$ne": True}}, {"_id": 1}):
+            raise ConflictException("Another product already uses this SKU")
+        doc.update({"sku": sku, "rating_avg": 0, "rating_count": 0, "is_deleted": False, "created_at": now(), "updated_at": now()})
+        res = await self.db.shop_products.insert_one(doc)
+        if p.stock_qty:
+            await self._move(res.inserted_id, p.stock_qty, "restock", "Opening stock", actor_id, p.stock_qty)
+        return serialize_doc(await self.db.shop_products.find_one({"_id": res.inserted_id}))
+
+    async def update_product(self, pid: str, p: ProductUpdate) -> dict:
+        cur = await self.db.shop_products.find_one({"_id": _oid(pid, "Product"), "is_deleted": {"$ne": True}})
+        if not cur:
+            raise NotFoundException("Product not found")
+        data = p.model_dump(exclude_unset=True)
+        if "name" in data and data["name"] is not None:
+            data["name"] = data["name"].strip()
+            data["slug"] = await self._unique_slug(data["name"], pid) if slugify(data["name"]) != cur.get("slug") else cur["slug"]
+        if "sku" in data:
+            sku = (data["sku"] or "").strip().upper()
+            if not sku:
+                data.pop("sku")
+            else:
+                data["sku"] = sku
+                clash = await self.db.shop_products.find_one({"sku": sku, "is_deleted": {"$ne": True}}, {"_id": 1})
+                if clash and str(clash["_id"]) != pid:
+                    raise ConflictException("Another product already uses this SKU")
+        price = float(data.get("price") or cur["price"])
+        mrp = data["mrp"] if "mrp" in data else cur.get("mrp")
+        if mrp and mrp < price:
+            raise BadRequestException("The struck-through price (MRP) cannot be lower than the selling price")
+        if "mrp" in data and not data["mrp"]:
+            data["mrp"] = None
+        await self._check_refs(data.get("category_id"), data.get("related_ids"), pid)
+        data = {k: v for k, v in data.items() if v is not None or k in {"mrp", "length_cm", "width_cm", "height_cm", "hsn_code", "category_id"}}
+        data["updated_at"] = now()
+        row = await self.db.shop_products.find_one_and_update({"_id": cur["_id"]}, {"$set": data}, return_document=ReturnDocument.AFTER)
+        return serialize_doc(row)
+
+    async def delete_product(self, pid: str) -> None:
+        res = await self.db.shop_products.update_one({"_id": _oid(pid, "Product"), "is_deleted": {"$ne": True}}, {"$set": {"is_deleted": True, "is_active": False, "updated_at": now()}})
+        if not res.matched_count:
+            raise NotFoundException("Product not found")
+
+    async def admin_list_products(self, q: str = "", category_id: str = "", status: str = "", page: int = 1, page_size: int = 20) -> tuple[list[dict], int]:
+        f: dict = {"is_deleted": {"$ne": True}}
+        if q.strip():
+            rx = re.escape(q.strip())
+            f["$or"] = [{"name": {"$regex": rx, "$options": "i"}}, {"sku": {"$regex": rx, "$options": "i"}}]
+        if category_id:
+            f["category_id"] = category_id
+        if status == "active":
+            f["is_active"] = True
+        elif status == "hidden":
+            f["is_active"] = False
+        elif status == "out":
+            f.update({"track_stock": {"$ne": False}, "stock_qty": {"$lte": 0}})
+        elif status == "low":
+            f["$expr"] = {"$and": [{"$ne": ["$track_stock", False]}, {"$gt": ["$stock_qty", 0]}, {"$lte": ["$stock_qty", "$low_stock_threshold"]}]}
+        total = await self.db.shop_products.count_documents(f)
+        rows = await self.db.shop_products.find(f).sort([("display_order", 1), ("created_at", -1)]).skip((page - 1) * page_size).limit(page_size).to_list(page_size)
+        return serialize_list(rows), total
+
+    async def admin_get_product(self, pid: str) -> dict:
+        row = await self.db.shop_products.find_one({"_id": _oid(pid, "Product"), "is_deleted": {"$ne": True}})
+        if not row:
+            raise NotFoundException("Product not found")
+        return serialize_doc(row)
+
+    # ── stock
+    async def _move(self, product_id: ObjectId, delta: int, reason: str, note: str, actor_id: Optional[str], qty_after: int, ref: Optional[str] = None) -> None:
+        await self.db.shop_stock_moves.insert_one({"product_id": str(product_id), "delta": delta, "reason": reason, "note": note, "by": actor_id, "qty_after": qty_after, "ref": ref, "created_at": now()})
+
+    async def adjust_stock(self, pid: str, p: StockAdjust, actor_id: str) -> dict:
+        oid = _oid(pid, "Product")
+        flt: dict = {"_id": oid, "is_deleted": {"$ne": True}}
+        if p.delta < 0:
+            flt["stock_qty"] = {"$gte": -p.delta}  # atomic: never goes below zero, even with two admins at once
+        row = await self.db.shop_products.find_one_and_update(flt, {"$inc": {"stock_qty": p.delta}, "$set": {"updated_at": now()}}, return_document=ReturnDocument.AFTER)
+        if not row:
+            if await self.db.shop_products.find_one({"_id": oid, "is_deleted": {"$ne": True}}, {"_id": 1}):
+                raise ConflictException("Not enough stock to remove that many")
+            raise NotFoundException("Product not found")
+        await self._move(oid, p.delta, p.reason, p.note.strip(), actor_id, int(row["stock_qty"]))
+        return serialize_doc(row)
+
+    async def stock_moves(self, pid: str, limit: int = 100) -> list[dict]:
+        _oid(pid, "Product")
+        return serialize_list(await self.db.shop_stock_moves.find({"product_id": pid}).sort("created_at", -1).to_list(limit))
+
+    async def summary(self) -> dict:
+        base = {"is_deleted": {"$ne": True}}
+        tracked = {**base, "track_stock": {"$ne": False}}
+        pending = await self.db.shop_reviews.count_documents({"status": "pending", "is_deleted": {"$ne": True}})
+        low = await self.db.shop_products.count_documents({**tracked, "stock_qty": {"$gt": 0}, "$expr": {"$lte": ["$stock_qty", "$low_stock_threshold"]}})
+        value = await self.db.shop_products.aggregate([{"$match": tracked}, {"$group": {"_id": None, "v": {"$sum": {"$multiply": ["$stock_qty", "$price"]}}}}]).to_list(1)
+        return {
+            "products": await self.db.shop_products.count_documents(base),
+            "active": await self.db.shop_products.count_documents({**base, "is_active": True}),
+            "out_of_stock": await self.db.shop_products.count_documents({**tracked, "stock_qty": {"$lte": 0}}),
+            "low_stock": low,
+            "pending_reviews": pending,
+            "stock_value": round(value[0]["v"]) if value else 0,
+        }
+
+    # ── storefront (public)
+    async def storefront_list(self, q: str = "", category: str = "", sort: str = "popular", min_price: float = 0, max_price: float = 0, in_stock: bool = False, featured: bool = False, page: int = 1, page_size: int = 24) -> tuple[list[dict], int]:
+        f: dict = {"is_deleted": {"$ne": True}, "is_active": True}
+        if category:
+            cat = await self.db.shop_categories.find_one({"slug": category, "is_deleted": {"$ne": True}, "is_active": True})
+            f["category_id"] = str(cat["_id"]) if cat else "__none__"
+        if q.strip():
+            rx = re.escape(q.strip())
+            f["$or"] = [{"name": {"$regex": rx, "$options": "i"}}, {"short_description": {"$regex": rx, "$options": "i"}}, {"tags": {"$regex": rx, "$options": "i"}}]
+        if min_price or max_price:
+            f["price"] = {**({"$gte": min_price} if min_price else {}), **({"$lte": max_price} if max_price else {})}
+        if in_stock:
+            f["$and"] = [{"$or": [{"track_stock": False}, {"stock_qty": {"$gt": 0}}]}]
+        if featured:
+            f["is_featured"] = True
+        order = {"price-asc": [("price", 1)], "price-desc": [("price", -1)], "newest": [("created_at", -1)], "rating": [("rating_avg", -1), ("rating_count", -1)]}.get(sort, [("is_featured", -1), ("display_order", 1), ("created_at", -1)])
+        total = await self.db.shop_products.count_documents(f)
+        rows = await self.db.shop_products.find(f).sort(order).skip((page - 1) * page_size).limit(page_size).to_list(page_size)
+        offers = await self._live_offers()
+        cats = {str(c["_id"]): c for c in await self.db.shop_categories.find({"is_deleted": {"$ne": True}}).to_list(200)}
+        return [public_product(r, offers, cats.get(str(r.get("category_id")))) for r in rows], total
+
+    async def storefront_get(self, slug: str) -> dict:
+        row = await self.db.shop_products.find_one({"slug": slug, "is_deleted": {"$ne": True}, "is_active": True})
+        if not row:
+            raise NotFoundException("Product not found")
+        offers = await self._live_offers()
+        cat = await self.db.shop_categories.find_one({"_id": ObjectId(row["category_id"])}) if row.get("category_id") and ObjectId.is_valid(row["category_id"]) else None
+        doc = public_product(row, offers, cat)
+        # Suggestions: the ones the admin picked, then more from the same category.
+        picked = [ObjectId(i) for i in row.get("related_ids") or [] if ObjectId.is_valid(i)]
+        rel = await self.db.shop_products.find({"_id": {"$in": picked}, "is_deleted": {"$ne": True}, "is_active": True}).to_list(8) if picked else []
+        if len(rel) < 4 and row.get("category_id"):
+            have = {r["_id"] for r in rel} | {row["_id"]}
+            more = await self.db.shop_products.find({"category_id": row["category_id"], "_id": {"$nin": list(have)}, "is_deleted": {"$ne": True}, "is_active": True}).limit(4 - len(rel)).to_list(4)
+            rel += more
+        doc["related"] = [public_product(r, offers, cat) for r in rel]
+        return doc
+
+    # ── reviews
+    async def _refresh_rating(self, product_id: str) -> None:
+        agg = await self.db.shop_reviews.aggregate([{"$match": {"product_id": product_id, "status": "approved", "is_deleted": {"$ne": True}}}, {"$group": {"_id": None, "avg": {"$avg": "$rating"}, "n": {"$sum": 1}}}]).to_list(1)
+        avg, n = (round(agg[0]["avg"], 1), agg[0]["n"]) if agg else (0, 0)
+        await self.db.shop_products.update_one({"_id": ObjectId(product_id)}, {"$set": {"rating_avg": avg, "rating_count": n}})
+
+    async def list_reviews(self, product_id: str) -> list[dict]:
+        rows = await self.db.shop_reviews.find({"product_id": product_id, "status": "approved", "is_deleted": {"$ne": True}}).sort("created_at", -1).to_list(100)
+        return [{"id": str(r["_id"]), "name": r["reviewer_name"], "rating": r["rating"], "title": r.get("title", ""), "body": r.get("body", ""), "verified": bool(r.get("verified_purchase")), "reply": r.get("admin_reply"), "created_at": r["created_at"]} for r in rows]
+
+    async def customer_review(self, slug: str, user: dict, p: ReviewCreate) -> dict:
+        prod = await self.db.shop_products.find_one({"slug": slug, "is_deleted": {"$ne": True}, "is_active": True})
+        if not prod:
+            raise NotFoundException("Product not found")
+        pid = str(prod["_id"])
+        bought = await self.db.shop_orders.find_one({"customer_id": str(user["_id"]), "status": "delivered", "items.product_id": pid}, {"_id": 1})
+        if not bought:
+            raise BadRequestException("Only customers who received this product can review it")
+        if await self.db.shop_reviews.find_one({"product_id": pid, "user_id": str(user["_id"]), "is_deleted": {"$ne": True}}, {"_id": 1}):
+            raise ConflictException("You have already reviewed this product")
+        doc = {"product_id": pid, "user_id": str(user["_id"]), "reviewer_name": (user.get("full_name") or "Customer").split()[0], **p.model_dump(), "status": "pending", "verified_purchase": True, "source": "customer", "is_deleted": False, "created_at": now(), "updated_at": now()}
+        res = await self.db.shop_reviews.insert_one(doc)
+        return serialize_doc(await self.db.shop_reviews.find_one({"_id": res.inserted_id}))
+
+    async def admin_add_review(self, pid: str, p: AdminReviewCreate) -> dict:
+        _oid(pid, "Product")
+        if not await self.db.shop_products.find_one({"_id": ObjectId(pid), "is_deleted": {"$ne": True}}, {"_id": 1}):
+            raise NotFoundException("Product not found")
+        doc = {"product_id": pid, "user_id": None, "reviewer_name": p.reviewer_name.strip(), "rating": p.rating, "title": p.title, "body": p.body, "status": "approved", "verified_purchase": False, "source": "admin", "is_deleted": False, "created_at": now(), "updated_at": now()}
+        res = await self.db.shop_reviews.insert_one(doc)
+        await self._refresh_rating(pid)
+        return serialize_doc(await self.db.shop_reviews.find_one({"_id": res.inserted_id}))
+
+    async def admin_list_reviews(self, status: str = "", product_id: str = "", page: int = 1, page_size: int = 20) -> tuple[list[dict], int]:
+        f: dict = {"is_deleted": {"$ne": True}}
+        if status:
+            f["status"] = status
+        if product_id:
+            f["product_id"] = product_id
+        total = await self.db.shop_reviews.count_documents(f)
+        rows = await self.db.shop_reviews.find(f).sort("created_at", -1).skip((page - 1) * page_size).limit(page_size).to_list(page_size)
+        names = {str(p["_id"]): p["name"] for p in await self.db.shop_products.find({"_id": {"$in": [ObjectId(r["product_id"]) for r in rows]}}, {"name": 1}).to_list(page_size)} if rows else {}
+        out = serialize_list(rows)
+        for d in out:
+            d["product_name"] = names.get(d["product_id"], "")
+        return out, total
+
+    async def moderate_review(self, rid: str, p: ReviewModerate) -> dict:
+        data = {k: v for k, v in p.model_dump(exclude_unset=True).items() if v is not None}
+        if not data:
+            raise BadRequestException("Nothing to change")
+        data["updated_at"] = now()
+        row = await self.db.shop_reviews.find_one_and_update({"_id": _oid(rid, "Review"), "is_deleted": {"$ne": True}}, {"$set": data}, return_document=ReturnDocument.AFTER)
+        if not row:
+            raise NotFoundException("Review not found")
+        await self._refresh_rating(row["product_id"])
+        return serialize_doc(row)
+
+    async def delete_review(self, rid: str) -> None:
+        row = await self.db.shop_reviews.find_one_and_update({"_id": _oid(rid, "Review"), "is_deleted": {"$ne": True}}, {"$set": {"is_deleted": True, "updated_at": now()}})
+        if not row:
+            raise NotFoundException("Review not found")
+        await self._refresh_rating(row["product_id"])
+
+    # ── settings
+    async def get_settings(self) -> dict:
+        row = await self.db.shop_settings.find_one({"_id": "main"}) or {}
+        return {**DEFAULT_SETTINGS, **{k: v for k, v in row.items() if k != "_id"}}
+
+    async def update_settings(self, p: ShopSettingsUpdate) -> dict:
+        data = {k: v for k, v in p.model_dump(exclude_unset=True).items()}
+        if data.get("gstin"):
+            data["gstin"] = data["gstin"].strip().upper()
+            if not re.fullmatch(r"\d{2}[A-Z]{5}\d{4}[A-Z][A-Z\d]Z[A-Z\d]", data["gstin"]):
+                raise BadRequestException("That does not look like a valid GSTIN")
+        elif "gstin" in data:
+            data["gstin"] = None
+        if "invoice_prefix" in data and data["invoice_prefix"]:
+            data["invoice_prefix"] = re.sub(r"[^A-Z0-9]", "", data["invoice_prefix"].upper()) or "BLS"
+        data = {k: v for k, v in data.items() if v is not None or k == "gstin"}
+        data["updated_at"] = now()
+        await self.db.shop_settings.update_one({"_id": "main"}, {"$set": data}, upsert=True)
+        return await self.get_settings()
+
+    async def public_settings(self) -> dict:
+        s = await self.get_settings()
+        return {k: s[k] for k in ("shipping_fee", "free_shipping_above", "cod_enabled", "cod_fee", "returns_note")}

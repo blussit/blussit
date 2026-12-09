@@ -1,0 +1,232 @@
+"""Shop (products) routes. Public storefront under /shop, the shop admin under /admin/shop.
+Separate from the bookings catalogue; the admin panel shows it as its own "Shop" workspace."""
+from typing import Optional
+
+from fastapi import APIRouter, Depends, Query
+from motor.motor_asyncio import AsyncIOMotorDatabase
+
+from app.core.dependencies import CurrentUser, get_current_user, get_db, require_admin
+from app.core.exceptions import ForbiddenException
+from app.core.responses import paginated, success
+from app.routes.v1.catalog_routes import upload_catalogue_image
+from app.schemas.shop_schema import (
+    AdminReviewCreate, OfferCreate, OfferUpdate, ProductCreate, ProductUpdate, ReviewCreate, ReviewModerate,
+    ShopCategoryCreate, ShopCategoryUpdate, ShopSettingsUpdate, StockAdjust,
+)
+from app.services.audit_service import AuditService
+from app.services.shop_catalog_service import ShopCatalogService
+
+router = APIRouter(prefix="/shop", tags=["Shop"])
+admin_router = APIRouter(prefix="/admin/shop", tags=["Shop Admin"], dependencies=[Depends(require_admin)])
+
+
+# ───────────── public storefront ─────────────
+@router.get("/categories")
+async def storefront_categories(db: AsyncIOMotorDatabase = Depends(get_db)):
+    return success(await ShopCatalogService(db).list_categories(active_only=True))
+
+
+@router.get("/settings")
+async def storefront_settings(db: AsyncIOMotorDatabase = Depends(get_db)):
+    return success(await ShopCatalogService(db).public_settings())
+
+
+@router.get("/products")
+async def storefront_products(
+    q: str = Query("", max_length=80),
+    category: str = Query("", max_length=80),
+    sort: str = Query("popular", pattern="^(popular|price-asc|price-desc|newest|rating)$"),
+    min_price: float = Query(0, ge=0, le=1_000_000),
+    max_price: float = Query(0, ge=0, le=1_000_000),
+    in_stock: bool = False,
+    featured: bool = False,
+    page: int = Query(1, ge=1, le=500),
+    page_size: int = Query(24, ge=1, le=60),
+    db: AsyncIOMotorDatabase = Depends(get_db),
+):
+    rows, total = await ShopCatalogService(db).storefront_list(q, category, sort, min_price, max_price, in_stock, featured, page, page_size)
+    return paginated(rows, page, page_size, total)
+
+
+@router.get("/products/{slug}")
+async def storefront_product(slug: str, db: AsyncIOMotorDatabase = Depends(get_db)):
+    return success(await ShopCatalogService(db).storefront_get(slug))
+
+
+@router.get("/products/{slug}/reviews")
+async def storefront_reviews(slug: str, db: AsyncIOMotorDatabase = Depends(get_db)):
+    svc = ShopCatalogService(db)
+    prod = await svc.storefront_get(slug)
+    return success(await svc.list_reviews(prod["id"]))
+
+
+@router.post("/products/{slug}/reviews")
+async def storefront_add_review(slug: str, payload: ReviewCreate, current_user: CurrentUser = Depends(get_current_user), db: AsyncIOMotorDatabase = Depends(get_db)):
+    if current_user.role != "customer":
+        raise ForbiddenException("Only customers can review products")
+    from bson import ObjectId
+    user = await db.users.find_one({"_id": ObjectId(current_user.id)})
+    await ShopCatalogService(db).customer_review(slug, user, payload)
+    return success(None, "Thanks! Your review will show once it is approved.")
+
+
+# ───────────── admin ─────────────
+async def _audit(db: AsyncIOMotorDatabase, user: CurrentUser, action: str, entity: str, entity_id: str, details: Optional[dict] = None):
+    await AuditService(db).log_action(user.id, user.role, action, entity, entity_id, details or {})
+
+
+@admin_router.get("/summary")
+async def admin_summary(db: AsyncIOMotorDatabase = Depends(get_db)):
+    return success(await ShopCatalogService(db).summary())
+
+
+# Reuse the bookings catalogue's validated image uploader (JPG/PNG/WebP up to 5 MB, real-image check).
+admin_router.post("/image")(upload_catalogue_image)
+
+
+@admin_router.get("/categories")
+async def admin_categories(db: AsyncIOMotorDatabase = Depends(get_db)):
+    return success(await ShopCatalogService(db).list_categories(active_only=False))
+
+
+@admin_router.post("/categories")
+async def admin_create_category(payload: ShopCategoryCreate, current_user: CurrentUser = Depends(get_current_user), db: AsyncIOMotorDatabase = Depends(get_db)):
+    out = await ShopCatalogService(db).create_category(payload)
+    await _audit(db, current_user, "SHOP_CREATE_CATEGORY", "shop_categories", out["id"], {"name": out["name"]})
+    return success(out, "Category added")
+
+
+@admin_router.put("/categories/{category_id}")
+async def admin_update_category(category_id: str, payload: ShopCategoryUpdate, current_user: CurrentUser = Depends(get_current_user), db: AsyncIOMotorDatabase = Depends(get_db)):
+    out = await ShopCatalogService(db).update_category(category_id, payload)
+    await _audit(db, current_user, "SHOP_UPDATE_CATEGORY", "shop_categories", category_id, payload.model_dump(exclude_unset=True))
+    return success(out, "Category updated")
+
+
+@admin_router.delete("/categories/{category_id}")
+async def admin_delete_category(category_id: str, current_user: CurrentUser = Depends(get_current_user), db: AsyncIOMotorDatabase = Depends(get_db)):
+    await ShopCatalogService(db).delete_category(category_id)
+    await _audit(db, current_user, "SHOP_DELETE_CATEGORY", "shop_categories", category_id)
+    return success(None, "Category deleted")
+
+
+@admin_router.get("/products")
+async def admin_products(
+    q: str = Query("", max_length=80),
+    category_id: str = Query("", max_length=40),
+    status: str = Query("", pattern="^(|active|hidden|out|low)$"),
+    page: int = Query(1, ge=1, le=1000),
+    page_size: int = Query(20, ge=1, le=100),
+    db: AsyncIOMotorDatabase = Depends(get_db),
+):
+    rows, total = await ShopCatalogService(db).admin_list_products(q, category_id, status, page, page_size)
+    return paginated(rows, page, page_size, total)
+
+
+@admin_router.get("/products/{product_id}")
+async def admin_product(product_id: str, db: AsyncIOMotorDatabase = Depends(get_db)):
+    return success(await ShopCatalogService(db).admin_get_product(product_id))
+
+
+@admin_router.post("/products")
+async def admin_create_product(payload: ProductCreate, current_user: CurrentUser = Depends(get_current_user), db: AsyncIOMotorDatabase = Depends(get_db)):
+    out = await ShopCatalogService(db).create_product(payload, current_user.id)
+    await _audit(db, current_user, "SHOP_CREATE_PRODUCT", "shop_products", out["id"], {"name": out["name"], "price": out["price"]})
+    return success(out, "Product added")
+
+
+@admin_router.put("/products/{product_id}")
+async def admin_update_product(product_id: str, payload: ProductUpdate, current_user: CurrentUser = Depends(get_current_user), db: AsyncIOMotorDatabase = Depends(get_db)):
+    out = await ShopCatalogService(db).update_product(product_id, payload)
+    await _audit(db, current_user, "SHOP_UPDATE_PRODUCT", "shop_products", product_id, {"fields": sorted(payload.model_dump(exclude_unset=True))})
+    return success(out, "Product updated")
+
+
+@admin_router.delete("/products/{product_id}")
+async def admin_delete_product(product_id: str, current_user: CurrentUser = Depends(get_current_user), db: AsyncIOMotorDatabase = Depends(get_db)):
+    await ShopCatalogService(db).delete_product(product_id)
+    await _audit(db, current_user, "SHOP_DELETE_PRODUCT", "shop_products", product_id)
+    return success(None, "Product deleted")
+
+
+@admin_router.post("/products/{product_id}/stock")
+async def admin_adjust_stock(product_id: str, payload: StockAdjust, current_user: CurrentUser = Depends(get_current_user), db: AsyncIOMotorDatabase = Depends(get_db)):
+    out = await ShopCatalogService(db).adjust_stock(product_id, payload, current_user.id)
+    await _audit(db, current_user, "SHOP_ADJUST_STOCK", "shop_products", product_id, {"delta": payload.delta, "reason": payload.reason})
+    return success(out, "Stock updated")
+
+
+@admin_router.get("/products/{product_id}/stock-moves")
+async def admin_stock_moves(product_id: str, db: AsyncIOMotorDatabase = Depends(get_db)):
+    return success(await ShopCatalogService(db).stock_moves(product_id))
+
+
+@admin_router.get("/offers")
+async def admin_offers(db: AsyncIOMotorDatabase = Depends(get_db)):
+    return success(await ShopCatalogService(db).list_offers())
+
+
+@admin_router.post("/offers")
+async def admin_create_offer(payload: OfferCreate, current_user: CurrentUser = Depends(get_current_user), db: AsyncIOMotorDatabase = Depends(get_db)):
+    out = await ShopCatalogService(db).create_offer(payload)
+    await _audit(db, current_user, "SHOP_CREATE_OFFER", "shop_offers", out["id"], {"title": out["title"]})
+    return success(out, "Offer added")
+
+
+@admin_router.put("/offers/{offer_id}")
+async def admin_update_offer(offer_id: str, payload: OfferUpdate, current_user: CurrentUser = Depends(get_current_user), db: AsyncIOMotorDatabase = Depends(get_db)):
+    out = await ShopCatalogService(db).update_offer(offer_id, payload)
+    await _audit(db, current_user, "SHOP_UPDATE_OFFER", "shop_offers", offer_id, payload.model_dump(exclude_unset=True, mode="json"))
+    return success(out, "Offer updated")
+
+
+@admin_router.delete("/offers/{offer_id}")
+async def admin_delete_offer(offer_id: str, current_user: CurrentUser = Depends(get_current_user), db: AsyncIOMotorDatabase = Depends(get_db)):
+    await ShopCatalogService(db).delete_offer(offer_id)
+    await _audit(db, current_user, "SHOP_DELETE_OFFER", "shop_offers", offer_id)
+    return success(None, "Offer deleted")
+
+
+@admin_router.get("/reviews")
+async def admin_reviews(
+    status: str = Query("", pattern="^(|pending|approved|hidden)$"),
+    product_id: str = Query("", max_length=40),
+    page: int = Query(1, ge=1, le=1000),
+    page_size: int = Query(20, ge=1, le=100),
+    db: AsyncIOMotorDatabase = Depends(get_db),
+):
+    rows, total = await ShopCatalogService(db).admin_list_reviews(status, product_id, page, page_size)
+    return paginated(rows, page, page_size, total)
+
+
+@admin_router.post("/products/{product_id}/reviews")
+async def admin_add_review(product_id: str, payload: AdminReviewCreate, current_user: CurrentUser = Depends(get_current_user), db: AsyncIOMotorDatabase = Depends(get_db)):
+    out = await ShopCatalogService(db).admin_add_review(product_id, payload)
+    await _audit(db, current_user, "SHOP_ADD_REVIEW", "shop_reviews", out["id"], {"product_id": product_id})
+    return success(out, "Review added")
+
+
+@admin_router.put("/reviews/{review_id}")
+async def admin_moderate_review(review_id: str, payload: ReviewModerate, current_user: CurrentUser = Depends(get_current_user), db: AsyncIOMotorDatabase = Depends(get_db)):
+    out = await ShopCatalogService(db).moderate_review(review_id, payload)
+    await _audit(db, current_user, "SHOP_MODERATE_REVIEW", "shop_reviews", review_id, payload.model_dump(exclude_unset=True))
+    return success(out, "Review updated")
+
+
+@admin_router.delete("/reviews/{review_id}")
+async def admin_delete_review(review_id: str, current_user: CurrentUser = Depends(get_current_user), db: AsyncIOMotorDatabase = Depends(get_db)):
+    await ShopCatalogService(db).delete_review(review_id)
+    await _audit(db, current_user, "SHOP_DELETE_REVIEW", "shop_reviews", review_id)
+    return success(None, "Review deleted")
+
+
+@admin_router.get("/settings")
+async def admin_get_settings(db: AsyncIOMotorDatabase = Depends(get_db)):
+    return success(await ShopCatalogService(db).get_settings())
+
+
+@admin_router.put("/settings")
+async def admin_update_settings(payload: ShopSettingsUpdate, current_user: CurrentUser = Depends(get_current_user), db: AsyncIOMotorDatabase = Depends(get_db)):
+    out = await ShopCatalogService(db).update_settings(payload)
+    await _audit(db, current_user, "SHOP_UPDATE_SETTINGS", "shop_settings", "main", {"fields": sorted(payload.model_dump(exclude_unset=True))})
+    return success(out, "Shop settings saved")
