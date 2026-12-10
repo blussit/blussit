@@ -112,7 +112,7 @@ function Detail({ id, onClose }: { id: string; onClose: () => void }) {
               {o.has_invoice && <Button size="sm" variant="outline" isLoading={busy} onClick={bill}><Download className="mr-1.5 h-3.5 w-3.5" />Bill</Button>}
             </span>
           </div>
-          {o.needs_attention && <p className="flex items-start gap-2 rounded-lg bg-amber-50 px-3 py-2 text-sm text-amber-800"><AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />{o.needs_attention}</p>}
+          {o.needs_attention && !(o.courier_booking?.state === "failed" && o.needs_attention.startsWith("Courier booking failed")) && <p className="flex items-start gap-2 rounded-lg bg-amber-50 px-3 py-2 text-sm text-amber-800"><AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />{o.needs_attention}</p>}
           {!!o.help?.length && (
             <section>
               <h3 className="mb-2 flex items-center gap-1.5 text-sm font-bold"><LifeBuoy className="h-4 w-4" />Help Requests{(o.help_open ?? 0) > 0 && <Badge tone="warning">{`${o.help_open} Open`}</Badge>}</h3>

@@ -113,6 +113,8 @@ async def create_shipment(shipment: dict, pickup_location: str) -> str:
         return str(package["waybill"])
     remarks = package.get("remarks")
     why = " ".join(x for x in (remarks if isinstance(remarks, list) else [remarks]) if x) or body.get("rmk") or "no reason given"
+    if "insufficient balance" in str(why).lower():
+        raise CourierError("Your Delhivery wallet is low on balance. Recharge it in Delhivery One, then press Try Booking Again.")
     raise CourierError(f"Delhivery didn't book it: {str(why)[:250]}")
 
 

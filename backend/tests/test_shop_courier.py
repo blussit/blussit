@@ -356,3 +356,13 @@ async def test_a_test_server_never_uses_a_real_order_number(db, courier, monkeyp
         await c.post(f"{ORDERS}/{order['id']}/courier/cancel", headers=ah)
         await c.post(f"{ORDERS}/{order['id']}/courier/book", headers=ah, json={})
         assert courier.booked[1][0]["order"] == f"{ref}-2"
+
+
+async def test_low_wallet_balance_is_said_in_plain_words(monkeypatch):
+    async def refuse(method, path, **kwargs):
+        return {"success": False, "packages": [{"status": "Fail", "remarks": ["Crashing while saving package due to exception 'Prepaid client manifest charge API failed due to insufficient balance'. Package might have been partially saved."]}]}
+
+    monkeypatch.setattr(dlv, "_call", refuse)
+    with pytest.raises(dlv.CourierError) as err:
+        await dlv.create_shipment({"order": "X"}, "Priyanshu")
+    assert "wallet is low on balance" in err.value.message and not err.value.retry
