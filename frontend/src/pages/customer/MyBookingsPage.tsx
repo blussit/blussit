@@ -172,7 +172,7 @@ export default function MyBookingsPage() {
             </span>
           </span>
         </Link>
-        <button type="button" onClick={() => navigate(`/app/book?repeat=${b.id}`)} className={btn("primary", "sm", "rounded-full")}>
+        <button type="button" onClick={() => navigate(`/app/book?repeat=${b.id}`)} className={btn("yellow", "sm", "rounded-full")}>
           Book Again
         </button>
       </div>
@@ -187,7 +187,7 @@ export default function MyBookingsPage() {
       <PageHeader
         title="Bookings"
         right={
-          <Link to="/app/book" className={btn("soft", "sm")}>
+          <Link to="/app/book" className={btn("yellow", "sm")}>
             <CalendarPlus className="h-4 w-4" /> Book A Wash
           </Link>
         }
@@ -218,7 +218,7 @@ export default function MyBookingsPage() {
         <div className="rounded-2xl border border-dashed border-[#CFDCF0] bg-[#F7FAFF] px-6 py-10 text-center">
           <p className="font-display text-base font-bold text-[#0E1A33]">{tab === "upcoming" ? "No Upcoming Washes" : "No Past Bookings Yet"}</p>
           <p className="mt-1 text-sm text-[#5F6878]">{tab === "upcoming" ? "Book one in two quick steps." : "Your finished washes show up here."}</p>
-          <Link to="/app/book" className={btn("primary", "md", "mt-4")}>
+          <Link to="/app/book" className={btn("yellow", "md", "mt-4")}>
             Book A Wash
           </Link>
         </div>

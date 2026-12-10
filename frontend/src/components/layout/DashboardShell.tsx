@@ -228,7 +228,7 @@ export function DashboardShell({
     "--color-primary": "#0A66F0",
     "--color-primary-dark": "#0852C2",
     "--color-primary-light": "#E8F0FE",
-    "--color-secondary": "#FFD21F",
+    "--color-secondary": "#F2B824",
     "--color-secondary-light": "#FFF6CC",
     "--color-accent": "#0E1A33",
     "--color-accent-light": "#EEF3FA",

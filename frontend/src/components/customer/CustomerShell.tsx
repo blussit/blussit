@@ -190,7 +190,7 @@ export function CustomerShell({ children }: { children: ReactNode }) {
           <BrandLogo />
         </div>
         <div className="px-4 pb-2 pt-1">
-          <Link to="/app/book" className="flex h-11 w-full items-center justify-center gap-2 rounded-xl bg-[#0A66F0] text-sm font-semibold text-white shadow-[0_8px_18px_-8px_rgba(10,102,240,0.55)] transition-colors hover:bg-[#0857D0]">
+          <Link to="/app/book" className="btn-gold flex h-11 w-full items-center justify-center gap-2 rounded-xl text-sm font-bold text-[#0E1A33]">
             <Plus className="h-4 w-4" /> Book A Wash
           </Link>
         </div>

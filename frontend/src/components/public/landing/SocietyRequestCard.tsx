@@ -63,7 +63,7 @@ export function SocietyRequestCard() {
         <button
           type="button"
           onClick={() => setOpen(true)}
-          className="mt-auto inline-flex w-full items-center justify-center gap-2 rounded-[14px] bg-[#FFD21F] py-3 text-[14.5px] font-bold text-[#0E1A33] shadow-sm transition hover:brightness-95"
+          className="mt-auto inline-flex w-full items-center justify-center gap-2 rounded-[14px] bg-[#F2B824] py-3 text-[14.5px] font-bold text-[#0E1A33] shadow-sm transition hover:brightness-95"
         >
           Request For Your Society <ArrowRight className="h-4 w-4" strokeWidth={2.5} />
         </button>
@@ -172,7 +172,7 @@ export function SocietyRequestModal({ open, onClose }: { open: boolean; onClose:
           </div>
           {error && <p className="rounded-[12px] bg-red-50 px-3 py-2 text-sm text-[var(--color-error)]">{error}</p>}
           <button type="submit" disabled={busy}
-            className="flex h-12 w-full items-center justify-center rounded-[14px] bg-[#FFD21F] text-[15px] font-bold text-[#0E1A33] transition hover:brightness-95 disabled:opacity-50">
+            className="flex h-12 w-full items-center justify-center rounded-[14px] bg-[#F2B824] text-[15px] font-bold text-[#0E1A33] transition hover:brightness-95 disabled:opacity-50">
             {busy ? "Sending…" : "Send Request"}
           </button>
         </form>

@@ -266,7 +266,7 @@ export default function CustomerDashboardPage() {
               {sub.auto_renew && <RefreshCw className="h-3.5 w-3.5" />}
               {renewLine(sub)}
             </p>
-            <button type="button" className={btn("primary", "lg", "mt-5 w-full")} onPointerEnter={warmBooking} onFocus={warmBooking} onClick={() => bookWithPass(sub)}>
+            <button type="button" className={btn("yellow", "lg", "mt-5 w-full")} onPointerEnter={warmBooking} onFocus={warmBooking} onClick={() => bookWithPass(sub)}>
               Book Now <ArrowRight className="h-4 w-4" />
             </button>
           </>
@@ -304,7 +304,7 @@ export default function CustomerDashboardPage() {
             <p className="truncate text-xs text-[#5F6878]">{coversLine(sub)}</p>
           </div>
           {active || (isSocietyPass(sub) && passSocietyPath(sub)) ? (
-            <button type="button" className={btn(active ? "primary" : "outline", "sm")} onPointerEnter={warmBooking} onFocus={warmBooking} onClick={() => bookWithPass(sub)}>
+            <button type="button" className={btn(active ? "yellow" : "outline", "sm")} onPointerEnter={warmBooking} onFocus={warmBooking} onClick={() => bookWithPass(sub)}>
               {active ? "Book Now" : "My Society"}
             </button>
           ) : (
@@ -405,7 +405,7 @@ export default function CustomerDashboardPage() {
           {idLine && <p className={`truncate text-xs text-[#5F6878] ${plate ? "tabular-nums tracking-wide" : ""}`}>{idLine}</p>}
           {washLine && <p className="line-clamp-2 text-xs leading-snug text-[#5F6878]">{washLine}</p>}
         </div>
-        <Link to={garageRebookPath(car)} onPointerEnter={warmBooking} className={btn("primary", "sm", "shrink-0 whitespace-nowrap rounded-full px-4 max-[359px]:px-3")}>
+        <Link to={garageRebookPath(car)} onPointerEnter={warmBooking} className={btn("yellow", "sm", "shrink-0 whitespace-nowrap rounded-full px-4 max-[359px]:px-3")}>
           {garageCta(car)}
         </Link>
       </div>
@@ -449,7 +449,7 @@ export default function CustomerDashboardPage() {
             <Link key={s.id} to={`/app/book?service=${encodeURIComponent(s.slug || s.id)}`} onPointerEnter={warmBooking} className={quickPill}>
               <Icon className="h-4 w-4 text-[#0A66F0]" aria-hidden="true" />
               {titleCase(shortServiceName(s.name))}
-              {!!s.offer_tag?.trim() && <span className="rounded-full bg-[#FFD21F] px-1.5 text-[10.5px] font-bold">Offer</span>}
+              {!!s.offer_tag?.trim() && <span className="rounded-full bg-[#F2B824] px-1.5 text-[10.5px] font-bold">Offer</span>}
             </Link>
           );
         })}
@@ -551,7 +551,7 @@ export default function CustomerDashboardPage() {
 
       <ShopHomeTile />
 
-      <Link to="/app/book" onPointerEnter={warmBooking} onFocus={warmBooking} className={btn("primary", "lg", "w-full sm:w-auto sm:min-w-[260px]")}>
+      <Link to="/app/book" onPointerEnter={warmBooking} onFocus={warmBooking} className={btn("yellow", "lg", "w-full sm:w-auto sm:min-w-[260px]")}>
         <Star className="h-[18px] w-[18px] fill-current" /> Book A Wash <ArrowRight className="h-[18px] w-[18px]" />
       </Link>
 

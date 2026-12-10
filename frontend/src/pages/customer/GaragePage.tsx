@@ -226,7 +226,7 @@ export default function GaragePage() {
                         <Plus className="h-4 w-4" /> Add Number
                       </button>
                     )}
-                    <Link to={garageRebookPath(c)} className={btn("primary", "md", "min-w-0 flex-1")}>
+                    <Link to={garageRebookPath(c)} className={btn("yellow", "md", "min-w-0 flex-1")}>
                       {garageCta(c)}
                     </Link>
                   </div>

@@ -310,7 +310,7 @@ export default function SubscriptionsPage() {
               </Button>
             ) : isActive ? (
               // Society link switched off: the pass still books here (a day ahead, checked by the server).
-              <Button variant="info" size="sm" onClick={() => navigate(`/app/book?subscription=${sub.id}`)}>
+              <Button variant="info" size="sm" className="btn-gold !text-[#0E1A33]" onClick={() => navigate(`/app/book?subscription=${sub.id}`)}>
                 Book Now
               </Button>
             ) : (
@@ -321,7 +321,7 @@ export default function SubscriptionsPage() {
         {state !== "paused" && !society && (
           <div className="mt-4 flex flex-wrap gap-2">
             {isActive && (
-              <Button variant="info" size="sm" onClick={() => (isCarBoundPass(sub) ? setPlanWashSub(sub) : navigate(`/app/book?subscription=${sub.id}`))}>
+              <Button variant="info" size="sm" className="btn-gold !text-[#0E1A33]" onClick={() => (isCarBoundPass(sub) ? setPlanWashSub(sub) : navigate(`/app/book?subscription=${sub.id}`))}>
                 Book Now
               </Button>
             )}

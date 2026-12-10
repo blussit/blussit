@@ -194,7 +194,7 @@ function ServiceCard({ group, index, onOpen }: { group: ServiceGroup<Service>; i
         <button
           type="button"
           onClick={book}
-          className="mt-1 flex h-10 w-full items-center justify-center gap-1.5 rounded-xl btn-gold text-[14px] font-bold shadow-[0_6px_16px_rgba(255,200,0,0.26)] transition-transform hover:-translate-y-0.5 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0A66F0] sm:mt-2 sm:h-12 sm:text-[15px]"
+          className="mt-1 flex h-10 w-full items-center justify-center gap-1.5 rounded-xl btn-gold text-[14px] font-bold shadow-sm transition-transform hover:-translate-y-0.5 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0A66F0] sm:mt-2 sm:h-12 sm:text-[15px]"
           style={{ color: NAVY }}
         >
           Book Now
@@ -331,7 +331,7 @@ function IncludesModal({ group, index, all, library, onClose }: { group: Service
         <button
           type="button"
           onClick={book}
-          className="mt-6 flex h-12 w-full items-center justify-center gap-2 rounded-xl btn-gold text-[15px] font-bold shadow-[0_8px_20px_rgba(255,200,0,0.28)] transition-transform hover:-translate-y-0.5"
+          className="mt-6 flex h-12 w-full items-center justify-center gap-2 rounded-xl btn-gold text-[15px] font-bold shadow-sm transition-transform hover:-translate-y-0.5"
           style={{ color: NAVY }}
         >
           Book Now

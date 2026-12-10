@@ -122,7 +122,7 @@ export default function ManagerDashboardPage() {
           <button
             type="button"
             onClick={() => navigate("/manager/new-booking")}
-            className="inline-flex h-11 flex-1 items-center justify-center gap-2 rounded-[12px] bg-[#FFD21F] px-4 text-sm font-bold text-[#0E1A33] shadow-[0_8px_20px_-12px_rgba(232,169,0,0.8)] transition hover:bg-[#F5C400] sm:flex-none"
+            className="inline-flex h-11 flex-1 items-center justify-center gap-2 rounded-[12px] bg-[#F2B824] px-4 text-sm font-bold text-[#0E1A33] shadow-sm transition hover:bg-[#E8AC14] sm:flex-none"
           >
             <CalendarPlus className="h-4 w-4" /> New Booking
           </button>

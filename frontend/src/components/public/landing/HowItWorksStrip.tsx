@@ -140,7 +140,7 @@ export function HowItWorksStrip({ id = "how-it-works" }: { id?: string }) {
           </div>
           <Link
             to="/book"
-            className="hidden w-fit items-center rounded-full btn-gold px-5 py-2.5 text-[14px] font-bold shadow-[0_6px_16px_rgba(255,200,0,0.32)] transition hover:-translate-y-0.5 sm:inline-flex"
+            className="hidden w-fit items-center rounded-full btn-gold px-5 py-2.5 text-[14px] font-bold shadow-sm transition hover:-translate-y-0.5 sm:inline-flex"
             style={{ color: NAVY }}
           >
             Book Your Wash <ArrowRight className="ml-2 h-4 w-4" strokeWidth={2.5} />

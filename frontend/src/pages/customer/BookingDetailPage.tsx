@@ -681,7 +681,7 @@ export default function BookingDetailPage() {
           )}
           {payNote && <p className={`text-sm ${payNote.tone === "error" ? "text-[#C62828]" : "text-[#0E1A33]"}`}>{payNote.text}</p>}
           {isCustomer && ["completed", "cancelled"].includes(booking.status) && (
-            <button type="button" className={btn("primary", "md", "w-full")} onClick={() => navigate(`/app/book?repeat=${booking.id}`)}>
+            <button type="button" className={btn("yellow", "md", "w-full")} onClick={() => navigate(`/app/book?repeat=${booking.id}`)}>
               <RotateCcw className="h-4 w-4" /> Book Again
             </button>
           )}

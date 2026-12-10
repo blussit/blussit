@@ -40,7 +40,7 @@ export default function OffersPage() {
                 key={c.id}
                 coupon={c}
                 action={
-                  <Link to="/app/book" className={btn("primary", "sm", "rounded-full px-4")}>
+                  <Link to="/app/book" className={btn("yellow", "sm", "rounded-full px-4")}>
                     Book Now <ArrowRight className="h-4 w-4" />
                   </Link>
                 }
@@ -60,7 +60,7 @@ export default function OffersPage() {
             <div key={o.service.id} className={`${card} overflow-hidden`}>
               <div className="relative h-36 bg-[#EEF3FA]">
                 <img src={serviceImage(o.service, i)} alt="" loading="lazy" className="h-full w-full object-cover" />
-                <span className="absolute left-3 top-3 inline-flex items-center gap-1 rounded-full bg-[#FFD21F] px-2.5 py-1 text-xs font-bold text-[#0E1A33]">
+                <span className="absolute left-3 top-3 inline-flex items-center gap-1 rounded-full bg-[#F2B824] px-2.5 py-1 text-xs font-bold text-[#0E1A33]">
                   <Tag className="h-3.5 w-3.5" /> {o.tag}
                 </span>
               </div>

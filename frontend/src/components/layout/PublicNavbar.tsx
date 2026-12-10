@@ -223,7 +223,7 @@ export function PublicNavbar({ overlay = false }: { overlay?: boolean }) {
                 text-sm font-bold text-[#0E1A33]
                 transition-all duration-200
                 hover:-translate-y-0.5
-                hover:bg-[#F5C400]
+                hover:bg-[#E8AC14]
                 
               "
             >
@@ -248,7 +248,7 @@ export function PublicNavbar({ overlay = false }: { overlay?: boolean }) {
 
               <a
                 href={bookHref}
-                className="group inline-flex cursor-pointer items-center gap-2 rounded-xl btn-gold px-5 py-2.5 text-sm font-bold text-[#0E1A33] shadow-[0_8px_18px_rgba(255,200,0,0.30)] transition-all duration-200 hover:-translate-y-0.5"
+                className="group inline-flex cursor-pointer items-center gap-2 rounded-xl btn-gold px-5 py-2.5 text-sm font-bold text-[#0E1A33] shadow-sm transition-all duration-200 hover:-translate-y-0.5"
               >
                 Book A Wash
 
@@ -356,7 +356,7 @@ export function PublicNavbar({ overlay = false }: { overlay?: boolean }) {
                 font-bold
                 transition-all
                 duration-200
-                hover:bg-[#F5C400]
+                hover:bg-[#E8AC14]
                 
               "
             >
@@ -392,7 +392,7 @@ export function PublicNavbar({ overlay = false }: { overlay?: boolean }) {
                   transition-all
                   duration-200
                   hover:-translate-y-0.5
-                  hover:bg-[#F5C400]
+                  hover:bg-[#E8AC14]
                   
                 "
               >

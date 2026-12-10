@@ -179,7 +179,7 @@ export function SocietyDetailView({ societyId, backTo, isAdmin = false }: { soci
       <div className="flex max-w-full gap-1 overflow-x-auto rounded-full bg-gray-100 p-1 text-sm font-semibold sm:w-fit">
         {(["residents", "schedule", "issues", "attendance", "payments"] as const).map((t) => (
           <button key={t} type="button" onClick={() => setTab(t)} className={`flex-1 shrink-0 whitespace-nowrap rounded-full px-3 py-1.5 capitalize sm:flex-none sm:px-4 ${tab === t ? "bg-white text-black shadow-sm" : "text-gray-500"}`}>
-            {t}{t === "issues" && s.open_issues ? <span className="ml-1 rounded-full bg-[#FFD21F] px-1.5 text-[11px] text-[#0E1A33]">{s.open_issues}</span> : null}
+            {t}{t === "issues" && s.open_issues ? <span className="ml-1 rounded-full bg-[#F2B824] px-1.5 text-[11px] text-[#0E1A33]">{s.open_issues}</span> : null}
           </button>
         ))}
       </div>

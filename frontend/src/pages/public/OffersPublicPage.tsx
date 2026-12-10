@@ -56,7 +56,7 @@ export default function OffersPublicPage() {
               <li key={o.service.id} className="overflow-hidden rounded-2xl border border-[#E4E9F1] bg-white">
                 <div className="relative h-36 bg-[#EEF3FA]">
                   <img src={serviceImage(o.service, i)} alt="" loading="lazy" className="h-full w-full object-cover" />
-                  <span className="absolute left-3 top-3 inline-flex items-center gap-1 rounded-full bg-[#FFD21F] px-2.5 py-1 text-xs font-bold" style={{ color: NAVY }}>
+                  <span className="absolute left-3 top-3 inline-flex items-center gap-1 rounded-full bg-[#F2B824] px-2.5 py-1 text-xs font-bold" style={{ color: NAVY }}>
                     <Tag className="h-3.5 w-3.5" /> {o.tag}
                   </span>
                 </div>
