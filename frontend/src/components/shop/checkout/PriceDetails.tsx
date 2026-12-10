@@ -1,5 +1,5 @@
 import { INR } from "../../public/landing/shared";
-import { IVORY, MUTED, RULE } from "../tokens";
+import { MUTED, RULE } from "../tokens";
 import type { Quote } from "../../../api/shop";
 
 /** The bill in full: original price, what came off it and why, then what is paid. */
@@ -21,7 +21,6 @@ export function PriceDetails({ q, count }: { q: Quote; count: number }) {
         <div className="flex items-baseline justify-between border-t pt-3 text-[16px] font-bold" style={{ borderColor: RULE }}><dt>Total</dt><dd className="text-[20px]">{INR(q.total)}</dd></div>
       </dl>
       {saved > 0 && <p className="mt-3 rounded-lg bg-[#F0FAF3] px-3 py-2 text-[13px] font-semibold text-[#15803D]">You save {INR(saved)} on this order</p>}
-      {q.free_shipping_above > 0 && q.shipping_fee > 0 && <p className="mt-2 rounded-lg px-3 py-2 text-[12.5px]" style={{ backgroundColor: IVORY }}>Add {INR(q.free_shipping_above - (q.subtotal - q.discount))} more for free delivery.</p>}
     </section>
   );
 }

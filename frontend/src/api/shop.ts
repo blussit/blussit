@@ -118,6 +118,8 @@ export interface CartCoupon {
   rule_text: string;
   discount: number;
   reason: string | null;
+  /** This customer has already used it. */
+  used: boolean;
 }
 
 export interface Quote {

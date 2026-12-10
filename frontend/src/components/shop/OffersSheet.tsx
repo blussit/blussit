@@ -2,7 +2,8 @@ import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { BadgePercent, Check, Copy, Percent, Ticket } from "lucide-react";
 import { Sheet } from "./Sheet";
-import { shopApi } from "../../api/shop";
+import { shopApi, type CartCoupon } from "../../api/shop";
+import { INR } from "../public/landing/shared";
 import { GOLD, IVORY, MUTED, NAVY, RULE } from "./tokens";
 
 /** Hook the offers sheet and the Products page button share (one cached request each). */
@@ -13,8 +14,11 @@ export function useShopOffers() {
 }
 
 /** "Offers And Coupons": automatic offers (nothing to type) and public codes with Copy Code, or Apply at checkout. */
-export function OffersSheet({ onClose, onApply, appliedCode }: { onClose: () => void; onApply?: (code: string) => void; appliedCode?: string | null }) {
-  const { offers, coupons, isLoading } = useShopOffers();
+export function OffersSheet({ onClose, onApply, appliedCode, cart }: { onClose: () => void; onApply?: (code: string) => void; appliedCode?: string | null; cart?: CartCoupon[] }) {
+  const { offers, coupons: all, isLoading } = useShopOffers();
+  // At checkout the cart decides: usable coupons come first, the rest say why and can't be tapped.
+  const fit = new Map((cart ?? []).map((c, i) => [c.code, { ...c, at: i }]));
+  const coupons = cart ? [...all].sort((a, b) => (fit.get(a.code)?.at ?? 99) - (fit.get(b.code)?.at ?? 99)) : all;
   const [copied, setCopied] = useState<string | null>(null);
   const copy = (code: string) => {
     navigator.clipboard?.writeText(code).then(() => { setCopied(code); window.setTimeout(() => setCopied(null), 2000); }, () => undefined);
@@ -27,25 +31,32 @@ export function OffersSheet({ onClose, onApply, appliedCode }: { onClose: () => 
         <section aria-label="Coupons" className="mt-1">
           <h3 className="mb-2 text-[12px] font-bold uppercase tracking-wide" style={{ color: MUTED }}>Coupons</h3>
           <ul className="space-y-3">
-            {coupons.map((c) => (
-              <li key={c.id} className="rounded-2xl border p-3.5" style={{ borderColor: RULE, backgroundColor: IVORY }}>
-                <div className="flex items-center gap-3">
-                  <Ticket className="h-5 w-5 shrink-0" style={{ color: GOLD }} aria-hidden="true" />
-                  <div className="min-w-0 flex-1">
-                    <p className="font-mono text-[15px] font-bold tracking-wide" style={{ color: NAVY }}>{c.code}</p>
-                    <p className="text-[13px] leading-snug" style={{ color: MUTED }}>{c.rule_text}</p>
+            {coupons.map((c) => {
+              const here = fit.get(c.code);
+              const applied = appliedCode === c.code;
+              const unusable = !!onApply && !applied && !!cart && (!here || !!here.reason);
+              return (
+                <li key={c.id} className="rounded-2xl border p-3.5" style={{ borderColor: RULE, backgroundColor: unusable ? "#fff" : IVORY }}>
+                  <div className="flex items-center gap-3">
+                    <Ticket className="h-5 w-5 shrink-0" style={{ color: unusable ? "#B8BFCB" : GOLD }} aria-hidden="true" />
+                    <div className="min-w-0 flex-1">
+                      <p className="font-mono text-[15px] font-bold tracking-wide" style={{ color: unusable ? MUTED : NAVY }}>{c.code}</p>
+                      <p className="text-[13px] leading-snug" style={{ color: MUTED }}>{c.rule_text}</p>
+                      {unusable && <p className="mt-1 text-[12.5px] font-semibold leading-snug text-[#B45309]">{here?.reason ?? "Not available for this order"}</p>}
+                      {!!onApply && !applied && !!here && !here.reason && <p className="mt-1 text-[12.5px] font-semibold text-[#15803D]">Save {INR(here.discount)} on this order</p>}
+                    </div>
+                    {onApply ? (
+                      <button type="button" disabled={applied || unusable} onClick={() => { onApply(c.code); onClose(); }} className={`h-9 shrink-0 rounded-full px-4 text-[13px] font-bold ${unusable ? "cursor-not-allowed bg-[#EEF0F4] text-[#9AA3B2]" : "btn-gold disabled:opacity-60"}`} style={unusable ? undefined : { color: NAVY }}>{applied ? "Applied" : "Apply"}</button>
+                    ) : (
+                      <button type="button" onClick={() => copy(c.code)} aria-label={`Copy Code ${c.code}`} className="inline-flex h-9 shrink-0 items-center gap-1.5 rounded-full border bg-white px-3.5 text-[13px] font-semibold" style={{ borderColor: GOLD, color: NAVY }}>
+                        {copied === c.code ? <Check className="h-4 w-4 text-[#15803D]" /> : <Copy className="h-4 w-4" />}
+                        {copied === c.code ? "Copied" : "Copy Code"}
+                      </button>
+                    )}
                   </div>
-                  {onApply ? (
-                    <button type="button" disabled={appliedCode === c.code} onClick={() => { onApply(c.code); onClose(); }} className="btn-gold h-9 shrink-0 rounded-full px-4 text-[13px] font-bold disabled:opacity-60" style={{ color: NAVY }}>{appliedCode === c.code ? "Applied" : "Apply"}</button>
-                  ) : (
-                    <button type="button" onClick={() => copy(c.code)} aria-label={`Copy Code ${c.code}`} className="inline-flex h-9 shrink-0 items-center gap-1.5 rounded-full border bg-white px-3.5 text-[13px] font-semibold" style={{ borderColor: GOLD, color: NAVY }}>
-                      {copied === c.code ? <Check className="h-4 w-4 text-[#15803D]" /> : <Copy className="h-4 w-4" />}
-                      {copied === c.code ? "Copied" : "Copy Code"}
-                    </button>
-                  )}
-                </div>
-              </li>
-            ))}
+                </li>
+              );
+            })}
           </ul>
         </section>
       )}

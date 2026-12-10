@@ -183,16 +183,18 @@ class ShopCouponService:
         return serialize_doc({"items": out})["items"]
 
     async def for_cart(self, lines: list[dict], subtotal: int, cart_discount: int, user_id: Optional[str]) -> list[dict]:
-        """Public coupons for the checkout strip: what each saves on this cart, or what is missing. Best saving first."""
+        """Public coupons against this cart: what each saves, or why it can't be used. Usable ones first, best saving
+        first; ones this customer has already used are marked `used` and come last."""
         out = []
-        for c in (await self.public_list())[:12]:
+        for c in (await self.public_list())[:30]:
+            row = {"code": c["code"], "title": c["title"], "rule_text": c["rule_text"], "discount": 0, "reason": None, "used": False}
             try:
                 found = await self.evaluate(c["code"], [dict(l) for l in lines], subtotal, cart_discount, user_id)  # a copy: evaluate marks the lines
-                out.append({"code": c["code"], "title": c["title"], "rule_text": c["rule_text"], "discount": found["coupon"]["discount"], "reason": None})
+                row["discount"] = found["coupon"]["discount"]
             except BadRequestException as exc:
-                if exc.message != "You have already used this coupon":
-                    out.append({"code": c["code"], "title": c["title"], "rule_text": c["rule_text"], "discount": 0, "reason": exc.message})
-        return sorted(out, key=lambda x: -x["discount"])
+                row["reason"], row["used"] = exc.message, exc.message == "You have already used this coupon"
+            out.append(row)
+        return sorted(out, key=lambda x: (x["used"], x["reason"] is not None, -x["discount"]))
 
     async def public_offers(self) -> list[dict]:
         """Automatic discounts (no code needed) in plain words, for the Offers sheet."""

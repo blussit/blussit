@@ -25,7 +25,42 @@
   to { opacity: 1; transform: none; }
 }
 
+/* Free delivery: the truck drives in, the notice settles, a few sparks fly out. */
+.delivery-truck { animation: delivery-drive 0.7s ease-out both; }
+
+@keyframes delivery-drive {
+  from { opacity: 0; transform: translate3d(-28px, 0, 0); }
+  70% { opacity: 1; transform: translate3d(3px, 0, 0); }
+  to { opacity: 1; transform: none; }
+}
+
+.delivery-pill { animation: delivery-pill 2.6s ease both; }
+
+@keyframes delivery-pill {
+  0% { opacity: 0; transform: translate3d(0, -14px, 0) scale(0.92); }
+  10%, 85% { opacity: 1; transform: none; }
+  100% { opacity: 0; transform: translate3d(0, -10px, 0); }
+}
+
+.delivery-spark {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 7px;
+  height: 7px;
+  margin: -3.5px;
+  border-radius: 2px;
+  background: #f5b800;
+  opacity: 0;
+  animation: delivery-spark 0.9s 0.15s ease-out both;
+}
+
+@keyframes delivery-spark {
+  0% { opacity: 1; transform: rotate(var(--turn)) translate3d(0, 0, 0) scale(0.6); }
+  100% { opacity: 0; transform: rotate(var(--turn)) translate3d(0, -64px, 0) scale(1); }
+}
+
 @media (prefers-reduced-motion: reduce) {
-  .coupon-sparkle { display: none; }
-  .coupon-card { animation: none; }
+  .coupon-sparkle, .delivery-spark { display: none; }
+  .coupon-card, .delivery-truck, .delivery-pill { animation: none; }
 }

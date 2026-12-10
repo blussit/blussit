@@ -37,3 +37,9 @@ async def test_mrp_total_and_coupon_strip(db):
         ch, _ = await _customer_headers(db)
         order = (await c.post("/api/v1/shop/orders", headers=ch, json={"items": items, "address": MP, "payment_method": "cod"})).json()["data"]["order"]
         assert order["mrp_total"] == 1098
+
+        once = {"code": "ONCE", "title": "One time", "kind": "flat", "value": 500, "per_user_limit": 1, "is_public": True}
+        assert (await c.post("/api/v1/admin/shop/coupons", headers=ah, json=once)).status_code == 200
+        await c.post("/api/v1/shop/orders", headers=ch, json={"items": items, "address": MP, "payment_method": "cod", "coupon_code": "ONCE"})
+        mine = (await c.post("/api/v1/shop/cart/quote", headers=ch, json={"items": items, "with_coupons": True})).json()["data"]["coupons"]
+        assert [(x["code"], x["used"]) for x in mine] == [("SAVE50", False), ("BIG", False), ("ONCE", True)]  # usable first, used last

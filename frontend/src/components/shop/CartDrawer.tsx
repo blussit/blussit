@@ -3,6 +3,7 @@ import { ArrowRight, ShoppingBag, Trash2 } from "lucide-react";
 import { ShopProductArt } from "./ShopProductArt";
 import { INR } from "../public/landing/shared";
 import { useCart } from "../../context/CartContext";
+import { FreeDeliveryBar } from "./checkout/FreeDeliveryBar";
 import { stockIssueText } from "../../lib/shop";
 import { Sheet } from "./Sheet";
 import { Stepper } from "./ProductCard";
@@ -32,8 +33,9 @@ export function CartDrawer() {
               </span>
             </div>
             {quote && quote.discount > 0 && <p className="text-[12px] font-semibold text-[#15803D]">You save {INR(quote.discount)}{quote.discount_label ? ` with ${quote.discount_label}` : ""}</p>}
+            {quote && <div className="my-2"><FreeDeliveryBar q={quote} fresh={!quoting} /></div>}
             <p className="mt-1 text-[12px]" style={{ color: MUTED }}>
-              {quote && quote.free_shipping_above > 0 && quote.shipping_fee > 0 ? `Add ${INR(Math.max(1, quote.free_shipping_above - (quote.subtotal - quote.discount)))} more for free delivery. ` : ""}Delivery is added at checkout.
+              Delivery is added at checkout.
             </p>
             <button
               type="button"

@@ -22,9 +22,9 @@ export function CouponStrip({ q, code, busy, onApply, onViewAll }: Props) {
         <h2 className="text-[15px] font-bold">Coupons</h2>
         <button type="button" onClick={onViewAll} className="min-h-[28px] text-[13px] font-semibold underline underline-offset-4">All Offers</button>
       </div>
-      {q.coupons.length > 0 && (
+      {q.coupons.some((c) => !c.used) && (
         <ul className="hide-scrollbar -mx-3.5 mt-2 flex snap-x scroll-px-3.5 gap-2.5 overflow-x-auto px-3.5">
-          {q.coupons.map((c) => {
+          {q.coupons.filter((c) => !c.used).map((c) => {
             const on = applied === c.code;
             return (
               <li key={c.code} title={c.rule_text} className="flex w-[236px] shrink-0 snap-start items-center gap-2 rounded-xl border border-dashed px-3 py-2" style={{ borderColor: on ? "#15803D" : c.reason ? RULE : "#D9B64C", backgroundColor: on ? "#F0FAF3" : c.reason ? "#fff" : IVORY }}>

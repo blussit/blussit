@@ -7,6 +7,7 @@ import { CheckoutLogin } from "../../components/shop/checkout/CheckoutLogin";
 import { ProductPanel, ProductStrip } from "../../components/shop/checkout/AddMoreProducts";
 import { CouponStrip } from "../../components/shop/checkout/CouponStrip";
 import { CouponCelebration } from "../../components/shop/checkout/CouponCelebration";
+import { FreeDeliveryBar } from "../../components/shop/checkout/FreeDeliveryBar";
 import { DeliverTo } from "../../components/shop/checkout/DeliverTo";
 import { PriceDetails } from "../../components/shop/checkout/PriceDetails";
 import { useDeliveryAddress } from "../../components/shop/checkout/useDeliveryAddress";
@@ -224,6 +225,7 @@ export default function CheckoutPage() {
               </div>
             )}
             {isCustomer ? <DeliverTo d={d} error={pinOk ? quote?.delivery_error : null} /> : <CheckoutLogin onDone={() => undefined} />}
+            {q && <FreeDeliveryBar q={q} fresh={!isFetching} />}
             {itemList}
             <div className="xl:hidden"><ProductStrip /></div>
             {q && <CouponStrip q={{ ...q, coupons: q.coupons ?? [] }} code={couponCode} busy={isFetching} onApply={applyCoupon} onViewAll={() => setOffersOpen(true)} />}
@@ -250,7 +252,7 @@ export default function CheckoutPage() {
         </div>
       )}
       {won && <CouponCelebration code={won.code} saved={won.discount} onDone={() => setCheer("")} />}
-      {offersOpen && <OffersSheet onClose={() => setOffersOpen(false)} onApply={applyCoupon} appliedCode={q?.coupon?.code} />}
+      {offersOpen && <OffersSheet onClose={() => setOffersOpen(false)} onApply={applyCoupon} appliedCode={q?.coupon?.code} cart={q?.coupons ?? []} />}
     </>
   );
 }
