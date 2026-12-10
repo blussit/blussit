@@ -46,7 +46,7 @@ const input =
 const primaryBtn =
   "flex h-12 w-full items-center justify-center gap-2 rounded-[14px] bg-[#0A66F0] px-5 text-[15px] font-bold text-white transition hover:bg-[#0857CC] disabled:cursor-not-allowed disabled:opacity-50";
 const ctaBtn =
-  "flex h-12 w-full items-center justify-center gap-2 rounded-[14px] bg-[#F2B824] px-5 text-[15px] font-bold text-[#0E1A33] transition hover:brightness-95 disabled:cursor-not-allowed disabled:opacity-50";
+  "flex h-12 w-full items-center justify-center gap-2 rounded-[14px] bg-[#FFDA05] px-5 text-[15px] font-bold text-[#0E1A33] transition hover:brightness-95 disabled:cursor-not-allowed disabled:opacity-50";
 const ghostBtn =
   "flex h-11 items-center justify-center gap-2 rounded-[14px] border border-[#E4E9F1] bg-white px-4 text-sm font-semibold text-[#0E1A33] transition hover:border-[#0A66F0] hover:text-[#0A66F0] disabled:opacity-50";
 const chip = (on: boolean) =>

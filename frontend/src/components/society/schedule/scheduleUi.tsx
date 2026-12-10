@@ -21,7 +21,7 @@ export const ui = {
   outline: "border border-[#E4E9F1] bg-white text-[#0E1A33] hover:bg-[#EEF3FA]",
   ghost: "text-[#5F6878] hover:bg-[#EEF3FA] hover:text-[#0E1A33]",
   danger: "text-[#B91C1C] hover:bg-red-50",
-  cta: "bg-[#F2B824] text-[#0E1A33] hover:brightness-95",
+  cta: "bg-[#FFDA05] text-[#0E1A33] hover:brightness-95",
   input: "h-10 w-full rounded-[10px] border border-[#E4E9F1] bg-white px-3 text-sm text-[#0E1A33] outline-none focus:border-[#0A66F0]",
 };
 

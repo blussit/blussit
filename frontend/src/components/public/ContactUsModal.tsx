@@ -265,7 +265,7 @@ export function ContactUsModal({
                 h-[3px]
                 w-12
                 rounded-b-full
-                bg-[#F2B824]
+                bg-[#FFDA05]
               "
             />
 
@@ -337,14 +337,14 @@ export function ContactUsModal({
                     mt-6
                     h-11
                     rounded-[10px]
-                    bg-[#F2B824]
+                    bg-[#FFDA05]
                     px-7
                     text-sm
                     font-bold
                     text-[#0E1A33]
                     shadow-sm
                     transition
-                    hover:bg-[#E8AC14]
+                    hover:bg-[#F0CC00]
                   "
                 >
                   Done
@@ -359,7 +359,7 @@ export function ContactUsModal({
                       GET IN TOUCH
                     </p>
 
-                    <span className="h-1.5 w-1.5 rounded-full bg-[#F2B824]" />
+                    <span className="h-1.5 w-1.5 rounded-full bg-[#FFDA05]" />
                   </div>
 
                   <h2
@@ -614,7 +614,7 @@ export function ContactUsModal({
                         w-full
                         shrink-0
                         rounded-[10px]
-                        bg-[#F2B824]
+                        bg-[#FFDA05]
                         px-5
                         text-sm
                         font-bold
@@ -622,7 +622,7 @@ export function ContactUsModal({
                         shadow-sm
                         transition-all
                         hover:-translate-y-0.5
-                        hover:bg-[#E8AC14]
+                        hover:bg-[#F0CC00]
                         disabled:cursor-not-allowed
                         disabled:opacity-70
                         sm:h-12

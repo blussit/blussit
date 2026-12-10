@@ -223,7 +223,7 @@ export function PublicNavbar({ overlay = false }: { overlay?: boolean }) {
                 text-sm font-bold text-[#0E1A33]
                 transition-all duration-200
                 hover:-translate-y-0.5
-                hover:bg-[#E8AC14]
+                hover:bg-[#F0CC00]
                 
               "
             >
@@ -356,7 +356,7 @@ export function PublicNavbar({ overlay = false }: { overlay?: boolean }) {
                 font-bold
                 transition-all
                 duration-200
-                hover:bg-[#E8AC14]
+                hover:bg-[#F0CC00]
                 
               "
             >
@@ -392,7 +392,7 @@ export function PublicNavbar({ overlay = false }: { overlay?: boolean }) {
                   transition-all
                   duration-200
                   hover:-translate-y-0.5
-                  hover:bg-[#E8AC14]
+                  hover:bg-[#F0CC00]
                   
                 "
               >

@@ -104,7 +104,7 @@ const V2_THEME = {
   "--color-primary": "#0A66F0",
   "--color-primary-dark": "#0852C4",
   "--color-primary-light": "#E8F0FE",
-  "--color-secondary": "#F2B824",
+  "--color-secondary": "#FFDA05",
   "--color-secondary-light": "#FFF6D6",
   "--color-text-primary": "#0E1A33",
   "--color-text-secondary": "#5F6878",
@@ -129,7 +129,7 @@ const LOG_STEPS = ["What Was Washed?", "Who, Where And When?"];
 // Manager / log wizard only (the customer flows use the v2 page below).
 /** The wizard's one key action — the v2 yellow CTA (navy text). */
 const MGR_CTA =
-  "inline-flex h-11 min-w-[150px] items-center justify-center gap-2 rounded-[12px] bg-[#F2B824] px-5 text-sm font-bold text-[#0E1A33] shadow-sm transition hover:bg-[#E8AC14] disabled:cursor-not-allowed disabled:opacity-50 disabled:shadow-none";
+  "inline-flex h-11 min-w-[150px] items-center justify-center gap-2 rounded-[12px] bg-[#FFDA05] px-5 text-sm font-bold text-[#0E1A33] shadow-sm transition hover:bg-[#F0CC00] disabled:cursor-not-allowed disabled:opacity-50 disabled:shadow-none";
 const SECTION_LABEL = "mb-2 text-sm font-semibold text-[#0E1A33]";
 
 /** Every pickable box and chip in the manager wizard — the v2 booking look:
@@ -3109,7 +3109,7 @@ export function QuickBookFlow({ mode, layout }: { mode: Mode; layout?: "page" | 
               <span className="min-w-0 flex-1">
                 <span className="flex flex-wrap items-center gap-1.5">
                   <span className="text-[14px] font-semibold text-[#0E1A33]">{titleCase(g.label)}</span>
-                  {offerTag && <span className="rounded-full bg-[#F2B824] px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide text-[#0E1A33]">{offerTag}</span>}
+                  {offerTag && <span className="rounded-full bg-[#FFDA05] px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide text-[#0E1A33]">{offerTag}</span>}
                   {inPlan && (
                     <span className="inline-flex items-center gap-1 rounded-full bg-[#E8F0FE] px-2 py-0.5 text-[10px] font-bold text-[#0A66F0]">
                       <BadgeCheck className="h-3 w-3" /> In Your Plan

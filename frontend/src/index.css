@@ -389,8 +389,8 @@ a[class*="bg-[#E8A900]"]:hover {
 
 /* Gold CTA: vertical gold gradient, a soft top gloss, a hairline bevel and a hover-only shine (transform only). */
 /* The one action colour for booking a wash and buying: a flat warm gold with navy text. No gloss, no glow. */
-.btn-gold { background: #F2B824; border: 1px solid #E0A712; box-shadow: 0 1px 2px rgb(14 26 51 / 0.12); transition: background-color 0.15s ease, transform 0.15s ease; }
-.btn-gold:hover:not(:disabled):not([aria-disabled="true"]) { background: #E8AC14; }
+.btn-gold { background: #FFDA05; border: 1px solid #E6C400; box-shadow: 0 1px 2px rgb(14 26 51 / 0.12); transition: background-color 0.15s ease, transform 0.15s ease; }
+.btn-gold:hover:not(:disabled):not([aria-disabled="true"]) { background: #F0CC00; }
 .btn-gold:active:not(:disabled) { transform: scale(0.98); }
 @media (prefers-reduced-motion: reduce) { .btn-gold { transition: none; } }
 

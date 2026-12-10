@@ -449,7 +449,7 @@ export default function CustomerDashboardPage() {
             <Link key={s.id} to={`/app/book?service=${encodeURIComponent(s.slug || s.id)}`} onPointerEnter={warmBooking} className={quickPill}>
               <Icon className="h-4 w-4 text-[#0A66F0]" aria-hidden="true" />
               {titleCase(shortServiceName(s.name))}
-              {!!s.offer_tag?.trim() && <span className="rounded-full bg-[#F2B824] px-1.5 text-[10.5px] font-bold">Offer</span>}
+              {!!s.offer_tag?.trim() && <span className="rounded-full bg-[#FFDA05] px-1.5 text-[10.5px] font-bold">Offer</span>}
             </Link>
           );
         })}

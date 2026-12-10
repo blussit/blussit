@@ -8,7 +8,7 @@ import { titleCase } from "../public/landing/shared";
 export const NAVY = "#0E1A33";
 export const BLUE = "#0A66F0";
 export const MUTED = "#5F6878";
-export const YELLOW = "#F2B824";
+export const YELLOW = "#FFDA05";
 export const ICON_BG = "#EEF3FA";
 
 /** One soft card surface for every block on the booking page. */
@@ -16,7 +16,7 @@ export const CARD = "rounded-[18px] border border-[#E4E9F1] bg-white shadow-[0_6
 
 /** The yellow call to action (navy text), full width. */
 export const CTA =
-  "flex h-[52px] w-full items-center justify-center gap-2 rounded-[14px] bg-[#F2B824] px-5 font-display text-[16px] font-bold text-[#0E1A33] shadow-sm transition hover:bg-[#E8AC14] active:scale-[0.99] disabled:cursor-not-allowed disabled:opacity-60";
+  "flex h-[52px] w-full items-center justify-center gap-2 rounded-[14px] bg-[#FFDA05] px-5 font-display text-[16px] font-bold text-[#0E1A33] shadow-sm transition hover:bg-[#F0CC00] active:scale-[0.99] disabled:cursor-not-allowed disabled:opacity-60";
 
 /** Text inputs on the confirm step. */
 export const FIELD =

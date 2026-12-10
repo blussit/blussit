@@ -2,12 +2,12 @@
 
 /* Same action colour as .btn-gold in index.css. */
 .shop-gold {
-  background: #f2b824;
+  background: #FFDA05;
   color: #0f1a3a;
   box-shadow: 0 1px 2px rgba(15, 26, 58, 0.12);
   transition: background-color 0.15s ease, transform 0.15s ease, opacity 0.15s ease;
 }
-.shop-gold:hover:not(:disabled) { background: #e8ac14; }
+.shop-gold:hover:not(:disabled) { background: #F0CC00; }
 .shop-gold:active:not(:disabled) { transform: scale(0.98); }
 
 .shop-ink {
