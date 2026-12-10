@@ -56,10 +56,10 @@ export default function ProductsPage() {
               type="search"
               value={filters.q}
               onChange={(e) => setFilters((f) => ({ ...f, q: e.target.value }))}
-              placeholder="Search Products"
-              className="h-12 w-full rounded-full border bg-white pl-11 pr-11 text-[15px] outline-none transition-shadow placeholder:text-[#94A3B8] focus:shadow-[0_0_0_3px_rgba(184,144,43,0.25)]"
+              className={`h-12 w-full rounded-full border bg-white pl-11 text-[15px] outline-none transition-shadow focus:shadow-[0_0_0_3px_rgba(184,144,43,0.25)] ${filters.q ? "pr-11" : "pr-4"}`}
               style={{ borderColor: RULE, color: NAVY }}
             />
+            {!filters.q && <span className="pointer-events-none absolute left-11 top-1/2 -translate-y-1/2 truncate text-[15px] text-[#94A3B8]" aria-hidden="true"><span className="sm:hidden">Search</span><span className="hidden sm:inline">Search Products</span></span>}
             {filters.q && (
               <button type="button" aria-label="Clear search" onClick={() => setFilters((f) => ({ ...f, q: "" }))} className="absolute right-2.5 top-1/2 flex h-8 w-8 -translate-y-1/2 items-center justify-center rounded-full text-[#5F6878] hover:bg-[#F1F5FA]">
                 <X className="h-4 w-4" />

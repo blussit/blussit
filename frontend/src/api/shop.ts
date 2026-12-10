@@ -1,5 +1,25 @@
 import { apiClient, type ApiPaginated, type ApiSuccess } from "../lib/api-client";
 
+/** One picture or video on a product page, already in the order the admin chose. "youtube" urls are watch links. */
+export interface MediaItem {
+  type: "image" | "video" | "youtube";
+  url: string;
+}
+
+/** The YouTube video id inside a watch link (or null). */
+export const youtubeId = (url: string) => /[?&]v=([A-Za-z0-9_-]{11})/.exec(url)?.[1] ?? /youtu\.be\/([A-Za-z0-9_-]{11})/.exec(url)?.[1] ?? null;
+
+/** Another pack size of the same product, shown as a choice on the product page. */
+export interface ProductOption {
+  id: string;
+  slug: string;
+  label: string;
+  price: number;
+  mrp: number | null;
+  in_stock: boolean;
+  current: boolean;
+}
+
 /** A product as customers see it (the server never sends stock counts, SKUs or tax data). */
 export interface ShopProduct {
   id: string;
@@ -11,6 +31,11 @@ export interface ShopProduct {
   description: string;
   highlights: string[];
   images: string[];
+  media: MediaItem[];
+  how_to_use: string;
+  specs: { label: string; value: string }[];
+  /** Only on the product page itself: the other pack sizes (empty when there is just one). */
+  options?: ProductOption[];
   price: number;
   mrp: number | null;
   offer_price: number | null;
@@ -131,6 +156,27 @@ export interface DeliveryAddress {
   pincode: string;
 }
 
+export interface Shipment {
+  courier: string;
+  tracking_no: string;
+  tracking_url: string;
+  expected_delivery: string | null;
+  shipped_at?: string;
+}
+
+export type HelpTopic = "where_is_my_order" | "damaged_or_wrong" | "return_or_replace" | "payment_or_refund" | "other";
+
+export interface OrderHelp {
+  id: string;
+  topic: HelpTopic;
+  topic_label: string;
+  message: string;
+  status: "open" | "resolved";
+  at: string;
+  reply?: string | null;
+  replied_at?: string | null;
+}
+
 export interface CustomerOrder {
   id: string;
   order_no: string;
@@ -148,6 +194,9 @@ export interface CustomerOrder {
   address: DeliveryAddress;
   payment: { method: "online" | "cod"; status: string; paid_at?: string; refund_status?: string };
   timeline: { status: string; label: string; at: string }[];
+  shipment: Shipment | null;
+  help: OrderHelp[];
+  cancel_reason?: string;
   has_invoice: boolean;
   invoice: { number: string; issued_at: string } | null;
   created_at: string;
@@ -202,6 +251,7 @@ export const shopApi = {
   verifyPayment: (orderId: string, b: { razorpay_order_id: string; razorpay_payment_id: string; razorpay_signature: string }) => apiClient.post<ApiSuccess<CustomerOrder>>(`/shop/orders/${orderId}/verify-payment`, b).then((r) => r.data.data),
   orders: () => get<CustomerOrder[]>("/shop/orders"),
   order: (id: string) => get<CustomerOrder>(`/shop/orders/${id}`),
+  askForHelp: (id: string, b: { topic: HelpTopic; message: string }) => apiClient.post<ApiSuccess<CustomerOrder>>(`/shop/orders/${id}/help`, b).then((r) => r.data.data),
   cancelOrder: (id: string, reason = "") => apiClient.post<ApiSuccess<CustomerOrder>>(`/shop/orders/${id}/cancel`, { reason }).then((r) => r.data.data),
   lastAddress: () => get<DeliveryAddress | null>("/shop/orders/last-address/me"),
   /** The bill as a PDF; fetched with the sign-in token, then saved by the browser. */

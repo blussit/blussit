@@ -166,6 +166,50 @@ async def save_photo_upload(file: UploadFile) -> str:
     return f"{base}/uploads/photos/{filename}"
 
 
+MAX_VIDEO_BYTES = 30 * 1024 * 1024  # 30 MB: a short product clip, not a film
+
+
+def _sniff_video_ext(head: bytes) -> str | None:
+    """mp4 (ISO-BMFF "ftyp" box, but not a phone's .mov or a HEIC photo) or webm (EBML header)."""
+    if len(head) >= 12 and head[4:8] == b"ftyp" and head[8:12] not in (b"qt  ", b"heic", b"heix", b"heif", b"mif1", b"msf1"):
+        return "mp4"
+    if head.startswith(b"\x1a\x45\xdf\xa3"):
+        return "webm"
+    return None
+
+
+async def save_video_upload(file: UploadFile) -> str:
+    """Validates and stores one short product video (MP4 or WebM, up to 30 MB); returns its public URL.
+    The stored type comes from the file's own bytes, never the client's header."""
+    chunks: list[bytes] = []
+    received = 0
+    while True:
+        chunk = await file.read(1024 * 1024)
+        if not chunk:
+            break
+        received += len(chunk)
+        if received > MAX_VIDEO_BYTES:
+            raise BadRequestException("The video is too large - keep it under 30 MB (a short clip of 30 to 60 seconds is plenty)")
+        chunks.append(chunk)
+    data = b"".join(chunks)
+    if not data:
+        raise BadRequestException("The uploaded file is empty")
+    ext = _sniff_video_ext(data[:16])
+    if not ext:
+        raise BadRequestException("Use an MP4 or WebM video. A phone .mov file can be exported as MP4 first.")
+    content_type = "video/mp4" if ext == "mp4" else "video/webm"
+    if settings.STORAGE_PROVIDER == "r2":
+        return await _r2_upload(data, ext, content_type, prefix="videos")
+    if settings.STORAGE_PROVIDER != "local":
+        raise BadRequestException(f"Storage provider '{settings.STORAGE_PROVIDER}' is not configured")
+    subdir = upload_root() / "videos"
+    subdir.mkdir(parents=True, exist_ok=True)
+    filename = f"{uuid.uuid4().hex}.{ext}"
+    (subdir / filename).write_bytes(data)
+    base_url = (settings.PUBLIC_BASE_URL or LOCAL_FALLBACK_BASE_URL).rstrip("/")
+    return f"{base_url}/uploads/videos/{filename}"
+
+
 async def save_document_upload(file: UploadFile) -> str:
     """Validate and persist an identity document through the configured provider."""
     extension = ALLOWED_DOCUMENT_TYPES.get(file.content_type or "")

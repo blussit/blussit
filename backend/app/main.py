@@ -251,6 +251,7 @@ _BODY_LIMITS: tuple[tuple[str, int], ...] = (
     (f"{settings.API_V1_PREFIX}/whatsapp/campaigns/image", whatsapp_campaign_routes.MAX_IMAGE_BYTES + _BODY_LIMIT_MARGIN),
     (f"{settings.API_V1_PREFIX}/services/image", 5 * 1024 * 1024 + _BODY_LIMIT_MARGIN),
     (f"{settings.API_V1_PREFIX}/admin/shop/image", 5 * 1024 * 1024 + _BODY_LIMIT_MARGIN),
+    (f"{settings.API_V1_PREFIX}/admin/shop/video", 30 * 1024 * 1024 + _BODY_LIMIT_MARGIN),
     # Coupon bundles: the CSV upload (+ framing) and the "add selected" JSON
     # carrying up to COUPON_BUNDLE_MAX_ROWS codes of <= 32 characters.
     (

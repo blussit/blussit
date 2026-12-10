@@ -2,16 +2,17 @@
 Separate from the bookings catalogue; the admin panel shows it as its own "Shop" workspace."""
 from typing import Optional
 
-from fastapi import APIRouter, Depends, Query, Response
+from fastapi import APIRouter, Depends, File, Query, Response, UploadFile
 from motor.motor_asyncio import AsyncIOMotorDatabase
 
 from app.core.dependencies import CurrentUser, get_current_user, get_db, get_optional_user, require_admin
 from app.core.exceptions import ForbiddenException
 from app.core.responses import paginated, success
+from app.core.storage import save_video_upload
 from app.routes.v1.catalog_routes import upload_catalogue_image
 from app.schemas.shop_schema import (
     AdminReviewCreate, CouponCreate, CouponUpdate, OfferCreate, OfferUpdate, ProductCreate, ProductUpdate, ReviewCreate, ReviewModerate,
-    CollectionCreate, CollectionUpdate, ComboCreate, ComboUpdate, OrderCancel, OrderCreate, OrderNote, OrderStatusChange, ProductBulk, QuoteRequest, VerifyShopPayment,
+    CollectionCreate, CollectionUpdate, ComboCreate, ComboUpdate, OrderCancel, OrderCreate, OrderHelpCreate, OrderHelpReply, OrderNote, ShipmentInfo, OrderStatusChange, ProductBulk, QuoteRequest, VerifyShopPayment,
     ShopCategoryCreate, ShopCategoryUpdate, ShopSettingsUpdate, StockAdjust,
 )
 from app.services.audit_service import AuditService
@@ -159,6 +160,12 @@ async def cancel_my_order(order_id: str, payload: OrderCancel, current_user: Cur
     return success(await ShopOrderService(db).my_order(current_user.id, order_id), "Order cancelled")
 
 
+@router.post("/orders/{order_id}/help")
+async def order_help(order_id: str, payload: OrderHelpCreate, current_user: CurrentUser = Depends(get_current_user), db: AsyncIOMotorDatabase = Depends(get_db)):
+    """The customer asks the team about one order; the reply shows on the order page."""
+    return success(await ShopOrderService(db).ask_for_help(current_user.id, order_id, payload), "We have your message")
+
+
 @router.get("/products/{slug}")
 async def storefront_product(slug: str, db: AsyncIOMotorDatabase = Depends(get_db)):
     return success(await ShopCatalogService(db).storefront_get(slug))
@@ -200,6 +207,15 @@ async def admin_summary(db: AsyncIOMotorDatabase = Depends(get_db)):
 
 # Reuse the bookings catalogue's validated image uploader (JPG/PNG/WebP up to 5 MB, real-image check).
 admin_router.post("/image")(upload_catalogue_image)
+
+
+@admin_router.post("/video")
+async def upload_product_video(file: UploadFile = File(...), current_user: CurrentUser = Depends(get_current_user), db: AsyncIOMotorDatabase = Depends(get_db)):
+    """One short product video: MP4 or WebM, up to 30 MB. The URL goes into the product's media list."""
+    from app.controllers.upload_controller import UploadController
+
+    await UploadController(db)._count_upload(current_user.id)
+    return success({"url": await save_video_upload(file)}, "Video uploaded")
 
 
 @admin_router.get("/categories")
@@ -461,7 +477,7 @@ async def admin_delete_combo(combo_id: str, current_user: CurrentUser = Depends(
 
 @admin_router.get("/orders")
 async def admin_orders(
-    status: str = Query("", pattern="^(|pending_payment|confirmed|packed|shipped|delivered|cancelled|returned|needs_attention)$"),
+    status: str = Query("", pattern="^(|pending_payment|confirmed|packed|shipped|delivered|cancelled|returned|needs_attention|help)$"),
     q: str = Query("", max_length=60),
     page: int = Query(1, ge=1, le=1000),
     page_size: int = Query(20, ge=1, le=100),
@@ -473,7 +489,7 @@ async def admin_orders(
 
 @admin_router.get("/orders/export")
 async def admin_export_orders(
-    status: str = Query("", pattern="^(|pending_payment|confirmed|packed|shipped|delivered|cancelled|returned|needs_attention)$"),
+    status: str = Query("", pattern="^(|pending_payment|confirmed|packed|shipped|delivered|cancelled|returned|needs_attention|help)$"),
     q: str = Query("", max_length=60),
     db: AsyncIOMotorDatabase = Depends(get_db),
 ):
@@ -498,6 +514,20 @@ async def admin_order_status(order_id: str, payload: OrderStatusChange, current_
     out = await ShopOrderService(db).set_status(order_id, payload, current_user.id)
     await _audit(db, current_user, "SHOP_ORDER_STATUS", "shop_orders", order_id, {"status": payload.status})
     return success(out, "Order updated")
+
+
+@admin_router.put("/orders/{order_id}/shipment")
+async def admin_order_shipment(order_id: str, payload: ShipmentInfo, current_user: CurrentUser = Depends(get_current_user), db: AsyncIOMotorDatabase = Depends(get_db)):
+    out = await ShopOrderService(db).update_shipment(order_id, payload)
+    await _audit(db, current_user, "SHOP_ORDER_SHIPMENT", "shop_orders", order_id)
+    return success(out, "Delivery details saved")
+
+
+@admin_router.post("/orders/{order_id}/help/{help_id}/reply")
+async def admin_order_help_reply(order_id: str, help_id: str, payload: OrderHelpReply, current_user: CurrentUser = Depends(get_current_user), db: AsyncIOMotorDatabase = Depends(get_db)):
+    out = await ShopOrderService(db).answer_help(order_id, help_id, payload)
+    await _audit(db, current_user, "SHOP_ORDER_HELP_REPLY", "shop_orders", order_id)
+    return success(out, "Reply sent")
 
 
 @admin_router.post("/orders/{order_id}/cancel")

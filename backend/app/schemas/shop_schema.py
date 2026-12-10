@@ -1,5 +1,6 @@
 """Request bodies for the shop (products) module. Kept apart from the bookings catalogue on purpose."""
-from datetime import datetime
+import re
+from datetime import date, datetime
 from typing import Literal, Optional
 
 from pydantic import BaseModel, Field, field_validator
@@ -10,6 +11,54 @@ def _clean_list(values: Optional[list[str]], limit: int, each: int) -> Optional[
         return None
     out = [v.strip()[:each] for v in values if isinstance(v, str) and v.strip()]
     return out[:limit]
+
+
+_YT_ID = re.compile(r"(?:youtu\.be/|youtube(?:-nocookie)?\.com/(?:watch\?(?:.*&)?v=|embed/|shorts/|live/))([A-Za-z0-9_-]{11})")
+
+
+def youtube_id(url: str) -> Optional[str]:
+    m = _YT_ID.search(url or "")
+    return m.group(1) if m else None
+
+
+class MediaItem(BaseModel):
+    """One picture or video on a product page. The list's order is the order customers see; the first is the cover."""
+    type: Literal["image", "video", "youtube"]
+    url: str = Field(min_length=5, max_length=500)
+
+    @field_validator("url")
+    @classmethod
+    def _url(cls, v: str, info):
+        v = v.strip()
+        kind = info.data.get("type")
+        if kind == "youtube":
+            vid = youtube_id(v)
+            if not vid:
+                raise ValueError("Paste a YouTube link, for example https://youtu.be/abcdefghijk")
+            return f"https://www.youtube.com/watch?v={vid}"
+        if kind == "video":
+            from app.core.storage import is_own_upload_url
+
+            if not is_own_upload_url(v):
+                raise ValueError("Videos must be uploaded here, or added as a YouTube link")
+            return v
+        if not re.match(r"^https?://", v):
+            raise ValueError("Pictures must be uploaded here")
+        return v
+
+
+class SpecRow(BaseModel):
+    """A line in the "Details" table, for example Pack Size = 500 ml."""
+    label: str = Field(min_length=1, max_length=40)
+    value: str = Field(min_length=1, max_length=160)
+
+    @field_validator("label", "value")
+    @classmethod
+    def _strip(cls, v: str):
+        v = v.strip()
+        if not v:
+            raise ValueError("Leave no blank rows")
+        return v
 
 
 class ShopCategoryCreate(BaseModel):
@@ -35,6 +84,10 @@ class ProductCreate(BaseModel):
     description: str = Field(default="", max_length=4000)
     highlights: list[str] = Field(default_factory=list)
     images: list[str] = Field(default_factory=list)
+    media: Optional[list[MediaItem]] = Field(default=None, max_length=12, description="Pictures and videos in the order customers see them; replaces `images` when given")
+    how_to_use: str = Field(default="", max_length=2000, description="One step per line")
+    specs: list[SpecRow] = Field(default_factory=list, max_length=14)
+    option_group: Optional[str] = Field(default=None, max_length=60, description="Products with the same group name show as pack-size choices on each other's page")
     price: float = Field(gt=0, le=1_000_000, description="Selling price in rupees")
     mrp: Optional[float] = Field(default=None, gt=0, le=1_000_000, description="Struck-through price; display only")
     weight_grams: int = Field(default=500, gt=0, le=50_000, description="Packed weight, used for the courier")
@@ -83,6 +136,10 @@ class ProductUpdate(BaseModel):
     description: Optional[str] = Field(default=None, max_length=4000)
     highlights: Optional[list[str]] = None
     images: Optional[list[str]] = None
+    media: Optional[list[MediaItem]] = Field(default=None, max_length=12)
+    how_to_use: Optional[str] = Field(default=None, max_length=2000)
+    specs: Optional[list[SpecRow]] = Field(default=None, max_length=14)
+    option_group: Optional[str] = Field(default=None, max_length=60)
     price: Optional[float] = Field(default=None, gt=0, le=1_000_000)
     mrp: Optional[float] = Field(default=None, ge=0, le=1_000_000)
     weight_grams: Optional[int] = Field(default=None, gt=0, le=50_000)
@@ -318,10 +375,48 @@ class VerifyShopPayment(BaseModel):
 OrderStatus = Literal["packed", "shipped", "delivered", "returned"]
 
 
-class OrderStatusChange(BaseModel):
+class ShipmentInfo(BaseModel):
+    """Who is carrying the parcel and how the customer can follow it. All optional: a hand delivery in Indore has no tracking number."""
+    courier: str = Field(default="", max_length=60)
+    tracking_no: str = Field(default="", max_length=60)
+    tracking_url: str = Field(default="", max_length=300)
+    expected_delivery: Optional[date] = None
+
+    @field_validator("courier", "tracking_no", "tracking_url")
+    @classmethod
+    def _t(cls, v: str):
+        return (v or "").strip()
+
+    @field_validator("tracking_url")
+    @classmethod
+    def _u(cls, v: str):
+        if v and not re.match(r"^https?://[^\s]+$", v):
+            raise ValueError("The tracking link must start with https://")
+        return v
+
+
+class OrderStatusChange(ShipmentInfo):
     status: OrderStatus
     note: str = Field(default="", max_length=300)
     restock: bool = Field(default=False, description="For a return: put the units back into stock")
+
+
+class OrderHelpCreate(BaseModel):
+    topic: Literal["where_is_my_order", "damaged_or_wrong", "return_or_replace", "payment_or_refund", "other"]
+    message: str = Field(min_length=5, max_length=600)
+
+    @field_validator("message")
+    @classmethod
+    def _m(cls, v: str):
+        v = v.strip()
+        if len(v) < 5:
+            raise ValueError("Tell us a little more so we can help")
+        return v
+
+
+class OrderHelpReply(BaseModel):
+    message: str = Field(default="", max_length=600)
+    resolve: bool = True
 
 
 class OrderNote(BaseModel):

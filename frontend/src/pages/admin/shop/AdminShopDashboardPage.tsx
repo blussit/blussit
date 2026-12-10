@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { AlertTriangle, Eye, IndianRupee, Package, PackageCheck, PackageX, ShoppingBag, Star, TrendingUp } from "lucide-react";
+import { AlertTriangle, Eye, LifeBuoy, IndianRupee, Package, PackageCheck, PackageX, ShoppingBag, Star, TrendingUp } from "lucide-react";
 import { Link } from "react-router-dom";
 import { Badge, StatCard, ErrorState, Spinner } from "../../../components/ui";
 import { SegmentedTabs } from "../../../components/ui/SegmentedTabs";
@@ -35,11 +35,12 @@ export default function AdminShopDashboardPage() {
             <h2 className="text-lg font-bold">Sales</h2>
             <SegmentedTabs label="Period" value={days} onChange={setDays} tabs={[{ key: "7", label: "7 Days" }, { key: "30", label: "30 Days" }, { key: "90", label: "90 Days" }] as const} />
           </div>
-          <div className="grid grid-cols-2 gap-3 sm:gap-4 xl:grid-cols-4">
+          <div className="grid grid-cols-2 gap-3 sm:gap-4 xl:grid-cols-5">
             <StatCard label={`Sales, Last ${days} Days`} value={INR(sales.revenue)} hint={`${sales.orders} ${sales.orders === 1 ? "order" : "orders"}`} icon={TrendingUp} to="/admin/shop/orders" linkLabel="Orders" />
             <StatCard label="Average Order" value={INR(sales.avg_order)} icon={ShoppingBag} />
             <StatCard label="To Pack" value={sales.to_pack} hint="Confirmed, not yet packed" icon={PackageCheck} to="/admin/shop/orders?status=confirmed" linkLabel="Pack" />
             <StatCard label="Needs Attention" value={sales.needs_attention} hint="A payment or refund to check" icon={AlertTriangle} to="/admin/shop/orders?status=needs_attention" linkLabel="Check" />
+            <StatCard label="Customers Asking For Help" value={sales.help_open ?? 0} hint="Questions waiting for a reply" icon={LifeBuoy} to="/admin/shop/orders?status=help" linkLabel="Reply" />
           </div>
           <div className="grid gap-4 lg:grid-cols-3">
             <div className="rounded-xl border border-[#E4E9F1] bg-white p-5 lg:col-span-2">

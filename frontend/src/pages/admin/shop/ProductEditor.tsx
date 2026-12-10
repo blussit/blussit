@@ -1,6 +1,8 @@
 import { useState } from "react";
+import { Plus, Trash2 } from "lucide-react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { MultiImageUploader } from "../../../components/admin/ImageUploader";
+import { ProductMediaManager } from "../../../components/admin/shop/ProductMediaManager";
+import type { MediaItem } from "../../../api/shop";
 import { Button, Input, Modal, Select } from "../../../components/ui";
 import { Switch } from "../../../components/ui/Switch";
 import { getErrorMessage } from "../../../lib/api-client";
@@ -16,7 +18,10 @@ interface Form {
   description: string;
   highlights: string;
   tags: string;
-  images: string[];
+  media: MediaItem[];
+  how_to_use: string;
+  specs: { label: string; value: string }[];
+  option_group: string;
   price: string;
   mrp: string;
   stock_qty: string;
@@ -34,11 +39,11 @@ interface Form {
   display_order: string;
 }
 
-const blank: Form = { name: "", category_id: "", brand: "Blussit", sku: "", size_label: "", short_description: "", description: "", highlights: "", tags: "", images: [], price: "", mrp: "", stock_qty: "0", track_stock: true, low_stock_threshold: "5", weight_grams: "500", length_cm: "", width_cm: "", height_cm: "", hsn_code: "", gst_rate: "0", is_active: true, is_featured: false, related_ids: [], display_order: "0" };
+const blank: Form = { name: "", category_id: "", brand: "Blussit", sku: "", size_label: "", short_description: "", description: "", highlights: "", tags: "", media: [], how_to_use: "", specs: [], option_group: "", price: "", mrp: "", stock_qty: "0", track_stock: true, low_stock_threshold: "5", weight_grams: "500", length_cm: "", width_cm: "", height_cm: "", hsn_code: "", gst_rate: "0", is_active: true, is_featured: false, related_ids: [], display_order: "0" };
 
 const fromProduct = (p: ShopProductAdmin): Form => ({
   name: p.name, category_id: p.category_id ?? "", brand: p.brand, sku: p.sku, size_label: p.size_label, short_description: p.short_description, description: p.description,
-  highlights: p.highlights.join("\n"), tags: p.tags.join(", "), images: p.images, price: String(p.price), mrp: p.mrp ? String(p.mrp) : "", stock_qty: String(p.stock_qty),
+  highlights: p.highlights.join("\n"), tags: p.tags.join(", "), media: p.media ?? p.images.map((url) => ({ type: "image" as const, url })), how_to_use: p.how_to_use ?? "", specs: (p.specs ?? []).map((r) => ({ ...r })), option_group: p.option_group ?? "", price: String(p.price), mrp: p.mrp ? String(p.mrp) : "", stock_qty: String(p.stock_qty),
   track_stock: p.track_stock, low_stock_threshold: String(p.low_stock_threshold), weight_grams: String(p.weight_grams), length_cm: p.length_cm ? String(p.length_cm) : "",
   width_cm: p.width_cm ? String(p.width_cm) : "", height_cm: p.height_cm ? String(p.height_cm) : "", hsn_code: p.hsn_code ?? "", gst_rate: String(p.gst_rate),
   is_active: p.is_active, is_featured: p.is_featured, related_ids: p.related_ids, display_order: String(p.display_order),
@@ -80,7 +85,10 @@ export function ProductEditor({ product, onClose }: { product: ShopProductAdmin 
         description: f.description.trim(),
         highlights: f.highlights.split("\n").map((s) => s.trim()).filter(Boolean),
         tags: f.tags.split(",").map((s) => s.trim()).filter(Boolean),
-        images: f.images,
+        media: f.media,
+        how_to_use: f.how_to_use.trim(),
+        specs: f.specs.map((r) => ({ label: r.label.trim(), value: r.value.trim() })).filter((r) => r.label || r.value),
+        option_group: f.option_group.trim(),
         price: Number(f.price),
         mrp: num(f.mrp) ?? null,
         track_stock: f.track_stock,
@@ -110,13 +118,14 @@ export function ProductEditor({ product, onClose }: { product: ShopProductAdmin 
   const priceOk = Number(f.price) > 0;
   const mrpBad = f.mrp.trim() !== "" && Number(f.mrp) > 0 && Number(f.mrp) < Number(f.price);
   const valid = f.name.trim().length >= 2 && priceOk && !mrpBad;
+  const groups = Array.from(new Set((others?.data ?? []).map((p) => (p.option_group ?? "").trim()).filter(Boolean))).sort();
   const pickable = (others?.data ?? []).filter((p) => isNew || p.id !== product.id);
 
   return (
     <Modal open onClose={onClose} title={isNew ? "Add Product" : "Edit Product"} maxWidth="max-w-3xl" dismissible={false}>
       <div className="space-y-5">
-        <Section title="Photos" hint="Customers see these first. Add a clear picture of the product.">
-          <MultiImageUploader value={f.images} onChange={(urls) => set("images", urls)} upload={shopAdminApi.uploadImage} />
+        <Section title="Photos And Videos" hint="Customers see them in this order. The first one is the cover, so start with a clear picture of the product.">
+          <ProductMediaManager value={f.media} onChange={(items) => set("media", items)} uploadImage={shopAdminApi.uploadImage} uploadVideo={shopAdminApi.uploadVideo} />
         </Section>
 
         <Section title="Basics">
@@ -133,13 +142,41 @@ export function ProductEditor({ product, onClose }: { product: ShopProductAdmin 
           <Input label="Short Line" value={f.short_description} onChange={(e) => set("short_description", e.target.value)} maxLength={200} hint="One line shown on the product card." />
           <div>
             <label className="mb-1.5 block text-sm font-medium" htmlFor="pe-desc">Description</label>
-            <textarea id="pe-desc" rows={4} value={f.description} onChange={(e) => set("description", e.target.value)} maxLength={4000} className="w-full rounded-xl border border-[#D5DDEA] px-3 py-2.5 text-sm outline-none focus:border-[var(--color-primary)]" />
+            <textarea id="pe-desc" rows={8} value={f.description} onChange={(e) => set("description", e.target.value)} maxLength={4000} aria-describedby="pe-desc-hint" className="w-full rounded-xl border border-[#D5DDEA] px-3 py-2.5 text-sm outline-none focus:border-[var(--color-primary)]" />
+            <p id="pe-desc-hint" className="mt-1 flex justify-between gap-3 text-xs text-[var(--color-text-secondary)]"><span>Leave a blank line between paragraphs. Start a line with “- ” for a bullet.</span><span className="shrink-0 tabular-nums">{f.description.length} / 4000</span></p>
           </div>
           <div>
             <label className="mb-1.5 block text-sm font-medium" htmlFor="pe-hl">Highlights</label>
             <textarea id="pe-hl" rows={3} value={f.highlights} onChange={(e) => set("highlights", e.target.value)} placeholder={"One per line, up to 8\nSafe on all paint"} className="w-full rounded-xl border border-[#D5DDEA] px-3 py-2.5 text-sm outline-none focus:border-[var(--color-primary)]" />
           </div>
+          <div>
+            <label className="mb-1.5 block text-sm font-medium" htmlFor="pe-how">How To Use</label>
+            <textarea id="pe-how" rows={5} value={f.how_to_use} onChange={(e) => set("how_to_use", e.target.value)} maxLength={2000} placeholder={"Shake well\nSpray on a wet panel\nWipe with a clean microfibre cloth"} className="w-full rounded-xl border border-[#D5DDEA] px-3 py-2.5 text-sm outline-none focus:border-[var(--color-primary)]" />
+            <p className="mt-1 flex justify-between gap-3 text-xs text-[var(--color-text-secondary)]"><span>One step per line. Customers see them numbered.</span><span className="shrink-0 tabular-nums">{f.how_to_use.length} / 2000</span></p>
+          </div>
           <Input label="Tags" value={f.tags} onChange={(e) => set("tags", e.target.value)} hint="Comma separated. They help the shop search find this product." />
+        </Section>
+
+        <Section title="Details Table" hint="Short facts shown as a table, for example “Finish — Gloss” or “Shelf Life — 24 months”. Up to 14 rows.">
+          <div className="space-y-2">
+            {f.specs.map((r, i) => (
+              <div key={i} className="flex items-center gap-2 sm:items-start">
+                <div className="grid min-w-0 flex-1 gap-2 sm:grid-cols-[1fr_2fr]">
+                  <Input aria-label={`Label, row ${i + 1}`} placeholder="Label" value={r.label} maxLength={40} onChange={(e) => set("specs", f.specs.map((x, j) => (j === i ? { ...x, label: e.target.value } : x)))} />
+                  <Input aria-label={`Value, row ${i + 1}`} placeholder="Value" value={r.value} maxLength={160} onChange={(e) => set("specs", f.specs.map((x, j) => (j === i ? { ...x, value: e.target.value } : x)))} />
+                </div>
+                <button type="button" aria-label={`Remove Row ${i + 1}`} onClick={() => set("specs", f.specs.filter((_, j) => j !== i))} className="flex h-11 w-11 shrink-0 items-center justify-center rounded-lg text-[#B42318] hover:bg-red-50"><Trash2 className="h-4 w-4" /></button>
+              </div>
+            ))}
+          </div>
+          <Button type="button" variant="outline" size="sm" disabled={f.specs.length >= 14} onClick={() => set("specs", [...f.specs, { label: "", value: "" }])}><Plus className="mr-1.5 h-3.5 w-3.5" />Add Row</Button>
+        </Section>
+
+        <Section title="Pack Size Options">
+          <div>
+            <Input label="Product Group Name" list="pe-groups" value={f.option_group} onChange={(e) => set("option_group", e.target.value)} maxLength={60} placeholder="Car Shampoo" hint="Give the same name to each pack size of one product (for example “Car Shampoo” on the 250 ml, 500 ml and 1 L products). Customers then see them as size choices on each other's page. Leave empty if the product has one size." />
+            <datalist id="pe-groups">{groups.map((g) => <option key={g} value={g} />)}</datalist>
+          </div>
         </Section>
 
         <Section title="Pricing">

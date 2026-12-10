@@ -1,4 +1,5 @@
 import { apiClient, type ApiPaginated, type ApiSuccess } from "../lib/api-client";
+import type { MediaItem, OrderHelp, Shipment } from "./shop";
 
 export interface ShopCategory {
   id: string;
@@ -21,6 +22,11 @@ export interface ShopProductAdmin {
   description: string;
   highlights: string[];
   images: string[];
+  /** Pictures and videos in the order customers see them. Older products may not have it yet: fall back to `images`. */
+  media?: MediaItem[];
+  how_to_use?: string;
+  specs?: { label: string; value: string }[];
+  option_group?: string | null;
   price: number;
   mrp?: number | null;
   weight_grams: number;
@@ -39,6 +45,14 @@ export interface ShopProductAdmin {
   display_order: number;
   rating_avg: number;
   rating_count: number;
+}
+
+/** Courier details the customer sees on the order. */
+export interface ShipmentInput {
+  courier?: string;
+  tracking_no?: string;
+  tracking_url?: string;
+  expected_delivery?: string | null;
 }
 
 export type ProductInput = Omit<ShopProductAdmin, "id" | "slug" | "rating_avg" | "rating_count" | "sku"> & { sku?: string };
@@ -184,6 +198,9 @@ export interface ShopOrder {
   address: { name: string; phone: string; line1: string; landmark: string; city: string; state: string; pincode: string };
   payment: { method: "online" | "cod"; status: string; razorpay_payment_id?: string; paid_at?: string; refund_status?: string };
   timeline: { status: string; at: string; by?: string; note?: string }[];
+  shipment?: Shipment | null;
+  help?: OrderHelp[];
+  help_open?: number;
   admin_notes?: { text: string; by?: string; at: string }[];
   has_invoice?: boolean;
   needs_attention?: string;
@@ -201,6 +218,7 @@ export interface ShopSales {
   status_counts: Record<string, number>;
   to_pack: number;
   needs_attention: number;
+  help_open?: number;
 }
 
 const get = <T>(url: string, params?: object) => apiClient.get<ApiSuccess<T>>(url, { params }).then((r) => r.data.data);
@@ -250,7 +268,9 @@ export const shopAdminApi = {
 
   orders: (params: { status?: string; q?: string; page?: number; page_size?: number }) => apiClient.get<ApiPaginated<ShopOrder>>("/admin/shop/orders", { params }).then((r) => r.data),
   order: (id: string) => get<ShopOrder>(`/admin/shop/orders/${id}`),
-  setOrderStatus: (id: string, b: { status: string; note?: string; restock?: boolean }) => apiClient.post<ApiSuccess<ShopOrder>>(`/admin/shop/orders/${id}/status`, b).then((r) => r.data.data),
+  setOrderStatus: (id: string, b: { status: string; note?: string; restock?: boolean } & ShipmentInput) => apiClient.post<ApiSuccess<ShopOrder>>(`/admin/shop/orders/${id}/status`, b).then((r) => r.data.data),
+  setShipment: (id: string, b: ShipmentInput) => apiClient.put<ApiSuccess<ShopOrder>>(`/admin/shop/orders/${id}/shipment`, b).then((r) => r.data.data),
+  replyToHelp: (orderId: string, helpId: string, b: { message: string; resolve: boolean }) => apiClient.post<ApiSuccess<ShopOrder>>(`/admin/shop/orders/${orderId}/help/${helpId}/reply`, b).then((r) => r.data.data),
   addOrderNote: (id: string, note: string) => apiClient.post<ApiSuccess<ShopOrder>>(`/admin/shop/orders/${id}/note`, { note }).then((r) => r.data.data),
   /** The customer's bill as a PDF (the server only issues it once the order is delivered). */
   orderInvoice: async (id: string): Promise<{ blob: Blob; filename: string }> => {
@@ -266,6 +286,13 @@ export const shopAdminApi = {
   refundOrder: (id: string) => apiClient.post<ApiSuccess<ShopOrder>>(`/admin/shop/orders/${id}/refund`).then((r) => r.data.data),
   sales: (days = 30) => get<ShopSales>("/admin/shop/sales", { days }),
 
+  /** One short product video (MP4 or WebM, up to 30 MB). */
+  uploadVideo: async (file: File): Promise<string> => {
+    const form = new FormData();
+    form.append("file", file);
+    const { data } = await apiClient.post<ApiSuccess<{ url: string }>>("/admin/shop/video", form, { headers: { "Content-Type": undefined }, timeout: 300_000 });
+    return data.data.url;
+  },
   uploadImage: async (file: File): Promise<string> => {
     const form = new FormData();
     form.append("file", file);

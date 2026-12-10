@@ -7,6 +7,8 @@ products for stock. Online orders wait for payment (held for HOLD_MINUTES); COD 
 import hashlib
 import hmac
 import logging
+import re
+import secrets
 from datetime import timedelta
 from typing import Any, Optional
 
@@ -16,7 +18,8 @@ from pymongo import ReturnDocument
 
 from app.core.config import settings
 from app.core.exceptions import BadRequestException, ConflictException, ForbiddenException, NotFoundException
-from app.schemas.shop_schema import CartLine, OrderCancel, OrderCreate, OrderStatusChange, QuoteRequest, VerifyShopPayment
+from app.models.enums import NotificationType
+from app.schemas.shop_schema import CartLine, OrderCancel, OrderCreate, OrderHelpCreate, OrderHelpReply, OrderStatusChange, QuoteRequest, ShipmentInfo, VerifyShopPayment
 from app.services.payment_service import _expected_signature, _razorpay_client, _rzp
 from app.services.shop_bundle_service import ShopBundleService
 from app.services.shop_coupon_service import ShopCouponService
@@ -31,6 +34,28 @@ HOLD_MINUTES = 30
 COUNTED = ("confirmed", "packed", "shipped", "delivered")  # orders that count as sales
 NEXT_STATUS = {"confirmed": {"packed", "shipped"}, "packed": {"shipped"}, "shipped": {"delivered", "returned"}, "delivered": {"returned"}}
 STATUS_LABEL = {"pending_payment": "Waiting For Payment", "confirmed": "Confirmed", "packed": "Packed", "shipped": "Shipped", "delivered": "Delivered", "cancelled": "Cancelled", "returned": "Returned"}
+
+
+HELP_TOPIC = {"where_is_my_order": "Where Is My Order", "damaged_or_wrong": "Damaged Or Wrong Item", "return_or_replace": "Return Or Replace", "payment_or_refund": "Payment Or Refund", "other": "Something Else"}
+MAX_OPEN_HELP = 3
+
+
+def _shipment(p: ShipmentInfo, at=None) -> dict:
+    """What the customer sees on the tracking card. A Delhivery number gets its public tracking page automatically."""
+    url = p.tracking_url
+    if not url and p.tracking_no and "delhivery" in p.courier.lower():
+        url = f"https://www.delhivery.com/track/package/{p.tracking_no}"
+    out = {"courier": p.courier, "tracking_no": p.tracking_no, "tracking_url": url, "expected_delivery": p.expected_delivery.isoformat() if p.expected_delivery else None}
+    if at:
+        out["shipped_at"] = at
+    return out
+
+
+def _zoned(value: Any) -> Any:
+    """Mongo hands back some stored times as UTC without a zone suffix; say so, so every browser reads the same moment."""
+    if isinstance(value, str) and "T" in value and not re.search(r"(Z|[+-]\d{2}:\d{2})$", value):
+        return value + "Z"
+    return value
 
 
 def _oid(value: str, what: str = "Order") -> ObjectId:
@@ -181,10 +206,21 @@ class ShopOrderService:
         for k in ("razorpay_signature",):
             out.pop(k, None)
         out["payment"] = {k: v for k, v in (out.get("payment") or {}).items() if admin or k in ("method", "status", "paid_at", "refund_status")}
+        for h in out.get("help", []):
+            h["topic_label"] = HELP_TOPIC.get(h.get("topic"), "Something Else")
         if not admin:
-            for k in ("stock_lines", "stock_held", "customer_id", "events", "coupon_id", "coupon_redeemed", "admin_notes"):
+            for k in ("stock_lines", "stock_held", "customer_id", "events", "coupon_id", "coupon_redeemed", "admin_notes", "needs_attention"):
                 out.pop(k, None)
             out["timeline"] = [{"status": e["status"], "label": STATUS_LABEL.get(e["status"], e["status"]), "at": e["at"]} for e in out.get("timeline", [])]
+            out["help"] = [{k: h.get(k) for k in ("id", "topic", "topic_label", "message", "status", "at", "reply", "replied_at")} for h in out.get("help", [])]
+        else:
+            out["help_open"] = sum(1 for h in out.get("help", []) if h.get("status") == "open")
+        out["shipment"] = out.get("shipment") or None
+        if out["shipment"] and out["shipment"].get("shipped_at"):
+            out["shipment"]["shipped_at"] = _zoned(out["shipment"]["shipped_at"])
+        for h in out.get("help", []):
+            for k in ("at", "replied_at"):
+                h[k] = _zoned(h.get(k))
         return out
 
     async def create(self, user: dict, p: OrderCreate) -> dict:
@@ -364,6 +400,8 @@ class ShopOrderService:
             raise ConflictException(f"An order that is {STATUS_LABEL.get(order['status'], order['status'])} cannot be marked {STATUS_LABEL[p.status]}")
         ts = now()
         upd: dict[str, Any] = {"status": p.status, "updated_at": ts}
+        if p.status == "shipped":
+            upd["shipment"] = _shipment(p, ts)
         if p.status == "delivered" and order["payment"]["method"] == "cod":
             upd["payment.status"] = "cod_collected"
         if p.status == "returned":
@@ -373,6 +411,7 @@ class ShopOrderService:
         claimed = await self.db.shop_orders.find_one_and_update({"_id": order["_id"], "status": order["status"]}, {"$set": upd, "$push": {"timeline": {"status": p.status, "at": ts, "by": actor_id, "note": p.note.strip()}}}, return_document=ReturnDocument.AFTER)
         if not claimed:
             raise ConflictException("This order just changed - please refresh")
+        await self._tell_customer(claimed, p.status)
         if p.status == "returned" and p.restock:
             await self.db.shop_orders.update_one({"_id": order["_id"]}, {"$set": {"stock_held": False}})
             for pid, qty in (claimed.get("stock_lines") or {}).items():
@@ -380,6 +419,71 @@ class ShopOrderService:
                 if row:
                     await self._move(pid, qty, "return", f"Returned order {claimed['order_no']}", int(row["stock_qty"]), claimed["order_no"])
         return self._view(await self.db.shop_orders.find_one({"_id": order["_id"]}), admin=True)
+
+    # ───────────── tracking + help ─────────────
+    async def _tell_customer(self, order: dict, status: str) -> None:
+        """A bell notification when the order ships or arrives. Never allowed to fail the status change."""
+        text = {"shipped": ("Your order is on the way", "{no} has been shipped{via}. Open the order to track it."),
+                "delivered": ("Your order was delivered", "{no} has been delivered. Thank you for shopping with Blussit! You can download the bill and rate the products now.")}.get(status)
+        if not text or not order.get("customer_id"):
+            return
+        ship = order.get("shipment") or {}
+        via = f" with {ship['courier']}" if status == "shipped" and ship.get("courier") else ""
+        await self._bell(order["customer_id"], text[0], text[1].format(no=order["order_no"], via=via), str(order["_id"]))
+
+    async def _bell(self, user_id: str, title: str, message: str, reference_id: str) -> None:
+        try:
+            from app.services.notification_service import NotificationService
+
+            await NotificationService(self.db).notify(user_id, title, message, NotificationType.SYSTEM, reference_id, send_whatsapp=False)
+        except Exception:  # noqa: BLE001
+            logger.exception("Could not send the shop notification %r", title)
+
+    async def update_shipment(self, order_id: str, p: ShipmentInfo) -> dict:
+        """Courier name, tracking number and link, expected date - editable while the parcel is on its way."""
+        order = await self.db.shop_orders.find_one({"_id": _oid(order_id)})
+        if not order:
+            raise NotFoundException("Order not found")
+        if order["status"] not in ("confirmed", "packed", "shipped"):
+            raise ConflictException("Delivery details can only be changed before the order is delivered")
+        cur = order.get("shipment") or {}
+        await self.db.shop_orders.update_one({"_id": order["_id"]}, {"$set": {"shipment": _shipment(p, cur.get("shipped_at")), "updated_at": now()}})
+        return await self.admin_get(order_id)
+
+    async def ask_for_help(self, user_id: str, order_id: str, p: OrderHelpCreate) -> dict:
+        order = await self.db.shop_orders.find_one({"_id": _oid(order_id), "customer_id": user_id})
+        if not order:
+            raise NotFoundException("Order not found")
+        if order["status"] == "pending_payment":
+            raise ConflictException("Help opens once your payment is confirmed")
+        open_ones = [h for h in order.get("help", []) if h.get("status") == "open"]
+        if len(open_ones) >= MAX_OPEN_HELP:
+            raise ConflictException("We are still working on your earlier requests for this order. We will reply soon.")
+        if any(h.get("topic") == p.topic for h in open_ones):
+            raise ConflictException("You already have an open request about this. We will reply soon.")
+        entry = {"id": secrets.token_hex(6), "topic": p.topic, "message": p.message, "status": "open", "at": now(), "reply": None, "replied_at": None}
+        await self.db.shop_orders.update_one({"_id": order["_id"]}, {"$push": {"help": entry}, "$set": {"updated_at": now()}})
+        for admin in await self.db.users.find({"role": "admin", "status": {"$nin": ["suspended", "inactive"]}, "is_deleted": {"$ne": True}}, {"_id": 1}).to_list(20):
+            await self._bell(str(admin["_id"]), "Shop order needs help", f"{order['address']['name']} asked about {order['order_no']}: {HELP_TOPIC[p.topic]}.", str(order["_id"]))
+        return await self.my_order(user_id, order_id)
+
+    async def answer_help(self, order_id: str, help_id: str, p: OrderHelpReply) -> dict:
+        order = await self.db.shop_orders.find_one({"_id": _oid(order_id)})
+        if not order:
+            raise NotFoundException("Order not found")
+        msg = p.message.strip()
+        if not msg and not p.resolve:
+            raise BadRequestException("Write a reply, or mark it resolved")
+        ts = now()
+        upd = {"help.$.status": "resolved" if p.resolve else "open", "updated_at": ts}
+        if msg:
+            upd.update({"help.$.reply": msg, "help.$.replied_at": ts})
+        res = await self.db.shop_orders.update_one({"_id": order["_id"], "help.id": help_id}, {"$set": upd})
+        if not res.matched_count:
+            raise NotFoundException("That request was not found")
+        if msg and order.get("customer_id"):
+            await self._bell(order["customer_id"], "Reply from Blussit", f"About {order['order_no']}: {msg[:140]}", str(order["_id"]))
+        return await self.admin_get(order_id)
 
     async def refund_order(self, order_id: str) -> dict:
         order = await self.db.shop_orders.find_one({"_id": _oid(order_id)})
@@ -433,6 +537,8 @@ class ShopOrderService:
         f: dict = {"is_deleted": {"$ne": True}}
         if status == "needs_attention":
             f["needs_attention"] = {"$exists": True}
+        elif status == "help":
+            f["help.status"] = "open"
         elif status:
             f["status"] = status
         if q.strip():
@@ -480,4 +586,4 @@ class ShopOrderService:
         counts = {r["_id"]: r["n"] for r in await self.db.shop_orders.aggregate([{"$match": {"is_deleted": {"$ne": True}}}, {"$group": {"_id": "$status", "n": {"$sum": 1}}}]).to_list(20)}
         revenue, orders = (tot[0]["revenue"], tot[0]["orders"]) if tot else (0, 0)
         return {"days": days, "revenue": revenue, "orders": orders, "avg_order": round(revenue / orders) if orders else 0, "by_day": [{"day": r["_id"], "revenue": r["revenue"], "orders": r["orders"]} for r in by_day],
-                "top_products": [{"product_id": pid, "name": names.get(pid, "Removed product"), "units": n} for pid, n in top], "status_counts": counts, "to_pack": counts.get("confirmed", 0), "needs_attention": await self.db.shop_orders.count_documents({"needs_attention": {"$exists": True}})}
+                "top_products": [{"product_id": pid, "name": names.get(pid, "Removed product"), "units": n} for pid, n in top], "status_counts": counts, "to_pack": counts.get("confirmed", 0), "needs_attention": await self.db.shop_orders.count_documents({"needs_attention": {"$exists": True}}), "help_open": await self.db.shop_orders.count_documents({"help.status": "open"})}

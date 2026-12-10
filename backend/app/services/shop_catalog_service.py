@@ -94,6 +94,26 @@ def best_offer(product: dict, offers: list[dict]) -> tuple[Optional[dict], int]:
 
 
 # ───────────────────────── views ─────────────────────────
+def product_media(p: dict) -> list[dict]:
+    """The product's pictures and videos in the order the admin set. Older products only have `images`."""
+    media = p.get("media")
+    if media:
+        return [{"type": m["type"], "url": m["url"]} for m in media]
+    return [{"type": "image", "url": u} for u in p.get("images") or []]
+
+
+def _sync_media(data: dict, current: Optional[dict] = None) -> None:
+    """Keep `media` (ordered, with videos) and `images` (pictures only, used by cards and the cart) in step."""
+    if data.get("media") is not None:
+        data["media"] = [dict(m) for m in data["media"]]
+        data["images"] = [m["url"] for m in data["media"] if m["type"] == "image"]
+    elif data.get("images") is not None:
+        extra = [m for m in product_media(current or {}) if m["type"] != "image"]
+        data["media"] = [{"type": "image", "url": u} for u in data["images"]] + extra
+    if "option_group" in data:
+        data["option_group"] = (data["option_group"] or "").strip() or None
+
+
 def public_product(p: dict, offers: list[dict], category: Optional[dict] = None) -> dict:
     doc = serialize_doc(p)
     offer, final = best_offer(p, offers)
@@ -106,7 +126,11 @@ def public_product(p: dict, offers: list[dict], category: Optional[dict] = None)
     doc["in_stock"] = (qty > 0) if tracked else True
     doc["low_stock"] = qty if tracked and 0 < qty <= LOW_STOCK_HINT else None
     doc["category"] = {"id": str(category["_id"]), "name": category["name"], "slug": category["slug"]} if category else None
-    for private in ("stock_qty", "low_stock_threshold", "track_stock", "hsn_code", "gst_rate", "sku", "is_deleted", "length_cm", "width_cm", "height_cm"):
+    doc["media"] = product_media(p)
+    doc["images"] = [m["url"] for m in doc["media"] if m["type"] == "image"]
+    doc["how_to_use"] = (p.get("how_to_use") or "").strip()
+    doc["specs"] = p.get("specs") or []
+    for private in ("stock_qty", "low_stock_threshold", "track_stock", "hsn_code", "gst_rate", "sku", "is_deleted", "length_cm", "width_cm", "height_cm", "option_group"):
         doc.pop(private, None)
     return doc
 
@@ -226,6 +250,7 @@ class ShopCatalogService:
             raise BadRequestException("The struck-through price (MRP) cannot be lower than the selling price")
         await self._check_refs(p.category_id, p.related_ids)
         doc = p.model_dump()
+        _sync_media(doc)
         doc["name"] = p.name.strip()
         doc["slug"] = await self._unique_slug(p.name)
         sku = (p.sku or "").strip().upper() or f"BLS-{secrets.token_hex(3).upper()}"
@@ -261,7 +286,8 @@ class ShopCatalogService:
         if "mrp" in data and not data["mrp"]:
             data["mrp"] = None
         await self._check_refs(data.get("category_id"), data.get("related_ids"), pid)
-        data = {k: v for k, v in data.items() if v is not None or k in {"mrp", "length_cm", "width_cm", "height_cm", "hsn_code", "category_id"}}
+        _sync_media(data, cur)
+        data = {k: v for k, v in data.items() if v is not None or k in {"mrp", "length_cm", "width_cm", "height_cm", "hsn_code", "category_id", "option_group"}}
         data["updated_at"] = now()
         row = await self.db.shop_products.find_one_and_update({"_id": cur["_id"]}, {"$set": data}, return_document=ReturnDocument.AFTER)
         return serialize_doc(row)
@@ -395,7 +421,24 @@ class ShopCatalogService:
             more = await self.db.shop_products.find({"category_id": row["category_id"], "_id": {"$nin": list(have)}, "is_deleted": {"$ne": True}, "is_active": True}).limit(4 - len(rel)).to_list(4)
             rel += more
         doc["related"] = [public_product(r, offers, cat) for r in rel]
+        doc["options"] = await self._options(row, offers)
         return doc
+
+    async def _options(self, row: dict, offers: list[dict]) -> list[dict]:
+        """Other pack sizes of the same product (same option group), for the size chips on the product page. Empty when there is only one."""
+        group = (row.get("option_group") or "").strip()
+        if not group:
+            return []
+        rows = await self.db.shop_products.find({"option_group": {"$regex": f"^{re.escape(group)}$", "$options": "i"}, "is_deleted": {"$ne": True}, "is_active": True}).sort([("price", 1)]).to_list(12)
+        if len(rows) < 2:
+            return []
+        out = []
+        for r in rows:
+            offer, final = best_offer(r, offers)
+            qty = int(r.get("stock_qty") or 0)
+            out.append({"id": str(r["_id"]), "slug": r["slug"], "label": r.get("size_label") or r["name"], "price": final if offer else round(float(r["price"])), "mrp": round(float(r["mrp"])) if r.get("mrp") else None,
+                        "in_stock": (qty > 0) if r.get("track_stock", True) else True, "current": r["_id"] == row["_id"]})
+        return out
 
     # ── reviews
     async def _refresh_rating(self, product_id: str) -> None:

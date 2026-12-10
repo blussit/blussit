@@ -1,18 +1,26 @@
 import { useEffect, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { AlertTriangle, Download, Printer, Search } from "lucide-react";
+import { AlertTriangle, Copy, Download, ExternalLink, LifeBuoy, Printer, Search } from "lucide-react";
 import { Badge, Button, DataTable, Input, Modal } from "../../../components/ui";
 import { SegmentedTabs } from "../../../components/ui/SegmentedTabs";
 import { getErrorMessage } from "../../../lib/api-client";
 import { useConfirm } from "../../../context/ConfirmContext";
 import { useToast } from "../../../context/ToastContext";
 import { saveBlob } from "../../../api/shop";
+import { asUtcInstant } from "../../../lib/date";
 import { printPackingSlip } from "./packingSlip";
 import { shopAdminApi, type OrderStatus, type ShopOrder } from "../../../api/shopAdmin";
+import type { OrderHelp } from "../../../api/shop";
+import { ShipmentDialog, type ShipmentValues } from "../../../components/admin/shop/ShipmentDialog";
 
 const INR = (n: number) => `₹${Math.round(n).toLocaleString("en-IN")}`;
-const when = (iso: string) => new Date(iso).toLocaleString("en-IN", { day: "numeric", month: "short", hour: "numeric", minute: "2-digit", hour12: true });
+/** "10 Dec, 3:30 PM" in IST. The server sends some times without a zone (that means UTC), so read those as UTC. */
+const when = (iso: string) => {
+  const d = new Date(asUtcInstant(iso));
+  const opts = { timeZone: "Asia/Kolkata" } as const;
+  return `${d.toLocaleDateString("en-IN", { day: "numeric", month: "short", ...opts })}, ${d.toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit", hour12: true, ...opts })}`;
+};
 const TONE: Record<OrderStatus, "warning" | "info" | "primary" | "success" | "neutral" | "error"> = { pending_payment: "warning", confirmed: "info", packed: "primary", shipped: "primary", delivered: "success", cancelled: "neutral", returned: "error" };
 const STATUS_LABEL: Record<string, string> = { pending_payment: "Waiting For Payment", confirmed: "Confirmed", packed: "Packed", shipped: "Shipped", delivered: "Delivered", cancelled: "Cancelled", returned: "Returned" };
 const PAY_LABEL: Record<string, string> = { pending: "Awaiting Payment", paid: "Paid", cod_pending: "Cash On Delivery", cod_collected: "Cash Collected", refunded: "Refunded" };
@@ -23,6 +31,40 @@ const NEXT: Partial<Record<OrderStatus, { status: string; label: string }[]>> = 
   delivered: [{ status: "returned", label: "Mark Returned" }],
 };
 
+/** "2026-12-14" as "14 Dec 2026" (a plain calendar day, never shifted by time zones). */
+const dayOnly = (d: string) => new Date(`${d}T00:00:00`).toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric" });
+
+/** One customer question with the team's reply; an open one gets a reply box. */
+function HelpItem({ orderId, h, onDone }: { orderId: string; h: OrderHelp; onDone: () => void }) {
+  const [text, setText] = useState("");
+  const [err, setErr] = useState("");
+  const send = useMutation({ mutationFn: (b: { message: string; resolve: boolean }) => shopAdminApi.replyToHelp(orderId, h.id, b), onSuccess: () => { setText(""); setErr(""); onDone(); }, onError: (e) => setErr(getErrorMessage(e)) });
+  const msg = text.trim();
+  const busy = (resolve: boolean, empty = false) => send.isPending && send.variables?.resolve === resolve && (send.variables?.message === "") === empty;
+  return (
+    <li className="space-y-2 rounded-xl border border-[#E4E9F1] p-3 text-sm">
+      <div className="flex flex-wrap items-center gap-2">
+        <b>{h.topic_label}</b>
+        <Badge tone={h.status === "open" ? "warning" : "success"}>{h.status === "open" ? "Open" : "Resolved"}</Badge>
+        <span className="text-xs text-gray-500">{when(h.at)}</span>
+      </div>
+      <p className="whitespace-pre-wrap break-words rounded-lg bg-gray-50 px-3 py-2">{h.message}</p>
+      {h.reply && <p className="whitespace-pre-wrap break-words rounded-lg bg-[#EEF6FF] px-3 py-2"><span className="block text-xs text-gray-500">Our reply{h.replied_at ? ` · ${when(h.replied_at)}` : ""}</span>{h.reply}</p>}
+      {h.status === "open" && (
+        <div className="space-y-2">
+          <textarea aria-label={`Reply to ${h.topic_label}`} rows={3} maxLength={600} value={text} onChange={(e) => setText(e.target.value)} placeholder="Write a reply. The customer sees it on their order." className="w-full rounded-xl border border-[#D5DDEA] px-3 py-2.5 text-sm outline-none focus:border-[var(--color-primary)]" />
+          {err && <p className="text-sm text-[var(--color-error)]" role="alert">{err}</p>}
+          <div className="flex flex-wrap gap-2">
+            <Button size="sm" disabled={!msg || send.isPending} isLoading={busy(true)} onClick={() => send.mutate({ message: msg, resolve: true })}>Reply And Resolve</Button>
+            <Button size="sm" variant="outline" disabled={!msg || send.isPending} isLoading={busy(false)} onClick={() => send.mutate({ message: msg, resolve: false })}>Reply Only</Button>
+            <Button size="sm" variant="ghost" disabled={send.isPending} isLoading={busy(true, true)} onClick={() => send.mutate({ message: "", resolve: true })}>Mark Resolved</Button>
+          </div>
+        </div>
+      )}
+    </li>
+  );
+}
+
 function Detail({ id, onClose }: { id: string; onClose: () => void }) {
   const qc = useQueryClient();
   const confirm = useConfirm();
@@ -32,7 +74,9 @@ function Detail({ id, onClose }: { id: string; onClose: () => void }) {
   const [restock, setRestock] = useState(true);
   const [text, setText] = useState("");
   const [busy, setBusy] = useState(false);
+  const [ship, setShip] = useState<"ship" | "edit" | null>(null);
   const toast = useToast();
+  const copy = (t: string) => navigator.clipboard?.writeText(t).then(() => toast.push({ tone: "success", title: "Copied" }), () => toast.push({ tone: "warning", title: "Could Not Copy" }));
   const addNote = useMutation({ mutationFn: () => shopAdminApi.addOrderNote(id, text.trim()), onSuccess: () => { setText(""); done(); }, onError: (e) => setErr(getErrorMessage(e)) });
   const bill = async () => {
     setBusy(true);
@@ -40,6 +84,8 @@ function Detail({ id, onClose }: { id: string; onClose: () => void }) {
   };
   const done = () => { qc.invalidateQueries({ queryKey: ["shop-order", id] }); qc.invalidateQueries({ queryKey: ["shop-orders"] }); qc.invalidateQueries({ queryKey: ["shop-sales"] }); qc.invalidateQueries({ queryKey: ["shop-summary"] }); setErr(""); };
   const move = useMutation({ mutationFn: (status: string) => shopAdminApi.setOrderStatus(id, { status, note: note.trim(), restock: status === "returned" ? restock : false }), onSuccess: () => { setNote(""); done(); }, onError: (e) => setErr(getErrorMessage(e)) });
+  const moveToShipped = (v: ShipmentValues) => shopAdminApi.setOrderStatus(id, { status: "shipped", note: v.note, courier: v.courier, tracking_no: v.tracking_no, tracking_url: v.tracking_url, ...(v.expected_delivery ? { expected_delivery: v.expected_delivery } : {}) }).then(() => { setShip(null); setNote(""); done(); });
+  const saveShipment = (v: ShipmentValues) => shopAdminApi.setShipment(id, { courier: v.courier, tracking_no: v.tracking_no, tracking_url: v.tracking_url, expected_delivery: v.expected_delivery || null }).then(() => { setShip(null); done(); });
   const cancel = useMutation({ mutationFn: (reason: string) => shopAdminApi.cancelOrder(id, reason), onSuccess: done, onError: (e) => setErr(getErrorMessage(e)) });
   const refund = useMutation({ mutationFn: () => shopAdminApi.refundOrder(id), onSuccess: done, onError: (e) => setErr(getErrorMessage(e)) });
   return (
@@ -56,6 +102,36 @@ function Detail({ id, onClose }: { id: string; onClose: () => void }) {
             </span>
           </div>
           {o.needs_attention && <p className="flex items-start gap-2 rounded-lg bg-amber-50 px-3 py-2 text-sm text-amber-800"><AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />{o.needs_attention}</p>}
+          {!!o.help?.length && (
+            <section>
+              <h3 className="mb-2 flex items-center gap-1.5 text-sm font-bold"><LifeBuoy className="h-4 w-4" />Help Requests{(o.help_open ?? 0) > 0 && <Badge tone="warning">{`${o.help_open} Open`}</Badge>}</h3>
+              <ul className="space-y-2">{o.help.map((h) => <HelpItem key={h.id} orderId={id} h={h} onDone={done} />)}</ul>
+            </section>
+          )}
+          {(o.shipment || ["confirmed", "packed", "shipped"].includes(o.status)) && (
+            <section>
+              <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+                <h3 className="text-sm font-bold">Delivery</h3>
+                {["confirmed", "packed", "shipped"].includes(o.status) && <Button size="sm" variant="outline" onClick={() => setShip("edit")}>Edit Delivery Details</Button>}
+              </div>
+              {(() => {
+                const s = o.shipment;
+                const shippedAt = s?.shipped_at ?? o.timeline.find((e) => e.status === "shipped")?.at;
+                if (!s || (!s.courier && !s.tracking_no && !s.tracking_url && !s.expected_delivery && !shippedAt)) return <p className="text-sm text-[var(--color-text-secondary)]">No delivery details yet.</p>;
+                return (
+                  <dl className="grid grid-cols-[8.5rem_1fr] items-center gap-x-3 gap-y-1.5 rounded-xl border border-[#E4E9F1] p-3 text-sm">
+                    <dt className="text-gray-500">Courier</dt><dd>{s.courier || "Not Given"}</dd>
+                    <dt className="text-gray-500">Tracking Number</dt>
+                    <dd className="flex min-w-0 items-center gap-1.5">{s.tracking_no ? <><span className="break-all font-mono-num">{s.tracking_no}</span><button type="button" aria-label="Copy Tracking Number" title="Copy" onClick={() => copy(s.tracking_no)} className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-[#D5DDEA] hover:bg-gray-50"><Copy className="h-3.5 w-3.5" /></button></> : "Not Given"}</dd>
+                    <dt className="text-gray-500">Tracking Link</dt>
+                    <dd className="min-w-0">{s.tracking_url ? <a href={s.tracking_url} target="_blank" rel="noopener noreferrer" className="inline-flex max-w-full items-center gap-1 font-semibold text-[var(--color-primary)] hover:underline"><span className="truncate">{s.tracking_url}</span><ExternalLink className="h-3.5 w-3.5 shrink-0" /></a> : "Not Given"}</dd>
+                    <dt className="text-gray-500">Expected Delivery</dt><dd>{s.expected_delivery ? dayOnly(s.expected_delivery) : "Not Given"}</dd>
+                    {shippedAt && <><dt className="text-gray-500">Shipped</dt><dd>{when(shippedAt)}</dd></>}
+                  </dl>
+                );
+              })()}
+            </section>
+          )}
           <section>
             <h3 className="mb-2 text-sm font-bold">Items</h3>
             <ul className="divide-y divide-[#E4E9F1] rounded-xl border border-[#E4E9F1]">
@@ -106,7 +182,7 @@ function Detail({ id, onClose }: { id: string; onClose: () => void }) {
               )}
               {NEXT[o.status] && <Input aria-label="Note" placeholder="Note (optional): courier, tracking number, reason" value={note} onChange={(e) => setNote(e.target.value)} maxLength={300} />}
               <div className="flex flex-wrap gap-2">
-                {(NEXT[o.status] ?? []).map((n) => <Button key={n.status} size="sm" variant={n.status === "returned" ? "outline" : "primary"} isLoading={move.isPending && move.variables === n.status} onClick={() => move.mutate(n.status)}>{n.label}</Button>)}
+                {(NEXT[o.status] ?? []).map((n) => <Button key={n.status} size="sm" variant={n.status === "returned" ? "outline" : "primary"} isLoading={move.isPending && move.variables === n.status} onClick={() => (n.status === "shipped" ? setShip("ship") : move.mutate(n.status))}>{n.label}</Button>)}
                 {["pending_payment", "confirmed", "packed"].includes(o.status) && (
                   <Button size="sm" variant="danger" onClick={async () => (await confirm({ title: "Cancel this order?", message: o.payment.status === "paid" ? "The stock goes back and the customer is refunded the full amount." : "The stock goes back.", confirmLabel: "Cancel Order", tone: "danger" })) && cancel.mutate("Cancelled by Blussit")}>Cancel Order</Button>
                 )}
@@ -116,11 +192,12 @@ function Detail({ id, onClose }: { id: string; onClose: () => void }) {
           )}
         </div>
       )}
+      {o && ship && <ShipmentDialog mode={ship} initial={o.shipment} initialNote={note} onSubmit={ship === "ship" ? moveToShipped : saveShipment} onClose={() => setShip(null)} />}
     </Modal>
   );
 }
 
-type Tab = "all" | "needs_attention" | OrderStatus;
+type Tab = "all" | "needs_attention" | "help" | OrderStatus;
 
 export default function AdminShopOrdersPage() {
   const [params, setParams] = useSearchParams();
@@ -148,7 +225,7 @@ export default function AdminShopOrdersPage() {
         <Button variant="outline" isLoading={exporting} onClick={exportCsv}><Download className="mr-1.5 h-4 w-4" />Export CSV</Button>
       </div>
       <div className="overflow-x-auto">
-        <SegmentedTabs label="Order status" value={tab} onChange={(v) => { setParams(v === "all" ? {} : { status: v }, { replace: true }); setPage(1); }} tabs={[{ key: "all", label: "All" }, { key: "confirmed", label: "To Pack" }, { key: "packed", label: "Packed" }, { key: "shipped", label: "Shipped" }, { key: "delivered", label: "Delivered" }, { key: "pending_payment", label: "Unpaid" }, { key: "cancelled", label: "Cancelled" }, { key: "returned", label: "Returned" }, { key: "needs_attention", label: "Needs Attention" }] as const} />
+        <SegmentedTabs label="Order status" value={tab} onChange={(v) => { setParams(v === "all" ? {} : { status: v }, { replace: true }); setPage(1); }} tabs={[{ key: "all", label: "All" }, { key: "confirmed", label: "To Pack" }, { key: "packed", label: "Packed" }, { key: "shipped", label: "Shipped" }, { key: "delivered", label: "Delivered" }, { key: "pending_payment", label: "Unpaid" }, { key: "cancelled", label: "Cancelled" }, { key: "returned", label: "Returned" }, { key: "needs_attention", label: "Needs Attention" }, { key: "help", label: "Help Requests" }] as const} />
       </div>
       <div className="relative max-w-md">
         <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-gray-400" aria-hidden="true" />
@@ -167,7 +244,7 @@ export default function AdminShopOrdersPage() {
             <div className="flex items-start justify-between gap-2"><div><p className="font-semibold">{o.order_no}</p><p className="text-xs text-gray-500">{when(o.created_at)}</p></div><b>{INR(o.total)}</b></div>
             <p>{o.address.name} · <span className="text-gray-500">{o.address.phone}</span></p>
             <p className="line-clamp-2 text-gray-600">{o.items.map((i) => `${i.qty > 1 ? `${i.qty} × ` : ""}${i.name}`).join(", ")}</p>
-            <div className="flex flex-wrap items-center gap-2 pt-0.5"><Badge tone={TONE[o.status]}>{o.status_label}</Badge><span className="text-xs text-gray-500">{o.payment.method === "cod" ? "COD" : "Online"} · {PAY_LABEL[o.payment.status] ?? o.payment.status}</span>{o.needs_attention && <AlertTriangle className="h-4 w-4 text-amber-600" aria-label="Needs attention" />}</div>
+            <div className="flex flex-wrap items-center gap-2 pt-0.5"><Badge tone={TONE[o.status]}>{o.status_label}</Badge><span className="text-xs text-gray-500">{o.payment.method === "cod" ? "COD" : "Online"} · {PAY_LABEL[o.payment.status] ?? o.payment.status}</span>{o.needs_attention && <AlertTriangle className="h-4 w-4 text-amber-600" aria-label="Needs attention" />}{(o.help_open ?? 0) > 0 && <Badge tone="warning">Help</Badge>}</div>
           </div>
         )}
         columns={[
@@ -176,7 +253,7 @@ export default function AdminShopOrdersPage() {
           { header: "Items", accessor: (o) => <span className="text-sm">{o.items.map((i) => `${i.qty > 1 ? `${i.qty} × ` : ""}${i.name}`).join(", ")}</span> },
           { header: "Total", accessor: (o) => <b className="font-mono-num">{INR(o.total)}</b> },
           { header: "Payment", accessor: (o) => <span className="text-xs">{o.payment.method === "cod" ? "COD" : "Online"} · {PAY_LABEL[o.payment.status] ?? o.payment.status}</span> },
-          { header: "Status", accessor: (o) => <span className="flex items-center gap-1.5"><Badge tone={TONE[o.status]}>{o.status_label}</Badge>{o.needs_attention && <AlertTriangle className="h-4 w-4 text-amber-600" aria-label="Needs attention" />}</span> },
+          { header: "Status", accessor: (o) => <span className="flex items-center gap-1.5"><Badge tone={TONE[o.status]}>{o.status_label}</Badge>{o.needs_attention && <AlertTriangle className="h-4 w-4 text-amber-600" aria-label="Needs attention" />}{(o.help_open ?? 0) > 0 && <Badge tone="warning">Help</Badge>}</span> },
         ]}
       />
       {(meta?.total_pages ?? 1) > 1 && (
