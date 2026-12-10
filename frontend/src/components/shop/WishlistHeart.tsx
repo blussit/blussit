@@ -15,9 +15,9 @@ export function WishlistHeart({ productId, className = "" }: { productId: string
         e.stopPropagation();
         toggle(productId);
       }}
-      className={`flex h-9 w-9 items-center justify-center rounded-full bg-white/95 shadow-sm ring-1 ring-black/5 transition-transform active:scale-90 focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#B8902B] ${className}`}
+      className={`flex h-9 w-9 items-center justify-center rounded-full bg-white/95 shadow-sm ring-1 ring-black/5 transition-transform active:scale-90 focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#23408E] ${className}`}
     >
-      <Heart className={`h-[18px] w-[18px] ${on ? "fill-[#E5484D] text-[#E5484D]" : "text-[#0E1A33]"}`} strokeWidth={2} />
+      <Heart className={`h-[18px] w-[18px] ${on ? "fill-[#E5484D] text-[#E5484D]" : "text-[#0F1A3A]"}`} strokeWidth={2} />
     </button>
   );
 }

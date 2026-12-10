@@ -190,7 +190,7 @@ async def test_settings_gstin_validation_and_public_subset(db):
         cleared = await c.put("/api/v1/admin/shop/settings", json={"gstin": ""}, headers=h)
         assert cleared.json()["data"]["gstin"] is None
         pub = (await c.get("/api/v1/shop/settings")).json()["data"]
-        assert pub == {"shipping_fee": 60, "free_shipping_above": 499, "cod_enabled": True, "cod_fee": 30, "returns_note": "", "delivery_states": ["Madhya Pradesh"]}  # no GSTIN (cleared above): home state only
+        assert pub == {"shipping_fee": 60, "free_shipping_above": 499, "cod_enabled": True, "cod_fee": 30, "returns_note": "", "return_days": None, "replace_days": None, "delivery_states": ["Madhya Pradesh"]}  # no GSTIN (cleared above): home state only
 
 
 async def test_summary_and_category_delete_guard(db):

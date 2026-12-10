@@ -208,7 +208,9 @@ async def order_help(order_id: str, payload: OrderHelpCreate, current_user: Curr
 
 @router.get("/products/{slug}")
 async def storefront_product(slug: str, db: AsyncIOMotorDatabase = Depends(get_db)):
-    return success(await ShopCatalogService(db).storefront_get(slug))
+    product = await ShopCatalogService(db).storefront_get(slug)
+    product["offers_here"] = await ShopCouponService(db).for_product(product["id"])
+    return success(product)
 
 
 @router.get("/products/{slug}/reviews")

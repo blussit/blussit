@@ -13,7 +13,7 @@ function Group<T extends string>({ label, value, options, onPick }: { label: str
         {(Object.keys(options) as T[]).map((k) => {
           const on = value === k;
           return (
-            <button key={k} type="button" aria-pressed={on} onClick={() => onPick(k)} className="inline-flex min-h-10 items-center gap-1.5 rounded-full border px-4 text-[13.5px] font-semibold transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#B8902B]" style={on ? { borderColor: GOLD, backgroundColor: "#FAF6EC", color: NAVY } : { borderColor: "#E5E7EB", color: MUTED }}>
+            <button key={k} type="button" aria-pressed={on} onClick={() => onPick(k)} className="inline-flex min-h-10 items-center gap-1.5 rounded-full border px-4 text-[13.5px] font-semibold transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#23408E]" style={on ? { borderColor: GOLD, backgroundColor: "#F5F6FA", color: NAVY } : { borderColor: "#E5E7EB", color: MUTED }}>
               {on && <Check className="h-3.5 w-3.5" strokeWidth={3} aria-hidden="true" />}
               {options[k]}
             </button>
@@ -35,7 +35,7 @@ export function FilterSheet({ filters, onChange, onClose, resultCount }: { filte
           <button type="button" onClick={() => onChange({ ...DEFAULT_FILTERS, q: filters.q, category: filters.category })} className="text-[14px] font-semibold underline underline-offset-4" style={{ color: NAVY }}>
             Clear All
           </button>
-          <button type="button" onClick={onClose} className="btn-gold ml-auto h-12 flex-1 rounded-xl text-[15px] font-bold" style={{ color: NAVY }}>
+          <button type="button" onClick={onClose} className="shop-gold ml-auto h-12 flex-1 rounded-xl text-[15px] font-bold" style={{ color: NAVY }}>
             Show {resultCount} {resultCount === 1 ? "Product" : "Products"}
           </button>
         </div>
@@ -48,7 +48,7 @@ export function FilterSheet({ filters, onChange, onClose, resultCount }: { filte
           Availability
         </legend>
         <label className="mt-2.5 flex min-h-11 cursor-pointer items-center gap-3 text-[14px]" style={{ color: NAVY }}>
-          <input type="checkbox" checked={filters.inStockOnly} onChange={(e) => onChange({ ...filters, inStockOnly: e.target.checked })} className="h-5 w-5 accent-[#B8902B]" />
+          <input type="checkbox" checked={filters.inStockOnly} onChange={(e) => onChange({ ...filters, inStockOnly: e.target.checked })} className="h-5 w-5 accent-[#23408E]" />
           In Stock Only
         </label>
       </fieldset>

@@ -45,6 +45,8 @@ const topics = [
   "Book a Service",
   "Service Information",
   "Pricing",
+  "Product Enquiry",
+  "Order Help",
   "Corporate / Bulk Enquiry",
   "Partnership",
   "Complaint / Feedback",

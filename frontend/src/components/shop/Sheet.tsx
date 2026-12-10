@@ -67,15 +67,15 @@ export function Sheet({ title, onClose, side, children, footer }: { title: strin
       >
         <span className="mx-auto mt-3 block h-1 w-10 shrink-0 rounded-full bg-[#D5DDEA] sm:hidden" aria-hidden="true" />
         <div className="flex shrink-0 items-center justify-between gap-3 px-5 pb-2 pt-3 sm:px-6 sm:pt-5">
-          <h2 className="text-[24px] font-semibold leading-tight text-[#0E1A33]" style={{ fontFamily: SERIF }}>
+          <h2 className="text-[24px] font-semibold leading-tight text-[#0F1A3A]" style={{ fontFamily: SERIF }}>
             {title}
           </h2>
-          <button type="button" onClick={close} aria-label="Close" className="-mr-1 flex h-9 w-9 items-center justify-center rounded-full text-[#5F6878] transition-colors hover:bg-[#F1F5FA] focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#B8902B]">
+          <button type="button" onClick={close} aria-label="Close" className="-mr-1 flex h-9 w-9 items-center justify-center rounded-full text-[#5F6878] transition-colors hover:bg-[#F1F5FA] focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#23408E]">
             <X className="h-5 w-5" strokeWidth={2.2} />
           </button>
         </div>
         <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-5 pb-4 sm:px-6">{children}</div>
-        {footer && <div className="shrink-0 border-t border-[#EADFC0] bg-white px-5 pb-5 pt-4 sm:px-6">{footer}</div>}
+        {footer && <div className="shrink-0 border-t border-[#E3E6EF] bg-white px-5 pb-5 pt-4 sm:px-6">{footer}</div>}
       </div>
     </div>,
     document.body,

@@ -14,9 +14,9 @@ function Mini({ p }: { p: ShopProduct }) {
       <span className="flex h-[120px] items-end justify-center rounded-xl bg-[#F7F4EA] px-2 pb-2 pt-4">
         <ShopProductArt p={p} className="h-full w-auto max-w-full transition-transform duration-300 group-hover:-translate-y-0.5" />
       </span>
-      <span className="mt-2 line-clamp-2 min-h-[2.5rem] text-[13.5px] font-semibold leading-tight text-[#0E1A33]">{p.name}</span>
+      <span className="mt-2 line-clamp-2 min-h-[2.5rem] text-[13.5px] font-semibold leading-tight text-[#0F1A3A]">{p.name}</span>
       <span className="mt-0.5 flex items-baseline gap-1.5">
-        <b className="text-[15px] text-[#0E1A33]">{INR(now)}</b>
+        <b className="text-[15px] text-[#0F1A3A]">{INR(now)}</b>
         {was != null && was > now && <span className="text-[11.5px] text-[#94A3B8] line-through">{INR(was)}</span>}
       </span>
     </Link>
@@ -33,7 +33,7 @@ export function ShopHomeTile() {
   return (
     <section aria-label="Car care products">
       <div className="mb-3 flex items-center justify-between">
-        <h2 className="font-display text-[18px] font-bold text-[#0E1A33]">Car Care Products</h2>
+        <h2 className="font-display text-[18px] font-bold text-[#0F1A3A]">Car Care Products</h2>
         <Link to="/products" className="inline-flex items-center gap-1 text-[13px] font-semibold text-[#0A66F0]">View All <ArrowRight className="h-3.5 w-3.5" /></Link>
       </div>
       <ul className="-mx-4 flex snap-x snap-mandatory gap-3 overflow-x-auto px-4 pb-1 [-ms-overflow-style:none] [scrollbar-width:none] sm:mx-0 sm:px-0 [&::-webkit-scrollbar]:hidden">

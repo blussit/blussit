@@ -42,11 +42,11 @@ export function ShipmentCard({ o }: { o: CustomerOrder }) {
   return (
     <div className="rounded-xl border border-[#E4E9F1] bg-[#F7FAFF] p-3.5 text-sm">
       <div className="flex flex-wrap items-center gap-x-5 gap-y-1.5">
-        <p><span className="text-[#5F6878]">Delivered By </span><b className="text-[#0E1A33]">{own ? "Blussit Team" : s.courier || "Courier"}</b></p>
-        {s.expected_delivery && o.status !== "delivered" && <p><span className="text-[#5F6878]">Expected </span><b className="text-[#0E1A33]">{dayIst(s.expected_delivery)}</b></p>}
+        <p><span className="text-[#5F6878]">Delivered By </span><b className="text-[#0F1A3A]">{own ? "Blussit Team" : s.courier || "Courier"}</b></p>
+        {s.expected_delivery && o.status !== "delivered" && <p><span className="text-[#5F6878]">Expected </span><b className="text-[#0F1A3A]">{dayIst(s.expected_delivery)}</b></p>}
       </div>
       {s.tracking_no && (
-        <p className="mt-1.5 flex flex-wrap items-center gap-x-2"><span className="text-[#5F6878]">Tracking Number</span><b className="font-mono text-[13.5px] tracking-wide text-[#0E1A33]">{s.tracking_no}</b><CopyButton text={s.tracking_no} label="Copy tracking number" /></p>
+        <p className="mt-1.5 flex flex-wrap items-center gap-x-2"><span className="text-[#5F6878]">Tracking Number</span><b className="font-mono text-[13.5px] tracking-wide text-[#0F1A3A]">{s.tracking_no}</b><CopyButton text={s.tracking_no} label="Copy tracking number" /></p>
       )}
       {s.tracking_url && o.status !== "delivered" && (
         <a href={s.tracking_url} target="_blank" rel="noopener noreferrer" className={btn("primary", "md", "mt-3")}><ExternalLink className="h-4 w-4" />Track Parcel</a>
@@ -69,7 +69,7 @@ export function OrderTracker({ o }: { o: CustomerOrder }) {
             {!last && <span className="absolute left-[17px] top-9 h-[calc(100%-2.25rem)] w-0.5 rounded-full" style={{ backgroundColor: s.state === "done" ? "#16A34A" : "#E4E9F1" }} aria-hidden="true" />}
             <span className={`relative z-10 flex h-9 w-9 shrink-0 items-center justify-center rounded-full ${tone}`}><Icon className="h-[18px] w-[18px]" strokeWidth={2.4} aria-hidden="true" /></span>
             <div className="min-w-0 flex-1 pt-1">
-              <p className={`text-[15px] font-semibold leading-tight ${s.state === "todo" ? "text-[#8A94A6]" : "text-[#0E1A33]"}`}>{s.label}</p>
+              <p className={`text-[15px] font-semibold leading-tight ${s.state === "todo" ? "text-[#8A94A6]" : "text-[#0F1A3A]"}`}>{s.label}</p>
               <p className="mt-0.5 text-[13px] text-[#5F6878]">{s.at ? whenIst(s.at) : s.state === "current" ? "In progress" : "Not yet"}</p>
               {s.key === "shipped" && s.state !== "todo" && <div className="mt-2.5"><ShipmentCard o={o} /></div>}
             </div>

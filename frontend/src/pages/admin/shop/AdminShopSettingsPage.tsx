@@ -99,6 +99,10 @@ export default function AdminShopSettingsPage() {
         {f.cod_enabled && <Input label="COD Fee (₹)" type="number" min={0} value={f.cod_fee} onChange={(e) => set("cod_fee", Number(e.target.value))} />}
       </Card>
       <Card title="Stock And Returns">
+        <div className="grid gap-3 sm:grid-cols-2">
+          <Input label="Return Window (Days)" type="number" min={0} max={365} value={f.return_days ?? ""} onChange={(e) => set("return_days", e.target.value === "" ? null : Number(e.target.value))} hint="Empty: say nothing about returns. 0: not returnable." />
+          <Input label="Replacement Window (Days)" type="number" min={0} max={365} value={f.replace_days ?? ""} onChange={(e) => set("replace_days", e.target.value === "" ? null : Number(e.target.value))} hint="Empty or 0: no replacement shown." />
+        </div>
         <Input label="Default Low Stock Alert" type="number" min={0} value={f.default_low_stock_threshold} onChange={(e) => set("default_low_stock_threshold", Number(e.target.value))} hint="Starting value for new products." />
         <div>
           <label className="mb-1.5 block text-sm font-medium" htmlFor="st-ret">Returns Note</label>

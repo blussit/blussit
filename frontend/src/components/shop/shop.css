@@ -1,0 +1,78 @@
+/* Shop surfaces and actions. Motion is transform and opacity only, so it stays smooth on modest phones. */
+
+.shop-gold {
+  background: linear-gradient(180deg, #ecca73 0%, #d3ac4e 100%);
+  color: #0f1a3a;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.55), 0 1px 2px rgba(15, 26, 58, 0.16);
+  transition: transform 0.15s ease, filter 0.15s ease, opacity 0.15s ease;
+}
+.shop-gold:hover:not(:disabled) { filter: brightness(1.04); }
+.shop-gold:active:not(:disabled) { transform: scale(0.98); }
+
+.shop-ink {
+  background: #0f1a3a;
+  color: #fff;
+  transition: transform 0.15s ease, opacity 0.15s ease;
+}
+.shop-ink:hover:not(:disabled) { opacity: 0.92; }
+.shop-ink:active:not(:disabled) { transform: scale(0.98); }
+
+.shop-panel {
+  background: #fff;
+  border: 1px solid #e3e6ef;
+  border-radius: 16px;
+}
+
+/* A product card: lifts a little; its shadow is a layer that fades in, so nothing is repainted while it moves. */
+.shop-card {
+  position: relative;
+  background: #fff;
+  border: 1px solid #e3e6ef;
+  border-radius: 14px;
+  transition: transform 0.22s ease, border-color 0.22s ease;
+}
+.shop-card::after {
+  content: "";
+  position: absolute;
+  inset: -1px;
+  border-radius: inherit;
+  box-shadow: 0 18px 34px -18px rgba(15, 26, 58, 0.34);
+  opacity: 0;
+  transition: opacity 0.22s ease;
+  pointer-events: none;
+}
+.shop-stage-art { transition: transform 0.35s ease; }
+/* The signature: a gold line the product stands on, drawn across when the card is pointed at. */
+.shop-baseline { transform: scaleX(0.18); transform-origin: center; transition: transform 0.35s ease; }
+@media (hover: hover) {
+  .shop-card:hover { transform: translate3d(0, -3px, 0); border-color: #d3d8e6; }
+  .shop-card:hover::after { opacity: 1; }
+  .shop-card:hover .shop-stage-art { transform: scale(1.04); }
+  .shop-card:hover .shop-baseline { transform: scaleX(1); }
+}
+
+/* Loading placeholders: a light that slides across. */
+.shop-skeleton { position: relative; overflow: hidden; background: #e9ecf3; border-radius: 8px; }
+.shop-skeleton::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.75), transparent);
+  transform: translateX(-100%);
+  animation: shop-shimmer 1.2s infinite;
+}
+@keyframes shop-shimmer { to { transform: translateX(100%); } }
+
+/* A total being worked out again: a thin bar runs across the top of the bill. */
+.shop-working { position: absolute; left: 0; top: 0; height: 2px; width: 40%; background: #23408e; animation: shop-working 0.9s ease-in-out infinite; }
+@keyframes shop-working { from { transform: translateX(-100%); } to { transform: translateX(260%); } }
+
+.shop-pop { animation: shop-pop 0.22s ease-out both; }
+@keyframes shop-pop { from { opacity: 0; transform: scale(0.9); } to { opacity: 1; transform: none; } }
+
+.shop-fade { transition: opacity 0.3s ease; }
+
+@media (prefers-reduced-motion: reduce) {
+  .shop-card, .shop-card:hover, .shop-card:hover .shop-stage-art, .shop-pop { transform: none; animation: none; transition: none; }
+  .shop-skeleton::after, .shop-working { animation: none; }
+}

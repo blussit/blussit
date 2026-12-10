@@ -9,7 +9,7 @@ import { cleanMobileInput, validateIndianMobile } from "../../../lib/validators"
 import { otpErrorMessage, sendOtpCode, sentVia, widgetVerifyOtp, type BackendChannel, type OtpChannel } from "../../../lib/otpWidget";
 import { MUTED, NAVY, RULE } from "../tokens";
 
-const input = "h-12 w-full rounded-xl border bg-white px-4 text-[16px] outline-none transition-shadow placeholder:text-[#94A3B8] focus:shadow-[0_0_0_3px_rgba(184,144,43,0.25)]";
+const input = "h-12 w-full rounded-xl border bg-white px-4 text-[16px] outline-none transition-shadow placeholder:text-[#94A3B8] focus:shadow-[0_0_0_3px_rgba(35,64,142,0.22)]";
 
 /**
  * Step 1 of checkout, in place: mobile number, then the 6-digit code, then (first visit only) the name.
@@ -117,7 +117,7 @@ export function CheckoutLogin({ onDone }: { onDone: () => void }) {
     setCooldown(0);
     setError("");
   };
-  const cta = "mt-4 flex h-12 w-full items-center justify-center gap-2 rounded-xl btn-gold text-[15px] font-bold disabled:opacity-60";
+  const cta = "mt-4 flex h-12 w-full items-center justify-center gap-2 rounded-xl shop-gold text-[15px] font-bold disabled:opacity-60";
   const via = sentVia(delivered, channel);
 
   return (

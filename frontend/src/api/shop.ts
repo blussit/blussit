@@ -48,6 +48,10 @@ export interface ShopProduct {
   rating_avg: number;
   rating_count: number;
   related?: ShopProduct[];
+  /** Product page only: what can be used on this product, and its return and replacement windows (null = not stated). */
+  offers_here?: { kind: "offer" | "coupon"; code: string | null; title: string; text: string }[];
+  return_days?: number | null;
+  replace_days?: number | null;
 }
 
 /** What the customer pays per unit: the offer price when there is one. */
@@ -87,6 +91,8 @@ export interface ShopPublicSettings {
   free_shipping_above: number;
   cod_enabled: boolean;
   cod_fee: number;
+  return_days?: number | null;
+  replace_days?: number | null;
   returns_note: string;
   delivery_states: string[];
 }

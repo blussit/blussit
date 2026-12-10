@@ -46,9 +46,9 @@ export function OffersSheet({ onClose, onApply, appliedCode, cart }: { onClose: 
                       {!!onApply && !applied && !!here && !here.reason && <p className="mt-1 text-[12.5px] font-semibold text-[#15803D]">Save {INR(here.discount)} on this order</p>}
                     </div>
                     {onApply ? (
-                      <button type="button" disabled={applied || unusable} onClick={() => { onApply(c.code); onClose(); }} className={`h-9 shrink-0 rounded-full px-4 text-[13px] font-bold ${unusable ? "cursor-not-allowed bg-[#EEF0F4] text-[#9AA3B2]" : "btn-gold disabled:opacity-60"}`} style={unusable ? undefined : { color: NAVY }}>{applied ? "Applied" : "Apply"}</button>
+                      <button type="button" disabled={applied || unusable} onClick={() => { onApply(c.code); onClose(); }} className={`h-9 shrink-0 rounded-full px-4 text-[13px] font-bold ${unusable ? "cursor-not-allowed bg-[#EEF0F4] text-[#9AA3B2]" : "shop-gold disabled:opacity-60"}`} style={unusable ? undefined : { color: NAVY }}>{applied ? "Applied" : "Apply"}</button>
                     ) : (
-                      <button type="button" onClick={() => copy(c.code)} aria-label={`Copy Code ${c.code}`} className="inline-flex h-9 shrink-0 items-center gap-1.5 rounded-full border bg-white px-3.5 text-[13px] font-semibold" style={{ borderColor: GOLD, color: NAVY }}>
+                      <button type="button" onClick={() => copy(c.code)} aria-label={`Copy Code ${c.code}`} className="inline-flex h-9 shrink-0 items-center gap-1.5 rounded-full border bg-white px-3.5 text-[13px] font-semibold" style={{ borderColor: RULE, color: NAVY }}>
                         {copied === c.code ? <Check className="h-4 w-4 text-[#15803D]" /> : <Copy className="h-4 w-4" />}
                         {copied === c.code ? "Copied" : "Copy Code"}
                       </button>
@@ -87,7 +87,7 @@ export function OffersButton({ className = "" }: { className?: string }) {
   if (count === 0) return null;
   return (
     <>
-      <button type="button" onClick={() => setOpen(true)} aria-label={`Offers and coupons, ${count} available`} className={`relative flex h-12 w-12 shrink-0 items-center justify-center rounded-full border bg-white transition-colors hover:bg-[#FAF6EC] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#B8902B] ${className}`} style={{ borderColor: GOLD, color: NAVY }}>
+      <button type="button" onClick={() => setOpen(true)} aria-label={`Offers and coupons, ${count} available`} className={`relative flex h-10 w-10 shrink-0 items-center justify-center rounded-[10px] border bg-white transition-colors hover:bg-[#F5F6FA] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#23408E] ${className}`} style={{ borderColor: RULE, color: NAVY }}>
         <BadgePercent className="h-5 w-5" strokeWidth={2} aria-hidden="true" />
         <span className="absolute -right-1 -top-1 flex h-5 min-w-5 items-center justify-center rounded-full px-1 text-[11px] font-bold text-white" style={{ backgroundColor: NAVY }}>{count}</span>
       </button>

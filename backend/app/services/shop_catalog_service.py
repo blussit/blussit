@@ -34,6 +34,8 @@ DEFAULT_SETTINGS: dict[str, Any] = {
     "cod_enabled": False,
     "cod_fee": 0,
     "returns_note": "",
+    "return_days": None,  # nothing is promised on the product page until the admin sets these
+    "replace_days": None,
     "default_low_stock_threshold": 5,
     "delivery_states": [],  # only used once a GSTIN is saved; empty = all of India
     "courier_auto_book": False,  # real, chargeable bookings: the admin switches it on
@@ -292,7 +294,7 @@ class ShopCatalogService:
             data["mrp"] = None
         await self._check_refs(data.get("category_id"), data.get("related_ids"), pid)
         _sync_media(data, cur)
-        data = {k: v for k, v in data.items() if v is not None or k in {"mrp", "length_cm", "width_cm", "height_cm", "hsn_code", "category_id", "option_group"}}
+        data = {k: v for k, v in data.items() if v is not None or k in {"mrp", "length_cm", "width_cm", "height_cm", "hsn_code", "category_id", "option_group", "return_days", "replace_days"}}
         data["updated_at"] = now()
         row = await self.db.shop_products.find_one_and_update({"_id": cur["_id"]}, {"$set": data}, return_document=ReturnDocument.AFTER)
         return serialize_doc(row)
@@ -427,6 +429,9 @@ class ShopCatalogService:
             rel += more
         doc["related"] = [public_product(r, offers, cat) for r in rel]
         doc["options"] = await self._options(row, offers)
+        cfg = await self.get_settings()
+        for k in ("return_days", "replace_days"):  # the product's own window, else the shop's
+            doc[k] = row[k] if row.get(k) is not None else cfg.get(k)
         return doc
 
     async def _options(self, row: dict, offers: list[dict]) -> list[dict]:
@@ -548,7 +553,7 @@ class ShopCatalogService:
             data["invoice_prefix"] = re.sub(r"[^A-Z0-9]", "", data["invoice_prefix"].upper()) or "BLS"
         if data.get("delivery_states") is not None:
             data["delivery_states"] = [x for x in dict.fromkeys(data["delivery_states"]) if x in STATES]
-        data = {k: v for k, v in data.items() if v is not None or k == "gstin"}
+        data = {k: v for k, v in data.items() if v is not None or k in ("gstin", "return_days", "replace_days")}
         if "pickup_location_name" in data:
             data["pickup_location_name"] = data["pickup_location_name"].strip()
         merged = {**await self.get_settings(), **data}
@@ -560,6 +565,6 @@ class ShopCatalogService:
 
     async def public_settings(self) -> dict:
         s = await self.get_settings()
-        out = {k: s[k] for k in ("shipping_fee", "free_shipping_above", "cod_enabled", "cod_fee", "returns_note")}
+        out = {k: s[k] for k in ("shipping_fee", "free_shipping_above", "cod_enabled", "cod_fee", "returns_note", "return_days", "replace_days")}
         out["delivery_states"] = effective_states(s.get("gstin"), s.get("delivery_states"))
         return out

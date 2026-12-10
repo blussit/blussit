@@ -6,7 +6,7 @@ import { INDIAN_STATES } from "../../../lib/indianStates";
 import { addressErrors, isPincode } from "../../../lib/shopAddress";
 import { shopApi, type DeliveryAddress } from "../../../api/shop";
 
-const inputCls = "h-12 w-full rounded-xl border bg-white px-4 text-[15px] outline-none transition-shadow placeholder:text-[#94A3B8] focus:shadow-[0_0_0_3px_rgba(184,144,43,0.25)] aria-[invalid=true]:!border-[#B42318]";
+const inputCls = "h-12 w-full rounded-xl border bg-white px-4 text-[15px] outline-none transition-shadow placeholder:text-[#94A3B8] focus:shadow-[0_0_0_3px_rgba(35,64,142,0.22)] aria-[invalid=true]:!border-[#B42318]";
 const DIGITS: Partial<Record<keyof DeliveryAddress, number>> = { phone: 10, alt_phone: 10, pincode: 6 };
 
 interface Props {
@@ -90,7 +90,7 @@ export function ShopAddressForm({ value: f, onChange, showErrors, isDefault, onD
           ))}
         </div>
         <label className="mt-4 flex cursor-pointer items-center gap-2.5 text-[14px]" style={{ color: NAVY }}>
-          <input type="checkbox" checked={isDefault} onChange={(e) => onDefaultChange(e.target.checked)} className="h-4 w-4 accent-[#0E1A33]" />
+          <input type="checkbox" checked={isDefault} onChange={(e) => onDefaultChange(e.target.checked)} className="h-4 w-4 accent-[#0F1A3A]" />
           Use this as my default delivery address
         </label>
       </div>

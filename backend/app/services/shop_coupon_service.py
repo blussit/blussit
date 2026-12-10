@@ -24,7 +24,7 @@ from pymongo.errors import DuplicateKeyError
 
 from app.core.exceptions import BadRequestException, ConflictException, NotFoundException
 from app.schemas.shop_schema import CouponCreate, CouponUpdate
-from app.services.shop_catalog_service import now, offer_is_live, _aware
+from app.services.shop_catalog_service import now, offer_is_live, _aware, offer_covers
 from app.utils.serializers import serialize_doc
 
 IST = ZoneInfo("Asia/Kolkata")
@@ -195,6 +195,23 @@ class ShopCouponService:
                 row["reason"], row["used"] = exc.message, exc.message == "You have already used this coupon"
             out.append(row)
         return sorted(out, key=lambda x: (x["used"], x["reason"] is not None, -x["discount"]))
+
+    async def for_product(self, product_id: str) -> list[dict]:
+        """The offers a customer can use on this product: automatic ones first, then public coupon codes."""
+        product = await self.db.shop_products.find_one({"_id": ObjectId(product_id)}, {"category_id": 1})
+        if not product:
+            return []
+        out = []
+        words = {o["id"]: o for o in await self.public_offers()}
+        for o in await self.db.shop_offers.find({"is_deleted": {"$ne": True}, "is_active": True}).sort("created_at", -1).to_list(100):
+            shown = words.get(str(o["_id"]))
+            if shown and offer_covers(o, product):
+                out.append({"kind": "offer", "code": None, "title": o["title"], "text": shown["rule_text"]})
+        rules = {c["code"]: c["rule_text"] for c in await self.public_list()}
+        for c in await self.db.shop_coupons.find({"is_deleted": {"$ne": True}, "is_active": True, "is_public": True}).sort("created_at", -1).to_list(100):
+            if c["code"] in rules and offer_covers(c, product):
+                out.append({"kind": "coupon", "code": c["code"], "title": c["title"], "text": rules[c["code"]]})
+        return out[:8]
 
     async def public_offers(self) -> list[dict]:
         """Automatic discounts (no code needed) in plain words, for the Offers sheet."""

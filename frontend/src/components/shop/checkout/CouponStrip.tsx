@@ -46,7 +46,7 @@ export function CouponStrip({ q, code, busy, onApply, onViewAll }: Props) {
         <p className="mt-2 flex items-center justify-between gap-3 rounded-xl bg-[#F0FAF3] px-3 py-2.5 text-[13.5px]"><span><b className="font-mono">{applied}</b> applied, you save {INR(q.coupon_discount)}</span><button type="button" onClick={() => onApply("")} className="font-semibold underline underline-offset-4">Remove</button></p>
       ) : (
         <form className="mt-2.5 flex gap-2" onSubmit={(e) => { e.preventDefault(); if (typed.trim()) { onApply(typed); setTyped(""); } }}>
-          <input aria-label="Coupon code" value={typed} onChange={(e) => setTyped(e.target.value.toUpperCase().replace(/[^A-Z0-9_-]/g, ""))} maxLength={20} placeholder="Have a code?" autoCapitalize="characters" className="h-10 min-w-0 flex-1 rounded-xl border bg-white px-3.5 font-mono text-[14px] tracking-wide outline-none focus:shadow-[0_0_0_3px_rgba(184,144,43,0.25)]" style={{ borderColor: RULE }} />
+          <input aria-label="Coupon code" value={typed} onChange={(e) => setTyped(e.target.value.toUpperCase().replace(/[^A-Z0-9_-]/g, ""))} maxLength={20} placeholder="Have a code?" autoCapitalize="characters" className="h-10 min-w-0 flex-1 rounded-xl border bg-white px-3.5 font-mono text-[14px] tracking-wide outline-none focus:shadow-[0_0_0_3px_rgba(35,64,142,0.22)]" style={{ borderColor: RULE }} />
           <button type="submit" disabled={!typed.trim() || busy} className="h-10 shrink-0 rounded-xl border-2 px-4 text-[13.5px] font-bold disabled:opacity-40" style={{ borderColor: NAVY, color: NAVY }}>Apply</button>
         </form>
       )}

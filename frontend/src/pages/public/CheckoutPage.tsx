@@ -9,7 +9,7 @@ import { CouponStrip } from "../../components/shop/checkout/CouponStrip";
 import { CelebratePill } from "../../components/shop/checkout/CelebratePill";
 import { FreeDeliveryBar } from "../../components/shop/checkout/FreeDeliveryBar";
 import { DeliverTo } from "../../components/shop/checkout/DeliverTo";
-import { PriceDetails } from "../../components/shop/checkout/PriceDetails";
+import { PriceDetails, PriceDetailsSkeleton } from "../../components/shop/checkout/PriceDetails";
 import { useDeliveryAddress } from "../../components/shop/checkout/useDeliveryAddress";
 import { OffersSheet } from "../../components/shop/OffersSheet";
 import { ShopProductArt } from "../../components/shop/ShopProductArt";
@@ -133,7 +133,7 @@ export default function CheckoutPage() {
         </CustomerShell>
       </Suspense>
     ) : (
-      <div className="min-h-screen" style={{ color: NAVY, backgroundColor: "#FBFAF6" }}>
+      <div className="min-h-screen" style={{ color: NAVY, backgroundColor: "#F5F6FA" }}>
         {head}
         <header className="sticky top-0 z-30 border-b bg-white" style={{ borderColor: RULE }}>
           <div className="mx-auto flex h-16 max-w-[1320px] items-center gap-5 px-4 sm:px-6">
@@ -157,7 +157,7 @@ export default function CheckoutPage() {
         <div className="rounded-[24px] border bg-white px-6 py-10 text-center" style={{ borderColor: RULE }}>
           <p className="text-[24px] font-semibold" style={{ fontFamily: SERIF }}>Your Bag Is Empty</p>
           <p className="mt-1 text-[14px]" style={{ color: MUTED }}>Add a product below to carry on.</p>
-          <Link to="/products" className="btn-gold mt-5 inline-flex h-12 items-center rounded-full px-7 text-[15px] font-bold" style={{ color: NAVY }}>Browse Products</Link>
+          <Link to="/products" className="shop-gold mt-5 inline-flex h-12 items-center rounded-full px-7 text-[15px] font-bold" style={{ color: NAVY }}>Browse Products</Link>
         </div>
         <ProductStrip />
       </div>,
@@ -201,7 +201,7 @@ export default function CheckoutPage() {
       <div className="mt-3 grid gap-3 sm:grid-cols-2" role="radiogroup" aria-label="Payment method">
         {([["online", "Pay Online", "UPI, cards and netbanking", CreditCard], ...(codOffered ? [["cod", "Cash On Delivery", settings!.cod_fee ? `Pay when it arrives (+${INR(settings!.cod_fee)})` : "Pay when it arrives", Banknote]] : [])] as [Method, string, string, typeof CreditCard][]).map(([m, name, sub, Icon]) => (
           <label key={m} className="flex cursor-pointer items-center gap-3 rounded-2xl border-2 p-3.5" style={{ borderColor: method === m ? NAVY : RULE, backgroundColor: method === m ? IVORY : "#fff" }}>
-            <input type="radio" name="pay" checked={method === m} onChange={() => setMethod(m)} className="h-4 w-4 shrink-0 accent-[#0E1A33]" />
+            <input type="radio" name="pay" checked={method === m} onChange={() => setMethod(m)} className="h-4 w-4 shrink-0 accent-[#0F1A3A]" />
             <Icon className="h-5 w-5 shrink-0" aria-hidden="true" />
             <span className="min-w-0"><b className="block text-[14.5px]">{name}</b><span className="text-[12.5px]" style={{ color: MUTED }}>{sub}</span></span>
           </label>
@@ -226,15 +226,15 @@ export default function CheckoutPage() {
             )}
             {isCustomer ? <DeliverTo d={d} error={pinOk ? quote?.delivery_error : null} /> : <CheckoutLogin onDone={() => undefined} />}
             {q && <FreeDeliveryBar q={q} fresh={!isFetching} />}
-            {itemList}
+            {q ? itemList : !quoteError && <div className="shop-panel space-y-3 p-4" aria-hidden="true"><div className="shop-skeleton h-4 w-24" /><div className="shop-skeleton h-16 w-full" /></div>}
             <div className="xl:hidden"><ProductStrip /></div>
             {q && <CouponStrip q={{ ...q, coupons: q.coupons ?? [] }} code={couponCode} busy={isFetching} onApply={applyCoupon} onViewAll={() => setOffersOpen(true)} />}
             {isCustomer && payment}
           </div>
 
           <div className="space-y-4 md:sticky md:top-20">
-            {q && <PriceDetails q={q} count={count} />}
-            {isCustomer && <button type="button" onClick={act} disabled={disabled} className="btn-gold hidden min-h-[52px] w-full items-center justify-center rounded-xl text-[16px] font-bold disabled:opacity-60 md:flex" style={{ color: NAVY }}>{label}</button>}
+            {q ? <PriceDetails q={q} count={count} working={isFetching} /> : !quoteError && <PriceDetailsSkeleton />}
+            {isCustomer && <button type="button" onClick={act} disabled={disabled} className="shop-gold hidden min-h-[52px] w-full items-center justify-center rounded-xl text-[16px] font-bold disabled:opacity-60 md:flex" style={{ color: NAVY }}>{label}</button>}
             {isCustomer && blocked && <p className="hidden text-[13px] text-[#B42318] md:block">{blocked}</p>}
             {settings?.returns_note && <p className="text-[12.5px]" style={{ color: MUTED }}>{settings.returns_note}</p>}
             <p className="flex items-center justify-center gap-1.5 text-center text-[12.5px]" style={{ color: MUTED }}><ShieldCheck className="h-4 w-4" aria-hidden="true" />Your bill is in My Orders once delivered.</p>
@@ -247,7 +247,7 @@ export default function CheckoutPage() {
           {blocked && <p className="mb-1.5 text-[12.5px] text-[#B42318]" role="alert">{blocked}</p>}
           <div className="mx-auto flex max-w-md items-center gap-3">
             <div className="min-w-0"><p className="text-[12px] font-semibold" style={{ color: MUTED }}>Total</p><p className="text-[20px] font-bold leading-tight">{q ? INR(q.total) : "..."}</p></div>
-            <button type="button" onClick={act} disabled={disabled} className="btn-gold h-12 min-w-0 flex-1 rounded-xl text-[15px] font-bold disabled:opacity-60" style={{ color: NAVY }}>{label}</button>
+            <button type="button" onClick={act} disabled={disabled} className="shop-gold h-12 min-w-0 flex-1 rounded-xl text-[15px] font-bold disabled:opacity-60" style={{ color: NAVY }}>{label}</button>
           </div>
         </div>
       )}

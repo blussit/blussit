@@ -43,3 +43,24 @@ async def test_mrp_total_and_coupon_strip(db):
         await c.post("/api/v1/shop/orders", headers=ch, json={"items": items, "address": MP, "payment_method": "cod", "coupon_code": "ONCE"})
         mine = (await c.post("/api/v1/shop/cart/quote", headers=ch, json={"items": items, "with_coupons": True})).json()["data"]["coupons"]
         assert [(x["code"], x["used"]) for x in mine] == [("SAVE50", False), ("BIG", False), ("ONCE", True)]  # usable first, used last
+
+
+async def test_product_page_says_returns_only_when_set_and_lists_its_offers(db):
+    async with _client() as c:
+        ah = await _admin(db)
+        await _set(c, ah, return_days=None, replace_days=None)
+        a = await _product(c, ah, price=399, mrp=499, opening_stock=5)
+        b = await _product(c, ah, name="ZT Other", price=100, mrp=None, opening_stock=5)
+        await c.post("/api/v1/admin/shop/coupons", headers=ah, json={"code": "ONLYA", "title": "On polish", "kind": "flat", "value": 20, "scope": "product", "target_ids": [a["id"]], "is_public": True})
+        await c.post("/api/v1/admin/shop/coupons", headers=ah, json={"code": "HIDDEN", "title": "Private", "kind": "flat", "value": 20, "is_public": False})
+        page = lambda p: c.get(f"/api/v1/shop/products/{p['slug']}")
+        got = (await page(a)).json()["data"]
+        assert got["return_days"] is None and got["replace_days"] is None  # nothing promised until the admin says so
+        assert [o["code"] for o in got["offers_here"]] == ["ONLYA"]
+        assert (await page(b)).json()["data"]["offers_here"] == []
+        await _set(c, ah, return_days=7, replace_days=10)
+        await c.put(f"/api/v1/admin/shop/products/{b['id']}", headers=ah, json={"return_days": 0})
+        assert ((await page(a)).json()["data"]["return_days"], (await page(a)).json()["data"]["replace_days"]) == (7, 10)
+        assert ((await page(b)).json()["data"]["return_days"], (await page(b)).json()["data"]["replace_days"]) == (0, 10)
+        await _set(c, ah, return_days=None)  # the admin can take the promise back
+        assert (await page(a)).json()["data"]["return_days"] is None

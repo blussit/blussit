@@ -17,7 +17,7 @@ const action = "min-h-[36px] text-[13px] font-semibold underline underline-offse
 export function ShopAddressCard({ a, onSelect, selected, onEdit, onDelete, onMakeDefault }: Props) {
   const body = (
     <>
-      {onSelect && <input type="radio" name="delivery-address" checked={!!selected} onChange={onSelect} className="mt-1 h-4 w-4 shrink-0 accent-[#0E1A33]" />}
+      {onSelect && <input type="radio" name="delivery-address" checked={!!selected} onChange={onSelect} className="mt-1 h-4 w-4 shrink-0 accent-[#0F1A3A]" />}
       <span className="min-w-0 flex-1 break-words text-[14.5px] leading-snug">
         <span className="flex flex-wrap items-center gap-2">
           <b>{a.name}</b>

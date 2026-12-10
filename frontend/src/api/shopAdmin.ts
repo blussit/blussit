@@ -34,6 +34,8 @@ export interface ShopProductAdmin {
   width_cm?: number | null;
   height_cm?: number | null;
   hsn_code?: string | null;
+  return_days?: number | null;
+  replace_days?: number | null;
   gst_rate: number;
   stock_qty: number;
   low_stock_threshold: number;
@@ -140,6 +142,8 @@ export interface ShopSettings {
   cod_enabled: boolean;
   cod_fee: number;
   returns_note: string;
+  return_days: number | null;
+  replace_days: number | null;
   default_low_stock_threshold: number;
   delivery_states: string[];
   courier_auto_book: boolean;

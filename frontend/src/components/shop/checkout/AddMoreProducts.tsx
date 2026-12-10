@@ -38,7 +38,7 @@ function AddControl({ p, wide }: { p: ShopProduct; wide?: boolean }) {
   if (!p.in_stock) return <span className="text-[12px] font-semibold" style={{ color: MUTED }}>Sold Out</span>;
   if (qty > 0) return <Stepper qty={qty} onChange={(n) => setQty(p.id, n)} size="sm" />;
   return (
-    <button type="button" onClick={() => add(p.id)} aria-label={`Add ${p.name} ${p.size_label}`} className={`flex h-9 items-center justify-center gap-1 rounded-full border-2 px-3.5 text-[13px] font-bold transition-colors hover:bg-[#FAF6EC] ${wide ? "w-full" : ""}`} style={{ borderColor: NAVY, color: NAVY }}>
+    <button type="button" onClick={() => add(p.id)} aria-label={`Add ${p.name} ${p.size_label}`} className={`flex h-9 items-center justify-center gap-1 rounded-full border-2 px-3.5 text-[13px] font-bold transition-colors hover:bg-[#F5F6FA] ${wide ? "w-full" : ""}`} style={{ borderColor: NAVY, color: NAVY }}>
       <Plus className="h-3.5 w-3.5" strokeWidth={3} aria-hidden="true" />Add
     </button>
   );
@@ -56,7 +56,7 @@ export function ProductPanel() {
         <h2 className="text-[15px] font-bold">Add More Products</h2>
         <div className="relative mt-2.5">
           <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2" style={{ color: MUTED }} aria-hidden="true" />
-          <input aria-label="Search products" value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search" className="h-10 w-full rounded-xl border bg-white pl-9 pr-3 text-[14px] outline-none focus:shadow-[0_0_0_3px_rgba(184,144,43,0.25)]" style={{ borderColor: RULE }} />
+          <input aria-label="Search products" value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search" className="h-10 w-full rounded-xl border bg-white pl-9 pr-3 text-[14px] outline-none focus:shadow-[0_0_0_3px_rgba(35,64,142,0.22)]" style={{ borderColor: RULE }} />
         </div>
       </div>
       <ul className="min-h-0 flex-1 divide-y overflow-y-auto px-4" style={{ borderColor: RULE }}>

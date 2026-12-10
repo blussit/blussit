@@ -95,6 +95,8 @@ class ProductCreate(BaseModel):
     width_cm: Optional[float] = Field(default=None, gt=0, le=200)
     height_cm: Optional[float] = Field(default=None, gt=0, le=200)
     hsn_code: Optional[str] = Field(default=None, max_length=12)
+    return_days: Optional[int] = Field(default=None, ge=0, le=365, description="Return window in days; 0 = not returnable; empty = the shop's setting")
+    replace_days: Optional[int] = Field(default=None, ge=0, le=365, description="Replacement window in days; 0 = no replacement; empty = the shop's setting")
     gst_rate: float = Field(default=0, ge=0, le=28, description="Percent included in the price; 0 until a GSTIN is registered")
     stock_qty: int = Field(default=0, ge=0, le=1_000_000)
     low_stock_threshold: int = Field(default=5, ge=0, le=100_000)
@@ -147,6 +149,8 @@ class ProductUpdate(BaseModel):
     width_cm: Optional[float] = Field(default=None, gt=0, le=200)
     height_cm: Optional[float] = Field(default=None, gt=0, le=200)
     hsn_code: Optional[str] = Field(default=None, max_length=12)
+    return_days: Optional[int] = Field(default=None, ge=0, le=365)
+    replace_days: Optional[int] = Field(default=None, ge=0, le=365)
     gst_rate: Optional[float] = Field(default=None, ge=0, le=28)
     low_stock_threshold: Optional[int] = Field(default=None, ge=0, le=100_000)
     track_stock: Optional[bool] = None
@@ -249,6 +253,8 @@ class ShopSettingsUpdate(BaseModel):
     cod_enabled: Optional[bool] = None
     cod_fee: Optional[float] = Field(default=None, ge=0, le=1000)
     returns_note: Optional[str] = Field(default=None, max_length=600)
+    return_days: Optional[int] = Field(default=None, ge=0, le=365, description="Shop-wide return window; empty = say nothing about returns")
+    replace_days: Optional[int] = Field(default=None, ge=0, le=365, description="Shop-wide replacement window")
     default_low_stock_threshold: Optional[int] = Field(default=None, ge=0, le=100_000)
     courier_auto_book: Optional[bool] = Field(default=None, description="Book every confirmed order with Delhivery without a click")
     pickup_location_name: Optional[str] = Field(default=None, max_length=100, description="The pickup location exactly as registered in Delhivery (case matters)")

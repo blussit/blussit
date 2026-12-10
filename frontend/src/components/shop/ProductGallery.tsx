@@ -26,7 +26,7 @@ function YouTubeSlide({ url, name, active }: { url: string; name: string; active
   return on ? (
     <iframe title={`${name} video`} src={`https://www.youtube-nocookie.com/embed/${id}?autoplay=1&rel=0&playsinline=1`} allow="autoplay; encrypted-media; picture-in-picture; fullscreen" allowFullScreen className="h-full w-full border-0 bg-black" />
   ) : (
-    <button type="button" onClick={() => setOn(true)} aria-label={`Play the ${name} video`} className="relative block h-full w-full bg-black focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-[-3px] focus-visible:outline-[#B8902B]">
+    <button type="button" onClick={() => setOn(true)} aria-label={`Play the ${name} video`} className="relative block h-full w-full bg-black focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-[-3px] focus-visible:outline-[#23408E]">
       <img src={ytThumb(url)} alt="" className="h-full w-full object-cover opacity-90" loading="lazy" />
       <PlayBadge />
     </button>
@@ -98,7 +98,7 @@ export function ProductGallery({ media, name, fallback, overlay }: { media: Medi
 
   if (!count) {
     return (
-      <div className="relative flex aspect-[4/5] max-h-[560px] w-full items-end justify-center rounded-[24px] border px-6 pb-8 pt-14" style={{ backgroundColor: IVORY, borderColor: RULE }}>
+      <div className="relative flex aspect-square w-full items-end justify-center rounded-xl border p-8" style={{ backgroundColor: IVORY, borderColor: RULE }}>
         {overlay}
         {fallback}
       </div>
@@ -108,12 +108,12 @@ export function ProductGallery({ media, name, fallback, overlay }: { media: Medi
   return (
     <div className="flex flex-col gap-3 md:flex-row md:items-start md:gap-4">
       <div className="relative min-w-0 flex-1 md:order-2">
-        <div className="relative overflow-hidden rounded-[24px] border" style={{ backgroundColor: IVORY, borderColor: RULE }}>
-          <div ref={track} onScroll={onScroll} className="hide-scrollbar flex aspect-[4/5] w-full snap-x snap-mandatory overflow-x-auto overscroll-x-contain md:max-h-[640px]" aria-roledescription="carousel" aria-label={`${name} photos and videos`}>
+        <div className="relative overflow-hidden rounded-xl border bg-white" style={{ borderColor: RULE }}>
+          <div ref={track} onScroll={onScroll} className="hide-scrollbar flex aspect-square w-full snap-x snap-mandatory overflow-x-auto overscroll-x-contain" aria-roledescription="carousel" aria-label={`${name} photos and videos`}>
             {media.map((m, i) => (
               <div key={`${m.type}-${m.url}`} className="relative h-full w-full shrink-0 snap-center" role="group" aria-roledescription="slide" aria-label={`${i + 1} of ${count}`}>
                 {m.type === "image" ? (
-                  <button type="button" onClick={() => setZoom(images.indexOf(m.url))} aria-label={`Enlarge photo ${i + 1}`} tabIndex={i === idx ? 0 : -1} className="flex h-full w-full cursor-zoom-in items-center justify-center p-5 sm:p-8">
+                  <button type="button" onClick={() => setZoom(images.indexOf(m.url))} aria-label={`Enlarge photo ${i + 1}`} tabIndex={i === idx ? 0 : -1} className="flex h-full w-full cursor-zoom-in items-center justify-center">
                     <img src={m.url} alt={`${name}, photo ${i + 1}`} className="h-full w-full object-contain" loading={i === 0 ? "eager" : "lazy"} decoding="async" draggable={false} />
                   </button>
                 ) : m.type === "video" ? (
@@ -137,11 +137,11 @@ export function ProductGallery({ media, name, fallback, overlay }: { media: Medi
         </div>
       </div>
       {count > 1 && (
-        <ul className="hide-scrollbar flex gap-2 overflow-x-auto md:order-1 md:max-h-[640px] md:w-[68px] md:shrink-0 md:flex-col md:overflow-y-auto" aria-label="Choose a photo or video">
+        <ul className="hide-scrollbar flex gap-2 overflow-x-auto md:order-1 md:max-h-[460px] md:w-14 md:shrink-0 md:flex-col md:overflow-y-auto" aria-label="Choose a photo or video">
           {media.map((m, i) => (
             <li key={`${m.type}-${m.url}-t`} className="shrink-0">
-              <button type="button" onClick={() => go(i)} aria-label={`Show ${m.type === "image" ? "photo" : "video"} ${i + 1}`} aria-current={i === idx} className="relative block h-16 w-16 overflow-hidden rounded-xl border-2 transition-colors md:h-[68px] md:w-[68px]" style={{ backgroundColor: IVORY, borderColor: i === idx ? NAVY : "transparent", outlineColor: GOLD }}>
-                {m.type === "image" ? <img src={m.url} alt="" className="h-full w-full object-contain p-1" loading="lazy" /> : m.type === "video" ? <><video src={`${m.url}#t=0.1`} preload="metadata" muted playsInline className="pointer-events-none h-full w-full bg-black object-cover" /><PlayBadge size="sm" /></> : <><img src={ytThumb(m.url)} alt="" className="h-full w-full object-cover" loading="lazy" /><PlayBadge size="sm" /></>}
+              <button type="button" onClick={() => go(i)} aria-label={`Show ${m.type === "image" ? "photo" : "video"} ${i + 1}`} aria-current={i === idx} className="relative block h-14 w-14 overflow-hidden rounded-lg border-2 transition-colors" style={{ backgroundColor: IVORY, borderColor: i === idx ? NAVY : RULE, outlineColor: GOLD }}>
+                {m.type === "image" ? <img src={m.url} alt="" className="h-full w-full object-contain" loading="lazy" /> : m.type === "video" ? <><video src={`${m.url}#t=0.1`} preload="metadata" muted playsInline className="pointer-events-none h-full w-full bg-black object-cover" /><PlayBadge size="sm" /></> : <><img src={ytThumb(m.url)} alt="" className="h-full w-full object-cover" loading="lazy" /><PlayBadge size="sm" /></>}
               </button>
             </li>
           ))}

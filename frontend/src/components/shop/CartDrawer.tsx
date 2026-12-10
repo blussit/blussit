@@ -44,7 +44,7 @@ export function CartDrawer() {
                 close();
                 navigate("/checkout");
               }}
-              className="btn-gold mt-3 flex h-12 w-full items-center justify-center gap-2 rounded-xl text-[15px] font-bold disabled:opacity-60 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0A66F0]"
+              className="shop-gold mt-3 flex h-12 w-full items-center justify-center gap-2 rounded-xl text-[15px] font-bold disabled:opacity-60 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0A66F0]"
               style={{ color: NAVY }}
             >
               Continue To Checkout
@@ -73,7 +73,7 @@ export function CartDrawer() {
         <div className="px-4 py-12 text-center" role="alert">
           <p className="text-[15px] font-semibold" style={{ color: NAVY }}>Couldn't Load Your Cart</p>
           <p className="mt-1 text-[13.5px]" style={{ color: MUTED }}>Check your connection. Your items are saved.</p>
-          <button type="button" onClick={retryQuote} className="btn-gold mt-4 inline-flex h-11 items-center rounded-full px-6 text-[14px] font-bold" style={{ color: NAVY }}>Try Again</button>
+          <button type="button" onClick={retryQuote} className="shop-gold mt-4 inline-flex h-11 items-center rounded-full px-6 text-[14px] font-bold" style={{ color: NAVY }}>Try Again</button>
         </div>
       ) : !quote ? (
         <p className="py-12 text-center text-[14px]" style={{ color: MUTED }}>Loading your cart</p>

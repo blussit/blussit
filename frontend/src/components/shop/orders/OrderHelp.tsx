@@ -33,7 +33,7 @@ export function OrderHelp({ o }: { o: CustomerOrder }) {
   const valid = message.trim().length >= 5;
   return (
     <section className={`${card} p-5`} aria-labelledby="order-help-h">
-      <h2 id="order-help-h" className="font-display text-[17px] font-bold text-[#0E1A33]">Need Help With This Order?</h2>
+      <h2 id="order-help-h" className="font-display text-[17px] font-bold text-[#0F1A3A]">Need Help With This Order?</h2>
       <p className="mt-0.5 text-sm text-[#5F6878]">Our team replies on WhatsApp and here. Quote {o.order_no}.</p>
       <div className="mt-4 grid gap-2.5 sm:grid-cols-3">
         <a href={wa} target="_blank" rel="noopener noreferrer" className={btn("soft", "md", "w-full")}><MessageCircle className="h-4 w-4" />WhatsApp Us</a>
@@ -44,17 +44,17 @@ export function OrderHelp({ o }: { o: CustomerOrder }) {
       {open && (
         <form onSubmit={(e) => { e.preventDefault(); setErr(""); if (valid) send.mutate(); }} className="mt-4 space-y-3 rounded-xl bg-[#F7FAFF] p-4">
           <fieldset>
-            <legend className="text-sm font-semibold text-[#0E1A33]">What Is It About?</legend>
+            <legend className="text-sm font-semibold text-[#0F1A3A]">What Is It About?</legend>
             <div className="mt-2 flex flex-wrap gap-2">
               {TOPICS.map((t) => (
-                <label key={t.id} className={`cursor-pointer rounded-full border px-3.5 py-2 text-[13px] font-semibold transition-colors has-[:focus-visible]:outline has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-[#0A66F0] ${topic === t.id ? "border-[#0A66F0] bg-[#E8F0FE] text-[#0A66F0]" : "border-[#D5DDEA] bg-white text-[#0E1A33] hover:bg-gray-50"}`}>
+                <label key={t.id} className={`cursor-pointer rounded-full border px-3.5 py-2 text-[13px] font-semibold transition-colors has-[:focus-visible]:outline has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-[#0A66F0] ${topic === t.id ? "border-[#0A66F0] bg-[#E8F0FE] text-[#0A66F0]" : "border-[#D5DDEA] bg-white text-[#0F1A3A] hover:bg-gray-50"}`}>
                   <input type="radio" name="help-topic" value={t.id} checked={topic === t.id} onChange={() => setTopic(t.id)} className="sr-only" />{t.label}
                 </label>
               ))}
             </div>
           </fieldset>
           <div>
-            <label htmlFor="help-msg" className="text-sm font-semibold text-[#0E1A33]">Your Message</label>
+            <label htmlFor="help-msg" className="text-sm font-semibold text-[#0F1A3A]">Your Message</label>
             <textarea id="help-msg" value={message} onChange={(e) => setMessage(e.target.value)} rows={3} maxLength={600} placeholder="Tell us what happened" className="mt-1.5 w-full rounded-xl border border-[#D5DDEA] bg-white px-3 py-2.5 text-sm outline-none focus:border-[#0A66F0]" />
             <p className="mt-1 text-right text-xs text-[#8A94A6]">{message.length}/600</p>
           </div>
@@ -71,13 +71,13 @@ export function OrderHelp({ o }: { o: CustomerOrder }) {
           {[...o.help].reverse().map((h) => (
             <li key={h.id} className="rounded-xl border border-[#E4E9F1] p-3.5">
               <div className="flex flex-wrap items-center justify-between gap-2">
-                <p className="text-[13.5px] font-semibold text-[#0E1A33]">{h.topic_label}</p>
+                <p className="text-[13.5px] font-semibold text-[#0F1A3A]">{h.topic_label}</p>
                 <span className={`inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-xs font-semibold ${h.status === "resolved" ? "bg-green-50 text-green-700" : "bg-amber-50 text-amber-700"}`}>{h.status === "resolved" && <CheckCircle2 className="h-3.5 w-3.5" />}{h.status === "resolved" ? "Resolved" : "We're On It"}</span>
               </div>
               <p className="mt-1 text-sm text-[#3A4456]">{h.message}</p>
               <p className="mt-0.5 text-xs text-[#8A94A6]">{whenIst(h.at)}</p>
               {h.reply && (
-                <div className="mt-3 rounded-lg bg-[#EEF3FA] px-3 py-2.5 text-sm text-[#0E1A33]">
+                <div className="mt-3 rounded-lg bg-[#EEF3FA] px-3 py-2.5 text-sm text-[#0F1A3A]">
                   <p className="text-xs font-semibold text-[#0A66F0]">Blussit Team{h.replied_at ? ` · ${whenIst(h.replied_at)}` : ""}</p>
                   <p className="mt-0.5">{h.reply}</p>
                 </div>
