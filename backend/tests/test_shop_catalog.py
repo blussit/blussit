@@ -36,7 +36,7 @@ async def _customer_headers(db):
 
 
 async def _product(c, h, **over):
-    body = {"name": "ZT Car Polish", "price": 449, "mrp": 549, "stock_qty": 10, "size_label": "500 ml", **over}
+    body = {"name": "ZT Car Polish", "price": 449, "mrp": 549, "stock_qty": 10, "size_label": "500 ml", "weight_grams": 500, **over}
     r = await c.post("/api/v1/admin/shop/products", json=body, headers=h)
     assert r.status_code == 200, r.text
     return r.json()["data"]
@@ -59,9 +59,9 @@ async def test_create_product_slug_sku_opening_stock_and_validation(db):
         assert again["slug"] == "zt-car-polish-2"
         moves = (await c.get(f"/api/v1/admin/shop/products/{p['id']}/stock-moves", headers=h)).json()["data"]
         assert moves[0]["delta"] == 10 and moves[0]["reason"] == "restock"
-        bad = await c.post("/api/v1/admin/shop/products", json={"name": "ZT Cheap", "price": 500, "mrp": 400}, headers=h)
+        bad = await c.post("/api/v1/admin/shop/products", json={"name": "ZT Cheap", "price": 500, "mrp": 400, "weight_grams": 500}, headers=h)
         assert bad.status_code == 400  # MRP below the selling price
-        dup = await c.post("/api/v1/admin/shop/products", json={"name": "ZT Other", "price": 10, "sku": p["sku"]}, headers=h)
+        dup = await c.post("/api/v1/admin/shop/products", json={"name": "ZT Other", "price": 10, "sku": p["sku"], "weight_grams": 500}, headers=h)
         assert dup.status_code == 409
 
 

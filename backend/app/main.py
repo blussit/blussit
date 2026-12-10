@@ -1168,6 +1168,9 @@ async def _sweep_once(db, holder: str) -> None:
         from app.services.shop_order_service import ShopOrderService
 
         await p.run("shop order holds", lambda: ShopOrderService(db).expire_unpaid())
+        from app.services.shop_courier_service import ShopCourierService
+
+        await p.run("shop courier", lambda: ShopCourierService(db).sweep())
         await p.run("payment reminders", remind_unpaid)
         await p.run("payment links", settle_paid_links)
         await p.run("autopay renewals", sync_autopay_renewals)

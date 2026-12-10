@@ -90,7 +90,7 @@ class ProductCreate(BaseModel):
     option_group: Optional[str] = Field(default=None, max_length=60, description="Products with the same group name show as pack-size choices on each other's page")
     price: float = Field(gt=0, le=1_000_000, description="Selling price in rupees")
     mrp: Optional[float] = Field(default=None, gt=0, le=1_000_000, description="Struck-through price; display only")
-    weight_grams: int = Field(default=500, gt=0, le=50_000, description="Packed weight, used for the courier")
+    weight_grams: int = Field(gt=0, le=50_000, description="Packed weight of one unit, used to book the courier")
     length_cm: Optional[float] = Field(default=None, gt=0, le=200)
     width_cm: Optional[float] = Field(default=None, gt=0, le=200)
     height_cm: Optional[float] = Field(default=None, gt=0, le=200)
@@ -250,6 +250,11 @@ class ShopSettingsUpdate(BaseModel):
     cod_fee: Optional[float] = Field(default=None, ge=0, le=1000)
     returns_note: Optional[str] = Field(default=None, max_length=600)
     default_low_stock_threshold: Optional[int] = Field(default=None, ge=0, le=100_000)
+    courier_auto_book: Optional[bool] = Field(default=None, description="Book every confirmed order with Delhivery without a click")
+    pickup_location_name: Optional[str] = Field(default=None, max_length=100, description="The pickup location exactly as registered in Delhivery (case matters)")
+    default_box_length_cm: Optional[float] = Field(default=None, gt=0, le=200)
+    default_box_width_cm: Optional[float] = Field(default=None, gt=0, le=200)
+    default_box_height_cm: Optional[float] = Field(default=None, gt=0, le=200)
     delivery_states: Optional[list[str]] = Field(default=None, max_length=40, description="States we deliver to once a GSTIN is saved; empty = all of India. Without a GSTIN the shop delivers only within Madhya Pradesh.")
 
 
@@ -421,6 +426,20 @@ class OrderStatusChange(ShipmentInfo):
     status: OrderStatus
     note: str = Field(default="", max_length=300)
     restock: bool = Field(default=False, description="For a return: put the units back into stock")
+
+
+class CourierParcel(BaseModel):
+    """The box actually being sent; anything left out is worked out from the products."""
+    weight_grams: Optional[int] = Field(default=None, gt=0, le=100_000)
+    length_cm: Optional[float] = Field(default=None, gt=0, le=300)
+    width_cm: Optional[float] = Field(default=None, gt=0, le=300)
+    height_cm: Optional[float] = Field(default=None, gt=0, le=300)
+
+
+class PickupRequest(BaseModel):
+    pickup_date: date
+    pickup_time: str = Field(pattern=r"^([01]\d|2[0-3]):[0-5]\d$")
+    package_count: int = Field(ge=1, le=500)
 
 
 class OrderHelpCreate(BaseModel):

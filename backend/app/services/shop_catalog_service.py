@@ -36,6 +36,11 @@ DEFAULT_SETTINGS: dict[str, Any] = {
     "returns_note": "",
     "default_low_stock_threshold": 5,
     "delivery_states": [],  # only used once a GSTIN is saved; empty = all of India
+    "courier_auto_book": False,  # real, chargeable bookings: the admin switches it on
+    "pickup_location_name": "",
+    "default_box_length_cm": 15,
+    "default_box_width_cm": 10,
+    "default_box_height_cm": 10,
 }
 LOW_STOCK_HINT = 5  # "Only N left" shows on the storefront at or below this many
 
@@ -544,6 +549,11 @@ class ShopCatalogService:
         if data.get("delivery_states") is not None:
             data["delivery_states"] = [x for x in dict.fromkeys(data["delivery_states"]) if x in STATES]
         data = {k: v for k, v in data.items() if v is not None or k == "gstin"}
+        if "pickup_location_name" in data:
+            data["pickup_location_name"] = data["pickup_location_name"].strip()
+        merged = {**await self.get_settings(), **data}
+        if merged.get("courier_auto_book") and not merged.get("pickup_location_name"):
+            raise BadRequestException("Add your Delhivery pickup location name before switching on automatic booking")
         data["updated_at"] = now()
         await self.db.shop_settings.update_one({"_id": "main"}, {"$set": data}, upsert=True)
         return await self.get_settings()

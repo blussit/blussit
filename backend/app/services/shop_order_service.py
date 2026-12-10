@@ -24,6 +24,7 @@ from app.services.payment_service import _expected_signature, _razorpay_client, 
 from app.services.shop_bundle_service import ShopBundleService
 from app.services.shop_coupon_service import ShopCouponService
 from app.services.delhivery_service import check_pincode
+from app.services.shop_courier_service import ShopCourierService
 from app.services.shop_catalog_service import ShopCatalogService, best_offer, now, offer_covers, offer_discount, offer_is_live
 from app.services.shop_geo import check_destination, effective_states
 from app.services.shop_invoice_service import bill_ready
@@ -234,12 +235,16 @@ class ShopOrderService:
         for h in out.get("help", []):
             h["topic_label"] = HELP_TOPIC.get(h.get("topic"), "Something Else")
         if not admin:
-            for k in ("stock_lines", "stock_held", "customer_id", "events", "coupon_id", "coupon_redeemed", "admin_notes", "needs_attention"):
+            for k in ("stock_lines", "stock_held", "customer_id", "events", "coupon_id", "coupon_redeemed", "admin_notes", "needs_attention", "courier_booking"):
                 out.pop(k, None)
             out["timeline"] = [{"status": e["status"], "label": STATUS_LABEL.get(e["status"], e["status"]), "at": e["at"]} for e in out.get("timeline", [])]
             out["help"] = [{k: h.get(k) for k in ("id", "topic", "topic_label", "message", "status", "at", "reply", "replied_at")} for h in out.get("help", [])]
         else:
             out["help_open"] = sum(1 for h in out.get("help", []) if h.get("status") == "open")
+        booking = out.get("courier_booking")
+        if booking:
+            for k in ("booked_at", "checked_at", "claimed_at", "next_at"):
+                booking[k] = _zoned(booking.get(k))
         out["shipment"] = out.get("shipment") or None
         if out["shipment"] and out["shipment"].get("shipped_at"):
             out["shipment"]["shipped_at"] = _zoned(out["shipment"]["shipped_at"])
@@ -303,6 +308,8 @@ class ShopOrderService:
                 raise BadRequestException(f"Couldn't start the payment - please try again. ({type(exc).__name__})") from exc
             await self.db.shop_orders.update_one({"_id": oid}, {"$set": {"payment.razorpay_order_id": rz["id"]}})
             checkout = {"order_id": rz["id"], "amount": q["total"] * 100, "currency": "INR", "key_id": settings.RAZORPAY_KEY_ID, "mode": settings.razorpay_mode, "description": f"Blussit order {order_no}"}
+        if not online:
+            await ShopCourierService(self.db).order_confirmed(await self.db.shop_orders.find_one({"_id": oid}))
         fresh = await self.db.shop_orders.find_one({"_id": oid})
         return {"order": self._view(fresh), "checkout": checkout}
 
@@ -355,6 +362,7 @@ class ShopOrderService:
             return_document=ReturnDocument.AFTER,
         )
         if claimed:
+            await ShopCourierService(self.db).order_confirmed(claimed)
             return claimed
         cur = await self.db.shop_orders.find_one({"_id": order["_id"]})
         if (cur.get("payment") or {}).get("status") == "paid":
@@ -378,6 +386,8 @@ class ShopOrderService:
                 {"$set": {"coupon_redeemed": bool(cur.get("coupon_id")), "status": "confirmed", "stock_held": True, "payment.status": "paid", "payment.razorpay_payment_id": payment_id, "payment.paid_at": ts, "payment.via": via, "updated_at": ts}, "$push": {"timeline": {"status": "confirmed", "at": ts, "by": "payment", "note": "Paid after the hold expired"}}},
                 return_document=ReturnDocument.AFTER,
             )
+            if revived:
+                await ShopCourierService(self.db).order_confirmed(revived)
             return revived or cur
         return cur
 
@@ -415,6 +425,7 @@ class ShopOrderService:
         await self._release_coupon(claimed)
         fresh = await self.db.shop_orders.find_one({"_id": order["_id"]})
         await self._refund(fresh, reason or "Order cancelled")
+        await ShopCourierService(self.db).cancel_booking(fresh)
         return await self.db.shop_orders.find_one({"_id": order["_id"]})
 
     async def set_status(self, order_id: str, p: OrderStatusChange, actor_id: str) -> dict:

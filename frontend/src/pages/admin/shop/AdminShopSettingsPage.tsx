@@ -26,9 +26,10 @@ export default function AdminShopSettingsPage() {
   const [f, setF] = useState<ShopSettings | null>(null);
   const [err, setErr] = useState("");
   useEffect(() => { if (data) setF(data); }, [data]);
+  const { data: courier } = useQuery({ queryKey: ["shop-courier"], queryFn: shopAdminApi.courier });
   const save = useMutation({
-    mutationFn: () => shopAdminApi.saveSettings({ ...f!, gstin: (f!.gstin ?? "").trim() || null, shipping_fee: Number(f!.shipping_fee) || 0, free_shipping_above: Number(f!.free_shipping_above) || 0, cod_fee: Number(f!.cod_fee) || 0, default_low_stock_threshold: Number(f!.default_low_stock_threshold) || 0 }),
-    onSuccess: (s) => { qc.setQueryData(["shop-settings"], s); setErr(""); toast.push({ tone: "success", title: "Shop Settings Saved" }); },
+    mutationFn: () => shopAdminApi.saveSettings({ ...f!, gstin: (f!.gstin ?? "").trim() || null, shipping_fee: Number(f!.shipping_fee) || 0, free_shipping_above: Number(f!.free_shipping_above) || 0, cod_fee: Number(f!.cod_fee) || 0, default_low_stock_threshold: Number(f!.default_low_stock_threshold) || 0, pickup_location_name: f!.pickup_location_name.trim(), courier_auto_book: f!.courier_auto_book && !!f!.pickup_location_name.trim(), default_box_length_cm: Number(f!.default_box_length_cm) || 15, default_box_width_cm: Number(f!.default_box_width_cm) || 10, default_box_height_cm: Number(f!.default_box_height_cm) || 10 }),
+    onSuccess: (s) => { qc.setQueryData(["shop-settings"], s); void qc.invalidateQueries({ queryKey: ["shop-courier"] }); setErr(""); toast.push({ tone: "success", title: "Shop Settings Saved" }); },
     onError: (e) => setErr(getErrorMessage(e)),
   });
   if (isLoading || !f) return error ? <ErrorState onRetry={refetch} /> : <Spinner />;
@@ -63,6 +64,20 @@ export default function AdminShopSettingsPage() {
         <div className="grid gap-3 sm:grid-cols-2">
           <Input label="Shipping Fee (₹)" type="number" min={0} value={f.shipping_fee} onChange={(e) => set("shipping_fee", Number(e.target.value))} />
           <Input label="Free Shipping Above (₹)" type="number" min={0} value={f.free_shipping_above} onChange={(e) => set("free_shipping_above", Number(e.target.value))} hint="0 means shipping is never free." />
+        </div>
+      </Card>
+      <Card title="Delhivery Courier" hint="Books parcels, follows them and prints labels without opening the Delhivery portal.">
+        {courier && !courier.connected && <p className="rounded-xl bg-amber-50 px-3 py-2.5 text-sm text-amber-800">Delhivery isn't connected on this server: the API token is missing.</p>}
+        <Input label="Pickup Location Name" value={f.pickup_location_name} onChange={(e) => set("pickup_location_name", e.target.value)} maxLength={100} hint="Copy it exactly from Delhivery, under Pickup Locations. Capital letters and spaces matter." />
+        <Switch label="Book Every New Order Automatically" description={f.pickup_location_name.trim() ? "Each confirmed order is booked as a real shipment on your Delhivery account." : "Add the pickup location name first."} checked={f.courier_auto_book && !!f.pickup_location_name.trim()} onChange={(v) => set("courier_auto_book", v && !!f.pickup_location_name.trim())} />
+        <div>
+          <p className="mb-1.5 text-sm font-medium">Usual Box Size In cm (Length, Width, Height)</p>
+          <div className="grid grid-cols-3 gap-3">
+            <Input aria-label="Box length in cm" type="number" min={1} value={f.default_box_length_cm} onChange={(e) => set("default_box_length_cm", Number(e.target.value))} />
+            <Input aria-label="Box width in cm" type="number" min={1} value={f.default_box_width_cm} onChange={(e) => set("default_box_width_cm", Number(e.target.value))} />
+            <Input aria-label="Box height in cm" type="number" min={1} value={f.default_box_height_cm} onChange={(e) => set("default_box_height_cm", Number(e.target.value))} />
+          </div>
+          <p className="mt-1 text-xs text-[var(--color-text-secondary)]">Used when a product has no box size of its own.</p>
         </div>
       </Card>
       <Card title="Where We Deliver" hint={taxInvoice ? "Pick the states you deliver to. Leave all unticked to deliver across India." : "Until a GSTIN is saved, the shop delivers only within Madhya Pradesh (GST registration is generally needed to sell goods to other states). Checkout refuses other addresses."}>

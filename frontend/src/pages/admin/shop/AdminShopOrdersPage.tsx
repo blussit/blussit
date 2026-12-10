@@ -14,6 +14,8 @@ import { printPackingSlip } from "./packingSlip";
 import { shopAdminApi, type OrderStatus, type ShopOrder } from "../../../api/shopAdmin";
 import type { OrderHelp } from "../../../api/shop";
 import { ShipmentDialog, type ShipmentValues } from "../../../components/admin/shop/ShipmentDialog";
+import { CourierPanel } from "../../../components/admin/shop/CourierPanel";
+import { CourierToolbar } from "../../../components/admin/shop/CourierToolbar";
 
 const INR = (n: number) => `₹${Math.round(n).toLocaleString("en-IN")}`;
 /** "10 Dec, 3:30 PM" in IST. The server sends some times without a zone (that means UTC), so read those as UTC. */
@@ -30,6 +32,14 @@ const NEXT: Partial<Record<OrderStatus, { status: string; label: string }[]>> = 
   packed: [{ status: "shipped", label: "Mark Shipped" }],
   shipped: [{ status: "delivered", label: "Mark Delivered" }, { status: "returned", label: "Mark Returned" }],
   delivered: [{ status: "returned", label: "Mark Returned" }],
+};
+
+/** The courier's word on an order, for the list: where the parcel is, or what is stuck. */
+const courierLine = (o: ShopOrder) => {
+  const b = o.courier_booking;
+  if (!b || b.state === "cancelled") return null;
+  if (b.state === "booked") return `Delhivery: ${b.status || "Booked"}`;
+  return { queued: "Delhivery: Booking Soon", booking: "Delhivery: Booking", failed: "Delhivery: Booking Failed", cancel_queued: "Delhivery: Cancelling", cancel_failed: "Delhivery: Not Cancelled" }[b.state];
 };
 
 /** "2026-12-14" as "14 Dec 2026" (a plain calendar day, never shifted by time zones). */
@@ -69,7 +79,7 @@ function HelpItem({ orderId, h, onDone }: { orderId: string; h: OrderHelp; onDon
 function Detail({ id, onClose }: { id: string; onClose: () => void }) {
   const qc = useQueryClient();
   const confirm = useConfirm();
-  const { data: o } = useQuery({ queryKey: ["shop-order", id], queryFn: () => shopAdminApi.order(id) });
+  const { data: o } = useQuery({ queryKey: ["shop-order", id], queryFn: () => shopAdminApi.order(id), refetchInterval: (q) => (["queued", "booking"].includes(q.state.data?.courier_booking?.state ?? "") ? 8000 : false) });
   const [err, setErr] = useState("");
   const [note, setNote] = useState("");
   const [restock, setRestock] = useState(true);
@@ -83,7 +93,7 @@ function Detail({ id, onClose }: { id: string; onClose: () => void }) {
     setBusy(true);
     try { const { blob, filename } = await shopAdminApi.orderInvoice(id); saveBlob(blob, filename); } catch (e) { setErr(getErrorMessage(e)); } finally { setBusy(false); }
   };
-  const done = () => { qc.invalidateQueries({ queryKey: ["shop-order", id] }); qc.invalidateQueries({ queryKey: ["shop-orders"] }); qc.invalidateQueries({ queryKey: ["shop-sales"] }); qc.invalidateQueries({ queryKey: ["shop-summary"] }); setErr(""); };
+  const done = () => { qc.invalidateQueries({ queryKey: ["shop-order", id] }); qc.invalidateQueries({ queryKey: ["shop-orders"] }); qc.invalidateQueries({ queryKey: ["shop-sales"] }); qc.invalidateQueries({ queryKey: ["shop-summary"] }); qc.invalidateQueries({ queryKey: ["shop-courier"] }); setErr(""); };
   const move = useMutation({ mutationFn: (status: string) => shopAdminApi.setOrderStatus(id, { status, note: note.trim(), restock: status === "returned" ? restock : false }), onSuccess: () => { setNote(""); done(); }, onError: (e) => setErr(getErrorMessage(e)) });
   const moveToShipped = (v: ShipmentValues) => shopAdminApi.setOrderStatus(id, { status: "shipped", note: v.note, courier: v.courier, tracking_no: v.tracking_no, tracking_url: v.tracking_url, ...(v.expected_delivery ? { expected_delivery: v.expected_delivery } : {}) }).then(() => { setShip(null); setNote(""); done(); });
   const saveShipment = (v: ShipmentValues) => shopAdminApi.setShipment(id, { courier: v.courier, tracking_no: v.tracking_no, tracking_url: v.tracking_url, expected_delivery: v.expected_delivery || null }).then(() => { setShip(null); done(); });
@@ -113,12 +123,13 @@ function Detail({ id, onClose }: { id: string; onClose: () => void }) {
             <section>
               <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
                 <h3 className="text-sm font-bold">Delivery</h3>
-                {["confirmed", "packed", "shipped"].includes(o.status) && <Button size="sm" variant="outline" onClick={() => setShip("edit")}>Edit Delivery Details</Button>}
+                {["confirmed", "packed", "shipped"].includes(o.status) && o.courier_booking?.state !== "booked" && <Button size="sm" variant="outline" onClick={() => setShip("edit")}>Edit Delivery Details</Button>}
               </div>
+              <div className="mb-3 empty:hidden"><CourierPanel order={o} onDone={done} /></div>
               {(() => {
                 const s = o.shipment;
                 const shippedAt = s?.shipped_at ?? o.timeline.find((e) => e.status === "shipped")?.at;
-                if (!s || (!s.courier && !s.tracking_no && !s.tracking_url && !s.expected_delivery && !shippedAt)) return <p className="text-sm text-[var(--color-text-secondary)]">No delivery details yet.</p>;
+                if (!s || (!s.courier && !s.tracking_no && !s.tracking_url && !s.expected_delivery && !shippedAt)) return o.courier_booking ? null : <p className="text-sm text-[var(--color-text-secondary)]">No delivery details yet.</p>;
                 return (
                   <dl className="grid grid-cols-[8.5rem_1fr] items-center gap-x-3 gap-y-1.5 rounded-xl border border-[#E4E9F1] p-3 text-sm">
                     <dt className="text-gray-500">Courier</dt><dd>{s.courier || "Not Given"}</dd>
@@ -225,6 +236,7 @@ export default function AdminShopOrdersPage() {
         </div>
         <Button variant="outline" isLoading={exporting} onClick={exportCsv}><Download className="mr-1.5 h-4 w-4" />Export CSV</Button>
       </div>
+      <CourierToolbar />
       <div className="overflow-x-auto">
         <SegmentedTabs label="Order status" value={tab} onChange={(v) => { setParams(v === "all" ? {} : { status: v }, { replace: true }); setPage(1); }} tabs={[{ key: "all", label: "All" }, { key: "confirmed", label: "To Pack" }, { key: "packed", label: "Packed" }, { key: "shipped", label: "Shipped" }, { key: "delivered", label: "Delivered" }, { key: "pending_payment", label: "Unpaid" }, { key: "cancelled", label: "Cancelled" }, { key: "returned", label: "Returned" }, { key: "needs_attention", label: "Needs Attention" }, { key: "help", label: "Help Requests" }] as const} />
       </div>
@@ -246,6 +258,7 @@ export default function AdminShopOrdersPage() {
             <p>{o.address.name} · <span className="text-gray-500">{o.address.phone}</span></p>
             <p className="line-clamp-2 text-gray-600">{o.items.map((i) => `${i.qty > 1 ? `${i.qty} × ` : ""}${i.name}`).join(", ")}</p>
             <div className="flex flex-wrap items-center gap-2 pt-0.5"><Badge tone={TONE[o.status]}>{o.status_label}</Badge><span className="text-xs text-gray-500">{o.payment.method === "cod" ? "COD" : "Online"} · {PAY_LABEL[o.payment.status] ?? o.payment.status}</span>{o.needs_attention && <AlertTriangle className="h-4 w-4 text-amber-600" aria-label="Needs attention" />}{(o.help_open ?? 0) > 0 && <Badge tone="warning">Help</Badge>}</div>
+            {courierLine(o) && <p className="text-xs text-gray-500">{courierLine(o)}</p>}
           </div>
         )}
         columns={[
@@ -255,6 +268,7 @@ export default function AdminShopOrdersPage() {
           { header: "Total", accessor: (o) => <b className="font-mono-num">{INR(o.total)}</b> },
           { header: "Payment", accessor: (o) => <span className="text-xs">{o.payment.method === "cod" ? "COD" : "Online"} · {PAY_LABEL[o.payment.status] ?? o.payment.status}</span> },
           { header: "Status", accessor: (o) => <span className="flex items-center gap-1.5"><Badge tone={TONE[o.status]}>{o.status_label}</Badge>{o.needs_attention && <AlertTriangle className="h-4 w-4 text-amber-600" aria-label="Needs attention" />}{(o.help_open ?? 0) > 0 && <Badge tone="warning">Help</Badge>}</span> },
+          { header: "Courier", accessor: (o) => <span className="text-xs text-gray-600">{courierLine(o)?.replace("Delhivery: ", "") ?? ""}</span> },
         ]}
       />
       {(meta?.total_pages ?? 1) > 1 && (

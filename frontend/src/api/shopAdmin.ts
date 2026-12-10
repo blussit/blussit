@@ -142,6 +142,41 @@ export interface ShopSettings {
   returns_note: string;
   default_low_stock_threshold: number;
   delivery_states: string[];
+  courier_auto_book: boolean;
+  pickup_location_name: string;
+  default_box_length_cm: number;
+  default_box_width_cm: number;
+  default_box_height_cm: number;
+}
+
+export interface Parcel {
+  weight_grams: number;
+  length_cm: number;
+  width_cm: number;
+  height_cm: number;
+}
+
+export interface CourierBooking {
+  state: "queued" | "booking" | "booked" | "failed" | "cancelled" | "cancel_queued" | "cancel_failed";
+  ref: string;
+  waybill?: string | null;
+  error?: string;
+  status?: string;
+  status_type?: string;
+  location?: string;
+  status_at?: string | null;
+  checked_at?: string | null;
+  instructions?: string;
+  parcel?: Parcel;
+  scans?: { at: string | null; what: string; where: string }[];
+}
+
+export interface CourierSummary {
+  connected: boolean;
+  pickup_location_name: string;
+  auto_book: boolean;
+  awaiting_pickup: number;
+  last_pickup?: { id: string; date: string; time: string; count: number } | null;
 }
 
 export interface ShopCollection {
@@ -199,6 +234,7 @@ export interface ShopOrder {
   payment: { method: "online" | "cod"; status: string; razorpay_payment_id?: string; paid_at?: string; refund_status?: string };
   timeline: { status: string; at: string; by?: string; note?: string }[];
   shipment?: Shipment | null;
+  courier_booking?: CourierBooking | null;
   help?: OrderHelp[];
   help_open?: number;
   admin_notes?: { text: string; by?: string; at: string }[];
@@ -270,6 +306,14 @@ export const shopAdminApi = {
   order: (id: string) => get<ShopOrder>(`/admin/shop/orders/${id}`),
   setOrderStatus: (id: string, b: { status: string; note?: string; restock?: boolean } & ShipmentInput) => apiClient.post<ApiSuccess<ShopOrder>>(`/admin/shop/orders/${id}/status`, b).then((r) => r.data.data),
   setShipment: (id: string, b: ShipmentInput) => apiClient.put<ApiSuccess<ShopOrder>>(`/admin/shop/orders/${id}/shipment`, b).then((r) => r.data.data),
+  courier: () => get<CourierSummary>("/admin/shop/courier"),
+  courierRefreshAll: () => apiClient.post<ApiSuccess<{ checked: number; changed: number }>>("/admin/shop/courier/refresh").then((r) => r.data.data),
+  courierPickup: (b: { pickup_date: string; pickup_time: string; package_count: number }) => apiClient.post<ApiSuccess<{ id: string }>>("/admin/shop/courier/pickup", b).then((r) => r.data.data),
+  courierParcel: (id: string) => get<Parcel>(`/admin/shop/orders/${id}/courier/parcel`),
+  courierBook: (id: string, b: Partial<Parcel>) => apiClient.post<ApiSuccess<ShopOrder>>(`/admin/shop/orders/${id}/courier/book`, b).then((r) => r.data.data),
+  courierRefresh: (id: string) => apiClient.post<ApiSuccess<ShopOrder>>(`/admin/shop/orders/${id}/courier/refresh`).then((r) => r.data.data),
+  courierCancel: (id: string) => apiClient.post<ApiSuccess<ShopOrder>>(`/admin/shop/orders/${id}/courier/cancel`).then((r) => r.data.data),
+  courierLabel: (id: string) => get<{ url: string }>(`/admin/shop/orders/${id}/courier/label`),
   replyToHelp: (orderId: string, helpId: string, b: { message: string; resolve: boolean }) => apiClient.post<ApiSuccess<ShopOrder>>(`/admin/shop/orders/${orderId}/help/${helpId}/reply`, b).then((r) => r.data.data),
   addOrderNote: (id: string, note: string) => apiClient.post<ApiSuccess<ShopOrder>>(`/admin/shop/orders/${id}/note`, { note }).then((r) => r.data.data),
   /** The customer's bill as a PDF (the server only issues it once the order is delivered). */

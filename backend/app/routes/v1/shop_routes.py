@@ -13,7 +13,7 @@ from app.routes.v1.catalog_routes import upload_catalogue_image
 from app.schemas.shop_schema import (
     SavedAddressWrite,
     AdminReviewCreate, CouponCreate, CouponUpdate, OfferCreate, OfferUpdate, ProductCreate, ProductUpdate, ReviewCreate, ReviewModerate,
-    CollectionCreate, CollectionUpdate, ComboCreate, ComboUpdate, OrderCancel, OrderCreate, OrderHelpCreate, OrderHelpReply, OrderNote, ShipmentInfo, OrderStatusChange, ProductBulk, QuoteRequest, VerifyShopPayment,
+    CourierParcel, PickupRequest, CollectionCreate, CollectionUpdate, ComboCreate, ComboUpdate, OrderCancel, OrderCreate, OrderHelpCreate, OrderHelpReply, OrderNote, ShipmentInfo, OrderStatusChange, ProductBulk, QuoteRequest, VerifyShopPayment,
     ShopCategoryCreate, ShopCategoryUpdate, ShopSettingsUpdate, StockAdjust,
 )
 from app.services.audit_service import AuditService
@@ -21,6 +21,7 @@ from app.services.shop_bundle_service import ShopBundleService
 from app.services.shop_address_service import ShopAddressService
 from app.services.shop_catalog_service import ShopCatalogService
 from app.services.shop_coupon_service import ShopCouponService
+from app.services.shop_courier_service import ShopCourierService
 from app.services.shop_invoice_service import ShopInvoiceService
 from app.services.shop_order_service import ShopOrderService
 from app.services.shop_wishlist_service import ShopWishlistService
@@ -593,3 +594,52 @@ async def admin_sales(days: int = Query(30, ge=1, le=365), db: AsyncIOMotorDatab
 async def admin_invoice(order_id: str, db: AsyncIOMotorDatabase = Depends(get_db)):
     pdf, name = await ShopInvoiceService(db).pdf_for(order_id)
     return Response(pdf, media_type="application/pdf", headers={"Content-Disposition": f'attachment; filename="{name}"', "Cache-Control": "private, no-store"})
+
+
+# ───────────── courier (Delhivery) ─────────────
+@admin_router.get("/courier")
+async def courier_summary(db: AsyncIOMotorDatabase = Depends(get_db)):
+    return success(await ShopCourierService(db).summary())
+
+
+@admin_router.post("/courier/refresh")
+async def courier_refresh_all(db: AsyncIOMotorDatabase = Depends(get_db)):
+    return success(await ShopCourierService(db).refresh_all(), "Courier status refreshed")
+
+
+@admin_router.post("/courier/pickup")
+async def courier_pickup(payload: PickupRequest, current_user: CurrentUser = Depends(get_current_user), db: AsyncIOMotorDatabase = Depends(get_db)):
+    out = await ShopCourierService(db).pickup(payload)
+    await _audit(db, current_user, "SHOP_COURIER_PICKUP", "shop_settings", "main", out)
+    return success(out, "Pickup requested")
+
+
+@admin_router.get("/orders/{order_id}/courier/parcel")
+async def courier_parcel(order_id: str, db: AsyncIOMotorDatabase = Depends(get_db)):
+    service = ShopCourierService(db)
+    return success(await service.parcel(await service._order(order_id)))
+
+
+@admin_router.post("/orders/{order_id}/courier/book")
+async def courier_book(order_id: str, payload: CourierParcel, current_user: CurrentUser = Depends(get_current_user), db: AsyncIOMotorDatabase = Depends(get_db)):
+    await ShopCourierService(db).book(order_id, payload)
+    await _audit(db, current_user, "SHOP_COURIER_BOOK", "shop_orders", order_id)
+    return success(await ShopOrderService(db).admin_get(order_id))
+
+
+@admin_router.post("/orders/{order_id}/courier/refresh")
+async def courier_refresh(order_id: str, db: AsyncIOMotorDatabase = Depends(get_db)):
+    await ShopCourierService(db).refresh(order_id)
+    return success(await ShopOrderService(db).admin_get(order_id))
+
+
+@admin_router.post("/orders/{order_id}/courier/cancel")
+async def courier_cancel(order_id: str, current_user: CurrentUser = Depends(get_current_user), db: AsyncIOMotorDatabase = Depends(get_db)):
+    await ShopCourierService(db).cancel_by_admin(order_id)
+    await _audit(db, current_user, "SHOP_COURIER_CANCEL", "shop_orders", order_id)
+    return success(await ShopOrderService(db).admin_get(order_id))
+
+
+@admin_router.get("/orders/{order_id}/courier/label")
+async def courier_label(order_id: str, db: AsyncIOMotorDatabase = Depends(get_db)):
+    return success(await ShopCourierService(db).label(order_id))

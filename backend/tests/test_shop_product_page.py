@@ -84,7 +84,7 @@ async def test_media_rejects_foreign_videos_and_bad_links(db, vault):
     h = await _admin(db)
     async with _client() as c:
         for bad in ({"type": "video", "url": "https://evil.example.com/x.mp4"}, {"type": "youtube", "url": "https://example.com/watch"}, {"type": "image", "url": "javascript:alert(1)"}):
-            r = await c.post("/api/v1/admin/shop/products", json={"name": "ZT Bad", "price": 10, "media": [bad]}, headers=h)
+            r = await c.post("/api/v1/admin/shop/products", json={"name": "ZT Bad", "price": 10, "weight_grams": 500, "media": [bad]}, headers=h)
             assert r.status_code == 422, bad
 
 

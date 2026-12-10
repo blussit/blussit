@@ -31,6 +31,8 @@ interface Form {
   length_cm: string;
   width_cm: string;
   height_cm: string;
+  weight_unit: "g" | "kg";
+  size_unit: "cm" | "in";
   hsn_code: string;
   gst_rate: string;
   is_active: boolean;
@@ -39,17 +41,33 @@ interface Form {
   display_order: string;
 }
 
-const blank: Form = { name: "", category_id: "", brand: "Blussit", sku: "", size_label: "", short_description: "", description: "", highlights: "", tags: "", media: [], how_to_use: "", specs: [], option_group: "", price: "", mrp: "", stock_qty: "0", track_stock: true, low_stock_threshold: "5", weight_grams: "500", length_cm: "", width_cm: "", height_cm: "", hsn_code: "", gst_rate: "0", is_active: true, is_featured: false, related_ids: [], display_order: "0" };
+const blank: Form = { name: "", category_id: "", brand: "Blussit", sku: "", size_label: "", short_description: "", description: "", highlights: "", tags: "", media: [], how_to_use: "", specs: [], option_group: "", price: "", mrp: "", stock_qty: "0", track_stock: true, low_stock_threshold: "5", weight_grams: "", length_cm: "", width_cm: "", height_cm: "", weight_unit: "g", size_unit: "cm", hsn_code: "", gst_rate: "0", is_active: true, is_featured: false, related_ids: [], display_order: "0" };
 
 const fromProduct = (p: ShopProductAdmin): Form => ({
   name: p.name, category_id: p.category_id ?? "", brand: p.brand, sku: p.sku, size_label: p.size_label, short_description: p.short_description, description: p.description,
   highlights: p.highlights.join("\n"), tags: p.tags.join(", "), media: p.media ?? p.images.map((url) => ({ type: "image" as const, url })), how_to_use: p.how_to_use ?? "", specs: (p.specs ?? []).map((r) => ({ ...r })), option_group: p.option_group ?? "", price: String(p.price), mrp: p.mrp ? String(p.mrp) : "", stock_qty: String(p.stock_qty),
   track_stock: p.track_stock, low_stock_threshold: String(p.low_stock_threshold), weight_grams: String(p.weight_grams), length_cm: p.length_cm ? String(p.length_cm) : "",
-  width_cm: p.width_cm ? String(p.width_cm) : "", height_cm: p.height_cm ? String(p.height_cm) : "", hsn_code: p.hsn_code ?? "", gst_rate: String(p.gst_rate),
+  width_cm: p.width_cm ? String(p.width_cm) : "", height_cm: p.height_cm ? String(p.height_cm) : "", weight_unit: "g", size_unit: "cm", hsn_code: p.hsn_code ?? "", gst_rate: String(p.gst_rate),
   is_active: p.is_active, is_featured: p.is_featured, related_ids: p.related_ids, display_order: String(p.display_order),
 });
 
 const num = (v: string) => (v.trim() === "" ? undefined : Number(v));
+const round = (n: number, places: number) => Math.round(n * 10 ** places) / 10 ** places;
+// The form holds what the admin typed in their unit; the shop stores grams and centimetres.
+const grams = (v: string, unit: Form["weight_unit"]) => Math.round(Number(v) * (unit === "kg" ? 1000 : 1));
+const cm = (v: string, unit: Form["size_unit"]) => (v.trim() === "" ? null : round(Number(v) * (unit === "in" ? 2.54 : 1), 1));
+const SIZES = ["length_cm", "width_cm", "height_cm"] as const;
+
+function Units<T extends string>({ label, value, options, onChange }: { label: string; value: T; options: readonly T[]; onChange: (v: T) => void }) {
+  return (
+    <div className="flex items-center gap-2 text-sm">
+      <span className="text-[var(--color-text-secondary)]">{label}</span>
+      <div className="flex overflow-hidden rounded-lg border border-[#D5DDEA]" role="radiogroup" aria-label={label}>
+        {options.map((o) => <button key={o} type="button" role="radio" aria-checked={value === o} onClick={() => onChange(o)} className={`h-8 min-w-11 px-3 text-[13px] font-semibold ${value === o ? "bg-[var(--color-primary-light)]" : "bg-white hover:bg-gray-50"}`}>{o}</button>)}
+      </div>
+    </div>
+  );
+}
 
 function Section({ title, hint, children }: { title: string; hint?: string; children: React.ReactNode }) {
   return (
@@ -93,10 +111,10 @@ export function ProductEditor({ product, onClose }: { product: ShopProductAdmin 
         mrp: num(f.mrp) ?? null,
         track_stock: f.track_stock,
         low_stock_threshold: Number(f.low_stock_threshold) || 0,
-        weight_grams: Number(f.weight_grams) || 500,
-        length_cm: num(f.length_cm) ?? null,
-        width_cm: num(f.width_cm) ?? null,
-        height_cm: num(f.height_cm) ?? null,
+        weight_grams: grams(f.weight_grams, f.weight_unit),
+        length_cm: cm(f.length_cm, f.size_unit),
+        width_cm: cm(f.width_cm, f.size_unit),
+        height_cm: cm(f.height_cm, f.size_unit),
         hsn_code: f.hsn_code.trim() || null,
         gst_rate: Number(f.gst_rate) || 0,
         is_active: f.is_active,
@@ -117,7 +135,11 @@ export function ProductEditor({ product, onClose }: { product: ShopProductAdmin 
 
   const priceOk = Number(f.price) > 0;
   const mrpBad = f.mrp.trim() !== "" && Number(f.mrp) > 0 && Number(f.mrp) < Number(f.price);
-  const valid = f.name.trim().length >= 2 && priceOk && !mrpBad;
+  const weightOk = grams(f.weight_grams, f.weight_unit) >= 1 && grams(f.weight_grams, f.weight_unit) <= 50_000;
+  const valid = f.name.trim().length >= 2 && priceOk && !mrpBad && weightOk;
+  // Switching units rewrites what is already typed, so nothing changes size by accident.
+  const setWeightUnit = (unit: Form["weight_unit"]) => setF((c) => ({ ...c, weight_unit: unit, weight_grams: c.weight_grams.trim() === "" || unit === c.weight_unit ? c.weight_grams : String(round(unit === "kg" ? Number(c.weight_grams) / 1000 : Number(c.weight_grams) * 1000, 3)) }));
+  const setSizeUnit = (unit: Form["size_unit"]) => setF((c) => (unit === c.size_unit ? c : { ...c, size_unit: unit, ...Object.fromEntries(SIZES.map((k) => [k, c[k].trim() === "" ? "" : String(round(unit === "in" ? Number(c[k]) / 2.54 : Number(c[k]) * 2.54, 2))])) }));
   const groups = Array.from(new Set((others?.data ?? []).map((p) => (p.option_group ?? "").trim()).filter(Boolean))).sort();
   const pickable = (others?.data ?? []).filter((p) => isNew || p.id !== product.id);
 
@@ -194,12 +216,16 @@ export function ProductEditor({ product, onClose }: { product: ShopProductAdmin 
           <Switch label="Track Stock" description="Off means always available, no counting." checked={f.track_stock} onChange={(v) => set("track_stock", v)} />
         </Section>
 
-        <Section title="Shipping" hint="Used to book the courier and price the parcel.">
+        <Section title="Shipping" hint="For you and the courier only; customers don't see the box size. Used to book each parcel with Delhivery.">
+          <div className="flex flex-wrap gap-x-6 gap-y-2">
+            <Units label="Weight in" value={f.weight_unit} options={["g", "kg"] as const} onChange={setWeightUnit} />
+            <Units label="Box size in" value={f.size_unit} options={["cm", "in"] as const} onChange={setSizeUnit} />
+          </div>
           <div className="grid gap-3 sm:grid-cols-4">
-            <Input label="Weight (g)" type="number" min={1} value={f.weight_grams} onChange={(e) => set("weight_grams", e.target.value)} />
-            <Input label="Length (cm)" type="number" min={0} value={f.length_cm} onChange={(e) => set("length_cm", e.target.value)} />
-            <Input label="Width (cm)" type="number" min={0} value={f.width_cm} onChange={(e) => set("width_cm", e.target.value)} />
-            <Input label="Height (cm)" type="number" min={0} value={f.height_cm} onChange={(e) => set("height_cm", e.target.value)} />
+            <Input label={`Packed Weight (${f.weight_unit})`} required type="number" min={0} step="any" value={f.weight_grams} onChange={(e) => set("weight_grams", e.target.value)} error={f.weight_grams.trim() !== "" && !weightOk ? "Between 1 g and 50 kg" : undefined} hint="One packed unit." />
+            <Input label={`Length (${f.size_unit})`} type="number" min={0} step="any" value={f.length_cm} onChange={(e) => set("length_cm", e.target.value)} hint="Optional" />
+            <Input label={`Width (${f.size_unit})`} type="number" min={0} step="any" value={f.width_cm} onChange={(e) => set("width_cm", e.target.value)} hint="Optional" />
+            <Input label={`Height (${f.size_unit})`} type="number" min={0} step="any" value={f.height_cm} onChange={(e) => set("height_cm", e.target.value)} hint="Optional" />
           </div>
         </Section>
 
@@ -231,7 +257,7 @@ export function ProductEditor({ product, onClose }: { product: ShopProductAdmin 
           <Input label="Display Order" type="number" value={f.display_order} onChange={(e) => set("display_order", e.target.value)} hint="Smaller numbers show first." />
         </Section>
 
-        <div className="sticky bottom-0 -mx-1 space-y-2 border-t border-[#E4E9F1] bg-white px-1 pb-1 pt-3">
+        <div className="sticky -bottom-5 -mx-5 -mb-5 space-y-2 border-t border-[#E4E9F1] bg-white px-5 pb-5 pt-3 sm:-bottom-6 sm:-mx-6 sm:-mb-6 sm:px-6 sm:pb-6">
           {err && <p className="rounded-lg bg-red-50 px-3 py-2 text-sm text-[var(--color-error)]" role="alert">{err}</p>}
           {!valid && !err && <p className="text-xs text-[var(--color-text-secondary)]">{f.name.trim().length < 2 ? "Enter a product name" : !priceOk ? "Enter a selling price" : "Fix the MRP to continue"}</p>}
           <div className="flex justify-end gap-2">
