@@ -1,0 +1,31 @@
+/* Transform and opacity only, so it stays smooth on modest phones. */
+.coupon-sparkle {
+  position: absolute;
+  top: 0;
+  pointer-events: none;
+  opacity: 0;
+  animation-name: coupon-fall;
+  animation-timing-function: cubic-bezier(0.3, 0.2, 0.7, 1);
+  animation-fill-mode: forwards;
+}
+
+@keyframes coupon-fall {
+  0% { opacity: 0; transform: translate3d(0, -24px, 0) rotate(0deg) scale(0.6); }
+  12% { opacity: 1; }
+  75% { opacity: 1; }
+  100% { opacity: 0; transform: translate3d(var(--drift), 92vh, 0) rotate(var(--turn)) scale(1); }
+}
+
+.coupon-card {
+  animation: coupon-in 0.24s ease-out both;
+}
+
+@keyframes coupon-in {
+  from { opacity: 0; transform: translate3d(0, 10px, 0) scale(0.96); }
+  to { opacity: 1; transform: none; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .coupon-sparkle { display: none; }
+  .coupon-card { animation: none; }
+}

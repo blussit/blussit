@@ -6,6 +6,7 @@ import { ArrowLeft, Banknote, CreditCard, ShieldCheck } from "lucide-react";
 import { CheckoutLogin } from "../../components/shop/checkout/CheckoutLogin";
 import { ProductPanel, ProductStrip } from "../../components/shop/checkout/AddMoreProducts";
 import { CouponStrip } from "../../components/shop/checkout/CouponStrip";
+import { CouponCelebration } from "../../components/shop/checkout/CouponCelebration";
 import { DeliverTo } from "../../components/shop/checkout/DeliverTo";
 import { PriceDetails } from "../../components/shop/checkout/PriceDetails";
 import { useDeliveryAddress } from "../../components/shop/checkout/useDeliveryAddress";
@@ -48,17 +49,19 @@ export default function CheckoutPage() {
   const [couponCode, setCouponCode] = useState(() => read(COUPON_KEY));
   const [offersOpen, setOffersOpen] = useState(false);
   const [paying, setPaying] = useState(false);
+  const [cheer, setCheer] = useState(""); // the code the customer just tapped, until its saving has been shown
   const setMethod = (m: Method) => { setMethodState(m); write(METHOD_KEY, m); };
   const applyCoupon = (code: string) => {
     const c = code.trim().toUpperCase();
     setCouponCode(c);
+    setCheer(c);
     write(COUPON_KEY, c);
   };
 
   const { data: settings } = useQuery({ queryKey: ["shop-settings-public"], queryFn: shopApi.settings, staleTime: 120_000 });
   const pinOk = isPincode(d.active?.pincode ?? "");
   const key = JSON.stringify(lines.map((l) => [l.kind, l.id, l.qty]));
-  const { data: quote, isFetching, isError: quoteError, refetch: refetchQuote } = useQuery({
+  const { data: quote, isFetching, isPlaceholderData, isError: quoteError, refetch: refetchQuote } = useQuery({
     queryKey: ["shop-checkout-quote", key, d.active?.state ?? "", pinOk ? d.active!.pincode : "", method, couponCode, user?.id ?? ""],
     enabled: lines.length > 0,
     placeholderData: (prev) => prev,
@@ -70,6 +73,11 @@ export default function CheckoutPage() {
   useEffect(() => {
     if (method === "cod" && ((settings && !settings.cod_enabled) || quote?.cod_available === false)) setMethodState("online");
   }, [method, settings, quote]);
+  // Celebrate only a coupon the customer applied now, once the server has agreed (not one remembered from earlier).
+  const won = cheer && !isFetching && quote?.coupon?.code === cheer ? quote.coupon : null;
+  useEffect(() => {
+    if (cheer && !isFetching && !isPlaceholderData && quote?.coupon_error) setCheer("");
+  }, [cheer, isFetching, isPlaceholderData, quote]);
   const codOffered = !!settings?.cod_enabled && q?.cod_available !== false;
 
   const place = useMutation({
@@ -241,6 +249,7 @@ export default function CheckoutPage() {
           </div>
         </div>
       )}
+      {won && <CouponCelebration code={won.code} saved={won.discount} onDone={() => setCheer("")} />}
       {offersOpen && <OffersSheet onClose={() => setOffersOpen(false)} onApply={applyCoupon} appliedCode={q?.coupon?.code} />}
     </>
   );
