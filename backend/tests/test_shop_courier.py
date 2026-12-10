@@ -82,6 +82,7 @@ def courier(monkeypatch):
         return None
 
     monkeypatch.setattr("app.services.shop_order_service.check_pincode", no_pincode_check)
+    monkeypatch.setattr("app.services.shop_courier_service.live_server", lambda: True)  # live references, except where a test says otherwise
     for name in ("create_shipment", "track", "cancel_shipment", "label_url", "request_pickup", "sort_code"):
         monkeypatch.setattr(dlv, name, getattr(fake, name))
     return fake
@@ -342,3 +343,16 @@ def test_label_copes_with_long_details_and_missing_ones(drawn):
     printed = " ".join(drawn).replace(" ", "")
     street = f"{order['address']['line1']}, {order['address']['line2']}".replace(" ", "")
     assert street in printed  # the whole address, never cut off
+
+
+async def test_a_test_server_never_uses_a_real_order_number(db, courier, monkeypatch):
+    monkeypatch.setattr("app.services.shop_courier_service.live_server", lambda: False)
+    async with _client() as c:
+        ah, ch, p = await _setup(c, db)
+        order = await _cod(c, ch, p)
+        await ShopCourierService(db).sweep()
+        ref = courier.booked[0][0]["order"]
+        assert ref.startswith(f"TEST-{order['order_no']}-") and ref != order["order_no"]
+        await c.post(f"{ORDERS}/{order['id']}/courier/cancel", headers=ah)
+        await c.post(f"{ORDERS}/{order['id']}/courier/book", headers=ah, json={})
+        assert courier.booked[1][0]["order"] == f"{ref}-2"

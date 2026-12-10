@@ -40,6 +40,16 @@ def _tracking_url(waybill: str) -> str:
     return f"https://www.delhivery.com/track/package/{waybill}"
 
 
+def live_server() -> bool:
+    return settings.APP_ENV == "production"
+
+
+def first_reference(order: dict) -> str:
+    """The order number Delhivery is given. Anywhere but the live server it is marked TEST and made unique: a test
+    booking on the same Delhivery account must never be mistaken for a real order with the same number."""
+    return order["order_no"] if live_server() else f"TEST-{order['order_no']}-{str(order['_id'])[-4:]}"
+
+
 def _ist(value: Optional[str]) -> Optional[str]:
     """Delhivery's times are Indian time with no zone written on them."""
     if not value or value.endswith("Z") or "+" in value[10:]:
@@ -78,7 +88,7 @@ class ShopCourierService:
             if (await self.catalog.get_settings()).get("courier_auto_book") and settings.DELHIVERY_API_TOKEN:
                 await self.db.shop_orders.update_one(
                     {"_id": order["_id"], "courier_booking": None},
-                    {"$set": {"courier_booking": {"state": "queued", "ref": order["order_no"], "attempts": 0, "next_at": now()}}},
+                    {"$set": {"courier_booking": {"state": "queued", "ref": first_reference(order), "attempts": 0, "next_at": now()}}},
                 )
         except Exception:  # noqa: BLE001
             logger.exception("Could not queue shop order %s for the courier", order.get("order_no"))
@@ -144,7 +154,7 @@ class ShopCourierService:
             raise ConflictException("This order is already booked with Delhivery")
         if not booking and (order.get("shipment") or {}).get("tracking_no"):
             raise ConflictException("This order already has a tracking number. Clear it first if you want Delhivery to book it")
-        ref = booking.get("ref") or order["order_no"]
+        ref = booking.get("ref") or first_reference(order)
         claimed = await self.db.shop_orders.find_one_and_update(
             {"_id": order["_id"], "status": order["status"], "courier_booking.state": {"$nin": ["booking", "booked", "cancel_queued", "cancel_failed"]}},
             {"$set": {"courier_booking.state": "booking", "courier_booking.ref": ref, "courier_booking.claimed_at": now()}} if order.get("courier_booking")
@@ -208,7 +218,7 @@ class ShopCourierService:
             return
         # A cancelled reference can't be used again, so a re-booking gets the next one.
         count = int(booking.get("cancellations") or 0) + 1
-        await self._set(order, state="cancelled", cancellations=count, ref=f"{order['order_no']}-{count + 1}", cancelled_waybill=booking["waybill"], waybill=None, error="", attempts=0, cancel_attempts=0)
+        await self._set(order, state="cancelled", cancellations=count, ref=f"{first_reference(order)}-{count + 1}", cancelled_waybill=booking["waybill"], waybill=None, error="", attempts=0, cancel_attempts=0)
         await self.db.shop_orders.update_one({"_id": order["_id"], "shipment.tracking_no": booking["waybill"], "status": {"$ne": "shipped"}}, {"$unset": {"shipment": ""}})
         await self._unflag(order)
 

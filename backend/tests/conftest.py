@@ -28,6 +28,8 @@ os.environ["DEV_TOOLS_ENABLED"] = "false"
 os.environ["GOOGLE_MAPS_SERVER_KEY"] = ""
 os.environ["GOOGLE_MAPS_BROWSER_KEY"] = ""
 os.environ["GOOGLE_OAUTH_CLIENT_ID"] = ""
+# Tests never talk to the courier, even when the local env file has the live token.
+os.environ["DELHIVERY_API_TOKEN"] = ""
 
 # CRITICAL: force the safe log-only WhatsApp provider for the entire test
 # run, regardless of what's in the real .env. Settings() reads the same
