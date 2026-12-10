@@ -317,7 +317,9 @@ export const shopAdminApi = {
   courierBook: (id: string, b: Partial<Parcel>) => apiClient.post<ApiSuccess<ShopOrder>>(`/admin/shop/orders/${id}/courier/book`, b).then((r) => r.data.data),
   courierRefresh: (id: string) => apiClient.post<ApiSuccess<ShopOrder>>(`/admin/shop/orders/${id}/courier/refresh`).then((r) => r.data.data),
   courierCancel: (id: string) => apiClient.post<ApiSuccess<ShopOrder>>(`/admin/shop/orders/${id}/courier/cancel`).then((r) => r.data.data),
-  courierLabel: (id: string) => get<{ url: string }>(`/admin/shop/orders/${id}/courier/label`),
+  /** Our 4 x 6 inch shipping label (or the same label on an A4 sheet) as a PDF. */
+  courierLabel: (id: string, size: "4x6" | "a4") => apiClient.get(`/admin/shop/orders/${id}/courier/label`, { params: { size }, responseType: "blob" }).then((r) => r.data as Blob),
+  courierTheirLabel: (id: string) => get<{ url: string }>(`/admin/shop/orders/${id}/courier/label/delhivery`),
   replyToHelp: (orderId: string, helpId: string, b: { message: string; resolve: boolean }) => apiClient.post<ApiSuccess<ShopOrder>>(`/admin/shop/orders/${orderId}/help/${helpId}/reply`, b).then((r) => r.data.data),
   addOrderNote: (id: string, note: string) => apiClient.post<ApiSuccess<ShopOrder>>(`/admin/shop/orders/${id}/note`, { note }).then((r) => r.data.data),
   /** The customer's bill as a PDF (the server only issues it once the order is delivered). */

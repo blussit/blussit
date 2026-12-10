@@ -7,6 +7,7 @@ import { useToast } from "../../../context/ToastContext";
 import { getErrorMessage } from "../../../lib/api-client";
 import { asUtcInstant } from "../../../lib/date";
 import { shopAdminApi, type Parcel, type ShopOrder } from "../../../api/shopAdmin";
+import { saveBlob } from "../../../api/shop";
 
 const when = (iso: string) => new Date(asUtcInstant(iso)).toLocaleString("en-IN", { day: "numeric", month: "short", hour: "numeric", minute: "2-digit", hour12: true, timeZone: "Asia/Kolkata" });
 
@@ -45,11 +46,20 @@ export function CourierPanel({ order: o, onDone }: { order: ShopOrder; onDone: (
   const book = useMutation({ mutationFn: (p: Partial<Parcel>) => shopAdminApi.courierBook(o.id, p), onSuccess: () => { setForm(false); onDone(); }, onError: failed });
   const refresh = useMutation({ mutationFn: () => shopAdminApi.courierRefresh(o.id), onSuccess: () => { toast.push({ tone: "success", title: "Status Updated" }); onDone(); }, onError: failed });
   const cancel = useMutation({ mutationFn: () => shopAdminApi.courierCancel(o.id), onSuccess: onDone, onError: failed });
+  const open = (url: string) => { if (!window.open(url, "_blank")) toast.push({ tone: "warning", title: "Allow Pop-Ups To Open The Label" }); };
+  // The tab is opened by the click itself (browsers block one opened later), then given the PDF.
   const label = useMutation({
-    mutationFn: () => shopAdminApi.courierLabel(o.id),
-    onSuccess: ({ url }) => { if (!window.open(url, "_blank", "noopener")) toast.push({ tone: "warning", title: "Allow Pop-Ups To Open The Label" }); },
-    onError: failed,
+    mutationFn: ({ size }: { size: "4x6" | "a4"; tab: Window | null }) => shopAdminApi.courierLabel(o.id, size),
+    onSuccess: (blob, { tab }) => {
+      if (!tab) return saveBlob(blob, `label-${o.order_no}.pdf`);
+      const url = URL.createObjectURL(blob);
+      tab.location.href = url;
+      window.setTimeout(() => URL.revokeObjectURL(url), 60_000);
+    },
+    onError: (_e, { tab }) => { tab?.close(); failed(new Error("Couldn't make the label. Try again.")); },
   });
+  const printLabel = (size: "4x6" | "a4") => label.mutate({ size, tab: window.open("", "_blank") });
+  const theirs = useMutation({ mutationFn: () => shopAdminApi.courierTheirLabel(o.id), onSuccess: ({ url }) => open(url), onError: failed });
   const paid = o.payment.method === "cod" || o.payment.status === "paid";
   const manual = !b && !!o.shipment?.tracking_no;
   const canBook = before && paid && !manual && (!b || b.state === "cancelled" || b.state === "failed" || b.state === "queued");
@@ -93,7 +103,9 @@ export function CourierPanel({ order: o, onDone }: { order: ShopOrder; onDone: (
           </div>
           <div className="flex flex-wrap gap-2">
             <Button size="sm" variant="outline" isLoading={refresh.isPending} onClick={() => refresh.mutate()}><RefreshCw className="mr-1.5 h-3.5 w-3.5" />Refresh Status</Button>
-            <Button size="sm" variant="outline" isLoading={label.isPending} onClick={() => label.mutate()}><Printer className="mr-1.5 h-3.5 w-3.5" />Print Label</Button>
+            <Button size="sm" variant="outline" isLoading={label.isPending && label.variables?.size === "4x6"} onClick={() => printLabel("4x6")}><Printer className="mr-1.5 h-3.5 w-3.5" />Label 4 × 6 in</Button>
+            <Button size="sm" variant="outline" isLoading={label.isPending && label.variables?.size === "a4"} onClick={() => printLabel("a4")}><Printer className="mr-1.5 h-3.5 w-3.5" />Label On A4</Button>
+            <Button size="sm" variant="ghost" isLoading={theirs.isPending} onClick={() => theirs.mutate()}>Delhivery's Own</Button>
             {before && <Button size="sm" variant="ghost" isLoading={cancel.isPending} onClick={async () => (await confirm({ title: "Cancel the courier booking?", message: "The order stays. You can book it again, for example with a different box.", confirmLabel: "Cancel Booking" })) && cancel.mutate()}>Cancel Booking</Button>}
           </div>
         </>

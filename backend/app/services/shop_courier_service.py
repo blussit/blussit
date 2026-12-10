@@ -22,6 +22,7 @@ from app.schemas.shop_schema import CourierParcel, PickupRequest, courier_text
 from app.services import delhivery_service as delhivery
 from app.services.delhivery_service import CourierError
 from app.services.shop_catalog_service import ShopCatalogService, now
+from app.services.shop_label_service import build_label
 
 logger = logging.getLogger(__name__)
 
@@ -115,7 +116,7 @@ class ShopCourierService:
     def _payload(order: dict, parcel: dict, cfg: dict, ref: str) -> dict:
         a = order["address"]
         cod = order["payment"]["method"] == "cod"
-        return {
+        shipment = {
             "name": courier_text(a["name"]), "add": courier_text(", ".join(x for x in (a.get("line1"), a.get("line2"), a.get("landmark")) if x)),
             "pin": a["pincode"], "city": a["city"], "state": a["state"], "country": "India", "phone": a["phone"], "address_type": a.get("address_type") or "home",
             "order": ref, "order_date": order["created_at"].strftime("%Y-%m-%d %H:%M:%S"),
@@ -126,6 +127,7 @@ class ShopCourierService:
             "seller_name": courier_text(cfg.get("legal_name") or "Blussit"), "seller_add": courier_text(cfg.get("address") or ""),
             "seller_gst_tin": cfg.get("gstin") or "", "hsn_code": parcel.get("hsn_code") or "", "seller_inv": ((order.get("invoice") or {}).get("number")) or order["order_no"],
         }
+        return {k: v for k, v in shipment.items() if v != ""}  # nothing blank: only the details the shop has
 
     # ───────────── book ─────────────
     async def book(self, order_id: str, override: Optional[CourierParcel] = None) -> None:
@@ -296,10 +298,22 @@ class ShopCourierService:
         return {"checked": len(orders), "changed": changed}
 
     # ───────────── label + pickup ─────────────
-    async def label(self, order_id: str) -> dict:
-        booking = (await self._order(order_id)).get("courier_booking") or {}
-        if booking.get("state") != "booked":
+    async def _booked(self, order_id: str) -> dict:
+        order = await self._order(order_id)
+        if (order.get("courier_booking") or {}).get("state") != "booked":
             raise ConflictException("Book the order with Delhivery first")
+        return order
+
+    async def label_pdf(self, order_id: str, size: str = "4x6") -> tuple[bytes, str]:
+        """Our standard shipping label for a booked parcel."""
+        order = await self._booked(order_id)
+        waybill = order["courier_booking"]["waybill"]
+        pdf = build_label(order, await self.catalog.get_settings(), await delhivery.sort_code(waybill), size)
+        return pdf, f"label-{order['order_no']}-{waybill}.pdf"
+
+    async def label(self, order_id: str) -> dict:
+        """Delhivery's own label, for comparison."""
+        booking = (await self._booked(order_id))["courier_booking"]
         try:
             return {"url": await delhivery.label_url(booking["waybill"])}
         except CourierError as exc:

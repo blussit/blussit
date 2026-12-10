@@ -643,5 +643,11 @@ async def courier_cancel(order_id: str, current_user: CurrentUser = Depends(get_
 
 
 @admin_router.get("/orders/{order_id}/courier/label")
-async def courier_label(order_id: str, db: AsyncIOMotorDatabase = Depends(get_db)):
+async def courier_label(order_id: str, size: str = Query("4x6", pattern="^(4x6|a4)$"), db: AsyncIOMotorDatabase = Depends(get_db)):
+    pdf, name = await ShopCourierService(db).label_pdf(order_id, size)
+    return Response(pdf, media_type="application/pdf", headers={"Content-Disposition": f'inline; filename="{name}"', "Cache-Control": "private, no-store"})
+
+
+@admin_router.get("/orders/{order_id}/courier/label/delhivery")
+async def courier_label_delhivery(order_id: str, db: AsyncIOMotorDatabase = Depends(get_db)):
     return success(await ShopCourierService(db).label(order_id))

@@ -1,5 +1,6 @@
 """Delhivery booking for shop orders, against a pretend courier: queue and book, parcel maths, retries without double
 booking, tracking that moves the order on, cancellation, label, pickup and the admin's new-order alert."""
+import re
 from datetime import timedelta
 
 import pytest
@@ -46,6 +47,9 @@ class FakeCourier:
             raise self.cancel_error
         self.cancelled.append(waybill)
 
+    async def sort_code(self, waybill):
+        return "IDR/PLD"
+
     async def label_url(self, waybill):
         return f"https://labels.example/{waybill}.pdf"
 
@@ -78,7 +82,7 @@ def courier(monkeypatch):
         return None
 
     monkeypatch.setattr("app.services.shop_order_service.check_pincode", no_pincode_check)
-    for name in ("create_shipment", "track", "cancel_shipment", "label_url", "request_pickup"):
+    for name in ("create_shipment", "track", "cancel_shipment", "label_url", "request_pickup", "sort_code"):
         monkeypatch.setattr(dlv, name, getattr(fake, name))
     return fake
 
@@ -116,6 +120,7 @@ async def test_confirmed_order_is_booked_with_the_products_weight(db, courier):
         assert sent["order"] == order["order_no"] and sent["payment_mode"] == "COD" and sent["cod_amount"] == order["total"]
         assert sent["weight"] == "1300" and (sent["shipment_length"], sent["shipment_width"], sent["shipment_height"]) == (15, 10, 10)
         assert sent["add"] == "12, Palasia Main Road" and sent["pin"] == "452001" and sent["phone"] == "9876543210" and sent["hsn_code"] == "3405"
+        assert "seller_gst_tin" not in sent and "" not in sent.values()  # no GSTIN: nothing about it is sent
         got = await _get(c, ah, order)
         assert got["courier_booking"]["state"] == "booked" and got["shipment"]["tracking_no"] == "WB0001" and got["status"] == "confirmed"
         mine = (await c.get(f"/api/v1/shop/orders/{order['id']}", headers=ch)).json()["data"]
@@ -150,8 +155,8 @@ async def test_switch_off_means_book_by_hand_with_your_own_box(db, courier):
         sent = courier.booked[0][0]
         assert sent["weight"] == "900" and sent["shipment_length"] == 30 and sent["shipment_width"] == 10
         assert (await c.post(f"{ORDERS}/{order['id']}/courier/book", headers=ah, json={})).status_code == 409
-        label = (await c.get(f"{ORDERS}/{order['id']}/courier/label", headers=ah)).json()["data"]
-        assert label["url"].endswith("WB0001.pdf")
+        theirs = (await c.get(f"{ORDERS}/{order['id']}/courier/label/delhivery", headers=ah)).json()["data"]
+        assert theirs["url"].endswith("WB0001.pdf")
 
 
 async def test_auto_booking_needs_a_pickup_name(db):
@@ -280,3 +285,56 @@ async def test_online_order_is_queued_only_once_paid(db, gw, courier):
         await ShopCourierService(db).sweep()
         assert len(courier.booked) == 1 and courier.booked[0][0]["payment_mode"] == "Prepaid" and courier.booked[0][0]["cod_amount"] == 0
         assert await db.notifications.count_documents({"title": "New shop order", "reference_id": order["id"]}) == 1
+
+
+def _page(pdf: bytes) -> tuple[int, int]:
+    w, h = re.search(rb"/MediaBox \[ ?0 0 ([\d.]+) ([\d.]+)", pdf).groups()
+    return round(float(w)), round(float(h))
+
+
+@pytest.fixture
+def drawn(monkeypatch):
+    """Every piece of text put on a PDF page, in order."""
+    from reportlab.pdfgen.canvas import Canvas
+
+    seen: list[str] = []
+    for name in ("drawString", "drawRightString", "drawCentredString"):
+        def spy(self, x, y, value, *a, _real=getattr(Canvas, name), **k):
+            seen.append(str(value))
+            return _real(self, x, y, value, *a, **k)
+
+        monkeypatch.setattr(Canvas, name, spy)
+    return seen
+
+
+async def test_label_is_the_standard_size_with_the_details_we_have(db, courier, drawn):
+    async with _client() as c:
+        ah, ch, p = await _setup(c, db)
+        await _set(c, ah, phone="9111100000", legal_name="Blussit", gstin="23ABCDE1234F1Z5")  # even with a GSTIN saved
+        order = await _cod(c, ch, p, qty=2)
+        assert (await c.get(f"{ORDERS}/{order['id']}/courier/label", headers=ah)).status_code == 409  # not booked yet
+        await ShopCourierService(db).sweep()
+        r = await c.get(f"{ORDERS}/{order['id']}/courier/label", headers=ah)
+        assert r.status_code == 200 and r.headers["content-type"] == "application/pdf"
+        text = "\n".join(drawn)
+        assert _page(r.content) == (288, 432)  # 4 x 6 inches
+        for part in ("DELHIVERY", "COLLECT", f"{int(order['total']):,}", "AWB  WB0001", "IDR/PLD", "452001", "Rita Shah", "12, Palasia Main Road", "9876543210", order["order_no"], "Qty 2", "1300 g", "RETURN TO", "88 Star Building", "9111100000"):
+            assert part in text, part
+        assert "GST" not in text.upper() and "HSN" not in text.upper() and "23ABCDE" not in text
+        a4 = await c.get(f"{ORDERS}/{order['id']}/courier/label?size=a4", headers=ah)
+        assert _page(a4.content) == (595, 842)
+        assert (await c.get(f"{ORDERS}/{order['id']}/courier/label", headers=ch)).status_code == 403
+
+
+def test_label_copes_with_long_details_and_missing_ones(drawn):
+    from app.services.shop_label_service import build_label
+
+    order = {"order_no": "ORD-000001", "total": 399, "created_at": now(), "payment": {"method": "online"},
+             "address": {"name": "A" * 80, "phone": "9876543210", "line1": "B" * 100, "line2": "very long road name " * 7, "city": "Indore", "state": "Madhya Pradesh", "pincode": "452001"},
+             "items": [{"name": f"Product number {i} with a rather long name indeed", "size_label": "500 ml", "qty": 1} for i in range(9)], "courier_booking": {"waybill": "1234567890123"}}
+    pdf = build_label(order, {})
+    text = "\n".join(drawn)
+    assert _page(pdf) == (288, 432) and "PREPAID" in text and "+ 7 more items" in text and "RETURN TO" not in text and "COLLECT ₹" not in text
+    printed = " ".join(drawn).replace(" ", "")
+    street = f"{order['address']['line1']}, {order['address']['line2']}".replace(" ", "")
+    assert street in printed  # the whole address, never cut off

@@ -128,6 +128,15 @@ async def cancel_shipment(waybill: str) -> None:
         raise CourierError(f"Delhivery didn't cancel it: {str(body.get('remark') or body.get('error') or 'no reason given')[:250]}")
 
 
+async def sort_code(waybill: str) -> str:
+    """The routing code Delhivery's sorters read; empty when they don't give one (the label is printed without it)."""
+    try:
+        body = await _call("GET", "/api/p/packing_slip", params={"wbns": waybill})
+    except CourierError:
+        return ""
+    return str(((body.get("packages") or [{}])[0] or {}).get("sort_code") or "").strip()
+
+
 async def label_url(waybill: str) -> str:
     body = await _call("GET", "/api/p/packing_slip", params={"wbns": waybill, "pdf": "true"})
     for package in body.get("packages") or []:
