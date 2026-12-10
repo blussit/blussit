@@ -1,9 +1,8 @@
 /**
- * Customer Home. Top to bottom: greeting + "Book a Wash", a pending payment
- * (if any), the pass on top with one-tap "Book now" (plan-first — or "Buy
- * again" for a recently ended pass), the next visit(s), the customer's cars
- * with "Clean again", quick services from the live catalogue, and the
- * monthly-plan banner for anyone without a live pass.
+ * Customer Home. Top to bottom: greeting, a pending payment (if any), car-care
+ * products, "Book a Wash", the next visit(s), the customer's cars with "Clean
+ * again", then their plan (or "Buy again", or the monthly-plan banner), and a
+ * slim row of quick services last.
  *
  * Light by design: one small page of /bookings/my, /subscriptions/my, the
  * garage (saved + washed cars, merged server-side), and the (cached, shared
@@ -435,44 +434,29 @@ export default function CustomerDashboardPage() {
     </section>
   );
 
-  const quickSection = (
-    <section>
-      <SectionTitle title="Quick Services" />
-      {servicesQuery.isLoading ? (
-        <Skeleton className="h-[92px]" />
-      ) : servicesQuery.isError && !servicesQuery.data ? (
-        <LoadFailedLine what="services" busy={servicesQuery.isFetching} onRetry={() => void servicesQuery.refetch()} />
-      ) : (
-        <div className="grid gap-2 sm:gap-3" style={{ gridTemplateColumns: `repeat(${Math.max(4, quick.length + (quickMore ? 1 : 0))}, minmax(0, 1fr))` }}>
-          {quick.map((s) => {
-            const Icon = serviceIcon(s.name);
-            const offer = !!s.offer_tag?.trim();
-            return (
-              <Link key={s.id} to={`/app/book?service=${encodeURIComponent(s.slug || s.id)}`} onPointerEnter={warmBooking} className="group flex min-w-0 flex-col items-center gap-1.5 text-center">
-                <span
-                  className={`relative flex aspect-square w-full max-w-[68px] items-center justify-center rounded-2xl border transition-colors ${
-                    offer ? "border-[#FFE58A] bg-[#FFF8D6] text-[#0E1A33]" : "border-[#E4E9F1] bg-[#F5F8FD] text-[#0A66F0] group-hover:border-[#0A66F0]"
-                  }`}
-                >
-                  <Icon className="h-6 w-6" />
-                  {offer && <span className="absolute -top-2 left-1/2 -translate-x-1/2 whitespace-nowrap rounded-full bg-[#FFD21F] px-1.5 py-px text-[10px] font-bold uppercase leading-tight text-[#0E1A33]">Offer</span>}
-                </span>
-                <span className="w-full truncate text-[11px] font-medium text-[#0E1A33] sm:text-xs">{titleCase(shortServiceName(s.name))}</span>
-              </Link>
-            );
-          })}
-          {quickMore && (
-            <Link to="/app/book" className="group flex min-w-0 flex-col items-center gap-1.5 text-center">
-              <span className="flex aspect-square w-full max-w-[68px] items-center justify-center rounded-2xl border border-[#E4E9F1] bg-white text-[#5F6878] group-hover:border-[#0A66F0]">
-                <Plus className="h-6 w-6" />
-              </span>
-              <span className="text-[11px] font-medium text-[#0E1A33] sm:text-xs">More</span>
+  const quickPill = "flex h-9 shrink-0 items-center gap-1.5 rounded-full border border-[#E4E9F1] bg-white px-3 text-[12.5px] font-semibold text-[#0E1A33] transition-colors hover:border-[#0A66F0]";
+  const quickSection = servicesQuery.isError && !servicesQuery.data ? (
+    <LoadFailedLine what="services" busy={servicesQuery.isFetching} onRetry={() => void servicesQuery.refetch()} />
+  ) : servicesQuery.isLoading ? (
+    <Skeleton className="h-9" />
+  ) : quick.length ? (
+    <section aria-label="Quick services">
+      <h2 className="mb-2 text-[13px] font-semibold text-[#5F6878]">Quick Services</h2>
+      <div className="hide-scrollbar -mx-4 flex gap-2 overflow-x-auto px-4 sm:mx-0 sm:flex-wrap sm:px-0">
+        {quick.map((s) => {
+          const Icon = serviceIcon(s.name);
+          return (
+            <Link key={s.id} to={`/app/book?service=${encodeURIComponent(s.slug || s.id)}`} onPointerEnter={warmBooking} className={quickPill}>
+              <Icon className="h-4 w-4 text-[#0A66F0]" aria-hidden="true" />
+              {titleCase(shortServiceName(s.name))}
+              {!!s.offer_tag?.trim() && <span className="rounded-full bg-[#FFD21F] px-1.5 text-[10.5px] font-bold">Offer</span>}
             </Link>
-          )}
-        </div>
-      )}
+          );
+        })}
+        {quickMore && <Link to="/app/book" className={quickPill}><Plus className="h-4 w-4" aria-hidden="true" />More</Link>}
+      </div>
     </section>
-  );
+  ) : null;
 
   const planBanner = (
     <Link
@@ -528,6 +512,8 @@ export default function CustomerDashboardPage() {
       {rebuyCard(rebuy)}
     </section>
   ) : null;
+  // The customer's own plan, or the plan offer for someone without one.
+  const plans = passSection ?? (subsQuery.isSuccess && !hasLivePass && !rebuy ? planBanner : null);
 
   return (
     <div className="space-y-6 lg:space-y-8">
@@ -570,8 +556,6 @@ export default function CustomerDashboardPage() {
         <Star className="h-[18px] w-[18px] fill-current" /> Book A Wash <ArrowRight className="h-[18px] w-[18px]" />
       </Link>
 
-      {quickSection}
-
       {walletBalance !== 0 && (
         <Link
           to="/app/wallet"
@@ -589,9 +573,7 @@ export default function CustomerDashboardPage() {
       )}
 
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-5 lg:gap-8">
-        <div className="space-y-6 lg:col-span-3">
-          {passSection}
-
+        <div className={`min-w-0 space-y-6 ${plans ? "lg:col-span-3" : "lg:col-span-5"}`}>
           {bookingsQuery.isLoading ? (
             <section aria-busy="true">
               <SectionTitle title="Upcoming" />
@@ -613,9 +595,10 @@ export default function CustomerDashboardPage() {
 
           {carsSection}
         </div>
-
-        {subsQuery.isSuccess && !hasLivePass && !rebuy && <div className="space-y-6 lg:col-span-2">{planBanner}</div>}
+        {plans && <div className="min-w-0 space-y-6 lg:col-span-2">{plans}</div>}
       </div>
+
+      {quickSection}
 
       {purchase.sheet}
       <PlanWashSheet
