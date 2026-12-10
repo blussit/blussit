@@ -1,5 +1,6 @@
 import { useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
+import { Link } from "react-router-dom";
 import { Plus, Search } from "lucide-react";
 import { ShopProductArt } from "../ShopProductArt";
 import { Stepper } from "../ProductCard";
@@ -62,10 +63,12 @@ export function ProductPanel() {
       <ul className="min-h-0 flex-1 divide-y overflow-y-auto px-4" style={{ borderColor: RULE }}>
         {shown.map((p) => (
           <li key={p.id} className="flex gap-3 py-3" style={{ borderColor: RULE }}>
-            <span className="flex h-[68px] w-[56px] shrink-0 items-end justify-center rounded-xl pb-1" style={{ backgroundColor: IVORY }}><ShopProductArt p={p} className="h-[56px] w-auto max-w-full" /></span>
+            <Link to={`/products/${p.slug}`} tabIndex={-1} aria-hidden="true" className="flex h-[68px] w-[56px] shrink-0 items-end justify-center rounded-xl pb-1" style={{ backgroundColor: IVORY }}><ShopProductArt p={p} className="h-[56px] w-auto max-w-full" /></Link>
             <div className="min-w-0 flex-1">
-              <p className="line-clamp-2 text-[13.5px] font-semibold leading-tight">{p.name}</p>
-              <p className="text-[12px]" style={{ color: MUTED }}>{p.size_label}</p>
+              <Link to={`/products/${p.slug}`} className="block rounded focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#23408E]">
+                <span className="line-clamp-2 text-[13.5px] font-semibold leading-tight underline-offset-4 hover:underline">{p.name}</span>
+                <span className="block text-[12px]" style={{ color: MUTED }}>{p.size_label}</span>
+              </Link>
               <div className="mt-1.5 flex items-center justify-between gap-2"><Price p={p} /><AddControl p={p} /></div>
             </div>
           </li>
@@ -86,9 +89,11 @@ export function ProductStrip() {
       <ul className="hide-scrollbar -mx-4 mt-3 flex snap-x scroll-px-4 gap-3 overflow-x-auto px-4 pb-1">
         {list.slice(0, 12).map((p) => (
           <li key={p.id} className="flex w-[138px] shrink-0 snap-start flex-col rounded-2xl border p-2.5" style={{ borderColor: RULE }}>
-            <span className="flex h-[92px] items-end justify-center rounded-xl pb-1.5" style={{ backgroundColor: IVORY }}><ShopProductArt p={p} className="h-[76px] w-auto max-w-full" /></span>
-            <p className="mt-2 line-clamp-2 text-[13px] font-semibold leading-tight">{p.name}</p>
-            <p className="text-[11.5px]" style={{ color: MUTED }}>{p.size_label}</p>
+            <Link to={`/products/${p.slug}`} className="block rounded-xl focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#23408E]">
+              <span className="flex h-[92px] items-end justify-center rounded-xl pb-1.5" style={{ backgroundColor: IVORY }}><ShopProductArt p={p} className="h-[76px] w-auto max-w-full" /></span>
+              <span className="mt-2 line-clamp-2 text-[13px] font-semibold leading-tight">{p.name}</span>
+              <span className="block text-[11.5px]" style={{ color: MUTED }}>{p.size_label}</span>
+            </Link>
             <div className="mt-auto pt-1.5"><Price p={p} /></div>
             <div className="mt-2 flex justify-center"><AddControl p={p} wide /></div>
           </li>

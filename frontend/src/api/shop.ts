@@ -112,6 +112,8 @@ export interface QuoteLine {
   qty: number;
   unit_price: number;
   mrp: number | null;
+  /** Set for products (a combo has no page of its own). */
+  slug?: string;
   /** The original (struck-through) price of one unit. */
   list_price: number;
   line_total: number;

@@ -34,6 +34,12 @@ const METHOD_KEY = "blussit:shop-pay";
 const read = (key: string) => { try { return localStorage.getItem(key) ?? ""; } catch { return ""; } };
 const write = (key: string, value: string) => { try { if (value) localStorage.setItem(key, value); else localStorage.removeItem(key); } catch { /* storage blocked */ } };
 
+/** A cart line's picture or name: opens the product (combos have no page). Coming back keeps everything as it was. */
+function ProductLink({ slug, hidden, className, style, children }: { slug?: string; hidden?: boolean; className?: string; style?: React.CSSProperties; children: React.ReactNode }) {
+  if (!slug) return <span className={className} style={style}>{children}</span>;
+  return <Link to={`/products/${slug}`} className={className} style={style} {...(hidden ? { tabIndex: -1, "aria-hidden": true } : {})}>{children}</Link>;
+}
+
 /**
  * /checkout - one screen: where it goes, what is in it, coupons, how to pay and the bill, with more products to add
  * right there (a side panel on a wide screen, a row to swipe on a phone). Everything chosen is remembered.
@@ -170,10 +176,12 @@ export default function CheckoutPage() {
       <ul className="mt-1 divide-y" style={{ borderColor: RULE }}>
         {items.map((l) => (
           <li key={`${l.kind}-${l.id}`} className="flex items-center gap-3 py-3.5" style={{ borderColor: RULE }}>
-            <span className="flex h-[64px] w-[56px] shrink-0 items-end justify-center rounded-lg pb-1" style={{ backgroundColor: IVORY }}><ShopProductArt p={{ id: l.id, name: l.name, size_label: l.size_label, images: l.image ? [l.image] : [], category: null }} className="h-[52px] w-auto" /></span>
+            <ProductLink slug={l.slug} hidden className="flex h-[64px] w-[56px] shrink-0 items-end justify-center rounded-lg pb-1" style={{ backgroundColor: IVORY }}><ShopProductArt p={{ id: l.id, name: l.name, size_label: l.size_label, images: l.image ? [l.image] : [], category: null }} className="h-[52px] w-auto" /></ProductLink>
             <div className="min-w-0 flex-1">
-              <p className="line-clamp-2 text-[15px] font-semibold leading-tight">{l.name}</p>
-              <p className="text-[12px]" style={{ color: MUTED }}>{[l.kind === "combo" ? "Combo" : "", l.size_label].filter(Boolean).join(", ")}</p>
+              <ProductLink slug={l.slug} className="block rounded focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#23408E]">
+                <span className={`line-clamp-2 text-[15px] font-semibold leading-tight underline-offset-4 ${l.slug ? "hover:underline" : ""}`}>{l.name}</span>
+                <span className="block text-[12px]" style={{ color: MUTED }}>{[l.kind === "combo" ? "Combo" : "", l.size_label].filter(Boolean).join(", ")}</span>
+              </ProductLink>
               <div className="mt-1.5 flex items-center gap-3">
                 <Stepper qty={qtyOf(l.id, l.kind)} onChange={(n) => setQty(l.id, n, l.kind)} size="sm" />
                 <button type="button" onClick={() => remove(l.id, l.kind)} className="min-h-[32px] text-[12.5px] font-semibold underline underline-offset-4" style={{ color: MUTED }}>Remove</button>
