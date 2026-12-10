@@ -14,6 +14,7 @@ import { ShopProductArt } from "../../components/shop/ShopProductArt";
 import { ProductGallery } from "../../components/shop/ProductGallery";
 import { parseDescription, parseSteps } from "../../lib/shopText";
 import { INR } from "../../components/public/landing/shared";
+import { INDIAN_STATES } from "../../lib/indianStates";
 import { WishlistHeart } from "../../components/shop/WishlistHeart";
 import { CartDrawer } from "../../components/shop/CartDrawer";
 import { CartButton } from "../../components/shop/CartButton";
@@ -125,7 +126,7 @@ function Details({ p }: { p: ShopProduct }) {
 }
 
 function DeliveryInfo({ s, p }: { s?: ShopPublicSettings; p: ShopProduct }) {
-  const where = !s ? "" : s.delivery_states.length === 0 ? "We deliver across India." : `We deliver within ${s.delivery_states.length > 3 ? `${s.delivery_states.length} states` : s.delivery_states.join(", ")}.`;
+  const where = !s ? "" : s.delivery_states.length === 0 || s.delivery_states.length >= INDIAN_STATES.length ? "We deliver across India." : `We deliver within ${s.delivery_states.length > 3 ? `${s.delivery_states.length} states` : s.delivery_states.join(", ")}.`;
   const fee = !s ? "" : s.shipping_fee <= 0 ? "Delivery is free." : s.free_shipping_above > 0 ? `Delivery is ${INR(s.shipping_fee)}, free on orders above ${INR(s.free_shipping_above)}.` : `Delivery is ${INR(s.shipping_fee)}.`;
   const days = (n: number) => `${n} day${n === 1 ? "" : "s"}`;
   const returns = [

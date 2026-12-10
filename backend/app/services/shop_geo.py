@@ -1,4 +1,4 @@
-"""Where the shop may deliver. Indian states/UTs, and the rule that without a GSTIN the shop sells only inside Madhya Pradesh."""
+"""Where the shop delivers: all of India, unless the admin ticks particular states in Shop Settings."""
 import re
 
 STATES = [
@@ -11,11 +11,9 @@ HOME_STATE = "Madhya Pradesh"
 _MP_PREFIXES = ("45", "46", "47", "48")  # postal circles of Madhya Pradesh (49 is Chhattisgarh)
 
 
-def effective_states(gstin: str | None, delivery_states: list[str] | None) -> list[str]:
-    """States we deliver to. No GSTIN -> only Madhya Pradesh (GST registration is generally needed for inter-state sales of goods).
-    With a GSTIN -> the admin's list, and an empty list means all of India."""
-    if not (gstin or "").strip():
-        return [HOME_STATE]
+def effective_states(delivery_states: list[str] | None) -> list[str]:
+    """States we deliver to: the admin's list, and an empty list means all of India. (Founder's decision 2026-12-10: the
+    shop sells across India with or without a GSTIN on file; the GSTIN only changes how bills are written.)"""
     chosen = [s for s in (delivery_states or []) if s in STATES]
     return chosen or list(STATES)
 

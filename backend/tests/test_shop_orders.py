@@ -1,4 +1,4 @@
-"""Shop orders: server-side pricing, the Madhya-Pradesh-only rule, stock held and returned, COD and online payment, cancel/refund, status flow."""
+"""Shop orders: server-side pricing, where we ship, stock held and returned, COD and online payment, cancel/refund, status flow."""
 import hashlib
 import hmac
 from datetime import timedelta
@@ -108,29 +108,24 @@ async def test_cart_level_offer_needs_the_minimum(db):
         assert small["discount"] == 0 and big["discount"] == 100 and big["discount_label"] == "Flat 100 Off"
 
 
-async def test_without_a_gstin_only_madhya_pradesh_is_served(db):
+async def test_ships_across_india_unless_states_are_ticked(db):
     h = await _admin(db)
     async with _client() as c:
         a = await _product(c, h, name="ZT A", price=300, stock_qty=5)
         body = lambda **addr: {"items": _items((a["id"], 1)), **addr}
-        ok = (await c.post("/api/v1/shop/cart/quote", json=body(state="Madhya Pradesh", pincode="452001"))).json()["data"]
-        assert ok["can_order"] is True and ok["allowed_states"] == ["Madhya Pradesh"]
-        other = (await c.post("/api/v1/shop/cart/quote", json=body(state="Maharashtra", pincode="400001"))).json()["data"]
-        assert other["can_order"] is False and "only within Madhya Pradesh" in other["delivery_error"]
-        mismatch = (await c.post("/api/v1/shop/cart/quote", json=body(state="Madhya Pradesh", pincode="110001"))).json()["data"]
-        assert "not in Madhya Pradesh" in mismatch["delivery_error"]
-        sneaky = (await c.post("/api/v1/shop/cart/quote", json=body(state="Delhi", pincode="452001"))).json()["data"]
-        assert "choose Madhya Pradesh" in sneaky["delivery_error"]
-        # Saving a GSTIN opens the admin's own list of states (empty list = all of India).
-        await _set(c, h, gstin="23ABCDE1234F1Z5", delivery_states=["Madhya Pradesh", "Maharashtra"])
-        mh = (await c.post("/api/v1/shop/cart/quote", json=body(state="Maharashtra", pincode="400001"))).json()["data"]
-        assert mh["can_order"] is True
-        dl = (await c.post("/api/v1/shop/cart/quote", json=body(state="Delhi", pincode="110001"))).json()["data"]
-        assert dl["can_order"] is False
-        await _set(c, h, delivery_states=[])
-        assert (await c.post("/api/v1/shop/cart/quote", json=body(state="Delhi", pincode="110001"))).json()["data"]["can_order"] is True
-        # The public settings tell the storefront where we deliver.
+        quote = lambda state, pin: c.post("/api/v1/shop/cart/quote", json=body(state=state, pincode=pin))
+        for state, pin in (("Madhya Pradesh", "452001"), ("Maharashtra", "400001"), ("Delhi", "110001")):  # no GSTIN on file
+            assert (await quote(state, pin)).json()["data"]["can_order"] is True
         assert len((await c.get("/api/v1/shop/settings")).json()["data"]["delivery_states"]) > 30
+        # A pincode and state that disagree are still caught.
+        assert "not in Madhya Pradesh" in (await quote("Madhya Pradesh", "110001")).json()["data"]["delivery_error"]
+        assert "choose Madhya Pradesh" in (await quote("Delhi", "452001")).json()["data"]["delivery_error"]
+        await _set(c, h, delivery_states=["Madhya Pradesh"])
+        other = (await quote("Maharashtra", "400001")).json()["data"]
+        assert other["can_order"] is False and "only within Madhya Pradesh" in other["delivery_error"]
+        await _set(c, h, delivery_states=["Madhya Pradesh", "Maharashtra"])
+        assert (await quote("Maharashtra", "400001")).json()["data"]["can_order"] is True
+        assert (await quote("Delhi", "110001")).json()["data"]["can_order"] is False
 
 
 async def test_cod_order_takes_stock_and_cancel_returns_it(db, gw):

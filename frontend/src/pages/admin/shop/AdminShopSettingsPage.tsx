@@ -80,19 +80,16 @@ export default function AdminShopSettingsPage() {
           <p className="mt-1 text-xs text-[var(--color-text-secondary)]">Used when a product has no box size of its own.</p>
         </div>
       </Card>
-      <Card title="Where We Deliver" hint={taxInvoice ? "Pick the states you deliver to. Leave all unticked to deliver across India." : "Until a GSTIN is saved, the shop delivers only within Madhya Pradesh (GST registration is generally needed to sell goods to other states). Checkout refuses other addresses."}>
-        {taxInvoice ? (
-          <div className="grid max-h-60 gap-x-4 overflow-y-auto rounded-xl border border-[#E4E9F1] p-3 sm:grid-cols-2 lg:grid-cols-3">
-            {INDIAN_STATES.map((st) => (
-              <label key={st} className="flex min-h-9 cursor-pointer items-center gap-2 text-sm">
-                <input type="checkbox" checked={(f.delivery_states ?? []).includes(st)} onChange={() => set("delivery_states", (f.delivery_states ?? []).includes(st) ? (f.delivery_states ?? []).filter((x) => x !== st) : [...(f.delivery_states ?? []), st])} />
-                {st}
-              </label>
-            ))}
-          </div>
-        ) : (
-          <p className="rounded-xl bg-gray-50 px-3 py-2.5 text-sm">Delivering to: <b>Madhya Pradesh</b> only</p>
-        )}
+      <Card title="Where We Deliver" hint="All of India. Tick states only if you want to limit delivery to them.">
+        <div className="grid max-h-60 gap-x-4 overflow-y-auto rounded-xl border border-[#E4E9F1] p-3 sm:grid-cols-2 lg:grid-cols-3">
+          {INDIAN_STATES.map((st) => (
+            <label key={st} className="flex min-h-9 cursor-pointer items-center gap-2 text-sm">
+              <input type="checkbox" checked={(f.delivery_states ?? []).includes(st)} onChange={() => set("delivery_states", (f.delivery_states ?? []).includes(st) ? (f.delivery_states ?? []).filter((x) => x !== st) : [...(f.delivery_states ?? []), st])} />
+              {st}
+            </label>
+          ))}
+        </div>
+        <p className="text-sm text-[var(--color-text-secondary)]">{(f.delivery_states ?? []).length ? `Delivering to ${(f.delivery_states ?? []).length} ticked ${(f.delivery_states ?? []).length === 1 ? "state" : "states"}.` : "Delivering across India."}</p>
       </Card>
       <Card title="Payment" hint="Online payment is always on.">
         <Switch label="Cash On Delivery" description="Let customers pay when the parcel arrives." checked={f.cod_enabled} onChange={(v) => set("cod_enabled", v)} />

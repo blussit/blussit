@@ -139,7 +139,7 @@ class ShopOrderService:
             if not cfg.get("cod_enabled"):
                 raise BadRequestException("Cash on delivery is not available")
             cod_fee = round(float(cfg.get("cod_fee") or 0))
-        allowed = effective_states(cfg.get("gstin"), cfg.get("delivery_states"))
+        allowed = effective_states(cfg.get("delivery_states"))
         delivery_error = check_destination(state, pincode, allowed) if state and pincode else None
         # The courier's answer for this pincode. None = unknown (no address yet, no token, or Delhivery unreachable): don't block.
         courier = await check_pincode(pincode) if state and pincode and not delivery_error else None
@@ -172,7 +172,7 @@ class ShopOrderService:
         cfg = await self.catalog.get_settings()
         courier = await check_pincode(pincode)
         state = courier["state"] if courier else None
-        allowed = effective_states(cfg.get("gstin"), cfg.get("delivery_states"))
+        allowed = effective_states(cfg.get("delivery_states"))
         out = {"pincode": pincode, "checked": courier is not None, "deliverable": True, "cod": bool(cfg.get("cod_enabled")), "city": courier["city"] if courier else "", "state": state, "message": ""}
         if courier and not courier["serviceable"]:
             return {**out, "deliverable": False, "cod": False, "message": f"Our courier doesn't deliver to {pincode} yet"}

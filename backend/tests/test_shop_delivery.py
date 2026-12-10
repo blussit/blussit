@@ -137,7 +137,10 @@ async def test_pincode_lookup(db, courier):
 
         courier["110001"] = _pin(city="Delhi", state="DL")
         far = (await c.get("/api/v1/shop/pincode/110001")).json()["data"]
-        assert far["deliverable"] is False and "Madhya Pradesh" in far["message"]  # no GSTIN yet: MP only
+        assert far["deliverable"] is True and far["state"] == "Delhi"  # we ship across India
+        await c.put("/api/v1/admin/shop/settings", headers=await _admin(db), json={"delivery_states": ["Madhya Pradesh"]})
+        limited = (await c.get("/api/v1/shop/pincode/110001")).json()["data"]
+        assert limited["deliverable"] is False and "Madhya Pradesh" in limited["message"]
 
         courier["452010"] = "down"
         unknown = (await c.get("/api/v1/shop/pincode/452010")).json()["data"]

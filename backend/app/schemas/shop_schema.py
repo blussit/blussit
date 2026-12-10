@@ -261,7 +261,7 @@ class ShopSettingsUpdate(BaseModel):
     default_box_length_cm: Optional[float] = Field(default=None, gt=0, le=200)
     default_box_width_cm: Optional[float] = Field(default=None, gt=0, le=200)
     default_box_height_cm: Optional[float] = Field(default=None, gt=0, le=200)
-    delivery_states: Optional[list[str]] = Field(default=None, max_length=40, description="States we deliver to once a GSTIN is saved; empty = all of India. Without a GSTIN the shop delivers only within Madhya Pradesh.")
+    delivery_states: Optional[list[str]] = Field(default=None, max_length=40, description="States we deliver to; empty = all of India")
 
 
 class CollectionCreate(BaseModel):

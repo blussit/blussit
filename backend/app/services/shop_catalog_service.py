@@ -566,5 +566,5 @@ class ShopCatalogService:
     async def public_settings(self) -> dict:
         s = await self.get_settings()
         out = {k: s[k] for k in ("shipping_fee", "free_shipping_above", "cod_enabled", "cod_fee", "returns_note", "return_days", "replace_days")}
-        out["delivery_states"] = effective_states(s.get("gstin"), s.get("delivery_states"))
+        out["delivery_states"] = effective_states(s.get("delivery_states"))
         return out
