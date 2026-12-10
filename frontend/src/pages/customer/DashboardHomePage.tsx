@@ -531,17 +531,12 @@ export default function CustomerDashboardPage() {
 
   return (
     <div className="space-y-6 lg:space-y-8">
-      <section className="flex flex-col gap-5 sm:flex-row sm:items-end sm:justify-between">
-        <div className="min-w-0">
-          <p className="text-[15px] text-[#5F6878]">{greetingIST()},</p>
-          <h1 className="mt-0.5 truncate font-display text-[28px] font-bold leading-tight text-[#0E1A33] lg:text-[32px]">
-            {firstName || "there"} <span aria-hidden>👋</span>
-          </h1>
-          <p className="mt-1 text-[15px] text-[#5F6878]">Your car deserves some care today.</p>
-        </div>
-        <Link to="/app/book" onPointerEnter={warmBooking} onFocus={warmBooking} className={btn("primary", "lg", "w-full sm:w-auto sm:min-w-[230px]")}>
-          <Star className="h-[18px] w-[18px] fill-current" /> Book A Wash <ArrowRight className="h-[18px] w-[18px]" />
-        </Link>
+      <section className="min-w-0">
+        <p className="text-[15px] text-[#5F6878]">{greetingIST()},</p>
+        <h1 className="mt-0.5 truncate font-display text-[28px] font-bold leading-tight text-[#0E1A33] lg:text-[32px]">
+          {firstName || "there"} <span aria-hidden>👋</span>
+        </h1>
+        <p className="mt-1 text-[15px] text-[#5F6878]">Your car deserves some care today.</p>
       </section>
 
       {purchase.note && (
@@ -554,6 +549,28 @@ export default function CustomerDashboardPage() {
           )}
         </div>
       )}
+
+      {unpaid && (
+        <div className="flex flex-col gap-3 rounded-2xl border border-[#FFD8A8] bg-[#FFF8EE] p-4 sm:flex-row sm:items-center sm:justify-between sm:p-5">
+          <div className="min-w-0">
+            <p className="text-sm font-semibold text-[#0E1A33]">Payment Pending</p>
+            <p className="mt-0.5 truncate text-sm text-[#5F6878]">
+              {visitTypeServiceLabel(unpaid, vehicleTypes)} · {formatDay(unpaid.primary.scheduled_date)} · {formatSlot(unpaid.primary.scheduled_slot)}
+            </p>
+          </div>
+          <Link to={`/app/bookings/${unpaid.primary.id}`} className={btn("primary", "md")}>
+            Pay ₹{Math.round(visitDue(unpaid.bookings))} Now
+          </Link>
+        </div>
+      )}
+
+      <ShopHomeTile />
+
+      <Link to="/app/book" onPointerEnter={warmBooking} onFocus={warmBooking} className={btn("primary", "lg", "w-full sm:w-auto sm:min-w-[260px]")}>
+        <Star className="h-[18px] w-[18px] fill-current" /> Book A Wash <ArrowRight className="h-[18px] w-[18px]" />
+      </Link>
+
+      {quickSection}
 
       {walletBalance !== 0 && (
         <Link
@@ -569,20 +586,6 @@ export default function CustomerDashboardPage() {
           </span>
           <ChevronRight className="h-4 w-4 shrink-0" />
         </Link>
-      )}
-
-      {unpaid && (
-        <div className="flex flex-col gap-3 rounded-2xl border border-[#FFD8A8] bg-[#FFF8EE] p-4 sm:flex-row sm:items-center sm:justify-between sm:p-5">
-          <div className="min-w-0">
-            <p className="text-sm font-semibold text-[#0E1A33]">Payment Pending</p>
-            <p className="mt-0.5 truncate text-sm text-[#5F6878]">
-              {visitTypeServiceLabel(unpaid, vehicleTypes)} · {formatDay(unpaid.primary.scheduled_date)} · {formatSlot(unpaid.primary.scheduled_slot)}
-            </p>
-          </div>
-          <Link to={`/app/bookings/${unpaid.primary.id}`} className={btn("primary", "md")}>
-            Pay ₹{Math.round(visitDue(unpaid.bookings))} Now
-          </Link>
-        </div>
       )}
 
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-5 lg:gap-8">
@@ -611,11 +614,7 @@ export default function CustomerDashboardPage() {
           {carsSection}
         </div>
 
-        <div className="space-y-6 lg:col-span-2">
-          {quickSection}
-          {subsQuery.isSuccess && !hasLivePass && !rebuy && planBanner}
-          <ShopHomeTile />
-        </div>
+        {subsQuery.isSuccess && !hasLivePass && !rebuy && <div className="space-y-6 lg:col-span-2">{planBanner}</div>}
       </div>
 
       {purchase.sheet}

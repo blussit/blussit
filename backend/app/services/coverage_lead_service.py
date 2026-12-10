@@ -39,6 +39,7 @@ class CoverageLeadService:
         if latitude is not None and longitude is not None:
             update["$set"]["latitude"] = latitude
             update["$set"]["longitude"] = longitude
+        # A request that names only a city has no pincode: one record per person, showing the latest city they asked for.
         await self.collection.update_one({"phone": phone, "pincode": pincode}, update, upsert=True)
         await announce(self.collection.database, "coverage_requests")
 
@@ -54,7 +55,7 @@ class CoverageLeadService:
         total_people = await self.collection.count_documents({"is_deleted": {"$ne": True}})
         top = await self.collection.aggregate([
             {"$match": {"is_deleted": {"$ne": True}}},
-            {"$group": {"_id": "$pincode", "people": {"$sum": 1}, "requests": {"$sum": "$requests_count"}}},
+            {"$group": {"_id": {"$cond": [{"$eq": ["$pincode", ""]}, "$city_area", "$pincode"]}, "people": {"$sum": 1}, "requests": {"$sum": "$requests_count"}}},
             {"$sort": {"people": -1}},
             {"$limit": 5},
         ]).to_list(length=5)

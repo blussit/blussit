@@ -1,3 +1,6 @@
+import { useNavigate } from "react-router-dom";
+import { ArrowLeft } from "lucide-react";
+
 /**
  * "Book Your / Car Wash" header from the approved booking mockup.
  * `page` (the public /book page): the wide photo of a captain at work, copy
@@ -5,10 +8,14 @@
  * same words, no photo — the shell already frames the page.
  */
 export function BookHero({ variant }: { variant: "page" | "app" }) {
+  const navigate = useNavigate();
   if (variant === "app") {
     return (
-      <header className="mb-5">
-        <h1 className="font-display text-[28px] font-extrabold leading-[1.08] tracking-[-0.03em] text-[#0E1A33] sm:text-[34px]">
+      <header className="mb-5 flex items-center gap-2">
+        <button type="button" aria-label="Back" onClick={() => (window.history.length > 1 ? navigate(-1) : navigate("/app"))} className="-ml-2 flex h-10 w-10 shrink-0 items-center justify-center rounded-full text-[#0E1A33] transition-colors hover:bg-[#EEF3FA]">
+          <ArrowLeft className="h-5 w-5" />
+        </button>
+        <h1 className="font-display text-[24px] font-extrabold leading-[1.08] tracking-[-0.03em] text-[#0E1A33] sm:text-[34px]">
           Book Your <span className="text-[#0A66F0]">Car Wash</span>
         </h1>
       </header>

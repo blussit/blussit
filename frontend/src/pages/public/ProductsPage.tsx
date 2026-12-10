@@ -4,7 +4,6 @@ import { useQuery } from "@tanstack/react-query";
 import { SlidersHorizontal } from "lucide-react";
 import { ShopFrame, useInApp } from "../../components/shop/ShopFrame";
 import { WishlistButton } from "../../components/shop/WishlistButton";
-import { OffersButton } from "../../components/shop/OffersSheet";
 import { CardSkeleton, GRID, ProductCard } from "../../components/shop/ProductCard";
 import { ShopHero } from "../../components/shop/ShopHero";
 import { SearchBox } from "../../components/shop/SearchBox";
@@ -80,12 +79,11 @@ export default function ProductsPage() {
   return (
     <ShopFrame seo={{ path: "/products", crumbs: [{ label: "Products", path: "/products" }] }}>
       <div className={inApp ? "-mx-4 -mt-5 pb-6 sm:-mx-6" : "pb-14"} style={{ backgroundColor: IVORY, color: NAVY }}>
-        {/* Search, offers, wishlist and cart stay in reach while scrolling */}
+        {/* Search, wishlist and cart stay in reach while scrolling */}
         <div className={`sticky z-30 border-b bg-white ${inApp ? "top-14" : "top-[68px]"}`} style={{ borderColor: RULE }}>
           <div className="container-page py-2.5">
             <div className="flex items-center gap-2">
               <SearchBox value={filters.q} onSearch={(q) => setFilters((f) => ({ ...f, q }))} products={data} />
-              <OffersButton />
               <WishlistButton />
               <CartButton />
             </div>

@@ -1,6 +1,6 @@
 from fastapi import APIRouter, Depends
 from motor.motor_asyncio import AsyncIOMotorDatabase
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 
 from app.core.dependencies import PaginationParams, get_db, require_admin
 from app.core.responses import paginated, success
@@ -12,11 +12,17 @@ router = APIRouter(prefix="/coverage-leads", tags=["Coverage Leads"])
 class CoverageLeadCreateRequest(BaseModel):
     name: str = Field(min_length=2, max_length=100)
     phone: str = Field(min_length=10, max_length=15)
-    pincode: str = Field(min_length=4, max_length=10)
+    pincode: str = Field(default="", max_length=10, pattern=r"^(.{4,10})?$")  # empty when only a city is known
     city_area: str | None = Field(default=None, max_length=150)
     service_interest: str | None = Field(default=None, max_length=150)
     latitude: float | None = None
     longitude: float | None = None
+
+    @model_validator(mode="after")
+    def _somewhere(self):
+        if not self.pincode and not (self.city_area or "").strip():
+            raise ValueError("Tell us your pincode or city")
+        return self
 
 
 @router.post("")

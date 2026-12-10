@@ -28,6 +28,8 @@ export const bookingPolicyApi = {
 };
 
 export const serviceCenterApi = {
+  /** Cities with a working service center. */
+  cities: () => apiClient.get<ApiSuccess<string[]>>("/service-centers/cities").then((r) => r.data.data),
   lookupByPincode: (pincode: string) =>
     apiClient.get<ApiSuccess<ServiceCenter[]>>("/service-centers/lookup", { params: { pincode } }).then((r) => r.data.data),
   // Never exposes raw capacity — see SlotAvailability. Short refetchInterval

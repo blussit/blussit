@@ -160,6 +160,9 @@ class UserUpdateRequest(BaseModel):
     # marketing-template WhatsApps — "time for a wash?", "N washes left on
     # your pass" — never booking/payment updates or in-app notices.
     marketing_opt_out: Optional[bool] = None
+    # The city a customer wants washes in (chosen in the app header). Product
+    # orders don't use it: they go to the delivery address.
+    preferred_city: Optional[str] = Field(None, min_length=2, max_length=60, pattern=r"^[A-Za-z][A-Za-z .'()-]*$")
 
 
 class AdminUserUpdateRequest(BaseModel):
@@ -234,6 +237,7 @@ class UserPublic(BaseModel):
     phone_self_verified: bool = False
     # See UserUpdateRequest.marketing_opt_out.
     marketing_opt_out: bool = False
+    preferred_city: Optional[str] = None
     # Managers: "WhatsApp me new bookings" (on unless switched off — see
     # PUT /notifications/preferences). In-app alerts are unaffected.
     whatsapp_new_booking_alerts: bool = True
@@ -251,6 +255,7 @@ class UserPublic(BaseModel):
             full_name=doc.get("full_name", ""),
             email=doc.get("email"),
             phone=doc.get("phone"),
+            preferred_city=doc.get("preferred_city"),
             role=doc.get("role", "customer"),
             status=doc.get("status", "active"),
             profile_image=doc.get("profile_image"),

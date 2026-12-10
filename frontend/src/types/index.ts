@@ -20,6 +20,8 @@ export interface User {
   role: UserRole;
   status: UserStatus;
   profile_image?: string | null;
+  /** Customers: the city chosen in the app header, for wash bookings. */
+  preferred_city?: string | null;
   service_center_id?: string | null;
   must_change_password?: boolean;
   // Set once a customer completes phone-OTP verification (gates their

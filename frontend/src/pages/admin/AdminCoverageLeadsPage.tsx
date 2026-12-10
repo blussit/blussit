@@ -85,7 +85,7 @@ export default function AdminCoverageLeadsPage() {
             ),
           },
           { header: "Phone", accessor: (l) => <span className="font-mono-num">{l.phone}</span> },
-          { header: "Pincode", accessor: (l) => <span className="font-mono-num">{l.pincode}</span> },
+          { header: "Pincode", accessor: (l) => <span className="font-mono-num">{l.pincode || l.city_area || "-"}</span> },
           { header: "Area", accessor: (l) => l.city_area || "—" },
           { header: "Interested In", accessor: (l) => toTitle(l.service_interest) || "—" },
           {

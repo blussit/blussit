@@ -46,6 +46,18 @@ async def lookup_by_pincode(pincode: str = Query(..., max_length=10), db: AsyncI
     return await ServiceCenterController(db).find_for_pincode(pincode)
 
 
+@router.get("/cities")
+async def served_cities(db: AsyncIOMotorDatabase = Depends(get_db)):
+    """Public — the cities with a working service center, for the app's city picker."""
+    rows = await db.service_centers.find({"is_deleted": {"$ne": True}, "is_active": {"$ne": False}}, {"location.city": 1}).to_list(500)
+    names: dict[str, str] = {}
+    for row in rows:
+        city = str((row.get("location") or {}).get("city") or "").strip()
+        if city:
+            names.setdefault(city.lower(), city)
+    return success(sorted(names.values()))
+
+
 @router.get("/{center_id}/slots")
 async def available_slots(center_id: str, date: str, db: AsyncIOMotorDatabase = Depends(get_db)):
     """Public — the booking form needs this to render the slot picker.

@@ -15,6 +15,7 @@ import { useQuery } from "@tanstack/react-query";
 import { Helmet } from "react-helmet-async";
 import { Bell, Building2, CalendarDays, CarFront, Gift, Heart, Home, LifeBuoy, LogOut, Package, Plus, Store, Tag, User as UserIcon, Wallet, type LucideIcon, Truck } from "lucide-react";
 import { MandatoryGates } from "../shared/MandatoryGates";
+import { CityButton } from "./city/CityButton";
 import { notificationApi, subscriptionApi } from "../../api/engagement";
 import { isSocietyPass, societyPassPath } from "../../lib/passState";
 import { useSocietyEnabled } from "../../hooks/useFeatures";
@@ -226,6 +227,7 @@ export function CustomerShell({ children }: { children: ReactNode }) {
           </Link>
           <div className="hidden lg:block" />
           <div className="flex items-center gap-1.5 sm:gap-2.5">
+            <CityButton />
             <Link
               to="/app/notifications"
               aria-label={unread ? `Notifications, ${unread} unread` : "Notifications"}

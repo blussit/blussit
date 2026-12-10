@@ -11,7 +11,7 @@ function Mini({ p }: { p: ShopProduct }) {
   const was = p.offer_price != null ? p.price : p.mrp;
   return (
     <Link to={`/products/${p.slug}`} className="group flex min-w-0 flex-col rounded-xl p-2 transition-colors hover:bg-[#F7FAFF]">
-      <span className="flex h-[120px] items-end justify-center rounded-xl bg-[#F7F4EA] px-2 pb-2 pt-4">
+      <span className="flex h-[104px] items-end justify-center rounded-xl bg-[#F5F6FA] px-2 pb-2 pt-3">
         <ShopProductArt p={p} className="h-full w-auto max-w-full transition-transform duration-300 group-hover:-translate-y-0.5" />
       </span>
       <span className="mt-2 line-clamp-2 min-h-[2.5rem] text-[13.5px] font-semibold leading-tight text-[#0F1A3A]">{p.name}</span>

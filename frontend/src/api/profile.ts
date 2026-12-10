@@ -60,7 +60,7 @@ export const addressApi = {
 };
 
 /** What PUT /users/me accepts from the signed-in user. */
-export type ProfileUpdatePayload = Partial<Pick<User, "full_name" | "profile_image" | "marketing_opt_out">>;
+export type ProfileUpdatePayload = Partial<Pick<User, "full_name" | "profile_image" | "marketing_opt_out" | "preferred_city">>;
 
 export const userApi = {
   updateProfile: (payload: ProfileUpdatePayload) => apiClient.put<ApiSuccess<User>>("/users/me", payload).then((r) => r.data.data),

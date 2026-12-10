@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { BadgePercent, Check, Copy, Percent, Ticket } from "lucide-react";
+import { Check, Copy, Percent, Ticket } from "lucide-react";
 import { Sheet } from "./Sheet";
 import { shopApi, type CartCoupon } from "../../api/shop";
 import { INR } from "../public/landing/shared";
@@ -77,21 +77,5 @@ export function OffersSheet({ onClose, onApply, appliedCode, cart }: { onClose: 
         </section>
       )}
     </Sheet>
-  );
-}
-
-/** Top-row button (next to wishlist and cart) that opens the sheet. Hidden when there is nothing to show. */
-export function OffersButton({ className = "" }: { className?: string }) {
-  const { count } = useShopOffers();
-  const [open, setOpen] = useState(false);
-  if (count === 0) return null;
-  return (
-    <>
-      <button type="button" onClick={() => setOpen(true)} aria-label={`Offers and coupons, ${count} available`} className={`relative flex h-10 w-10 shrink-0 items-center justify-center rounded-[10px] border bg-white transition-colors hover:bg-[#F5F6FA] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#23408E] ${className}`} style={{ borderColor: RULE, color: NAVY }}>
-        <BadgePercent className="h-5 w-5" strokeWidth={2} aria-hidden="true" />
-        <span className="absolute -right-1 -top-1 flex h-5 min-w-5 items-center justify-center rounded-full px-1 text-[11px] font-bold text-white" style={{ backgroundColor: NAVY }}>{count}</span>
-      </button>
-      {open && <OffersSheet onClose={() => setOpen(false)} />}
-    </>
   );
 }
