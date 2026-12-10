@@ -345,6 +345,7 @@ class SavedAddressWrite(DeliveryAddress):
 
 class QuoteRequest(BaseModel):
     items: list[CartLine] = Field(min_length=1, max_length=30)
+    with_coupons: bool = Field(default=False, description="Also list the public coupons with what each would save on this cart")
     state: Optional[str] = None
     pincode: Optional[str] = None
     payment_method: Literal["online", "cod"] = "online"

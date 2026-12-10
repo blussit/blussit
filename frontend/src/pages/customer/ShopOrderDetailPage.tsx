@@ -92,6 +92,12 @@ export default function ShopOrderDetailPage() {
           <section className={`${card} divide-y divide-[#EEF2F7]`} aria-label="Items">
             {o.items.map((i) => <ItemRow key={`${i.kind}-${i.id}`} i={i} delivered={o.status === "delivered"} />)}
             <dl className="space-y-1.5 p-4 text-sm">
+              {(o.mrp_total ?? 0) > o.subtotal && (
+                <>
+                  <div className="flex justify-between"><dt className="text-[#5F6878]">Total MRP</dt><dd className="text-[#8A94A6] line-through">{INR(o.mrp_total!)}</dd></div>
+                  <div className="flex justify-between text-green-700"><dt>Discount On MRP</dt><dd>−{INR(o.mrp_total! - o.subtotal)}</dd></div>
+                </>
+              )}
               <div className="flex justify-between"><dt className="text-[#5F6878]">Subtotal</dt><dd>{INR(o.subtotal)}</dd></div>
               {o.discount > 0 && <div className="flex justify-between text-green-700"><dt>Discount{o.discount_label ? ` (${o.discount_label})` : ""}</dt><dd>−{INR(o.discount)}</dd></div>}
               {!!o.coupon_discount && <div className="flex justify-between text-green-700"><dt>Coupon{o.coupon_code ? ` (${o.coupon_code})` : ""}</dt><dd>−{INR(o.coupon_discount)}</dd></div>}

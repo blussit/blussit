@@ -106,11 +106,24 @@ export interface QuoteLine {
   qty: number;
   unit_price: number;
   mrp: number | null;
+  /** The original (struck-through) price of one unit. */
+  list_price: number;
   line_total: number;
+}
+
+/** A public coupon seen against this cart: what it saves, or why it can't be used yet. */
+export interface CartCoupon {
+  code: string;
+  title: string;
+  rule_text: string;
+  discount: number;
+  reason: string | null;
 }
 
 export interface Quote {
   lines: QuoteLine[];
+  mrp_total: number;
+  coupons: CartCoupon[];
   subtotal: number;
   discount: number;
   discount_label: string | null;
@@ -203,6 +216,7 @@ export interface CustomerOrder {
   status: string;
   status_label: string;
   items: (QuoteLine & { slug?: string })[];
+  mrp_total?: number;
   subtotal: number;
   discount: number;
   discount_label?: string | null;
@@ -266,7 +280,7 @@ export const shopApi = {
   publicCoupons: () => get<PublicCoupon[]>("/shop/coupons/public"),
   publicOffers: () => get<PublicOffer[]>("/shop/offers/public"),
 
-  quote: (b: { items: CartLineInput[]; state?: string; pincode?: string; payment_method?: "online" | "cod"; coupon_code?: string }) => apiClient.post<ApiSuccess<Quote>>("/shop/cart/quote", b).then((r) => r.data.data),
+  quote: (b: { items: CartLineInput[]; state?: string; pincode?: string; payment_method?: "online" | "cod"; coupon_code?: string; with_coupons?: boolean }) => apiClient.post<ApiSuccess<Quote>>("/shop/cart/quote", b).then((r) => r.data.data),
   createOrder: (b: { items: CartLineInput[]; address: DeliveryAddress; payment_method: "online" | "cod"; coupon_code?: string }) => apiClient.post<ApiSuccess<{ order: CustomerOrder; checkout: Checkout | null }>>("/shop/orders", b).then((r) => r.data.data),
   verifyPayment: (orderId: string, b: { razorpay_order_id: string; razorpay_payment_id: string; razorpay_signature: string }) => apiClient.post<ApiSuccess<CustomerOrder>>(`/shop/orders/${orderId}/verify-payment`, b).then((r) => r.data.data),
   orders: () => get<CustomerOrder[]>("/shop/orders"),

@@ -204,7 +204,7 @@ export function ProductEditor({ product, onClose }: { product: ShopProductAdmin 
         <Section title="Pricing">
           <div className="grid gap-3 sm:grid-cols-2">
             <Input label="Selling Price (₹)" type="number" min={1} value={f.price} onChange={(e) => set("price", e.target.value)} />
-            <Input label="MRP (₹, Optional)" type="number" min={0} value={f.mrp} onChange={(e) => set("mrp", e.target.value)} hint="Shown struck through. Must not be below the selling price." error={mrpBad ? "MRP cannot be lower than the selling price" : undefined} />
+            <Input label="Original Price / MRP (₹)" type="number" min={0} value={f.mrp} onChange={(e) => set("mrp", e.target.value)} hint="Optional. Shown struck through, with the saving in the price breakup." error={mrpBad ? "MRP cannot be lower than the selling price" : undefined} />
           </div>
         </Section>
 
@@ -259,7 +259,7 @@ export function ProductEditor({ product, onClose }: { product: ShopProductAdmin 
 
         <div className="sticky -bottom-5 -mx-5 -mb-5 space-y-2 border-t border-[#E4E9F1] bg-white px-5 pb-5 pt-3 sm:-bottom-6 sm:-mx-6 sm:-mb-6 sm:px-6 sm:pb-6">
           {err && <p className="rounded-lg bg-red-50 px-3 py-2 text-sm text-[var(--color-error)]" role="alert">{err}</p>}
-          {!valid && !err && <p className="text-xs text-[var(--color-text-secondary)]">{f.name.trim().length < 2 ? "Enter a product name" : !priceOk ? "Enter a selling price" : "Fix the MRP to continue"}</p>}
+          {!valid && !err && <p className="text-xs text-[var(--color-text-secondary)]">{f.name.trim().length < 2 ? "Enter a product name" : !priceOk ? "Enter a selling price" : !weightOk ? "Enter the packed weight under Shipping" : "Fix the MRP to continue"}</p>}
           <div className="flex justify-end gap-2">
             <Button variant="outline" onClick={onClose}>Cancel</Button>
             <Button isLoading={save.isPending} disabled={!valid} onClick={() => save.mutate()}>{isNew ? "Add Product" : "Save Changes"}</Button>

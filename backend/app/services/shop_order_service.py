@@ -74,7 +74,7 @@ class ShopOrderService:
         self.coupons = ShopCouponService(db)
 
     # ───────────── pricing ─────────────
-    async def price_cart(self, items: list[CartLine], payment_method: str = "online", state: Optional[str] = None, pincode: Optional[str] = None, coupon_code: Optional[str] = None, user_id: Optional[str] = None) -> dict:
+    async def price_cart(self, items: list[CartLine], payment_method: str = "online", state: Optional[str] = None, pincode: Optional[str] = None, coupon_code: Optional[str] = None, user_id: Optional[str] = None, with_coupons: bool = False) -> dict:
         merged: dict[tuple[str, str], int] = {}
         for it in items:
             merged[(it.kind, it.id)] = merged.get((it.kind, it.id), 0) + it.qty
@@ -94,7 +94,7 @@ class ShopOrderService:
                 if not p:
                     raise BadRequestException("An item in your cart is no longer available")
                 _, unit = best_offer(p, offers)
-                lines.append({"kind": "product", "id": ident, "name": p["name"], "size_label": p.get("size_label", ""), "image": (p.get("images") or [None])[0], "qty": qty, "unit_price": unit, "mrp": round(float(p["mrp"])) if p.get("mrp") else None, "line_total": unit * qty, "category_id": p.get("category_id"), "slug": p.get("slug"), "hsn": p.get("hsn_code"), "gst_rate": float(p.get("gst_rate") or 0)})
+                lines.append({"kind": "product", "id": ident, "name": p["name"], "size_label": p.get("size_label", ""), "image": (p.get("images") or [None])[0], "qty": qty, "unit_price": unit, "mrp": round(float(p["mrp"])) if p.get("mrp") else None, "list_price": max(round(float(p.get("mrp") or 0)), round(float(p["price"])), unit), "line_total": unit * qty, "category_id": p.get("category_id"), "slug": p.get("slug"), "hsn": p.get("hsn_code"), "gst_rate": float(p.get("gst_rate") or 0)})
                 names[ident] = p["name"]
                 if p.get("track_stock", True):
                     stock[ident] = stock.get(ident, 0) + qty
@@ -105,7 +105,7 @@ class ShopOrderService:
                 view = (await self.bundles._combo_views([c]))[0]
                 if not view["items"] or len(view["items"]) < len(c["items"]):
                     raise BadRequestException(f"{c['title']} is not available right now")
-                lines.append({"kind": "combo", "id": ident, "name": c["title"], "size_label": f"{len(c['items'])} products", "image": c.get("image") or (view["items"][0].get("image")), "qty": qty, "unit_price": view["price"], "mrp": view["regular_total"], "line_total": view["price"] * qty, "category_id": None, "components": [{"product_id": i["product_id"], "name": i["name"], "qty": i["qty"], "price": i["price"]} for i in view["items"]]})
+                lines.append({"kind": "combo", "id": ident, "name": c["title"], "size_label": f"{len(c['items'])} products", "image": c.get("image") or (view["items"][0].get("image")), "qty": qty, "unit_price": view["price"], "mrp": view["regular_total"], "list_price": max(round(float(view["regular_total"])), view["price"]), "line_total": view["price"] * qty, "category_id": None, "components": [{"product_id": i["product_id"], "name": i["name"], "qty": i["qty"], "price": i["price"]} for i in view["items"]]})
                 for comp in c["items"]:
                     prod = await self.db.shop_products.find_one({"_id": ObjectId(comp["product_id"])})
                     names[comp["product_id"]] = prod["name"] if prod else "an item"
@@ -160,9 +160,10 @@ class ShopOrderService:
             except BadRequestException as exc:
                 coupon_error = exc.message
         coupon_discount = coupon["discount"] if coupon else 0
+        offered = await self.coupons.for_cart(lines, subtotal, discount, user_id) if with_coupons else []
         for l in lines:
             l.pop("category_id", None)
-        return {"lines": lines, "stock_lines": stock, "subtotal": subtotal, "discount": discount, "discount_label": discount_label, "shipping_fee": shipping, "cod_fee": cod_fee,
+        return {"lines": lines, "stock_lines": stock, "mrp_total": sum(l["list_price"] * l["qty"] for l in lines), "coupons": offered, "subtotal": subtotal, "discount": discount, "discount_label": discount_label, "shipping_fee": shipping, "cod_fee": cod_fee,
                 "coupon": coupon, "coupon_discount": coupon_discount, "coupon_error": coupon_error, "_coupon_doc": coupon_doc,
                 "total": after - coupon_discount + shipping + cod_fee, "free_shipping_above": free_at, "payment_method": payment_method, "cod_available": cod_available, "allowed_states": allowed, "delivery_error": delivery_error, "issues": issues, "can_order": not issues and not delivery_error}
 
@@ -181,7 +182,7 @@ class ShopOrderService:
         return {**out, "cod": out["cod"] and (courier is None or courier["cod"])}
 
     async def quote(self, p: QuoteRequest, user_id: Optional[str] = None) -> dict:
-        q = await self.price_cart(p.items, p.payment_method, p.state, p.pincode, p.coupon_code, user_id)
+        q = await self.price_cart(p.items, p.payment_method, p.state, p.pincode, p.coupon_code, user_id, p.with_coupons)
         q.pop("stock_lines", None)
         q.pop("_coupon_doc", None)
         return q
@@ -278,7 +279,7 @@ class ShopOrderService:
         ts = now()
         doc: dict[str, Any] = {
             "order_no": order_no, "customer_id": str(user["_id"]), "customer_name": user.get("full_name"), "items": q["lines"], "stock_lines": q["stock_lines"], "stock_held": True,
-            "subtotal": q["subtotal"], "discount": q["discount"], "discount_label": q["discount_label"],
+            "mrp_total": q["mrp_total"], "subtotal": q["subtotal"], "discount": q["discount"], "discount_label": q["discount_label"],
             "coupon_code": q["coupon"]["code"] if q["coupon"] else None, "coupon_title": q["coupon"]["title"] if q["coupon"] else None, "coupon_discount": q["coupon_discount"], "coupon_id": q["coupon"]["id"] if q["coupon"] else None, "coupon_redeemed": bool(q["coupon"]),
             "shipping_fee": q["shipping_fee"], "cod_fee": q["cod_fee"], "total": q["total"],
             "address": {**a.model_dump(), "name": a.name.strip()}, "status": "pending_payment" if online else "confirmed",

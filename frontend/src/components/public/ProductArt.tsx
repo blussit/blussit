@@ -1,3 +1,4 @@
+import { useId } from "react";
 import type { Product } from "../../data/products";
 
 /**
@@ -231,8 +232,10 @@ const SHORT: Record<string, string> = {
 
 /** One product drawing. `product.image` (a real photo) wins when set. */
 export function ProductArt({ product, className = "" }: { product: Pick<Product, "id" | "name" | "size" | "art" | "tone" | "image">; className?: string }) {
+  // Gradient names must be unique per drawing: a second copy of the same product inside a hidden element would
+  // otherwise be the one the browser reads, and the bottle disappears.
+  const u = `pa-${useId().replace(/[^a-zA-Z0-9]/g, "")}`;
   if (product.image) return <img src={product.image} alt={product.name} loading="lazy" decoding="async" className={`object-contain ${className}`} />;
-  const u = `pa-${product.id}`;
   const pal: Pal = product.tone === "yellow" ? "yellow" : product.tone === "blue" ? "blue" : product.tone === "green" ? "green" : "black";
   const label: Label = { name: SHORT[product.id] ?? product.name, size: product.size, dark: pal === "black" ? false : false, accent: pal === "yellow" ? "#0A66F0" : "#FFC800" };
   return (
