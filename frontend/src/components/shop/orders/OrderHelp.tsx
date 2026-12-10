@@ -1,13 +1,12 @@
 import { useState } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { CheckCircle2, MessageCircle, PenLine, Phone } from "lucide-react";
+import { CheckCircle2, PenLine, Phone } from "lucide-react";
 import { btn, card } from "../../customer/ui";
 import { BUSINESS } from "../../../seo/content";
 import { getErrorMessage } from "../../../lib/api-client";
 import { whenIst } from "../../../lib/shopOrder";
 import { shopApi, type CustomerOrder, type HelpTopic } from "../../../api/shop";
 
-const WA = import.meta.env.VITE_WHATSAPP_NUMBER || "918962288774";
 const TOPICS: { id: HelpTopic; label: string }[] = [
   { id: "where_is_my_order", label: "Where Is My Order" },
   { id: "damaged_or_wrong", label: "Damaged Or Wrong Item" },
@@ -16,7 +15,7 @@ const TOPICS: { id: HelpTopic; label: string }[] = [
   { id: "other", label: "Something Else" },
 ];
 
-/** Talk to the team about this order: WhatsApp and phone for a quick answer, or a written request that gets a reply right here. */
+/** Talk to the team about this order: a phone call, or a written request that gets a reply right here. */
 export function OrderHelp({ o }: { o: CustomerOrder }) {
   const qc = useQueryClient();
   const [open, setOpen] = useState(false);
@@ -28,15 +27,13 @@ export function OrderHelp({ o }: { o: CustomerOrder }) {
     onSuccess: (order) => { qc.setQueryData(["shop-my-order", o.id], order); setMessage(""); setOpen(false); setErr(""); },
     onError: (e) => setErr(getErrorMessage(e)),
   });
-  const wa = `https://wa.me/${WA}?text=${encodeURIComponent(`Hi Blussit, I need help with my order ${o.order_no} (${o.status_label}).`)}`;
   const canWrite = o.status !== "pending_payment";
   const valid = message.trim().length >= 5;
   return (
     <section className={`${card} p-5`} aria-labelledby="order-help-h">
       <h2 id="order-help-h" className="font-display text-[17px] font-bold text-[#0F1A3A]">Need Help With This Order?</h2>
-      <p className="mt-0.5 text-sm text-[#5F6878]">Our team replies on WhatsApp and here. Quote {o.order_no}.</p>
-      <div className="mt-4 grid gap-2.5 sm:grid-cols-3">
-        <a href={wa} target="_blank" rel="noopener noreferrer" className={btn("soft", "md", "w-full")}><MessageCircle className="h-4 w-4" />WhatsApp Us</a>
+      <p className="mt-0.5 text-sm text-[#5F6878]">{canWrite ? "Call us, or write and we reply here." : "Call us."} Your order number is {o.order_no}.</p>
+      <div className={`mt-4 grid gap-2.5 ${canWrite ? "sm:grid-cols-2" : ""}`}>
         <a href={BUSINESS.phoneHref} className={btn("outline", "md", "w-full")}><Phone className="h-4 w-4" />Call Us</a>
         {canWrite && <button type="button" onClick={() => setOpen((v) => !v)} aria-expanded={open} className={btn("outline", "md", "w-full")}><PenLine className="h-4 w-4" />Write To Us</button>}
       </div>
