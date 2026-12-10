@@ -6,7 +6,7 @@
  */
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "react-router-dom";
-import { Bell, CalendarDays, CarFront, Check, Gift, Heart, LifeBuoy, LogOut, Package, Pencil, Settings, Store, Tag, Wallet } from "lucide-react";
+import { Bell, CalendarDays, CarFront, Check, Gift, Heart, LifeBuoy, LogOut, Package, Pencil, Settings, Store, Tag, Wallet, Truck } from "lucide-react";
 import { customerWalletMeApi, MY_WALLET_QUERY_KEY } from "../../api/customerWalletMe";
 import { notificationApi, subscriptionApi } from "../../api/engagement";
 import { vehicleApi } from "../../api/profile";
@@ -79,6 +79,7 @@ export default function CustomerProfilePage() {
         <MenuRow icon={Store} label="Shop Products" to="/products" />
         <MenuRow icon={Package} label="Shop Orders" to="/app/shop/orders" />
         <MenuRow icon={Heart} label="Wishlist" to="/app/shop/wishlist" />
+        <MenuRow icon={Truck} label="Delivery Addresses" to="/app/shop/addresses" />
         <MenuRow icon={Tag} label="Offers" to="/app/offers" />
         <MenuRow icon={Bell} label="Notifications" badge={notifications?.unread_count || 0} to="/app/notifications" />
         <MenuRow icon={LifeBuoy} label="Help & Support" to="/app/support" />

@@ -195,7 +195,7 @@ export interface ShopOrder {
   coupon_code?: string | null;
   coupon_discount?: number;
   total: number;
-  address: { name: string; phone: string; line1: string; landmark: string; city: string; state: string; pincode: string };
+  address: { name: string; phone: string; alt_phone?: string; line1: string; line2?: string; landmark: string; city: string; state: string; pincode: string; address_type?: "home" | "office" };
   payment: { method: "online" | "cod"; status: string; razorpay_payment_id?: string; paid_at?: string; refund_status?: string };
   timeline: { status: string; at: string; by?: string; note?: string }[];
   shipment?: Shipment | null;

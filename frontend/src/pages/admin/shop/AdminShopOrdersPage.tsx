@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { streetLine } from "../../../lib/shopAddress";
 import { useSearchParams } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { AlertTriangle, Copy, Download, ExternalLink, LifeBuoy, Printer, Search } from "lucide-react";
@@ -154,7 +155,7 @@ function Detail({ id, onClose }: { id: string; onClose: () => void }) {
           </section>
           <section>
             <h3 className="mb-1 text-sm font-bold">Deliver To</h3>
-            <p className="text-sm">{o.address.name} · {o.address.phone}<br />{o.address.line1}{o.address.landmark ? `, ${o.address.landmark}` : ""}<br />{o.address.city}, {o.address.state} {o.address.pincode}</p>
+            <p className="text-sm">{o.address.name} · {[o.address.phone, o.address.alt_phone].filter(Boolean).join(", ")}<br />{streetLine(o.address)}<br />{o.address.city}, {o.address.state} {o.address.pincode}</p>
           </section>
           <section>
             <h3 className="mb-2 text-sm font-bold">Notes (Only You See These)</h3>

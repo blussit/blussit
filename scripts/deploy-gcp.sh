@@ -356,6 +356,10 @@ for name in ALLOW_PROXY_COUNT_GT_1 LOGIN_THROTTLE_STEPS LOGIN_FAIL_WINDOW_MINUTE
     NORMAL_NAMES+=("$name")
   fi
 done
+# Optional: the shop's courier pincode check.
+if [[ -n "${DELHIVERY_API_TOKEN:-}" ]]; then
+  SECRET_NAMES+=(DELHIVERY_API_TOKEN)
+fi
 # Optional error tracking (active only if the image has sentry-sdk).
 if [[ -n "${SENTRY_DSN:-}" ]]; then
   SECRET_NAMES+=(SENTRY_DSN)

@@ -13,8 +13,8 @@ from tests.test_whatsapp_campaigns import _auth, _client
 
 pytestmark = pytest.mark.asyncio
 
-ALL = (*COLLS, "shop_collections", "shop_combos", "shop_counters")
-MP = {"name": "Rita Shah", "phone": "9876543210", "line1": "12 Palasia Main Road", "city": "Indore", "state": "Madhya Pradesh", "pincode": "452001"}
+ALL = (*COLLS, "shop_collections", "shop_combos", "shop_counters", "shop_addresses")
+MP = {"name": "Rita Shah", "phone": "9876543210", "line1": "12", "line2": "Palasia Main Road", "city": "Indore", "state": "Madhya Pradesh", "pincode": "452001"}
 SECRET = "s3cret"
 
 

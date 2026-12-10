@@ -13,7 +13,7 @@ import { type ReactNode, useEffect, useRef } from "react";
 import { Link, NavLink, useLocation, useNavigate } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { Helmet } from "react-helmet-async";
-import { Bell, Building2, CalendarDays, CarFront, Gift, Heart, Home, LifeBuoy, LogOut, Package, Plus, Store, Tag, User as UserIcon, Wallet, type LucideIcon } from "lucide-react";
+import { Bell, Building2, CalendarDays, CarFront, Gift, Heart, Home, LifeBuoy, LogOut, Package, Plus, Store, Tag, User as UserIcon, Wallet, type LucideIcon, Truck } from "lucide-react";
 import { MandatoryGates } from "../shared/MandatoryGates";
 import { notificationApi, subscriptionApi } from "../../api/engagement";
 import { isSocietyPass, societyPassPath } from "../../lib/passState";
@@ -52,6 +52,7 @@ const SIDEBAR: Tab[] = [
   { label: "My Wallet", to: "/app/wallet", icon: Wallet },
   { label: "Shop Orders", to: "/app/shop/orders", icon: Package },
   { label: "Wishlist", to: "/app/shop/wishlist", icon: Heart },
+  { label: "Delivery Addresses", to: "/app/shop/addresses", icon: Truck },
   { label: "My Garage", to: "/app/garage", icon: CarFront },
   { label: "Offers", to: "/app/offers", icon: Tag },
   { label: "Help & Support", to: "/app/support", icon: LifeBuoy },

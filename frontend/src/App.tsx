@@ -30,6 +30,7 @@ import PlansPage from "./pages/public/seo/PlansPage";
 import ProductsPage from "./pages/public/ProductsPage";
 const ShopOrdersPage = lazy(() => import("./pages/customer/ShopOrdersPage"));
 const ShopOrderDetailPage = lazy(() => import("./pages/customer/ShopOrderDetailPage"));
+const ShopAddressesPage = lazy(() => import("./pages/customer/ShopAddressesPage"));
 const WishlistPage = lazy(() => import("./pages/customer/WishlistPage"));
 const ProductDetailPage = lazy(() => import("./pages/public/ProductDetailPage"));
 const CheckoutPage = lazy(() => import("./pages/public/CheckoutPage"));
@@ -264,6 +265,7 @@ export default function App() {
                 <Route path="shop/orders" element={<ShopOrdersPage />} />
                 <Route path="shop/orders/:id" element={<ShopOrderDetailPage />} />
                 <Route path="shop/wishlist" element={<WishlistPage />} />
+                <Route path="shop/addresses" element={<ShopAddressesPage />} />
                 <Route path="notifications" element={<NotificationsPage />} />
               </Route>
             </Route>

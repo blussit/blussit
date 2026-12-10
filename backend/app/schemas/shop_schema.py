@@ -306,14 +306,36 @@ class CartLine(BaseModel):
     qty: int = Field(ge=1, le=10)
 
 
+def courier_text(value: str) -> str:
+    """Address text as the courier accepts it. Delhivery rejects & # % ; and backslash, so the usual ones are spelt out
+    ("#12" -> "No. 12") rather than refusing what the customer typed. < and > are dropped (they would break the bill)."""
+    value = re.sub(r"(?i)\bno\.?\s*#", "No. ", value)
+    value = value.replace("&", " and ").replace("#", " No. ")
+    value = re.sub(r"[%;\\<>]", " ", value)
+    return re.sub(r"\s+", " ", value).strip(" ,")
+
+
 class DeliveryAddress(BaseModel):
+    """A shop delivery address in the courier's shape. Separate from the addresses used for wash bookings."""
     name: str = Field(min_length=2, max_length=80)
     phone: str = Field(pattern=r"^[6-9]\d{9}$")
-    line1: str = Field(min_length=6, max_length=200)
+    alt_phone: str = Field(default="", pattern=r"^([6-9]\d{9})?$")
+    line1: str = Field(min_length=1, max_length=100, description="House or flat number and building")
+    line2: str = Field(min_length=3, max_length=150, description="Road, area or colony")
     landmark: str = Field(default="", max_length=100)
     city: str = Field(min_length=2, max_length=60)
     state: str = Field(min_length=2, max_length=60)
     pincode: str = Field(pattern=r"^[1-9]\d{5}$")
+    address_type: Literal["home", "office"] = "home"
+
+    @field_validator("name", "line1", "line2", "landmark", "city", mode="before")
+    @classmethod
+    def _clean(cls, v):
+        return courier_text(v) if isinstance(v, str) else v
+
+
+class SavedAddressWrite(DeliveryAddress):
+    is_default: bool = False
 
 
 class QuoteRequest(BaseModel):

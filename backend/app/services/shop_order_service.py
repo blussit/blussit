@@ -23,6 +23,7 @@ from app.schemas.shop_schema import CartLine, OrderCancel, OrderCreate, OrderHel
 from app.services.payment_service import _expected_signature, _razorpay_client, _rzp
 from app.services.shop_bundle_service import ShopBundleService
 from app.services.shop_coupon_service import ShopCouponService
+from app.services.delhivery_service import check_pincode
 from app.services.shop_catalog_service import ShopCatalogService, best_offer, now, offer_covers, offer_discount, offer_is_live
 from app.services.shop_geo import check_destination, effective_states
 from app.services.shop_invoice_service import bill_ready
@@ -139,6 +140,16 @@ class ShopOrderService:
             cod_fee = round(float(cfg.get("cod_fee") or 0))
         allowed = effective_states(cfg.get("gstin"), cfg.get("delivery_states"))
         delivery_error = check_destination(state, pincode, allowed) if state and pincode else None
+        # The courier's answer for this pincode. None = unknown (no address yet, no token, or Delhivery unreachable): don't block.
+        courier = await check_pincode(pincode) if state and pincode and not delivery_error else None
+        if courier:
+            if not courier["serviceable"]:
+                delivery_error = f"Our courier doesn't deliver to {pincode} yet"
+            elif payment_method == "cod" and not courier["cod"]:
+                delivery_error = f"Cash on delivery isn't available at {pincode}. Please pay online"
+            elif payment_method == "online" and not courier["prepaid"]:
+                delivery_error = f"Online-paid delivery isn't available at {pincode}. Please choose cash on delivery"
+        cod_available = bool(cfg.get("cod_enabled")) and (courier is None or courier["cod"])
         # Coupon: stacks AFTER product offers and the cart-level offer; shipping above was decided before it (see shop_coupon_service).
         coupon, coupon_error, coupon_doc = None, None, None
         if (coupon_code or "").strip():
@@ -152,7 +163,21 @@ class ShopOrderService:
             l.pop("category_id", None)
         return {"lines": lines, "stock_lines": stock, "subtotal": subtotal, "discount": discount, "discount_label": discount_label, "shipping_fee": shipping, "cod_fee": cod_fee,
                 "coupon": coupon, "coupon_discount": coupon_discount, "coupon_error": coupon_error, "_coupon_doc": coupon_doc,
-                "total": after - coupon_discount + shipping + cod_fee, "free_shipping_above": free_at, "payment_method": payment_method, "allowed_states": allowed, "delivery_error": delivery_error, "issues": issues, "can_order": not issues and not delivery_error}
+                "total": after - coupon_discount + shipping + cod_fee, "free_shipping_above": free_at, "payment_method": payment_method, "cod_available": cod_available, "allowed_states": allowed, "delivery_error": delivery_error, "issues": issues, "can_order": not issues and not delivery_error}
+
+    async def pincode_info(self, pincode: str) -> dict:
+        """For the address form: city, state and whether the shop can deliver there (our state rule first, then the courier's)."""
+        cfg = await self.catalog.get_settings()
+        courier = await check_pincode(pincode)
+        state = courier["state"] if courier else None
+        allowed = effective_states(cfg.get("gstin"), cfg.get("delivery_states"))
+        out = {"pincode": pincode, "checked": courier is not None, "deliverable": True, "cod": bool(cfg.get("cod_enabled")), "city": courier["city"] if courier else "", "state": state, "message": ""}
+        if courier and not courier["serviceable"]:
+            return {**out, "deliverable": False, "cod": False, "message": f"Our courier doesn't deliver to {pincode} yet"}
+        reason = check_destination(state, pincode, allowed) if state else None
+        if reason:
+            return {**out, "deliverable": False, "cod": False, "message": reason}
+        return {**out, "cod": out["cod"] and (courier is None or courier["cod"])}
 
     async def quote(self, p: QuoteRequest, user_id: Optional[str] = None) -> dict:
         q = await self.price_cart(p.items, p.payment_method, p.state, p.pincode, p.coupon_code, user_id)
@@ -559,8 +584,8 @@ class ShopOrderService:
         out = []
         for o in rows:
             a, pay = o["address"], o.get("payment") or {}
-            out.append({"Order": o["order_no"], "Date": o["created_at"][:10] if isinstance(o["created_at"], str) else o["created_at"].strftime("%Y-%m-%d"), "Status": o["status_label"], "Customer": a["name"], "Phone": a["phone"],
-                        "City": a["city"], "State": a["state"], "Pincode": a["pincode"], "Items": "; ".join(f"{i['qty']} x {i['name']}" for i in o["items"]), "Subtotal": o["subtotal"], "Discount": o.get("discount") or 0,
+            out.append({"Order": o["order_no"], "Date": o["created_at"][:10] if isinstance(o["created_at"], str) else o["created_at"].strftime("%Y-%m-%d"), "Status": o["status_label"], "Customer": a["name"], "Phone": a["phone"], "Alternate Phone": a.get("alt_phone", ""),
+                        "Address": ", ".join(x for x in (a.get("line1"), a.get("line2"), a.get("landmark")) if x), "City": a["city"], "State": a["state"], "Pincode": a["pincode"], "Items": "; ".join(f"{i['qty']} x {i['name']}" for i in o["items"]), "Subtotal": o["subtotal"], "Discount": o.get("discount") or 0,
                         "Coupon": o.get("coupon_code") or "", "Coupon Discount": o.get("coupon_discount") or 0, "Shipping": o.get("shipping_fee") or 0, "COD Fee": o.get("cod_fee") or 0, "Total": o["total"],
                         "Payment": "COD" if pay.get("method") == "cod" else "Online", "Payment Status": pay.get("status", "")})
         return out

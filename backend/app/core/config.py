@@ -314,6 +314,10 @@ class Settings(BaseSettings):
     # code-flow use and never leaves the server).
     GOOGLE_MAPS_BROWSER_KEY: str = ""
     GOOGLE_MAPS_SERVER_KEY: str = ""
+    # Delhivery API token (Delhivery One -> Settings -> API). The shop uses it
+    # only to READ whether a pincode can be delivered to. Blank = no courier
+    # check; the shop's own state rules still apply.
+    DELHIVERY_API_TOKEN: str = ""
     GOOGLE_OAUTH_CLIENT_ID: str = ""
     # Which channel OTPs/temp passwords try FIRST ("whatsapp" | "sms") —
     # whichever isn't first is the automatic fallback when the first send

@@ -2,7 +2,7 @@
 Separate from the bookings catalogue; the admin panel shows it as its own "Shop" workspace."""
 from typing import Optional
 
-from fastapi import APIRouter, Depends, File, Query, Response, UploadFile
+from fastapi import APIRouter, Depends, File, Path, Query, Response, UploadFile
 from motor.motor_asyncio import AsyncIOMotorDatabase
 
 from app.core.dependencies import CurrentUser, get_current_user, get_db, get_optional_user, require_admin
@@ -11,12 +11,14 @@ from app.core.responses import paginated, success
 from app.core.storage import save_video_upload
 from app.routes.v1.catalog_routes import upload_catalogue_image
 from app.schemas.shop_schema import (
+    SavedAddressWrite,
     AdminReviewCreate, CouponCreate, CouponUpdate, OfferCreate, OfferUpdate, ProductCreate, ProductUpdate, ReviewCreate, ReviewModerate,
     CollectionCreate, CollectionUpdate, ComboCreate, ComboUpdate, OrderCancel, OrderCreate, OrderHelpCreate, OrderHelpReply, OrderNote, ShipmentInfo, OrderStatusChange, ProductBulk, QuoteRequest, VerifyShopPayment,
     ShopCategoryCreate, ShopCategoryUpdate, ShopSettingsUpdate, StockAdjust,
 )
 from app.services.audit_service import AuditService
 from app.services.shop_bundle_service import ShopBundleService
+from app.services.shop_address_service import ShopAddressService
 from app.services.shop_catalog_service import ShopCatalogService
 from app.services.shop_coupon_service import ShopCouponService
 from app.services.shop_invoice_service import ShopInvoiceService
@@ -88,6 +90,43 @@ async def cart_quote(payload: QuoteRequest, current_user: Optional[CurrentUser] 
     """Prices a cart from the database (the browser only says what and how many) and checks stock, the delivery address and an optional coupon code.
     A signed-in customer also gets the per-customer coupon limit checked."""
     return success(await ShopOrderService(db).quote(payload, current_user.id if current_user and current_user.role == "customer" else None))
+
+
+@router.get("/pincode/{pincode}")
+async def pincode_lookup(pincode: str = Path(pattern=r"^[1-9]\d{5}$"), db: AsyncIOMotorDatabase = Depends(get_db)):
+    """Whether the shop can deliver to a pincode, with its city and state for the address form."""
+    return success(await ShopOrderService(db).pincode_info(pincode))
+
+
+# ───────────── the customer's delivery addresses (not the booking addresses) ─────────────
+@router.get("/addresses")
+async def my_addresses(current_user: CurrentUser = Depends(get_current_user), db: AsyncIOMotorDatabase = Depends(get_db)):
+    await _customer(db, current_user)
+    return success(await ShopAddressService(db).for_user(current_user.id))
+
+
+@router.post("/addresses")
+async def add_address(payload: SavedAddressWrite, current_user: CurrentUser = Depends(get_current_user), db: AsyncIOMotorDatabase = Depends(get_db)):
+    await _customer(db, current_user)
+    return success(await ShopAddressService(db).create(current_user.id, payload), "Address saved")
+
+
+@router.put("/addresses/{address_id}")
+async def edit_address(address_id: str, payload: SavedAddressWrite, current_user: CurrentUser = Depends(get_current_user), db: AsyncIOMotorDatabase = Depends(get_db)):
+    await _customer(db, current_user)
+    return success(await ShopAddressService(db).update(current_user.id, address_id, payload), "Address saved")
+
+
+@router.post("/addresses/{address_id}/default")
+async def default_address(address_id: str, current_user: CurrentUser = Depends(get_current_user), db: AsyncIOMotorDatabase = Depends(get_db)):
+    await _customer(db, current_user)
+    return success(await ShopAddressService(db).make_default(current_user.id, address_id), "Default address updated")
+
+
+@router.delete("/addresses/{address_id}")
+async def remove_address(address_id: str, current_user: CurrentUser = Depends(get_current_user), db: AsyncIOMotorDatabase = Depends(get_db)):
+    await _customer(db, current_user)
+    return success(await ShopAddressService(db).delete(current_user.id, address_id), "Address deleted")
 
 
 @router.get("/coupons/public")

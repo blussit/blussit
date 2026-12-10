@@ -44,6 +44,8 @@ from app.core.config import settings
 # instead: auth_service allows 5 sends/hour per (phone, requester), 15 per
 # phone in all, and 5 guesses per code; MSG91 caps its own widget OTPs.
 RULES: list[tuple[str, int, int, str | None]] = [
+    # Each new pincode is one call to the courier (answers are cached).
+    ("/api/v1/shop/pincode", 60, 60, None),
     ("/api/v1/auth/forgot-password", 30, 300, None),
     ("/api/v1/auth/verify-phone/request", 30, 300, None),
     ("/api/v1/auth/verify-phone/confirm", 60, 300, None),

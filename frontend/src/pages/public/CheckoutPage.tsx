@@ -1,10 +1,14 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { Helmet } from "react-helmet-async";
-import { ArrowLeft, Banknote, Check, CreditCard, MapPin, Pencil, ShieldCheck, Ticket } from "lucide-react";
+import { ArrowLeft, Banknote, Check, CreditCard, MapPin, Plus, ShieldCheck, Ticket } from "lucide-react";
 import { CheckoutLogin } from "../../components/shop/checkout/CheckoutLogin";
+import { ShopAddressCard } from "../../components/shop/address/ShopAddressCard";
+import { ShopAddressForm } from "../../components/shop/address/ShopAddressForm";
+import { useShopAddresses } from "../../components/shop/address/useShopAddresses";
 import { ShopFrame } from "../../components/shop/ShopFrame";
+import { ErrorState, Spinner } from "../../components/ui";
 import { OffersSheet } from "../../components/shop/OffersSheet";
 import { ShopProductArt } from "../../components/shop/ShopProductArt";
 import { Stepper } from "../../components/shop/ProductCard";
@@ -15,14 +19,13 @@ import { stockIssueText } from "../../lib/shop";
 import { useAuth } from "../../context/AuthContext";
 import { useToast } from "../../context/ToastContext";
 import { getErrorMessage } from "../../lib/api-client";
-import { INDIAN_STATES } from "../../lib/indianStates";
+import { addressErrors, addressFields, BLANK_ADDRESS, isPincode, streetLine } from "../../lib/shopAddress";
 import { payForShopOrder, ShopPaymentCancelled } from "../../lib/shopPayment";
-import { shopApi, type DeliveryAddress, type Quote } from "../../api/shop";
+import { shopApi, type DeliveryAddress, type Quote, type SavedAddress } from "../../api/shop";
 
 const inputCls = "h-12 w-full rounded-xl border bg-white px-4 text-[15px] outline-none transition-shadow placeholder:text-[#94A3B8] focus:shadow-[0_0_0_3px_rgba(184,144,43,0.25)]";
 const STEPS = ["Login", "Address", "Payment"];
 type Method = "online" | "cod";
-const BLANK: DeliveryAddress = { name: "", phone: "", line1: "", landmark: "", city: "Indore", state: "Madhya Pradesh", pincode: "" };
 
 function PriceDetails({ q, count }: { q: Quote; count: number }) {
   return (
@@ -49,10 +52,12 @@ export default function CheckoutPage() {
   const navigate = useNavigate();
   const [params, setParams] = useSearchParams();
   const isCustomer = user?.role === "customer";
-  const [f, setF] = useState<DeliveryAddress>(BLANK);
+  const book = useShopAddresses(isCustomer ? user?.id : undefined);
+  const [f, setF] = useState<DeliveryAddress>(BLANK_ADDRESS); // the address being typed
+  const [editing, setEditing] = useState<{ id: string | null } | null>(null); // which one the form is for
+  const [makeDefault, setMakeDefault] = useState(false);
+  const [picked, setPicked] = useState(""); // the saved address chosen for this order
   const [method, setMethod] = useState<Method>("online");
-  const [editing, setEditing] = useState(false);
-  const [saved, setSaved] = useState(false); // true once the address is a saved/confirmed one (shown as a card, not a form)
   const [tried, setTried] = useState(false);
   const [paying, setPaying] = useState(false);
   const [couponCode, setCouponCode] = useState(() => sessionStorage.getItem("blussit:shop-coupon") ?? ""); // the code that is applied (kept for this visit)
@@ -67,66 +72,75 @@ export default function CheckoutPage() {
   };
 
   const { data: settings } = useQuery({ queryKey: ["shop-settings-public"], queryFn: shopApi.settings, staleTime: 120_000 });
-  const { data: last, isFetched: lastFetched } = useQuery({ queryKey: ["shop-last-address"], queryFn: shopApi.lastAddress, enabled: isCustomer });
+  // With nothing saved yet, the form opens by itself, filled from the last order or the account.
+  const empty = book.fetched && !book.error && book.list.length === 0;
+  const formOpen = isCustomer && (!!editing || empty);
+  const selected = book.list.find((a) => a.id === picked) ?? book.list.find((a) => a.is_default) ?? book.list[0];
+  const { data: last } = useQuery({ queryKey: ["shop-last-address", user?.id ?? ""], queryFn: shopApi.lastAddress, enabled: isCustomer && empty });
+  const mine = useCallback(() => ({ name: user?.full_name ?? "", phone: (user?.phone ?? "").replace(/\D/g, "").slice(-10) }), [user]);
   useEffect(() => {
-    if (!isCustomer) return;
-    if (last) {
-      setF((cur) => (cur.line1 ? cur : last));
-      setSaved(true);
-    }
-    else if (lastFetched) setF((cur) => ({ ...cur, name: cur.name || user?.full_name || "", phone: cur.phone || (user?.phone ?? "").replace(/\D/g, "").slice(-10) }));
-  }, [last, lastFetched, isCustomer, user]);
-  useEffect(() => { if (method === "cod" && settings && !settings.cod_enabled) setMethod("online"); }, [method, settings]);
-  // A refresh must not lose the address being typed: keep a draft for this tab (per customer) until the order is placed.
+    if (!empty) return;
+    setF((cur) => (cur.line1 || cur.pincode ? cur : { ...BLANK_ADDRESS, ...mine(), ...(last ?? {}) }));
+  }, [empty, last, mine]);
+
+  // A refresh must not lose the chosen address or a half-typed new one: both are kept for this tab until the order is placed.
   const draftKey = isCustomer && user?.id ? `blussit:shop-addr:${user.id}` : "";
   useEffect(() => {
     if (!draftKey) return;
     try {
+      setPicked(sessionStorage.getItem(`${draftKey}:picked`) ?? "");
       const d = JSON.parse(sessionStorage.getItem(draftKey) || "null");
-      if (d && typeof d.line1 === "string" && d.line1) setF((cur) => (cur.line1 ? cur : { ...BLANK, ...d }));
+      if (d && typeof d.line2 === "string") {
+        setF({ ...BLANK_ADDRESS, ...d });
+        setEditing({ id: null });
+      }
     } catch { /* no draft */ }
   }, [draftKey]);
   useEffect(() => {
-    if (draftKey && f.line1) try { sessionStorage.setItem(draftKey, JSON.stringify(f)); } catch { /* storage blocked */ }
-  }, [draftKey, f]);
+    if (draftKey && formOpen && !editing?.id && (f.line1 || f.pincode)) try { sessionStorage.setItem(draftKey, JSON.stringify(f)); } catch { /* storage blocked */ }
+  }, [draftKey, formOpen, editing, f]);
+  const pick = (id: string) => {
+    setPicked(id);
+    try { sessionStorage.setItem(`${draftKey}:picked`, id); } catch { /* storage blocked */ }
+  };
+  const closeForm = () => {
+    setEditing(null);
+    setTried(false);
+    if (draftKey) sessionStorage.removeItem(draftKey);
+  };
+  const openForm = (a: SavedAddress | null) => {
+    setF(a ? addressFields(a) : { ...BLANK_ADDRESS, ...mine() });
+    setMakeDefault(a?.is_default ?? false);
+    setTried(false);
+    setEditing({ id: a?.id ?? null });
+  };
 
-  const pinOk = /^[1-9]\d{5}$/.test(f.pincode);
+  const active: DeliveryAddress | undefined = formOpen ? f : selected; // what the order total and delivery check are for
+  const pinOk = isPincode(active?.pincode ?? "");
   const key = JSON.stringify(lines.map((l) => [l.kind, l.id, l.qty]));
   const { data: quote, isFetching, isError: quoteError, refetch: refetchQuote } = useQuery({
-    queryKey: ["shop-checkout-quote", key, f.state, pinOk ? f.pincode : "", method, couponCode, user?.id ?? ""],
+    queryKey: ["shop-checkout-quote", key, active?.state ?? "", pinOk ? active!.pincode : "", method, couponCode, user?.id ?? ""],
     enabled: lines.length > 0,
     placeholderData: (prev) => prev,
     retry: false,
-    queryFn: () => shopApi.quote({ items: lines, payment_method: method, ...(couponCode ? { coupon_code: couponCode } : {}), ...(pinOk ? { state: f.state, pincode: f.pincode } : {}) }),
+    queryFn: () => shopApi.quote({ items: lines, payment_method: method, ...(couponCode ? { coupon_code: couponCode } : {}), ...(pinOk ? { state: active!.state, pincode: active!.pincode } : {}) }),
   });
   const q = quote ?? cartQuote;
-
-  const errors: Partial<Record<keyof DeliveryAddress, string>> = {
-    name: f.name.trim().length < 2 ? "Enter your full name" : undefined,
-    phone: !/^[6-9]\d{9}$/.test(f.phone) ? "Enter a valid 10-digit mobile number" : undefined,
-    line1: f.line1.trim().length < 6 ? "Enter your full address" : undefined,
-    city: f.city.trim().length < 2 ? "Enter your city" : undefined,
-    pincode: !pinOk ? "Enter a 6-digit pincode" : quote?.delivery_error ?? undefined,
-  };
-  const addressValid = !Object.values(errors).some(Boolean);
-  const hasAddress = !!f.line1 && addressValid;
-  const showCard = saved && hasAddress && !editing;
+  // The courier may not collect cash at this pincode.
+  useEffect(() => { if (method === "cod" && quote && quote.cod_available === false) setMethod("online"); }, [method, quote]);
 
   // The step lives in the address bar, so the phone's Back button walks back one step. Step 1 whenever nobody is signed in.
   const wanted = Number(params.get("step")) || 2;
-  const step = !isCustomer ? 1 : wanted >= 3 && addressValid ? 3 : 2;
+  const step = !isCustomer ? 1 : wanted >= 3 && selected && !editing ? 3 : 2;
   const go = (n: number) => setParams(n === 2 ? {} : { step: String(n) });
-
-  const set = (k: keyof DeliveryAddress) => (e: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement>) =>
-    setF((cur) => ({ ...cur, [k]: k === "phone" || k === "pincode" ? e.target.value.replace(/\D/g, "").slice(0, k === "phone" ? 10 : 6) : e.target.value }));
 
   const place = useMutation({
     mutationFn: async () => {
-      const { order, checkout } = await shopApi.createOrder({ items: lines, address: { ...f, name: f.name.trim(), line1: f.line1.trim(), landmark: f.landmark.trim(), city: f.city.trim() }, payment_method: method, ...(quote?.coupon ? { coupon_code: quote.coupon.code } : {}) });
+      const { order, checkout } = await shopApi.createOrder({ items: lines, address: addressFields(selected!), payment_method: method, ...(quote?.coupon ? { coupon_code: quote.coupon.code } : {}) });
       if (!checkout) return order;
       setPaying(true);
       try {
-        return await payForShopOrder(order.id, checkout, { name: f.name, contact: f.phone });
+        return await payForShopOrder(order.id, checkout, { name: selected!.name, contact: selected!.phone });
       } catch (err) {
         if (err instanceof ShopPaymentCancelled) await shopApi.cancelOrder(order.id, "Payment window closed").catch(() => undefined);
         throw err;
@@ -135,21 +149,13 @@ export default function CheckoutPage() {
       }
     },
     onSuccess: (order) => {
-      if (draftKey) sessionStorage.removeItem(draftKey);
+      if (draftKey) [draftKey, `${draftKey}:picked`].forEach((k) => sessionStorage.removeItem(k));
       clear();
       applyCoupon("");
       navigate(`/app/shop/orders/${order.id}?placed=1`, { replace: true });
     },
     onError: (e) => toast.push({ tone: e instanceof ShopPaymentCancelled ? "warning" : "error", title: e instanceof ShopPaymentCancelled ? "Payment cancelled" : "Couldn't place the order", message: e instanceof ShopPaymentCancelled ? "Nothing was charged. Your cart is still here." : getErrorMessage(e) }),
   });
-
-  const field = (k: keyof DeliveryAddress, label: string, node: React.ReactNode) => (
-    <div>
-      <label className="mb-1.5 block text-[13.5px] font-semibold" style={{ color: NAVY }} htmlFor={`co-${k}`}>{label}</label>
-      {node}
-      {tried && errors[k] && !(k === "pincode" && pinOk && errors[k] === quote?.delivery_error) && <p className="mt-1 text-[12.5px] text-[#B42318]" role="alert">{errors[k]}</p>}
-    </div>
-  );
 
   const onBack = () => (step === 3 ? go(2) : navigate("/products"));
   const tracker = (
@@ -209,31 +215,20 @@ export default function CheckoutPage() {
     );
   }
 
-  const addressCard = (
-    <div className="rounded-[20px] border-2 bg-white p-4" style={{ borderColor: NAVY }}>
-      <div className="flex items-start gap-3">
-        <MapPin className="mt-0.5 h-5 w-5 shrink-0" aria-hidden="true" />
-        <div className="min-w-0 flex-1 text-[14.5px] leading-snug">
-          <b>{f.name}</b> <span style={{ color: MUTED }}>· {f.phone}</span>
-          <p className="mt-1">{f.line1}{f.landmark ? `, ${f.landmark}` : ""}<br />{f.city}, {f.state} {f.pincode}</p>
-        </div>
-        <button type="button" onClick={() => { setEditing(true); setTried(false); }} className="inline-flex h-8 items-center gap-1 rounded-full border px-3 text-[12.5px] font-semibold" style={{ borderColor: RULE }}><Pencil className="h-3.5 w-3.5" />Edit</button>
-      </div>
-    </div>
-  );
-
-  const addressForm = (
-    <section aria-label="Delivery address" className="space-y-4 rounded-[20px] border bg-white p-5" style={{ borderColor: RULE }}>
-      {field("name", "Full Name", <input id="co-name" value={f.name} onChange={set("name")} autoComplete="name" className={inputCls} style={{ borderColor: RULE }} />)}
-      {field("phone", "Mobile Number", <input id="co-phone" value={f.phone} onChange={set("phone")} inputMode="numeric" autoComplete="tel-national" placeholder="10-digit number" className={inputCls} style={{ borderColor: RULE }} />)}
-      {field("line1", "Address", <textarea id="co-line1" value={f.line1} onChange={set("line1")} rows={3} autoComplete="street-address" placeholder="House or flat number, street, area" className={`${inputCls.replace("h-12 ", "")} min-h-[88px] py-3`} style={{ borderColor: RULE }} />)}
-      <div className="grid gap-4 sm:grid-cols-2">
-        {field("pincode", "Pincode", <input id="co-pincode" value={f.pincode} onChange={set("pincode")} inputMode="numeric" autoComplete="postal-code" className={inputCls} style={{ borderColor: RULE }} />)}
-        {field("city", "City", <input id="co-city" value={f.city} onChange={set("city")} autoComplete="address-level2" className={inputCls} style={{ borderColor: RULE }} />)}
-        {field("state", "State", <select id="co-state" value={f.state} onChange={set("state")} className={inputCls} style={{ borderColor: RULE }}>{INDIAN_STATES.map((s) => <option key={s}>{s}</option>)}</select>)}
-        {field("landmark", "Landmark (Optional)", <input id="co-landmark" value={f.landmark} onChange={set("landmark")} className={inputCls} style={{ borderColor: RULE }} />)}
-      </div>
+  const addresses = book.loading ? <Spinner /> : book.error ? (
+    <ErrorState message="Couldn't load your saved addresses." onRetry={() => void book.retry()} />
+  ) : formOpen ? (
+    <section aria-label="Delivery address" className="rounded-[20px] border bg-white p-5" style={{ borderColor: RULE }}>
+      <ShopAddressForm value={f} onChange={setF} showErrors={tried} isDefault={makeDefault || empty} onDefaultChange={setMakeDefault} />
+      {!empty && <button type="button" onClick={closeForm} className="mt-4 min-h-[36px] text-[13.5px] font-semibold underline underline-offset-4">Back To Saved Addresses</button>}
     </section>
+  ) : (
+    <div className="space-y-3">
+      <div className="space-y-3" role="radiogroup" aria-label="Saved delivery addresses">
+        {book.list.map((a) => <ShopAddressCard key={a.id} a={a} selected={a.id === selected?.id} onSelect={() => pick(a.id)} onEdit={() => openForm(a)} onDelete={() => void book.remove(a)} />)}
+      </div>
+      <button type="button" onClick={() => openForm(null)} className="flex h-12 w-full items-center justify-center gap-2 rounded-xl border-2 border-dashed text-[14.5px] font-semibold" style={{ borderColor: NAVY, color: NAVY }}><Plus className="h-4 w-4" aria-hidden="true" />Add New Address</button>
+    </div>
   );
 
   const bar = (label: string, onClick: () => void, disabled: boolean) => (
@@ -245,15 +240,20 @@ export default function CheckoutPage() {
     </div>
   );
 
-  const toPayment = () => {
-    setTried(true);
-    if (!addressValid || quote?.delivery_error) return;
-    setEditing(false);
-    setSaved(true);
+  const toPayment = async () => {
+    if (formOpen) {
+      setTried(true);
+      if (Object.keys(addressErrors(f)).length || isFetching || quote?.delivery_error) return;
+      try {
+        const saved = await book.save.mutateAsync({ id: editing?.id ?? null, body: { ...addressFields(f), is_default: makeDefault || empty } });
+        pick(saved.id);
+      } catch { return; /* the hook has already said why */ }
+      closeForm();
+    } else if (!selected || isFetching || quote?.delivery_error) return;
     go(3);
   };
   const pay = () => {
-    if (!q?.can_order || lines.length === 0) return;
+    if (!q?.can_order || !selected || lines.length === 0) return;
     place.mutate();
   };
   const payLabel = place.isPending ? (paying ? "Waiting For Payment" : "Placing Order") : method === "cod" ? "Place Order" : `Pay ${q ? INR(q.total) : ""}`;
@@ -280,21 +280,21 @@ export default function CheckoutPage() {
         <div className="mx-auto grid max-w-4xl gap-6 md:grid-cols-[1fr_340px]">
           <div>
             <h1 className="mb-3 text-[24px] font-semibold" style={{ fontFamily: SERIF }}>Delivery Address</h1>
-            {showCard ? addressCard : addressForm}
+            {addresses}
             {pinOk && quote?.delivery_error && <p className="mt-3 rounded-xl bg-[#FEF3F2] px-4 py-3 text-[13.5px] text-[#B42318]" role="alert">{quote.delivery_error}.{quote.allowed_states.length === 1 && !quote.delivery_error.includes("only within") ? ` We deliver only within ${quote.allowed_states[0]} for now.` : ""}</p>}
-            <button type="button" onClick={toPayment} className="btn-gold mt-5 hidden h-12 w-full items-center justify-center rounded-xl text-[15px] font-bold md:flex" style={{ color: NAVY }}>{showCard ? "Deliver To This Address" : "Save And Continue"}</button>
+            <button type="button" onClick={() => void toPayment()} disabled={book.loading || book.save.isPending} className="btn-gold mt-5 hidden h-12 w-full items-center justify-center rounded-xl text-[15px] font-bold disabled:opacity-60 md:flex" style={{ color: NAVY }}>{formOpen ? "Save And Continue" : "Deliver To This Address"}</button>
           </div>
           <div className="hidden md:block">{priceCol}</div>
         </div>
       )}
 
-      {step === 3 && q && (
+      {step === 3 && q && selected && (
         <div className="mx-auto grid max-w-4xl gap-6 md:grid-cols-[1fr_340px]">
           <div className="space-y-5">
             <section aria-label="Delivering to" className="flex items-start gap-3 rounded-[16px] border bg-white p-4" style={{ borderColor: RULE }}>
               <MapPin className="mt-0.5 h-5 w-5 shrink-0" aria-hidden="true" />
-              <p className="min-w-0 flex-1 text-[14px] leading-snug"><b>Deliver to {f.name}</b><br /><span style={{ color: MUTED }}>{f.line1}, {f.city}, {f.state} {f.pincode}</span></p>
-              <button type="button" onClick={() => { go(2); setEditing(false); }} className="text-[13px] font-semibold underline underline-offset-4">Change</button>
+              <p className="min-w-0 flex-1 break-words text-[14px] leading-snug"><b>Deliver to {selected.name}</b><br /><span style={{ color: MUTED }}>{streetLine(selected)}, {selected.city}, {selected.state} {selected.pincode}<br />{selected.phone}</span></p>
+              <button type="button" onClick={() => go(2)} className="text-[13px] font-semibold underline underline-offset-4">Change</button>
             </section>
 
             <section aria-label="Items" className="rounded-[20px] border bg-white p-4" style={{ borderColor: RULE }}>
@@ -340,7 +340,7 @@ export default function CheckoutPage() {
 
             <section aria-label="Payment" className="space-y-3">
               <h2 className="text-[13px] font-bold uppercase tracking-wide" style={{ color: MUTED }}>Payment Method</h2>
-              {([["online", "Pay Online", "UPI, cards and netbanking through Razorpay", CreditCard], ...(settings?.cod_enabled ? [["cod", "Cash On Delivery", settings.cod_fee ? `Pay when it arrives (+${INR(settings.cod_fee)})` : "Pay when it arrives", Banknote]] : [])] as [Method, string, string, typeof CreditCard][]).map(([m, title, sub, Icon]) => (
+              {([["online", "Pay Online", "UPI, cards and netbanking through Razorpay", CreditCard], ...(settings?.cod_enabled && q.cod_available !== false ? [["cod", "Cash On Delivery", settings.cod_fee ? `Pay when it arrives (+${INR(settings.cod_fee)})` : "Pay when it arrives", Banknote]] : [])] as [Method, string, string, typeof CreditCard][]).map(([m, title, sub, Icon]) => (
                 <label key={m} className="flex cursor-pointer items-center gap-3 rounded-2xl border-2 bg-white p-4" style={{ borderColor: method === m ? NAVY : RULE, backgroundColor: method === m ? IVORY : "#fff" }}>
                   <input type="radio" name="pay" checked={method === m} onChange={() => setMethod(m)} className="h-4 w-4 accent-[#0E1A33]" />
                   <Icon className="h-5 w-5" aria-hidden="true" />
@@ -348,6 +348,7 @@ export default function CheckoutPage() {
                 </label>
               ))}
             </section>
+            {settings?.cod_enabled && q.cod_available === false && <p className="text-[12.5px]" style={{ color: MUTED }}>Cash on delivery isn't available at {selected.pincode}.</p>}
             {settings?.returns_note && <p className="text-[12.5px]" style={{ color: MUTED }}>{settings.returns_note}</p>}
           </div>
           <div className="space-y-4">
@@ -359,7 +360,7 @@ export default function CheckoutPage() {
       )}
     </>,
     <>
-      {step === 2 ? bar(showCard ? "Deliver Here" : "Save And Continue", toPayment, false) : step === 3 ? bar(payLabel, pay, payDisabled) : null}
+      {step === 2 ? bar(formOpen ? "Save And Continue" : "Deliver Here", () => void toPayment(), book.loading || book.save.isPending) : step === 3 ? bar(payLabel, pay, payDisabled) : null}
       {offersOpen && <OffersSheet onClose={() => setOffersOpen(false)} onApply={applyCoupon} appliedCode={q?.coupon?.code} />}
     </>,
   );

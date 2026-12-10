@@ -166,7 +166,7 @@ def render_pdf(order: dict, inv: dict, data: dict) -> bytes:
     a = order["address"]
     pay = order["payment"]
     paid_text = {"online": "Paid online" if pay.get("status") in ("paid", "refunded") else "Online payment", "cod": "Cash on delivery"}.get(pay["method"], pay["method"])
-    meta = Table([[Paragraph("<b>Bill To / Ship To</b>", base), Paragraph("<b>Payment</b>", base)], [Paragraph(f"{a['name']}<br/>{a['line1']}{', ' + a['landmark'] if a.get('landmark') else ''}<br/>{a['city']}, {a['state']} {a['pincode']}<br/>Phone: {a['phone']}", base), Paragraph(paid_text + (f"<br/>Ref: {pay['razorpay_payment_id']}" if pay.get("razorpay_payment_id") else "") + (f"<br/>Place of supply: {a['state']} ({data['dest_code']})" if tax and data["dest_code"] else ""), base)]], colWidths=[W * 0.58, W * 0.42])
+    meta = Table([[Paragraph("<b>Bill To / Ship To</b>", base), Paragraph("<b>Payment</b>", base)], [Paragraph(f"{a['name']}<br/>{', '.join(x for x in (a.get('line1'), a.get('line2'), a.get('landmark')) if x)}<br/>{a['city']}, {a['state']} {a['pincode']}<br/>Phone: {a['phone']}", base), Paragraph(paid_text + (f"<br/>Ref: {pay['razorpay_payment_id']}" if pay.get("razorpay_payment_id") else "") + (f"<br/>Place of supply: {a['state']} ({data['dest_code']})" if tax and data["dest_code"] else ""), base)]], colWidths=[W * 0.58, W * 0.42])
     meta.setStyle(TableStyle([("VALIGN", (0, 0), (-1, -1), "TOP"), ("BOTTOMPADDING", (0, 0), (-1, 0), 3)]))
     story += [meta, Spacer(1, 6 * mm)]
 

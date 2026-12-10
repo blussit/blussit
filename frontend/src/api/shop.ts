@@ -123,6 +123,7 @@ export interface Quote {
   free_shipping_above: number;
   allowed_states: string[];
   delivery_error: string | null;
+  cod_available: boolean;
   issues: { id: string; message: string }[];
   can_order: boolean;
 }
@@ -149,11 +150,30 @@ export interface PublicOffer {
 export interface DeliveryAddress {
   name: string;
   phone: string;
+  alt_phone: string;
   line1: string;
+  line2: string;
   landmark: string;
   city: string;
   state: string;
   pincode: string;
+  address_type: "home" | "office";
+}
+
+/** A delivery address saved for shop orders (not a wash-booking address). */
+export interface SavedAddress extends DeliveryAddress {
+  id: string;
+  is_default: boolean;
+}
+
+export interface PincodeInfo {
+  pincode: string;
+  checked: boolean; // false when the courier couldn't be asked
+  deliverable: boolean;
+  cod: boolean;
+  city: string;
+  state: string | null;
+  message: string;
 }
 
 export interface Shipment {
@@ -254,6 +274,12 @@ export const shopApi = {
   askForHelp: (id: string, b: { topic: HelpTopic; message: string }) => apiClient.post<ApiSuccess<CustomerOrder>>(`/shop/orders/${id}/help`, b).then((r) => r.data.data),
   cancelOrder: (id: string, reason = "") => apiClient.post<ApiSuccess<CustomerOrder>>(`/shop/orders/${id}/cancel`, { reason }).then((r) => r.data.data),
   lastAddress: () => get<DeliveryAddress | null>("/shop/orders/last-address/me"),
+  pincode: (pin: string) => get<PincodeInfo>(`/shop/pincode/${pin}`),
+  addresses: () => get<SavedAddress[]>("/shop/addresses"),
+  addAddress: (b: DeliveryAddress & { is_default: boolean }) => apiClient.post<ApiSuccess<SavedAddress>>("/shop/addresses", b).then((r) => r.data.data),
+  updateAddress: (id: string, b: DeliveryAddress & { is_default: boolean }) => apiClient.put<ApiSuccess<SavedAddress>>(`/shop/addresses/${id}`, b).then((r) => r.data.data),
+  defaultAddress: (id: string) => apiClient.post<ApiSuccess<SavedAddress[]>>(`/shop/addresses/${id}/default`).then((r) => r.data.data),
+  deleteAddress: (id: string) => apiClient.delete<ApiSuccess<SavedAddress[]>>(`/shop/addresses/${id}`).then((r) => r.data.data),
   /** The bill as a PDF; fetched with the sign-in token, then saved by the browser. */
   invoice: async (id: string): Promise<{ blob: Blob; filename: string }> => {
     const r = await apiClient.get(`/shop/orders/${id}/invoice`, { responseType: "blob" });

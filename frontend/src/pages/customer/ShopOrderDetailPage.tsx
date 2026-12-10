@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { streetLine } from "../../lib/shopAddress";
 import { Link, useParams, useSearchParams } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { CheckCircle2, Download, MapPin, RotateCcw, Star, Wallet } from "lucide-react";
@@ -107,7 +108,7 @@ export default function ShopOrderDetailPage() {
               <MapPin className="mt-0.5 h-[18px] w-[18px] shrink-0 text-[#5F6878]" aria-hidden="true" />
               <div className="text-sm">
                 <h2 className="font-display text-sm font-bold text-[#0E1A33]">Delivery Address</h2>
-                <p className="mt-1 text-[#3A4456]">{o.address.name} · {o.address.phone}<br />{o.address.line1}{o.address.landmark ? `, ${o.address.landmark}` : ""}<br />{o.address.city}, {o.address.state} {o.address.pincode}</p>
+                <p className="mt-1 text-[#3A4456]">{o.address.name} · {o.address.phone}<br />{streetLine(o.address)}<br />{o.address.city}, {o.address.state} {o.address.pincode}</p>
               </div>
             </div>
             <div className="flex gap-3 border-t border-[#EEF2F7] pt-4">
