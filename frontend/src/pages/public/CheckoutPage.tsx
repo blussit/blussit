@@ -351,8 +351,9 @@ export default function CheckoutPage() {
             {settings?.cod_enabled && q.cod_available === false && <p className="text-[12.5px]" style={{ color: MUTED }}>Cash on delivery isn't available at {selected.pincode}.</p>}
             {settings?.returns_note && <p className="text-[12.5px]" style={{ color: MUTED }}>{settings.returns_note}</p>}
           </div>
-          <div className="space-y-4">
-            {priceCol}
+          {/* Price and button stick as one block; if only the card stuck, the button would scroll up over it. */}
+          <div className="space-y-4 md:sticky md:top-24 md:self-start">
+            <PriceDetails q={q} count={count} />
             <button type="button" onClick={pay} disabled={payDisabled} className="btn-gold hidden min-h-[52px] w-full items-center justify-center rounded-xl text-[16px] font-bold disabled:opacity-60 md:flex" style={{ color: NAVY }}>{payLabel}</button>
             <p className="flex items-center justify-center gap-1.5 text-center text-[12.5px]" style={{ color: MUTED }}><ShieldCheck className="h-4 w-4" aria-hidden="true" />Your bill is in My Orders once the order is delivered.</p>
           </div>
