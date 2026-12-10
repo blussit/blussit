@@ -8,6 +8,7 @@ scans move the order on to Shipped and Delivered. A parcel coming back is only f
 the admin's decision.
 """
 import logging
+import math
 from datetime import datetime, timedelta, timezone
 from typing import Optional
 
@@ -23,6 +24,7 @@ from app.services import delhivery_service as delhivery
 from app.services.delhivery_service import CourierError
 from app.services.shop_catalog_service import ShopCatalogService, now
 from app.services.shop_label_service import build_label
+from app.utils.timezone import from_stored
 
 logger = logging.getLogger(__name__)
 
@@ -33,6 +35,7 @@ BACKOFF_MINUTES = (1, 5, 15, 60)
 TRACK_EVERY = timedelta(minutes=30)
 STUCK_AFTER = timedelta(minutes=5)
 BATCH = 50  # waybills per tracking call
+EWAY_BILL_FROM = 50_000  # rupees: Delhivery needs an e-way bill number from here up, which the shop does not collect
 IST = timezone(timedelta(hours=5, minutes=30))
 
 
@@ -129,15 +132,17 @@ class ShopCourierService:
         shipment = {
             "name": courier_text(a["name"]), "add": courier_text(", ".join(x for x in (a.get("line1"), a.get("line2"), a.get("landmark")) if x)),
             "pin": a["pincode"], "city": a["city"], "state": a["state"], "country": "India", "phone": a["phone"], "address_type": a.get("address_type") or "home",
-            "order": ref, "order_date": order["created_at"].strftime("%Y-%m-%d %H:%M:%S"),
+            "order": ref, "order_date": from_stored(order["created_at"]).strftime("%Y-%m-%d %H:%M:%S"),
             "payment_mode": "COD" if cod else "Prepaid", "cod_amount": order["total"] if cod else 0, "total_amount": order["total"],
             "products_desc": courier_text(", ".join(f"{i['name']} {i.get('size_label') or ''} x{i['qty']}" for i in order["items"]))[:200],
             "quantity": str(sum(i["qty"] for i in order["items"])), "weight": str(parcel["weight_grams"]),
-            "shipment_length": parcel["length_cm"], "shipment_width": parcel["width_cm"], "shipment_height": parcel["height_cm"], "shipping_mode": "Surface",
+            "shipment_length": math.ceil(parcel["length_cm"]), "shipment_width": math.ceil(parcel["width_cm"]), "shipment_height": math.ceil(parcel["height_cm"]),  # whole cm "shipping_mode": "Surface",
             "seller_name": courier_text(cfg.get("legal_name") or "Blussit"), "seller_add": courier_text(cfg.get("address") or ""),
             "seller_gst_tin": cfg.get("gstin") or "", "hsn_code": parcel.get("hsn_code") or "", "seller_inv": ((order.get("invoice") or {}).get("number")) or order["order_no"],
         }
-        return {k: v for k, v in shipment.items() if v != ""}  # nothing blank: only the details the shop has
+        # Nothing blank (only the details the shop has), and every text in the form the courier accepts.
+        cleaned = {k: courier_text(v) if isinstance(v, str) else v for k, v in shipment.items()}
+        return {k: v for k, v in cleaned.items() if v != ""}
 
     # ───────────── book ─────────────
     async def book(self, order_id: str, override: Optional[CourierParcel] = None) -> None:
@@ -154,6 +159,8 @@ class ShopCourierService:
             raise ConflictException("This order is already booked with Delhivery")
         if not booking and (order.get("shipment") or {}).get("tracking_no"):
             raise ConflictException("This order already has a tracking number. Clear it first if you want Delhivery to book it")
+        if order["total"] >= EWAY_BILL_FROM:
+            raise BadRequestException("Parcels worth ₹50,000 or more need an e-way bill. Book this one in Delhivery One.")
         ref = booking.get("ref") or first_reference(order)
         claimed = await self.db.shop_orders.find_one_and_update(
             {"_id": order["_id"], "status": order["status"], "courier_booking.state": {"$nin": ["booking", "booked", "cancel_queued", "cancel_failed"]}},
@@ -289,6 +296,17 @@ class ShopCourierService:
 
             await ShopOrderService(self.db)._tell_customer(claimed, to)
         return 1 if claimed else 0
+
+    async def check_before_cancel(self, order: dict) -> dict:
+        """The latest from the courier before an order is cancelled: a parcel picked up since the last check must not be
+        cancelled and refunded as if it were still here. If Delhivery can't be asked, what we know stands."""
+        if (order.get("courier_booking") or {}).get("state") != "booked" or order["status"] not in BOOKABLE:
+            return order
+        try:
+            await self.sync([order])
+        except CourierError as exc:
+            logger.warning("Could not check %s before cancelling: %s", order["order_no"], exc.message)
+        return await self._order(str(order["_id"]))
 
     async def refresh(self, order_id: str) -> None:
         order = await self._order(order_id)

@@ -410,6 +410,7 @@ class ShopOrderService:
         order = await self.db.shop_orders.find_one({"_id": _oid(order_id)})
         if not order or (customer_id and order["customer_id"] != customer_id):
             raise NotFoundException("Order not found")
+        order = await ShopCourierService(self.db).check_before_cancel(order)
         allowed = ("pending_payment", "confirmed") if actor == "customer" else ("pending_payment", "confirmed", "packed")
         if order["status"] not in allowed:
             raise ConflictException("This order can no longer be cancelled" if order["status"] != "cancelled" else "This order is already cancelled")

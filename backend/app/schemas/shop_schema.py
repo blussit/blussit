@@ -317,9 +317,14 @@ class CartLine(BaseModel):
     qty: int = Field(ge=1, le=10)
 
 
+_PLAIN = str.maketrans({"\u2018": "'", "\u2019": "'", "\u201c": "'", "\u201d": "'", "\u2013": "-", "\u2014": "-", "\u2026": "..."})
+
+
 def courier_text(value: str) -> str:
     """Address text as the courier accepts it. Delhivery rejects & # % ; and backslash, so the usual ones are spelt out
     ("#12" -> "No. 12") rather than refusing what the customer typed. < and > are dropped (they would break the bill)."""
+    value = value.translate(_PLAIN)  # a phone keyboard's curly quotes and long dashes
+    value = value.replace('"', "'")  # a double quote travels as a backslash, which the courier rejects
     value = re.sub(r"(?i)\bno\.?\s*#", "No. ", value)
     value = value.replace("&", " and ").replace("#", " No. ")
     value = re.sub(r"[%;\\<>]", " ", value)
@@ -343,6 +348,13 @@ class DeliveryAddress(BaseModel):
     @classmethod
     def _clean(cls, v):
         return courier_text(v) if isinstance(v, str) else v
+
+    @field_validator("name", "line1", "line2", "landmark", "city")
+    @classmethod
+    def _english(cls, v: str):
+        if any(ord(ch) > 0x24F for ch in v):  # beyond Latin letters: it would print as blank boxes on the label
+            raise ValueError("Please type the address in English letters")
+        return v
 
 
 class SavedAddressWrite(DeliveryAddress):

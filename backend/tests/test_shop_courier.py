@@ -1,7 +1,7 @@
 """Delhivery booking for shop orders, against a pretend courier: queue and book, parcel maths, retries without double
 booking, tracking that moves the order on, cancellation, label, pickup and the admin's new-order alert."""
 import re
-from datetime import timedelta
+from datetime import datetime, timedelta, timezone
 
 import pytest
 from bson import ObjectId
@@ -366,3 +366,55 @@ async def test_low_wallet_balance_is_said_in_plain_words(monkeypatch):
     with pytest.raises(dlv.CourierError) as err:
         await dlv.create_shipment({"order": "X"}, "Priyanshu")
     assert "wallet is low on balance" in err.value.message and not err.value.retry
+
+
+async def test_payload_follows_the_courier_rules(db, courier, monkeypatch):
+    async with _client() as c:
+        ah, ch, p = await _setup(c, db, name='ZT Towel 16" “Soft” – 2 pack', length_cm=7.6, width_cm=7.2, height_cm=22.9)
+        await _cod(c, ch, p)
+        await ShopCourierService(db).sweep()
+        sent = courier.booked[0][0]
+        assert (sent["shipment_length"], sent["shipment_width"], sent["shipment_height"]) == (8, 8, 23)  # whole cm, never smaller
+        assert sent["products_desc"].startswith("ZT Towel 16' 'Soft' - 2 pack")
+        placed = datetime.strptime(sent["order_date"], "%Y-%m-%d %H:%M:%S")
+        india = datetime.now(timezone(timedelta(hours=5, minutes=30))).replace(tzinfo=None)
+        assert abs((india - placed).total_seconds()) < 600  # Indian time
+
+    wire: dict = {}
+
+    async def capture(method, path, **kwargs):
+        wire.update(kwargs["data"])
+        return {"success": True, "packages": [{"status": "Success", "waybill": "1"}]}
+
+    monkeypatch.undo()
+    monkeypatch.setattr(dlv, "_call", capture)
+    await dlv.create_shipment({**sent, "name": "Zoë"}, "Priyanshu")
+    assert wire["format"] == "json" and "\\" not in wire["data"]  # not one backslash goes to the courier
+
+
+async def test_very_costly_parcel_is_not_booked_without_an_eway_bill(db, courier):
+    async with _client() as c:
+        ah, ch, p = await _setup(c, db, auto=False)
+        order = await _cod(c, ch, p)
+        await db.shop_orders.update_one({"_id": ObjectId(order["id"])}, {"$set": {"total": 60000}})
+        r = await c.post(f"{ORDERS}/{order['id']}/courier/book", headers=ah, json={})
+        assert r.status_code == 400 and "e-way bill" in r.json()["message"] and courier.booked == []
+
+
+async def test_cancel_checks_the_courier_first(db, courier):
+    async with _client() as c:
+        ah, ch, p = await _setup(c, db)
+        order = await _cod(c, ch, p)
+        await ShopCourierService(db).sweep()
+        courier.say("WB0001", "In Transit", "UD")  # picked up since the last check
+        r = await c.post(f"/api/v1/shop/orders/{order['id']}/cancel", headers=ch, json={})
+        assert r.status_code == 409 and courier.cancelled == []
+        assert (await _get(c, ah, order))["status"] == "shipped"
+
+
+async def test_address_must_be_in_english_letters(db):
+    ch, _ = await _customer_headers(db)
+    async with _client() as c:
+        assert (await c.post("/api/v1/shop/addresses", headers=ch, json={**MP, "name": "प्रियांशु"})).status_code == 422
+        ok = await c.post("/api/v1/shop/addresses", headers=ch, json={**MP, "line2": "St. Mary’s Road – Gate “2”"})
+        assert ok.status_code == 200 and ok.json()["data"]["line2"] == "St. Mary's Road - Gate '2'"

@@ -106,7 +106,7 @@ async def _call(method: str, path: str, **kwargs) -> dict:
 
 async def create_shipment(shipment: dict, pickup_location: str) -> str:
     """Books one parcel and returns its waybill (tracking) number."""
-    data = json.dumps({"shipments": [shipment], "pickup_location": {"name": pickup_location}})
+    data = json.dumps({"shipments": [shipment], "pickup_location": {"name": pickup_location}}, ensure_ascii=False)
     body = await _call("POST", "/api/cmu/create.json", data={"format": "json", "data": data})
     package = (body.get("packages") or [{}])[0]
     if package.get("status") == "Success" and package.get("waybill"):

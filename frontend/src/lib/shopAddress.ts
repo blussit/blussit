@@ -16,6 +16,8 @@ export function addressErrors(f: DeliveryAddress): Partial<Record<keyof Delivery
     phone: isMobile(f.phone) ? undefined : "Enter a valid 10-digit mobile number",
     alt_phone: f.alt_phone && !isMobile(f.alt_phone) ? "Enter a valid 10-digit number, or leave it empty" : undefined,
   };
+  // The courier's label prints English letters only.
+  for (const k of ["name", "line1", "line2", "landmark", "city"] as const) if (/[^\u0000-\u024F\u2018\u2019\u201C\u201D\u2013\u2014\u2026]/.test(f[k])) errors[k] = "Please type in English letters";
   return Object.fromEntries(Object.entries(errors).filter(([, v]) => v));
 }
 
