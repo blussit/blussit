@@ -518,11 +518,10 @@ export default function CustomerDashboardPage() {
   return (
     <div className="space-y-6 lg:space-y-8">
       <section className="min-w-0">
-        <p className="text-[15px] text-[#5F6878]">{greetingIST()},</p>
-        <h1 className="mt-0.5 truncate font-display text-[28px] font-bold leading-tight text-[#0E1A33] lg:text-[32px]">
-          {firstName || "there"} <span aria-hidden>👋</span>
+        <h1 className="truncate font-display text-[20px] font-bold leading-snug text-[#0E1A33] lg:text-[24px]">
+          <span className="font-medium text-[#5F6878]">{greetingIST()},</span> {firstName || "there"} <span aria-hidden>👋</span>
         </h1>
-        <p className="mt-1 text-[15px] text-[#5F6878]">Your car deserves some care today.</p>
+        <p className="text-[13px] text-[#5F6878]">Your car deserves some care today.</p>
       </section>
 
       {purchase.note && (

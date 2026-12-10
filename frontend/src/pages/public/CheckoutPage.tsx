@@ -16,6 +16,7 @@ import { ShopProductArt } from "../../components/shop/ShopProductArt";
 import { Stepper } from "../../components/shop/ProductCard";
 import { useInApp } from "../../components/shop/ShopFrame";
 import { MandatoryGates } from "../../components/shared/MandatoryGates";
+import { BrandLogo } from "../../components/customer/BrandLogo";
 import { INR } from "../../components/public/landing/shared";
 import { IVORY, MUTED, NAVY, RULE, SERIF } from "../../components/shop/tokens";
 import { useCart } from "../../context/CartContext";
@@ -143,7 +144,7 @@ export default function CheckoutPage() {
         {head}
         <header className="sticky top-0 z-30 border-b bg-white" style={{ borderColor: RULE }}>
           <div className="mx-auto flex h-16 max-w-[1320px] items-center gap-5 px-4 sm:px-6">
-            <Link to="/" aria-label="Blussit home"><img src="/img/blussit-logo-480.webp" alt="BLUSSIT" className="h-6 w-auto" /></Link>
+            <BrandLogo />
             <Link to="/products" className="ml-auto text-[13.5px] font-semibold underline-offset-4 hover:underline">Continue Shopping</Link>
             {isCustomer && <Link to="/app/shop/orders" className="hidden text-[13.5px] font-semibold underline-offset-4 hover:underline sm:block">My Orders</Link>}
             {isCustomer && <Link to="/app" className="hidden rounded-full border px-3.5 py-1.5 text-[13.5px] font-semibold sm:block" style={{ borderColor: RULE }}>Dashboard</Link>}

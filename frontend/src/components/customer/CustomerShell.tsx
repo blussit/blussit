@@ -16,6 +16,7 @@ import { Helmet } from "react-helmet-async";
 import { Bell, Building2, CalendarDays, CarFront, Gift, Heart, Home, LifeBuoy, LogOut, Package, Plus, Store, Tag, User as UserIcon, Wallet, type LucideIcon, Truck } from "lucide-react";
 import { MandatoryGates } from "../shared/MandatoryGates";
 import { CityButton } from "./city/CityButton";
+import { BrandLogo } from "./BrandLogo";
 import { notificationApi, subscriptionApi } from "../../api/engagement";
 import { isSocietyPass, societyPassPath } from "../../lib/passState";
 import { useSocietyEnabled } from "../../hooks/useFeatures";
@@ -185,9 +186,9 @@ export function CustomerShell({ children }: { children: ReactNode }) {
       </Helmet>
       {/* Desktop sidebar */}
       <aside className="fixed inset-y-0 left-0 z-40 hidden w-[248px] flex-col border-r border-[#E4E9F1] bg-white lg:flex">
-        <Link to="/" className="flex h-16 shrink-0 items-center px-6" aria-label="Blussit home">
-          <img src="/img/blussit-logo-480.webp" alt="BLUSSIT" className="h-auto w-[132px] object-contain object-left" />
-        </Link>
+        <div className="flex h-16 shrink-0 items-center px-6">
+          <BrandLogo />
+        </div>
         <div className="px-4 pb-2 pt-1">
           <Link to="/app/book" className="flex h-11 w-full items-center justify-center gap-2 rounded-xl bg-[#0A66F0] text-sm font-semibold text-white shadow-[0_8px_18px_-8px_rgba(10,102,240,0.55)] transition-colors hover:bg-[#0857D0]">
             <Plus className="h-4 w-4" /> Book A Wash
@@ -222,9 +223,7 @@ export function CustomerShell({ children }: { children: ReactNode }) {
       <div className="lg:pl-[248px]">
         {/* Top bar */}
         <header className="sticky top-0 z-30 flex h-14 items-center justify-between gap-3 border-b border-[#E4E9F1] bg-white/95 px-4 backdrop-blur sm:px-6 lg:h-16 lg:px-10">
-          <Link to="/app" className="flex min-h-10 items-center lg:hidden" aria-label="Blussit home">
-            <img src="/img/blussit-logo-480.webp" alt="BLUSSIT" className="h-auto w-[96px] object-contain" />
-          </Link>
+          <BrandLogo className="lg:hidden" />
           <div className="hidden lg:block" />
           <div className="flex items-center gap-1.5 sm:gap-2.5">
             <CityButton />
