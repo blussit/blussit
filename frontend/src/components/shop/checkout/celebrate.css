@@ -1,0 +1,39 @@
+/* Transform and opacity only, so it stays smooth on modest phones. */
+.celebrate-icon { animation: celebrate-in 0.7s ease-out both; }
+
+@keyframes celebrate-in {
+  from { opacity: 0; transform: translate3d(-28px, 0, 0); }
+  70% { opacity: 1; transform: translate3d(3px, 0, 0); }
+  to { opacity: 1; transform: none; }
+}
+
+.celebrate-pill { animation: celebrate-pill 2.6s ease both; }
+
+@keyframes celebrate-pill {
+  0% { opacity: 0; transform: translate3d(0, -14px, 0) scale(0.92); }
+  10%, 85% { opacity: 1; transform: none; }
+  100% { opacity: 0; transform: translate3d(0, -10px, 0); }
+}
+
+.celebrate-spark {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 7px;
+  height: 7px;
+  margin: -3.5px;
+  border-radius: 2px;
+  background: #f5b800;
+  opacity: 0;
+  animation: celebrate-spark 0.9s 0.15s ease-out both;
+}
+
+@keyframes celebrate-spark {
+  0% { opacity: 1; transform: rotate(var(--turn)) translate3d(0, 0, 0) scale(0.6); }
+  100% { opacity: 0; transform: rotate(var(--turn)) translate3d(0, -64px, 0) scale(1); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .celebrate-spark { display: none; }
+  .celebrate-icon, .celebrate-pill { animation: none; }
+}

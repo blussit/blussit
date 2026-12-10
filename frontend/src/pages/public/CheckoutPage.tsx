@@ -2,11 +2,11 @@ import { lazy, Suspense, useEffect, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { Helmet } from "react-helmet-async";
-import { ArrowLeft, Banknote, CreditCard, ShieldCheck } from "lucide-react";
+import { ArrowLeft, BadgePercent, Banknote, CreditCard, ShieldCheck } from "lucide-react";
 import { CheckoutLogin } from "../../components/shop/checkout/CheckoutLogin";
 import { ProductPanel, ProductStrip } from "../../components/shop/checkout/AddMoreProducts";
 import { CouponStrip } from "../../components/shop/checkout/CouponStrip";
-import { CouponCelebration } from "../../components/shop/checkout/CouponCelebration";
+import { CelebratePill } from "../../components/shop/checkout/CelebratePill";
 import { FreeDeliveryBar } from "../../components/shop/checkout/FreeDeliveryBar";
 import { DeliverTo } from "../../components/shop/checkout/DeliverTo";
 import { PriceDetails } from "../../components/shop/checkout/PriceDetails";
@@ -251,7 +251,7 @@ export default function CheckoutPage() {
           </div>
         </div>
       )}
-      {won && <CouponCelebration code={won.code} saved={won.discount} onDone={() => setCheer("")} />}
+      {won && <CelebratePill key={won.code} icon={BadgePercent} onDone={() => setCheer("")}>{INR(won.discount)} Saved With {won.code}</CelebratePill>}
       {offersOpen && <OffersSheet onClose={() => setOffersOpen(false)} onApply={applyCoupon} appliedCode={q?.coupon?.code} cart={q?.coupons ?? []} />}
     </>
   );
