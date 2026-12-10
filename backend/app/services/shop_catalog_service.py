@@ -24,8 +24,9 @@ from app.utils.text import slugify
 
 DEFAULT_SETTINGS: dict[str, Any] = {
     "legal_name": "Blussit",
-    "address": "",
-    "phone": "",
+    # Printed on bills and as the return address on shipping labels; the same place Delhivery picks up from.
+    "address": "88, Star building, Shivampuri colony, Bhawarkuwa, Indore, Madhya Pradesh, IN, 452001",
+    "phone": "9302964803",
     "email": "",
     "gstin": None,  # no GSTIN yet: bills are plain invoices; setting this switches them to tax invoices
     "invoice_prefix": "BLS",
@@ -39,7 +40,7 @@ DEFAULT_SETTINGS: dict[str, Any] = {
     "default_low_stock_threshold": 5,
     "delivery_states": [],  # only used once a GSTIN is saved; empty = all of India
     "courier_auto_book": False,  # real, chargeable bookings: the admin switches it on
-    "pickup_location_name": "",
+    "pickup_location_name": "Priyanshu",  # exactly as registered in Delhivery; auto booking stays off until switched on
     "default_box_length_cm": 15,
     "default_box_width_cm": 10,
     "default_box_height_cm": 10,

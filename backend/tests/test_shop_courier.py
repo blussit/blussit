@@ -161,7 +161,11 @@ async def test_switch_off_means_book_by_hand_with_your_own_box(db, courier):
 
 async def test_auto_booking_needs_a_pickup_name(db):
     async with _client() as c:
-        r = await c.put("/api/v1/admin/shop/settings", headers=await _admin(db), json={"courier_auto_book": True})
+        ah = await _admin(db)
+        s = (await c.get("/api/v1/admin/shop/settings", headers=ah)).json()["data"]
+        assert s["pickup_location_name"] == "Priyanshu" and s["courier_auto_book"] is False and "452001" in s["address"]
+        await _set(c, ah, pickup_location_name="")
+        r = await c.put("/api/v1/admin/shop/settings", headers=ah, json={"courier_auto_book": True})
         assert r.status_code == 400 and "pickup location" in r.json()["message"]
 
 
