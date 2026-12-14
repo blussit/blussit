@@ -5,13 +5,15 @@ import { catalogApi, vehicleTypeApi } from "../../api/catalog";
 import { adminCatalogApi, analyticsApi } from "../../api/admin";
 import { Badge, Button, DataTable, ErrorState, Input, Modal, Select, Spinner } from "../../components/ui";
 import { ImageUploader } from "../../components/admin/ImageUploader";
+import { UploadedPicker } from "../../components/admin/UploadedPicker";
+import { CityPricingEditor } from "../../components/admin/CityPricingEditor";
 import { ServiceIncludesPicker, tilesFromDescription } from "../../components/admin/ServiceIncludesPicker";
 import { getErrorMessage } from "../../lib/api-client";
 import { toTitle } from "../../lib/titleCase";
 import { useVehicleTypeNames } from "../../lib/vehicleTypeNames";
 import { useConfirm } from "../../context/ConfirmContext";
 import { useToast } from "../../context/ToastContext";
-import type { Service, VehicleType } from "../../types";
+import type { Service, VehicleType, CityPrice } from "../../types";
 
 function Stat({ label, value, tone, icon }: { label: string; value: number | string; tone?: "error"; icon?: ReactNode }) {
   return (
@@ -50,6 +52,7 @@ const emptyForm = {
   exclude_item_ids: [] as string[],
   /** Old description lines no library tile matched: kept so saving never drops them. */
   extra_lines: [] as string[],
+  city_pricing: {} as Record<string, CityPrice>,
 };
 
 function toNumberMap(input: Record<string, string>): Record<string, number> {
@@ -130,6 +133,7 @@ export default function AdminServicesPage() {
     vehicle_type_discounted_prices: selectedOnly(form.vehicle_type_discounted_prices),
     original_price: form.original_price ? Number(form.original_price) : null,
     vehicle_type_original_prices: selectedOnly(form.vehicle_type_original_prices),
+    city_pricing: form.city_pricing,
     is_addon: form.is_addon,
     is_waterless: form.is_waterless,
     variant_group: form.variant_group.trim() || null,
@@ -224,6 +228,7 @@ export default function AdminServicesPage() {
       vehicle_type_discounted_prices: discMap,
       original_price: service.original_price != null ? String(service.original_price) : "",
       vehicle_type_original_prices: origMap,
+      city_pricing: service.city_pricing ?? {},
       is_addon: !!service.is_addon,
       is_waterless: !!service.is_waterless,
       variant_group: service.variant_group || "",
@@ -377,7 +382,7 @@ export default function AdminServicesPage() {
           }}
         >
           <Input label="Category Name" value={catName} onChange={(e) => setCatName(e.target.value)} required />
-          <ImageUploader label="Category Picture (Optional)" value={catImage} onChange={setCatImage} upload={adminCatalogApi.uploadImage} />
+          <ImageUploader fromUploaded label="Category Picture (Optional)" value={catImage} onChange={setCatImage} upload={adminCatalogApi.uploadImage} />
           <Button type="submit" className="w-full" isLoading={createCategoryMutation.isPending}>
             {editingCatId ? "Save Changes" : "Add Category"}
           </Button>
@@ -494,6 +499,7 @@ export default function AdminServicesPage() {
                   )}
                 </button>
                 {form.image && <p className="mt-1 text-xs text-[var(--color-text-secondary)]">Click or tap the photo to replace it.</p>}
+                <UploadedPicker value={form.image} onPick={(url) => setForm((f) => ({ ...f, image: url }))} />
               </div>
               <ServiceIncludesPicker
                 library={library}
@@ -715,6 +721,20 @@ export default function AdminServicesPage() {
               </div>
             </div>
           )}
+
+          <CityPricingEditor
+            value={form.city_pricing}
+            onChange={(city_pricing) => setForm((f) => ({ ...f, city_pricing }))}
+            types={(vehicleTypes || []).filter((t) => !form.vehicle_types.length || form.vehicle_types.includes(t.id))}
+            primary={{
+              price: Number(form.price) || null,
+              discounted_price: form.discounted_price ? Number(form.discounted_price) : null,
+              original_price: form.original_price ? Number(form.original_price) : null,
+              vehicle_type_prices: selectedOnly(form.vehicle_type_prices),
+              vehicle_type_discounted_prices: selectedOnly(form.vehicle_type_discounted_prices),
+              vehicle_type_original_prices: selectedOnly(form.vehicle_type_original_prices),
+            }}
+          />
 
           {error && <p className="text-sm text-[var(--color-error)]">{error}</p>}
           <Button type="submit" className="w-full" isLoading={createServiceMutation.isPending || updateServiceMutation.isPending}>

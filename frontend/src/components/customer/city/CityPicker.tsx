@@ -32,7 +32,7 @@ export function CityPicker({ open, onClose, onPicked }: { open: boolean; onClose
   const [phone, setPhone] = useState("");
   const number = known.length === 10 ? known : phone;
   const ask = useMutation({
-    mutationFn: (wanted: string) => coverageLeadPublicApi.capture({ name: user?.full_name || "Customer", phone: number, pincode: "", city_area: wanted, service_interest: "Wants washes in their city" }),
+    mutationFn: (wanted: string) => coverageLeadPublicApi.capture({ name: user?.full_name || "Website visitor", phone: number, pincode: "", city_area: wanted, service_interest: "Wants washes in their city" }),
   });
   // With `onPicked` the caller decides what happens next; otherwise choosing a city just closes the box.
   const pick = (name: string) => save.mutate(name, { onSuccess: () => { if (onPicked) onPicked(name); else onClose(); } });

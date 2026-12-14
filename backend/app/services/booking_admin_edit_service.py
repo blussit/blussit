@@ -46,6 +46,7 @@ from app.core.exceptions import BadRequestException, ForbiddenException, NotFoun
 from app.models.enums import BookingStatus, CustomerWalletEntryKind as Kind, NotificationType
 from app.schemas.booking_schema import BookingRescheduleRequest
 from app.services import booking_money as bm
+from app.services.city_pricing import center_city
 from app.services.booking_adjust_service import (
     EPSILON, BookingAdjustService, StaleBooking, booking_version, discountable_rupees, money_snapshot, payback_cap,
 )
@@ -377,6 +378,7 @@ class BookingAdminEditService:
                 customer_id=customer_id, services=cplan["services"], quantities=cplan["quantities"], combo=cplan["combo"],
                 vehicle_type=cplan["vehicle_type"], vehicle_id=cplan["vehicle_id"], first_time_eligible=first_time,
                 subscription_id=None, coupon_code=None, scheduled_date=car.get("scheduled_date"),
+                city=center_city(plan.new_center) or await svc._city_of_booking(car),
             )
             subtotal, coupon_discount = float(priced["subtotal"]), 0.0
             if car.get("coupon_code") and not p.remove_coupon:
@@ -545,14 +547,14 @@ class BookingAdminEditService:
                 for cid, car in fresh.items():
                     if car.get("status") in (BookingStatus.CANCELLED.value, BookingStatus.COMPLETED.value):
                         continue
-                    sets[cid].update({"service_center_id": center_id})
+                    sets[cid].update({"service_center_id": center_id, **({"service_city": center_city(plan.new_center)} if plan.new_center else {})})
                     if car.get("status") in (BookingStatus.ASSIGNED.value,):
                         sets[cid].update({"captain_id": None, "status": BookingStatus.PENDING.value, "assigned_at": None, "estimated_start_at": None})
             else:
                 for cid in visit_ids:
                     if (fresh.get(cid) or {}).get("status") == BookingStatus.COMPLETED.value:
                         continue  # a finished job never changes center
-                    sets[cid].update({"service_center_id": center_id})
+                    sets[cid].update({"service_center_id": center_id, **({"service_city": center_city(plan.new_center)} if plan.new_center else {})})
 
         # -- captain
         wallet_move = None

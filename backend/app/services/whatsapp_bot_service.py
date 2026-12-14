@@ -53,6 +53,8 @@ from app.repositories.booking_repository import BookingRepository
 from app.repositories.catalog_repository import ServiceRepository
 from app.repositories.user_repository import UserRepository
 from app.repositories.vehicle_repository import VehicleRepository
+from app.services.city_pricing import CityCatalogue, center_city, city_key, served_cities
+from app.services.coverage_lead_service import CoverageLeadService
 from app.services.auth_service import AuthService
 from app.repositories.vehicle_type_repository import VehicleTypeRepository
 from app.schemas.booking_schema import BookingCancelRequest, BookingRescheduleRequest, QuickBookingLine, QuickBookingRequest
@@ -102,7 +104,7 @@ _LIVE_STATUSES = ["awaiting_payment", "pending", "assigned", "captain_on_the_way
 
 # A new booking being built (vehicle type -> confirm). Free-text questions
 # asked here are answered and the same step is offered again, never lost.
-_DRAFT_STATES = {"q_type", "q_service", "q_plan", "q_extras_ask", "q_extras", "q_address", "await_location", "await_addr_pincode", "q_when", "confirm", "q_coupon"}
+_DRAFT_STATES = {"q_city", "await_city", "q_type", "q_service", "q_plan", "q_extras_ask", "q_extras", "q_address", "await_location", "await_addr_pincode", "q_when", "confirm", "q_coupon"}
 # Price-lookup taps (vehicle type -> service -> that price). Stateless: every id carries
 # its own context, so they work from any point of the chat.
 _PRICE_PREFIXES = ("pt:", "ps:", "pbook:", "ptypes")
@@ -153,7 +155,7 @@ class WhatsAppBotService:
         self.users = UserRepository(db)
         self.vehicles = VehicleRepository(db)
         self.addresses = AddressRepository(db)
-        self.services = ServiceRepository(db)
+        self.services = CityCatalogue(ServiceRepository(db))  # priced as the chat's city sells it
         self.vehicle_types = VehicleTypeRepository(db)
         self.bookings = BookingRepository(db)
         self.booking_service = BookingService(db)
@@ -610,6 +612,7 @@ class WhatsAppBotService:
 
         state = convo.get("state")
         data = convo.get("data") or {}
+        self.services.city = await self._city_for(data, customer_id)
 
         # Stateless payment buttons ("pay:online:<id>" / "pay:cash:<id>") —
         # sent right after a booking confirms, but honored whenever tapped,
@@ -653,7 +656,7 @@ class WhatsAppBotService:
         # cancel, timing, a typed car type or "yes") BEFORE the state
         # machine's fallback — and without losing the booking in progress.
         # A coupon code is the one free-text answer taken as-is.
-        if kind == "text" and state != "q_coupon":
+        if kind == "text" and state not in ("q_coupon", "q_city", "await_city"):
             if await self._on_free_text(wa_id, phone, customer_id, state, data, str(value)):
                 return
 
@@ -666,6 +669,8 @@ class WhatsAppBotService:
 
         handler = {
             "menu": self._on_menu,
+            "q_city": self._on_city,
+            "await_city": self._on_city,
             "q_type": self._on_type,
             "q_service": self._on_service,
             "q_plan": self._on_plan,
@@ -1292,6 +1297,9 @@ class WhatsAppBotService:
         try:
             if state in (None, "menu"):
                 await self._send_menu(wa_id, phone)
+            elif state in ("q_city", "await_city"):
+                data.pop("city", None)
+                await self._ask_city(wa_id, phone, data, data.get("then") or "type")
             elif state == "q_type":
                 await self._start_type_step(wa_id, phone, customer_id, data)
             elif state == "q_service":
@@ -1654,9 +1662,64 @@ class WhatsAppBotService:
         name = service.get("name") or "Service"
         return name.split("(")[0].strip() if service.get("variant_group") else name
 
+    # -- which city: asked first, once washes are offered in more than one --
+
+    async def _city_for(self, data: dict, customer_id: str | None) -> str:
+        """The chat's chosen city; the only served city; else the one saved on the account."""
+        if data.get("city"):
+            return data["city"]
+        served = await served_cities(self.db)
+        if len(served) == 1:
+            return served[0]
+        user = await self.users.find_by_id(customer_id) if customer_id else None
+        saved = city_key((user or {}).get("preferred_city"))
+        return next((c for c in served if city_key(c) == saved), "")
+
+    async def _ask_city(self, wa_id, phone, data, then: str) -> bool:
+        """True = the question went out and the caller stops here. With one served city there is nothing to choose."""
+        served = await served_cities(self.db)
+        if data.get("city") or len(served) < 2:
+            return False
+        data["then"] = then
+        rows = [{"id": f"city:{c}", "title": _short(c)} for c in served[:9]]
+        rows.append({"id": "city:other", "title": "My City Isn't Listed"})
+        await self.wa.send_list(phone, "Which city are you in? 📍", "Choose City", rows)
+        await self._set_state(wa_id, "q_city", data)
+        return True
+
+    async def _on_city(self, wa_id, phone, customer_id, data, kind, value):
+        typed = str(value).split(":", 1)[1] if kind == "reply" and str(value).startswith("city:") else str(value)
+        if typed == "other":
+            await self.wa.send_text(phone, "Please type your city name.")
+            await self._set_state(wa_id, "await_city", data)
+            return
+        served = await served_cities(self.db)
+        match = next((c for c in served if city_key(c) == city_key(typed)), None)
+        if match:
+            data["city"] = self.services.city = match
+            if customer_id:
+                await self.users.update_by_id(customer_id, {"preferred_city": match})
+            if data.pop("then", "type") == "service":
+                await self._start_service_step(wa_id, phone, data)
+            else:
+                await self._start_type_step(wa_id, phone, customer_id, data)
+            return
+        name = " ".join(typed.split())[:60]
+        if kind != "text" or len(name) < 2:
+            data.pop("city", None)
+            await self._ask_city(wa_id, phone, data, data.get("then") or "type")
+            return
+        user = await self.users.find_by_id(customer_id) if customer_id else None
+        digits = "".join(ch for ch in str(phone) if ch.isdigit())[-10:]
+        await CoverageLeadService(self.db).capture((user or {}).get("full_name") or "WhatsApp customer", digits, "", name.title(), "Asked on WhatsApp")
+        await self.wa.send_text(phone, "Thank you! We're expanding and coming to your city soon. 🎉")
+        await self._set_state(wa_id, None, {})
+
     async def _start_type_step(self, wa_id, phone, customer_id, data):
         data.pop("strikes", None)
         data.pop("cur", None)
+        if await self._ask_city(wa_id, phone, data, "type"):
+            return
         types = await self.vehicle_types.find_all_no_paginate({"is_active": True}, sort_by="display_order", sort_order=1)
         rows = [{"id": f"vt:{t['_id']}", "title": _short(t.get("name", "Type"))} for t in types[:10]]
         prompt = "What are we washing? Pick the vehicle type:"
@@ -1693,6 +1756,8 @@ class WhatsAppBotService:
 
     async def _start_service_step(self, wa_id, phone, data):
         data.pop("strikes", None)
+        if await self._ask_city(wa_id, phone, data, "service"):
+            return
         cur = data.get("cur") or {}
         vt = cur.get("vehicle_type")
         options = await self._service_options(vt)
@@ -2237,9 +2302,17 @@ class WhatsAppBotService:
         data["address_label"] = _short(data.get("addr_line1") or "your location", 60)
         data["center_id"] = str(center["_id"])
         data["center_name"] = center.get("name")
+        await self._follow_center_city(phone, data, center)
         for key in ("addr_line1", "latitude", "longitude"):
             data.pop(key, None)
         await self._hold_and_confirm(wa_id, phone, customer_id, data)
+
+    async def _follow_center_city(self, phone, data, center: dict) -> None:
+        city = center_city(center)
+        if city and data.get("city") and city_key(city) != city_key(data["city"]):
+            await self.wa.send_text(phone, f"Your address is served by our {city} team, so the prices below are {city} prices.")
+        if city:
+            data["city"] = self.services.city = city
 
     async def _resolve_center_for(self, wa_id, phone, data, address: dict) -> bool:
         try:
@@ -2250,6 +2323,7 @@ class WhatsAppBotService:
             return False
         data["center_id"] = str(center["_id"])
         data["center_name"] = center.get("name")
+        await self._follow_center_city(phone, data, center)
         return True
 
     # -- when: day + slot in ONE pick -----------------------------------
@@ -2553,6 +2627,7 @@ class WhatsAppBotService:
                 scheduled_date=data.get("date"),
                 # A code the customer typed at the summary (previewed, not used).
                 coupon_code=data.get("coupon_code") or None,
+                city=self.services.city or None,
             )
         except AppException:
             raise
@@ -2585,6 +2660,10 @@ class WhatsAppBotService:
         # WhatsApp bookings stay single-vehicle. If the last website/staff
         # visit had several vehicles, replay just the first one here.
         cars = cars[:1]
+        # Same place as last time, so the same city: not asked again.
+        city = await self.booking_service._city_of_booking(cars[0])
+        if city:
+            data["city"] = self.services.city = city
         types = {str(t["_id"]): t.get("name") for t in await self.vehicle_types.find_all_no_paginate({})}
         merged: dict[tuple, dict] = {}
         for c in cars:

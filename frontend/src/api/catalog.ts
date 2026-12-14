@@ -1,14 +1,18 @@
 import { apiClient, type ApiPaginated, type ApiSuccess } from "../lib/api-client";
+import { getPriceCity } from "../lib/city";
 import type { BookingPolicy, Category, Service, ServiceCenter, ServiceIncludeItem, SlotAvailability, TravelQuote, VehicleTypeOption } from "../types";
 
 export const catalogApi = {
   categories: (activeOnly = true) =>
     apiClient.get<ApiSuccess<Category[]>>("/categories", { params: { active_only: activeOnly } }).then((r) => r.data.data),
 
-  services: (params?: { category_id?: string; vehicle_type?: string; search?: string; active_only?: boolean; page?: number; page_size?: number }) =>
-    apiClient.get<ApiPaginated<Service>>("/services", { params }).then((r) => r.data),
+  /** Priced for the chosen city. `active_only: false` is an editor's list: every price, no city. */
+  services: (params?: { category_id?: string; vehicle_type?: string; search?: string; active_only?: boolean; page?: number; page_size?: number; city?: string }) => {
+    const city = params?.city ?? (params?.active_only === false ? "" : getPriceCity());
+    return apiClient.get<ApiPaginated<Service>>("/services", { params: { ...params, city: city || undefined } }).then((r) => r.data);
+  },
 
-  service: (id: string) => apiClient.get<ApiSuccess<Service>>(`/services/${id}`).then((r) => r.data.data),
+  service: (id: string) => apiClient.get<ApiSuccess<Service>>(`/services/${id}`, { params: { city: getPriceCity() || undefined } }).then((r) => r.data.data),
 
   /** The "what's included" tiles (picture + tag). Visitors get the active ones; admins can ask for all. */
   includeItems: (activeOnly = true) =>
@@ -107,6 +111,8 @@ export const slotHoldApi = {
 };
 
 export const coverageApi = {
+  /** The coordinates behind a shared Google Maps short link. */
+  resolveMapLink: (url: string) => apiClient.post<ApiSuccess<{ lat: number; lng: number }>>("/service-zones/map-link", { url }).then((r) => r.data.data),
   check: (payload: { latitude?: number; longitude?: number; pincode?: string }) =>
     apiClient
       .post<ApiSuccess<{ covered: boolean; center: { id: string; name: string; city: string | null; state: string | null } | null; distance_km?: number; travel?: TravelQuote }>>(

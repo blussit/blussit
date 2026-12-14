@@ -175,12 +175,21 @@ class BookingController:
         if center_id is not None and center_id != current_user.service_center_id:
             raise ForbiddenException("This address is served by another service center — ask an admin to book it there.")
 
+    @staticmethod
+    def _staff_center(current_user: CurrentUser, center_id: str | None) -> str | None:
+        """The center a staff member picked: an admin any, a manager only their own."""
+        if center_id and current_user.role != "admin" and center_id != current_user.service_center_id:
+            raise ForbiddenException("You can only book into your own service center.")
+        return center_id or None
+
     async def manager_quick_create(self, current_user: CurrentUser, payload: ManagerQuickBookingRequest):
         """Same quick shape, on a customer's behalf — the phone-in booking."""
+        picked = self._staff_center(current_user, payload.service_center_id)
+        forced = await self.service.chosen_center(picked) if picked else None
         await self._ensure_manager_books_own_center(current_user, address_id=payload.address_id, address=payload.address)
         customer = await AuthService(self.db).ensure_customer_by_phone(payload.customer_phone, payload.customer_name)
         result = await self.service.create_quick_booking(
-            payload, customer=customer, source="staff", allow_pinless=True,
+            payload, customer=customer, source="staff", allow_pinless=True, forced_center=forced,
             extra_charge=payload.extra_charge or 0.0, extra_charge_note=payload.extra_charge_note,
         )
         for b in result.get("bookings") or []:
@@ -316,6 +325,8 @@ class BookingController:
             # A logged job spends only the passes the log will (MGR-01).
             log_center_id=current_user.service_center_id if log_mode else None,
             extra_charge=(payload.extra_charge or 0.0) if staff and not log_mode else 0.0,
+            center_id=self._staff_center(current_user, payload.service_center_id) if staff and not log_mode else None,
+            city=payload.city,
         )
         return success(quote)
 

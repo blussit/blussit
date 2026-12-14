@@ -4,12 +4,13 @@ import { Pencil, Plus, Power, Trash2 } from "lucide-react";
 import { catalogApi } from "../../api/catalog";
 import { adminCatalogApi, adminComboOfferApi } from "../../api/admin";
 import { ImageUploader } from "../../components/admin/ImageUploader";
+import { CityPricingEditor } from "../../components/admin/CityPricingEditor";
 import { Badge, Button, DataTable, ErrorState, Input, Modal } from "../../components/ui";
 import { useConfirm } from "../../context/ConfirmContext";
 import { useToast } from "../../context/ToastContext";
 import { getErrorMessage } from "../../lib/api-client";
 import { toTitle } from "../../lib/titleCase";
-import type { ComboOffer } from "../../types";
+import type { CityPrice, ComboOffer } from "../../types";
 
 const emptyForm = {
   name: "",
@@ -18,6 +19,7 @@ const emptyForm = {
   price: 0,
   discounted_price: "",
   image: "",
+  city_pricing: {} as Record<string, CityPrice>,
 };
 
 export default function AdminComboOffersPage() {
@@ -50,6 +52,7 @@ export default function AdminComboOffersPage() {
     // null clears a removed first-time price (undefined would be dropped).
     discounted_price: form.discounted_price ? Number(form.discounted_price) : null,
     image: form.image || (editing ? "" : null), // "" clears a removed picture
+    city_pricing: form.city_pricing,
   });
 
   const createMutation = useMutation({
@@ -94,6 +97,7 @@ export default function AdminComboOffersPage() {
       price: combo.price,
       discounted_price: combo.discounted_price != null ? String(combo.discounted_price) : "",
       image: combo.image || "",
+      city_pricing: combo.city_pricing ?? {},
     });
     setOpen(true);
   };
@@ -164,7 +168,7 @@ export default function AdminComboOffersPage() {
         >
           <Input label="Combo Name" value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} required />
           <Input label="Description (Optional)" value={form.description} onChange={(e) => setForm({ ...form, description: e.target.value })} />
-          <ImageUploader label="Combo Picture (Optional)" value={form.image || null} onChange={(u) => setForm((f) => ({ ...f, image: u ?? "" }))} upload={adminCatalogApi.uploadImage} />
+          <ImageUploader fromUploaded label="Combo Picture (Optional)" value={form.image || null} onChange={(u) => setForm((f) => ({ ...f, image: u ?? "" }))} upload={adminCatalogApi.uploadImage} />
 
           <div>
             <p className="mb-2 text-sm font-medium text-[var(--color-text-primary)]">Services Included (Pick At Least 2)</p>
@@ -204,6 +208,13 @@ export default function AdminComboOffersPage() {
               onChange={(e) => setForm({ ...form, discounted_price: e.target.value })}
             />
           </div>
+
+          <CityPricingEditor
+            value={form.city_pricing}
+            onChange={(city_pricing) => setForm((f) => ({ ...f, city_pricing }))}
+            types={[]}
+            primary={{ price: Number(form.price) || null, discounted_price: form.discounted_price ? Number(form.discounted_price) : null, vehicle_type_prices: editing?.vehicle_type_prices ?? {}, vehicle_type_discounted_prices: editing?.vehicle_type_discounted_prices ?? {} }}
+          />
 
           {error && <p className="text-sm text-[var(--color-error)]">{error}</p>}
           <Button type="submit" className="w-full" disabled={form.service_ids.length < 2} isLoading={createMutation.isPending || updateMutation.isPending}>

@@ -1,6 +1,7 @@
 import { useRef, useState } from "react";
 import { ImagePlus, Replace, Trash2, UploadCloud, X } from "lucide-react";
 import { getErrorMessage } from "../../lib/api-client";
+import { UploadedPicker } from "./UploadedPicker";
 
 const OK = ["image/jpeg", "image/png", "image/webp"];
 const MAX = 5 * 1024 * 1024;
@@ -12,7 +13,7 @@ function problem(f: File): string | null {
 }
 
 /** Click or drop: ONE picture. `upload` sends the file to the server and returns its public URL. */
-export function ImageUploader({ value, onChange, upload, label = "Picture", hint, shape = "square", disabled }: { value?: string | null; onChange: (url: string | null) => void; upload: (f: File) => Promise<string>; label?: string; hint?: string; shape?: "square" | "wide"; disabled?: boolean }) {
+export function ImageUploader({ value, onChange, upload, label = "Picture", hint, shape = "square", disabled, fromUploaded }: { value?: string | null; onChange: (url: string | null) => void; upload: (f: File) => Promise<string>; label?: string; hint?: string; shape?: "square" | "wide"; disabled?: boolean; /** Also offer pictures already uploaded for the catalogue. */ fromUploaded?: boolean }) {
   const ref = useRef<HTMLInputElement>(null);
   const [busy, setBusy] = useState(false);
   const [over, setOver] = useState(false);
@@ -61,6 +62,7 @@ export function ImageUploader({ value, onChange, upload, label = "Picture", hint
       <input ref={ref} type="file" accept="image/jpeg,image/png,image/webp" className="hidden" onChange={(e) => void send(e.target.files)} />
       <p className="mt-1.5 text-xs text-[var(--color-text-secondary)]">{hint ?? "JPG, PNG or WebP, up to 5 MB."}</p>
       {err && <p className="mt-1 text-sm text-[var(--color-error)]" role="alert">{err}</p>}
+      {fromUploaded && !disabled && <UploadedPicker value={value} onPick={onChange} />}
     </div>
   );
 }

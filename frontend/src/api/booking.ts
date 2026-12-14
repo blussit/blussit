@@ -27,6 +27,10 @@ export interface QuickBookingLine {
 }
 
 export interface QuickBookingPayload {
+  /** Staff: the center the job is booked into (empty = the one serving the address). */
+  service_center_id?: string;
+  /** The chosen city, before an address is known. */
+  city?: string;
   customer_name: string;
   customer_phone: string;
   /** Exactly one of these. */
@@ -121,6 +125,10 @@ export interface QuickBookingResult {
 
 /** What POST /bookings/quote asks — the same lines a booking sends. */
 export interface BookingQuotePayload {
+  /** Staff: the center the job is booked into (empty = the one serving the address). */
+  service_center_id?: string;
+  /** The chosen city, before an address is known. */
+  city?: string;
   /** Staff / anonymous: whose first-wash status (and, staff only, plans) to use. */
   customer_phone?: string;
   lines: QuickBookingLine[];
@@ -137,6 +145,8 @@ export interface BookingQuotePayload {
 
 /** The bill the booking WILL get — computed by the same code that prices it. */
 export interface BookingQuote {
+  /** Staff chose a center that doesn't normally serve this address. */
+  center_warning?: string | null;
   vehicle_count: number;
   first_time_eligible: boolean;
   /** false = the first-wash price was assumed, not checked against the

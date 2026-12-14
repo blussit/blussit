@@ -1,6 +1,6 @@
 from typing import Optional
 
-from fastapi import APIRouter, Depends, File, UploadFile
+from fastapi import APIRouter, Depends, File, UploadFile, Query
 from motor.motor_asyncio import AsyncIOMotorDatabase
 
 from app.controllers.upload_controller import UploadController
@@ -83,8 +83,21 @@ async def upload_catalogue_image(file: UploadFile = File(...), current_user: Cur
     await file.seek(0)
     await UploadController(db)._count_upload(current_user.id)
     url = await save_photo_upload(file)
-    await record_photo_upload(db, url, current_user.id, current_user.role, None)
+    record = await record_photo_upload(db, url, current_user.id, current_user.role, None)
+    await db.uploaded_photos.update_one({"_id": record["_id"]}, {"$set": {"purpose": "catalogue"}})  # offered again in the picture picker
     return success({"url": url}, "Image uploaded")
+
+
+@service_router.get("/images", dependencies=[Depends(require_admin)])
+async def catalogue_images(db: AsyncIOMotorDatabase = Depends(get_db)):
+    """Pictures already uploaded for the catalogue, newest first. Job photos captains take are never listed."""
+    urls: dict[str, None] = {}
+    for row in await db.uploaded_photos.find({"purpose": "catalogue"}, {"url": 1}).sort("created_at", -1).to_list(200):
+        urls[row["url"]] = None
+    for collection in ("services", "categories", "service_include_items", "combo_offers"):
+        for row in await db[collection].find({"is_deleted": {"$ne": True}, "image": {"$nin": [None, ""]}}, {"image": 1}).to_list(200):
+            urls.setdefault(row["image"], None)
+    return success(list(urls)[:200])
 
 
 @service_router.get("")
@@ -92,17 +105,18 @@ async def list_services(
     category_id: Optional[str] = None,
     vehicle_type: Optional[str] = None,
     active_only: bool = True,
+    city: Optional[str] = Query(default=None, max_length=60, description="Show this city's prices (public view)"),
     pagination: PaginationParams = Depends(),
     viewer: CurrentUser | None = Depends(get_catalogue_viewer),
     db: AsyncIOMotorDatabase = Depends(get_db),
 ):
-    editor = is_catalogue_editor(viewer)
-    return await ServiceController(db).list(pagination, category_id, vehicle_type, active_only or not editor, public=not editor)
+    editor = is_catalogue_editor(viewer) and not city  # asking for a city = asking for the customer's view of it
+    return await ServiceController(db).list(pagination, category_id, vehicle_type, active_only or not editor, public=not editor, city=city)
 
 
 @service_router.get("/{service_id}")
-async def get_service(service_id: str, viewer: CurrentUser | None = Depends(get_catalogue_viewer), db: AsyncIOMotorDatabase = Depends(get_db)):
-    return await ServiceController(db).get(service_id, public=not is_catalogue_editor(viewer))
+async def get_service(service_id: str, city: Optional[str] = Query(default=None, max_length=60), viewer: CurrentUser | None = Depends(get_catalogue_viewer), db: AsyncIOMotorDatabase = Depends(get_db)):
+    return await ServiceController(db).get(service_id, public=bool(city) or not is_catalogue_editor(viewer), city=city)
 
 
 @service_router.post("", dependencies=[Depends(require_admin)])
@@ -122,14 +136,15 @@ async def delete_service(service_id: str, current_user: CurrentUser = Depends(ge
 
 @combo_router.get("")
 async def list_combo_offers(
-    active_only: bool = False, viewer: CurrentUser | None = Depends(get_catalogue_viewer), db: AsyncIOMotorDatabase = Depends(get_db),
+    active_only: bool = False, city: Optional[str] = Query(default=None, max_length=60), viewer: CurrentUser | None = Depends(get_catalogue_viewer), db: AsyncIOMotorDatabase = Depends(get_db),
 ):
-    return await ComboOfferController(db).list(active_only or not is_catalogue_editor(viewer))
+    editor = is_catalogue_editor(viewer) and not city
+    return await ComboOfferController(db).list(active_only or not editor, public=not editor, city=city)
 
 
 @combo_router.get("/{combo_id}")
-async def get_combo_offer(combo_id: str, db: AsyncIOMotorDatabase = Depends(get_db)):
-    return await ComboOfferController(db).get(combo_id)
+async def get_combo_offer(combo_id: str, city: Optional[str] = Query(default=None, max_length=60), viewer: CurrentUser | None = Depends(get_catalogue_viewer), db: AsyncIOMotorDatabase = Depends(get_db)):
+    return await ComboOfferController(db).get(combo_id, public=bool(city) or not is_catalogue_editor(viewer), city=city)
 
 
 @combo_router.post("", dependencies=[Depends(require_admin)])

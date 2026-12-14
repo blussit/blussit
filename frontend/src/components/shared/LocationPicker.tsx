@@ -22,6 +22,8 @@
 import { useEffect, useRef, useState } from "react";
 import { Crosshair, LocateFixed, MapPin, Search } from "lucide-react";
 import { MAPS_AUTH_FAILURE_EVENT, ensureGoogleMaps, getLib, isMapsAuthFailed, reverseGeocode } from "../../lib/googleMaps";
+import { parsePoint, shortMapLink } from "../../lib/mapPaste";
+import { coverageApi } from "../../api/catalog";
 
 export type LocationValue = {
   latitude: number;
@@ -85,6 +87,24 @@ export function LocationPicker({
       onChange(next);
       if (searchRef.current) searchRef.current.value = shortLabel(next);
     }, 350);
+  };
+
+  // Pasted coordinates or a map link move the pin straight there.
+  const usePasted = async (text: string): Promise<boolean> => {
+    let point = parsePoint(text);
+    const link = point ? null : shortMapLink(text);
+    if (link) {
+      setResolving(true);
+      point = await coverageApi.resolveMapLink(link).catch(() => null);
+      setResolving(false);
+    }
+    if (point) {
+      setGpsError("");
+      settle(point.lat, point.lng, true);
+      return true;
+    }
+    if (link) setGpsError("Couldn't read that link. Paste the coordinates instead, like 22.71960, 75.85770.");
+    return false;
   };
 
   /**
@@ -260,7 +280,20 @@ export function LocationPicker({
           <Search className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-[#9AA3B2]" />
           <input
             ref={searchRef}
-            placeholder="Search area, colony or landmark…"
+            placeholder="Search area, or paste coordinates / map link"
+            onPaste={(e) => {
+              const text = e.clipboardData.getData("text");
+              if (!parsePoint(text) && !shortMapLink(text)) return;
+              e.preventDefault();
+              e.currentTarget.value = text.trim();
+              void usePasted(text);
+            }}
+            onKeyDown={(e) => {
+              if (e.key === "Enter" && (parsePoint(e.currentTarget.value) || shortMapLink(e.currentTarget.value))) {
+                e.preventDefault();
+                void usePasted(e.currentTarget.value);
+              }
+            }}
             className="h-[48px] w-full rounded-[12px] border border-[#E4E9F1] bg-white pl-10 pr-3 text-[15px] text-[#0E1A33] outline-none transition placeholder:text-[#9AA3B2] focus:border-[#0A66F0] focus:ring-2 focus:ring-[#0A66F0]/15"
             onFocus={(e) => e.target.select()}
             onBlur={(e) => {

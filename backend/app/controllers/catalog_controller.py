@@ -12,8 +12,9 @@ from app.schemas.catalog_schema import (
     ServiceCreateRequest,
     ServiceUpdateRequest,
 )
+from app.services.city_pricing import localized
 from app.services.audit_service import AuditService, field_changes
-from app.services.catalog_service import CategoryService, ComboOfferService, ServiceCatalogService, public_service
+from app.services.catalog_service import CategoryService, ComboOfferService, ServiceCatalogService, public_for_city, public_service
 from app.services.service_include_service import ServiceIncludeItemService
 
 
@@ -50,15 +51,15 @@ class ServiceController:
         self.service = ServiceCatalogService(db)
         self.audit = AuditService(db)
 
-    async def list(self, pagination: PaginationParams, category_id: str | None, vehicle_type: str | None, active_only: bool = True, public: bool = False):
+    async def list(self, pagination: PaginationParams, category_id: str | None, vehicle_type: str | None, active_only: bool = True, public: bool = False, city: str | None = None):
         items, total = await self.service.list_services(pagination.page, pagination.page_size, pagination.search, category_id, vehicle_type, active_only)
         if public:
-            items = [public_service(i) for i in items]
+            items = public_for_city(items, city)
         return paginated(items, pagination.page, pagination.page_size, total)
 
-    async def get(self, service_id: str, public: bool = False):
+    async def get(self, service_id: str, public: bool = False, city: str | None = None):
         service = await self.service.get(service_id)
-        return success(public_service(service) if public else service)
+        return success(public_service(localized(service, city)) if public else service)
 
     async def create(self, current_user: CurrentUser, payload: ServiceCreateRequest):
         result = await self.service.create(payload)
@@ -85,11 +86,13 @@ class ComboOfferController:
         self.service = ComboOfferService(db)
         self.audit = AuditService(db)
 
-    async def list(self, active_only: bool):
-        return success(await self.service.list_all(active_only))
+    async def list(self, active_only: bool, public: bool = False, city: str | None = None):
+        items = await self.service.list_all(active_only)
+        return success(public_for_city(items, city) if public else items)
 
-    async def get(self, combo_id: str):
-        return success(await self.service.get(combo_id))
+    async def get(self, combo_id: str, public: bool = False, city: str | None = None):
+        combo = await self.service.get(combo_id)
+        return success(public_service(localized(combo, city)) if public else combo)
 
     async def create(self, current_user: CurrentUser, payload: ComboOfferCreateRequest):
         result = await self.service.create(payload)

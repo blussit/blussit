@@ -7,6 +7,8 @@ import { useAuth } from "../../context/AuthContext";
 import { prefetchBooking } from "../../routes/prefetch";
 import { roleHomePath } from "../../lib/roleHome";
 import { ContactUsModal } from "../public/ContactUsModal";
+import { CityPicker } from "../customer/city/CityPicker";
+import { useCity } from "../customer/city/useCity";
 import { type LandingSection, scrollToSection, sectionHref, sectionInView } from "../../lib/sections";
 
 // One landing page: every link jumps to its section; Contact opens the form.
@@ -19,17 +21,26 @@ const navLinks: { label: string; section?: LandingSection; to?: string }[] = [
   { label: "Contact Us" },
 ];
 
-/** We serve Indore only — a plain label, not a picker. */
+/** The visitor's city. Until one is chosen it asks to be: a gold ring and a gently pulsing dot. */
 function LocationChip({ compact = false }: { compact?: boolean }) {
+  const { city } = useCity();
+  const [picking, setPicking] = useState(false);
   return (
-    <span
-      className={`inline-flex items-center gap-1.5 whitespace-nowrap rounded-full bg-[#F3F6FA] font-semibold text-[#0E1A33] ${
-        compact ? "px-2.5 py-1.5 text-[12px]" : "px-3.5 py-2 text-[13px]"
-      }`}
-    >
-      <MapPin className={compact ? "h-3.5 w-3.5" : "h-4 w-4"} strokeWidth={2.2} />
-      Indore, MP
-    </span>
+    <>
+      <button
+        type="button"
+        onClick={() => setPicking(true)}
+        aria-label={city ? `City: ${city}. Change city` : "Select your city"}
+        className={`relative inline-flex items-center gap-1.5 whitespace-nowrap rounded-full font-semibold text-[#0E1A33] ${
+          city ? "bg-[#F3F6FA] hover:bg-[#E8EDF5]" : "bg-[#FFF8D6] ring-2 ring-[#FFDA05]"
+        } ${compact ? "px-2.5 py-1.5 text-[12px]" : "px-3.5 py-2 text-[13px]"}`}
+      >
+        <MapPin className={compact ? "h-3.5 w-3.5" : "h-4 w-4"} strokeWidth={2.2} />
+        {city || "Select City"}
+        {!city && <span className="absolute -right-0.5 -top-0.5 h-2.5 w-2.5 animate-ping rounded-full bg-[#F0B400]" aria-hidden="true" />}
+      </button>
+      {picking && <CityPicker open onClose={() => setPicking(false)} />}
+    </>
   );
 }
 

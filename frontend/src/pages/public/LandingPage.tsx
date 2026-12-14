@@ -1,4 +1,7 @@
+import { useState } from "react";
 import { useEffect } from "react";
+import { CityPrompt } from "../../components/customer/city/CityPrompt";
+import { cityAsked, getLocalCity } from "../../lib/city";
 import { useLocation, useNavigate } from "react-router-dom";
 import { PublicNavbar } from "../../components/layout/PublicNavbar";
 import { PublicFooter } from "../../components/layout/PublicFooter";
@@ -22,6 +25,8 @@ import { scrollToSection } from "../../lib/sections";
  * (pages/public/seo) cover the same ground in depth.
  */
 export default function LandingPage() {
+  // A first visit is asked for its city before anything else pops up.
+  const [askCity, setAskCity] = useState(() => typeof window !== "undefined" && !cityAsked() && !getLocalCity() && !window.location.hash);
   const navigate = useNavigate();
   const location = useLocation();
   const { user } = useAuth();
@@ -64,7 +69,8 @@ export default function LandingPage() {
       <PublicNavbar overlay />
       {/* Not over a visitor headed for a section (/#how-it-works from the
           footer) — the popup locks scrolling, so they'd be stuck at the top. */}
-      {offer && !location.hash && <LaunchOfferPopup offer={offer} onClaim={claimOffer} />}
+      {offer && !location.hash && !askCity && <LaunchOfferPopup offer={offer} onClaim={claimOffer} />}
+      {askCity && <CityPrompt onDone={() => setAskCity(false)} />}
       <main>
       <LandingHero onBook={bookService} offer={<OfferBar offers={offers} onBook={bookService} />} />
       <ServicesShowcase row />

@@ -1,6 +1,7 @@
 from bson import ObjectId
 from motor.motor_asyncio import AsyncIOMotorDatabase
 
+from app.services.city_pricing import clean_city_pricing, for_city
 from app.core.exceptions import BadRequestException, ConflictException, NotFoundException
 from app.models.enums import BookingStatus
 from app.repositories.catalog_repository import CategoryRepository, ComboOfferRepository, ServiceRepository
@@ -131,10 +132,17 @@ def serialize_service(doc: dict | None) -> dict | None:
 # What a captain is paid per job — internal pay, shown only to the
 # catalogue's editors (admin/manager), never on the public catalogue.
 _INTERNAL_SERVICE_FIELDS = ("captain_fee",)
+# Editors see every city's prices; the public sees one city's (or the primary ones).
+_EDITOR_ONLY = ("city_pricing",)
+
+
+def public_for_city(items: list[dict], city: str | None) -> list[dict]:
+    """The public catalogue as one city sells it (primary prices when no city is given)."""
+    return [public_service(i) for i in (for_city(items, city) if city else items)]
 
 
 def public_service(service: dict) -> dict:
-    return {k: v for k, v in service.items() if k not in _INTERNAL_SERVICE_FIELDS}
+    return {k: v for k, v in service.items() if k not in _INTERNAL_SERVICE_FIELDS and k not in _EDITOR_ONLY}
 
 
 class ServiceCatalogService:
@@ -159,6 +167,7 @@ class ServiceCatalogService:
         slug = slugify(payload.name)
         doc = payload.model_dump()
         doc["slug"] = slug
+        doc["city_pricing"] = clean_city_pricing(doc.get("city_pricing"))
         if doc.get("include_item_ids") is not None or doc.get("exclude_item_ids") is not None:
             doc["include_item_ids"], doc["exclude_item_ids"] = await _items(self.repo.db).clean_ids(doc.get("include_item_ids"), doc.get("exclude_item_ids"))
         created = await self.repo.create(doc)
@@ -169,6 +178,8 @@ class ServiceCatalogService:
         data = {k: v for k, v in sent.items() if v is not None or k in _CLEARABLE_SERVICE_FIELDS}
         if "name" in data:
             data["slug"] = slugify(data["name"])
+        if "city_pricing" in data:
+            data["city_pricing"] = clean_city_pricing(data["city_pricing"])
         if "include_item_ids" in data or "exclude_item_ids" in data:
             # Each list is checked against what the service ends up with, so moving an item from one list
             # to the other in one save works.
@@ -217,6 +228,7 @@ class ComboOfferService:
                 raise NotFoundException(f"Service not found: {service_id}")
         doc = payload.model_dump()
         doc["slug"] = slugify(payload.name)
+        doc["city_pricing"] = clean_city_pricing(doc.get("city_pricing"))
         created = await self.repo.create(doc)
         return serialize_doc(created)
 
@@ -226,6 +238,8 @@ class ComboOfferService:
         data = {k: v for k, v in payload.model_dump(exclude_unset=True).items() if v is not None or k in ("discounted_price", "description")}
         if "name" in data:
             data["slug"] = slugify(data["name"])
+        if "city_pricing" in data:
+            data["city_pricing"] = clean_city_pricing(data["city_pricing"])
         updated = await self.repo.update_by_id(combo_id, data)
         if not updated:
             raise NotFoundException("Combo offer not found")

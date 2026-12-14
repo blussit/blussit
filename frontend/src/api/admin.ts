@@ -166,6 +166,8 @@ export const adminCatalogApi = {
   deleteService: (id: string) => apiClient.delete(`/services/${id}`).then((r) => r.data),
 
   /** A service photo or a tile picture (JPG / PNG / WebP up to 5 MB) -> the URL to store on it. */
+  /** Pictures already uploaded for the catalogue, newest first. */
+  images: () => apiClient.get<ApiSuccess<string[]>>("/services/images").then((r) => r.data.data),
   uploadImage: async (file: File): Promise<string> => {
     const form = new FormData();
     form.append("file", file);

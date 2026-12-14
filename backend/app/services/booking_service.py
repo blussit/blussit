@@ -21,6 +21,7 @@ from app.repositories.captain_location_repository import CaptainLocationReposito
 from app.repositories.catalog_repository import ComboOfferRepository, ServiceRepository
 from app.repositories.inventory_repository import InventoryRepository
 from app.repositories.service_center_repository import ServiceCenterRepository
+from app.services.city_pricing import center_city, localized, offered_in
 from app.repositories.slot_capacity_repository import DailyCapacityRepository, SlotCapacityRepository
 from app.repositories.user_repository import UserRepository
 from app.repositories.vehicle_repository import VehicleRepository
@@ -902,6 +903,7 @@ class BookingService:
         _group: dict | None = None,
         notify_background: bool = True,
         _completed_by: dict | None = None,
+        _forced_center: dict | None = None,
         apply_charges: bool | None = None,
         extra_charge: float = 0.0,
         extra_charge_note: str | None = None,
@@ -1022,6 +1024,8 @@ class BookingService:
         # a global policy window (see _resolve_slot_window).
         if _completed_by:
             service_center, distance_km = _completed_by["service_center"], 0.0
+        elif _forced_center:
+            service_center, distance_km = _forced_center, self._distance_from(_forced_center, address)
         else:
             service_center, distance_km = await self._resolve_service_center(address, allow_pinless=_allow_pinless)
             _ensure_within_advance_window(payload.scheduled_date, policy)
@@ -1219,6 +1223,7 @@ class BookingService:
             # the saved address later never moves a live booking.
             "address_snapshot": address_snapshot(address),
             "service_center_id": str(service_center["_id"]),
+            "service_city": center_city(service_center),
             "service_ids": service_ids,
             # Only quantities above 1 are stored — {sid: 3} means "×3".
             "service_quantities": {sid: q for sid, q in quantities.items() if q > 1},
@@ -1978,7 +1983,7 @@ class BookingService:
     async def create_booking_group(
         self, customer_id: str, payload: BookingGroupCreateRequest, source: str = "app", allow_pinless: bool = False,
         notify_background: bool = True, apply_charges: bool | None = None,
-        extra_charge: float = 0.0, extra_charge_note: str | None = None,
+        extra_charge: float = 0.0, extra_charge_note: str | None = None, forced_center: dict | None = None,
     ) -> dict:
         """Several of one customer's cars wash on ONE visit.
 
@@ -2070,6 +2075,7 @@ class BookingService:
                     single,
                     source=source,
                     _allow_pinless=allow_pinless,
+                    _forced_center=forced_center,
                     extra_charge=extra_charge if index == paying else 0.0,
                     extra_charge_note=extra_charge_note if index == paying else None,
                     _group={
@@ -2170,7 +2176,7 @@ class BookingService:
 
     async def create_quick_booking(
         self, payload: QuickBookingRequest, *, customer: dict, source: str = "app", allow_pinless: bool = False, notify_background: bool = True,
-        extra_charge: float = 0.0, extra_charge_note: str | None = None,
+        extra_charge: float = 0.0, extra_charge_note: str | None = None, forced_center: dict | None = None,
     ) -> dict:
         """The 2026-09 quick-booking model, end to end: a customer profile
         (found or created by the caller from the phone — see
@@ -2207,6 +2213,7 @@ class BookingService:
             preview = await self.quote_visit(
                 customer_id=customer_id, phone=customer.get("phone"), lines=payload.lines, address=preview_address,
                 coupon_code=payload.coupon_code, source=source, scheduled_date=payload.scheduled_date, extra_charge=extra_charge,
+                center_id=str(forced_center["_id"]) if forced_center else None,
             )
             self._ensure_expected_total(payload.expected_total, preview["total_amount"], preview.get("previous_balance_due"))
 
@@ -2223,7 +2230,9 @@ class BookingService:
                 address_id = str(match["_id"])
             else:
                 pincode = (addr.pincode or "").strip()
-                if not pincode:
+                if not pincode and forced_center:
+                    pincode = str((forced_center.get("location") or {}).get("pincode") or "000000")
+                elif not pincode:
                     # A dropped pin whose reverse-geocode had no postal code:
                     # the pin alone decides coverage, and the covering
                     # center's own pincode stands in on the address record.
@@ -2274,6 +2283,7 @@ class BookingService:
                 ),
                 source=source,
                 _allow_pinless=allow_pinless,
+                _forced_center=forced_center,
                 notify_background=notify_background,
                 # Every caller is an interactive booking for this customer
                 # (website/app, the WhatsApp bot, staff on their behalf).
@@ -2297,6 +2307,7 @@ class BookingService:
                     alternate_contact_name=payload.alternate_contact_name,
                     alternate_contact_phone=payload.alternate_contact_phone,
                 ),
+                forced_center=forced_center,
                 source=source,
                 allow_pinless=allow_pinless,
                 notify_background=notify_background,
@@ -3441,6 +3452,29 @@ class BookingService:
             return False
         return True
 
+    def _distance_from(self, center: dict, address: dict) -> float:
+        """Straight-line km from a chosen center to the address (0 without a pin)."""
+        from app.utils.geo import haversine_km
+
+        lat, lng = address.get("latitude"), address.get("longitude")
+        c_lat, c_lng = self._center_coords(center)
+        return round(haversine_km(lat, lng, c_lat, c_lng), 2) if None not in (lat, lng, c_lat, c_lng) else 0.0
+
+    async def chosen_center(self, center_id: str) -> dict:
+        """A center staff picked for a booking."""
+        center = await self.center_repo.find_by_id(center_id) if ObjectId.is_valid(center_id) else None
+        if not center or center.get("is_active", True) is False:
+            raise BadRequestException("Pick an active service center.")
+        return center
+
+    async def _city_of_center(self, center_id: str | None) -> str:
+        center = await self.center_repo.find_by_id(center_id, include_deleted=True) if center_id else None
+        return center_city(center)
+
+    async def _city_of_booking(self, booking: dict) -> str:
+        """Which city's prices apply to anything added to this booking."""
+        return booking.get("service_city") or await self._city_of_center(booking.get("service_center_id"))
+
     async def _price_services(
         self,
         *,
@@ -3457,6 +3491,7 @@ class BookingService:
         scheduled_date=None,
         center_id: str | None = None,
         scheduled_slot: str | None = None,
+        city: str | None = None,
     ) -> dict:
         """THE price of one car: per-vehicle-type price (or the first-time
         price), then EITHER its plan's waiver OR a coupon. create_booking
@@ -3464,6 +3499,16 @@ class BookingService:
         chat can quote a price the booking won't honour. `scheduled_date`:
         the booking's day — a pass covers only washes inside its own period
         (PASS-3), checked by plan_consumption for quote and create alike."""
+        # City prices (services/city_pricing): the city of the center doing the
+        # job, or the chosen city while no center is known. None = primary.
+        city = city or await self._city_of_center(center_id)
+        if city:
+            for item in ([combo] if combo else services):
+                if not offered_in(item, city):
+                    raise BadRequestException(f"{item.get('name')} isn't offered in {city} yet.")
+            services = [localized(s, city) for s in services]
+            combo = localized(combo, city) if combo else None
+
         def subtotal_at(first_time: bool) -> float:
             if combo:
                 return float(self._resolve_price(combo, vehicle_type, first_time))
@@ -3482,7 +3527,7 @@ class BookingService:
                 scheduled_date=scheduled_date,
             )
             discount = await self._subscription_discount(
-                subscription_id, services, vehicle_type, first_time_eligible, consumption=consumption, quantities=quantities,
+                subscription_id, services, vehicle_type, first_time_eligible, consumption=consumption, quantities=quantities, city=city,
             )
             plan_split = await self._plan_split(
                 subscription_id, services, quantities, vehicle_type, first_time_eligible, consumption, min(discount, subtotal), subtotal,
@@ -3593,6 +3638,8 @@ class BookingService:
         scheduled_date=None,
         log_center_id: str | None = None,
         extra_charge: float = 0.0,
+        center_id: str | None = None,
+        city: str | None = None,
     ) -> dict:
         """The bill a visit WILL get, before it is booked — every screen and
         the WhatsApp bot show this instead of doing their own maths. Mirrors
@@ -3668,6 +3715,24 @@ class BookingService:
         else:
             first_time = await self._first_time_eligible(phone, first_plate) if phone else True
         terms = dict(self._NO_TERMS) if log_mode else await self._visit_terms(cars)
+        # Whose prices: the chosen (or logging) center's city, else the
+        # address's center, else the city the customer picked.
+        quote_city = await self._city_of_center(center_id or (log_center_id if log_mode else None))
+        center_warning = None
+        if center_id and address:
+            try:
+                usual, _km = await self._resolve_service_center(address, allow_pinless=True)
+                if str(usual["_id"]) != center_id:
+                    center_warning = f"This address is normally served by {usual.get('name')}."
+            except BadRequestException:
+                center_warning = "This address is outside our service area."
+        if not quote_city and address:
+            try:
+                served, _km = await self._resolve_service_center(address, allow_pinless=True)
+                quote_city = center_city(served)
+            except BadRequestException:
+                pass
+        quote_city = quote_city or (city or "")
         coupon_error: str | None = None
         coupon_applied: str | None = None
         # The coupon rides on the first car that pays — create_booking_group
@@ -3703,7 +3768,7 @@ class BookingService:
             common = dict(
                 customer_id=customer_id, services=services, quantities=quantities, combo=combo,
                 vehicle_type=car.vehicle_type, vehicle_id=car.vehicle_id, first_time_eligible=first_time and index == 0,
-                subscription_id=car.subscription_id, as_of=as_of, scheduled_date=scheduled_date,
+                subscription_id=car.subscription_id, as_of=as_of, scheduled_date=scheduled_date, city=quote_city,
             )
             try:
                 priced = await self._price_services(**common, coupon_code=code)
@@ -3751,7 +3816,11 @@ class BookingService:
 
         travel = None
         if terms["charges_travel"] and address:
-            center, distance_km = await self._resolve_service_center(address, allow_pinless=True)
+            if center_id:
+                center = await self.chosen_center(center_id)
+                distance_km = self._distance_from(center, address)
+            else:
+                center, distance_km = await self._resolve_service_center(address, allow_pinless=True)
             charge_km, _source = await self.charge_distance_km(center, address, distance_km)
             travel = await self.pricing_service.travel_quote(charge_km)
         travel_charge = float(travel["charge"]) if travel else 0.0
@@ -3803,6 +3872,7 @@ class BookingService:
             "travel_charge": travel_charge,
             "extra_charge": extra_charge,
             # The visit charges travel but no address was given to measure it.
+            "center_warning": center_warning,
             "travel_pending": bool(terms["charges_travel"]) and not address,
             # Deprecated (the old "added to your next booking" charge, now
             # settled through the wallet) — always 0; kept for old clients.
@@ -3824,6 +3894,7 @@ class BookingService:
     async def _subscription_discount(
         self, subscription_id: str, services: list[dict], vehicle_type: str, first_time_eligible: bool,
         *, consumption: dict | None = None, quantities: dict[str, int] | None = None,
+        city: str = "",
     ) -> float:
         """How much of this booking's subtotal a subscription actually waives.
 
@@ -3879,7 +3950,7 @@ class BookingService:
         if not included_ids:
             return round(sum(self._resolve_price(s, vehicle_type, first_time_eligible) for s in services if not s.get("is_addon")), 2)
 
-        included_docs = await self.service_repo.find_by_ids(list(included_ids))
+        included_docs = [localized(s, city) for s in await self.service_repo.find_by_ids(list(included_ids))]
         included_prices = [self._resolve_price(s, vehicle_type, first_time_eligible) for s in included_docs]
         baseline = min(included_prices) if included_prices else 0.0
 
@@ -4744,6 +4815,7 @@ class BookingService:
             svc = services.get(sid)
             if not svc:
                 continue
+            svc = localized(svc, booking.get("service_city"))
             is_covered = (sid in {str(i) for i in covered_ids}) if covered_ids is not None else not svc.get("is_addon")
             qty = int(qty_map.get(sid, 1) or 1)
             if is_covered:
@@ -4798,6 +4870,7 @@ class BookingService:
                 if not svc:
                     continue
                 qty = int(qty_map.get(sid, 1) or 1)
+                svc = localized(svc, booking.get("service_city"))
                 amount = r2(self._resolve_price(svc, vehicle_type, first_time) * qty)
                 regular = r2(self._resolve_price(svc, vehicle_type, False) * qty)
                 lines.append({
@@ -8198,6 +8271,7 @@ class BookingService:
                     customer_id=customer_id, services=plan["services"], quantities=plan["quantities"], combo=plan["combo"],
                     vehicle_type=plan["vehicle_type"], vehicle_id=plan["vehicle_id"], first_time_eligible=first_time,
                     subscription_id=None, coupon_code=None, scheduled_date=payload.scheduled_date or car["scheduled_date"],
+                    city=await self._city_of_booking(car),
                 )
                 subtotal, discount = float(priced["subtotal"]), 0.0
                 if car.get("coupon_code"):
@@ -8612,7 +8686,10 @@ class BookingService:
                 raise NotFoundException(f"Service not found or inactive: {sid}")
             if actor_role == "customer" and not svc.get("is_addon"):
                 raise BadRequestException("Only add-ons can be added to a booking you've made — book a new wash for another service.")
-            new_services.append(svc)
+            city = await self._city_of_booking(booking)
+            if not offered_in(svc, city):
+                raise BadRequestException(f"{svc.get('name')} isn't offered in {city} yet.")
+            new_services.append(localized(svc, city))
         # The same mix rules as a booking (car vs bike, one pick per variant,
         # per-unit quantities, bike polish ≤ bikes) on the car as it will be
         # — what it was booked with, anything added before, plus this.

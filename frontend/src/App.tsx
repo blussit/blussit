@@ -1,4 +1,5 @@
 import { lazy, Suspense } from "react";
+import { CityPriceSync } from "./components/customer/city/CityPriceSync";
 import { PageLoader } from "./components/ui";
 import { BrowserRouter, Navigate, Route, Routes, useLocation } from "react-router-dom";
 import { ErrorBoundary } from "./components/shared/ErrorBoundary";
@@ -197,6 +198,7 @@ export default function App() {
         <CartProvider>
         <ConfirmProvider>
           <ScrollRestoration />
+          <CityPriceSync />
           <VisitBeacon />
           {/* Holiday popup (public site + customer app); renders nothing until the browser runs. */}
           <HolidayGate />
@@ -335,6 +337,7 @@ export default function App() {
               <Route path="/admin" element={<AdminLayout />}>
                 <Route index element={<AdminDashboardPage />} />
                 <Route path="bookings" element={<AdminBookingsPage />} />
+                <Route path="new-booking" element={<ManagerNewBookingPage />} />
                 <Route path="bookings/:id" element={<StaffBookingRedirect base="/admin/bookings" />} />
                 <Route path="users" element={<AdminUsersPage />} />
                 <Route path="service-centers" element={<AdminServiceCentersPage />} />

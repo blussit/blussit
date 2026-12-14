@@ -7,6 +7,7 @@ from app.core.authz import ensure_own_center
 from app.core.dependencies import CurrentUser, PaginationParams, get_current_user, get_db, require_admin, require_manager_or_admin
 from app.core.responses import success
 from app.schemas.service_center_schema import ServiceCenterCreateRequest, ServiceCenterUpdateRequest
+from app.services import city_pricing
 from app.services.audit_service import AuditService
 from app.services.booking_service import BookingService
 from app.services.capacity_policy_service import CapacityPolicyService
@@ -49,13 +50,7 @@ async def lookup_by_pincode(pincode: str = Query(..., max_length=10), db: AsyncI
 @router.get("/cities")
 async def served_cities(db: AsyncIOMotorDatabase = Depends(get_db)):
     """Public — the cities with a working service center, for the app's city picker."""
-    rows = await db.service_centers.find({"is_deleted": {"$ne": True}, "is_active": {"$ne": False}}, {"location.city": 1}).to_list(500)
-    names: dict[str, str] = {}
-    for row in rows:
-        city = str((row.get("location") or {}).get("city") or "").strip()
-        if city:
-            names.setdefault(city.lower(), city)
-    return success(sorted(names.values()))
+    return success(await city_pricing.served_cities(db))
 
 
 @router.get("/{center_id}/slots")

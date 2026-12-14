@@ -27,11 +27,23 @@ class CategoryUpdateRequest(BaseModel):
     is_active: Optional[bool] = None
 
 
+class CityPrice(BaseModel):
+    """One city's own prices for a service or combo (see services/city_pricing). `price` empty = primary prices."""
+    available: bool = True
+    price: Optional[float] = Field(default=None, gt=0)
+    discounted_price: Optional[float] = Field(default=None, ge=0)
+    original_price: Optional[float] = Field(default=None, ge=0)
+    vehicle_type_prices: dict[str, float] = Field(default_factory=dict)
+    vehicle_type_discounted_prices: dict[str, float] = Field(default_factory=dict)
+    vehicle_type_original_prices: dict[str, float] = Field(default_factory=dict)
+
+
 class ServiceCreateRequest(BaseModel):
     category_id: str
     name: str = Field(min_length=2, max_length=120)
     description: Optional[str] = None
     vehicle_types: list[str] = Field(default_factory=list)
+    city_pricing: dict[str, CityPrice] = Field(default_factory=dict)
     price: float = Field(gt=0)
     discounted_price: Optional[float] = Field(default=None, ge=0)
     vehicle_type_prices: dict[str, float] = Field(default_factory=dict, description="Per-vehicle-type price overrides; falls back to `price` for any type not listed")
@@ -63,6 +75,7 @@ class ServiceUpdateRequest(BaseModel):
     description: Optional[str] = None
     vehicle_types: Optional[list[str]] = None
     # Same floor as create: an edit could save a ₹0 / 0-minute service.
+    city_pricing: Optional[dict[str, CityPrice]] = None
     price: Optional[float] = Field(default=None, gt=0)
     discounted_price: Optional[float] = Field(default=None, ge=0)
     vehicle_type_prices: Optional[dict[str, float]] = None
@@ -108,6 +121,7 @@ class ComboOfferCreateRequest(BaseModel):
     description: Optional[str] = None
     service_ids: list[str] = Field(min_length=2, description="A combo bundles 2+ services sold together at one price")
     vehicle_types: list[str] = Field(default_factory=list)
+    city_pricing: dict[str, CityPrice] = Field(default_factory=dict)
     price: float = Field(gt=0)
     discounted_price: Optional[float] = Field(default=None, ge=0)
     vehicle_type_prices: dict[str, float] = Field(default_factory=dict)
@@ -123,6 +137,7 @@ class ComboOfferUpdateRequest(BaseModel):
     description: Optional[str] = None
     service_ids: Optional[list[str]] = None
     vehicle_types: Optional[list[str]] = None
+    city_pricing: Optional[dict[str, CityPrice]] = None
     price: Optional[float] = Field(default=None, gt=0)
     discounted_price: Optional[float] = Field(default=None, ge=0)
     vehicle_type_prices: Optional[dict[str, float]] = None

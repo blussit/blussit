@@ -1,19 +1,24 @@
+import { useSyncExternalStore } from "react";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { useAuth } from "../../../context/AuthContext";
 import { useToast } from "../../../context/ToastContext";
 import { serviceCenterApi } from "../../../api/catalog";
 import { userApi } from "../../../api/profile";
 import { getErrorMessage } from "../../../lib/api-client";
+import { getLocalCity, setLocalCity, subscribeCity } from "../../../lib/city";
 
 const same = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase();
 
-/** The customer's chosen city (saved on their profile) and the cities washes are offered in. */
+/** The chosen city (a customer's profile, else this browser) and the cities washes are offered in. */
 export function useCity() {
   const { user, refreshUser } = useAuth();
   const toast = useToast();
   const served = useQuery({ queryKey: ["served-cities"], queryFn: serviceCenterApi.cities, staleTime: 10 * 60_000 });
+  const customer = user?.role === "customer";
+  const local = useSyncExternalStore(subscribeCity, getLocalCity, () => "");
   const save = useMutation({
     mutationFn: async (city: string) => {
+      if (!customer) return setLocalCity(city);
       await userApi.updateProfile({ preferred_city: city });
       await refreshUser();
     },
@@ -21,7 +26,7 @@ export function useCity() {
   });
   const list = served.data ?? [];
   return {
-    city: user?.preferred_city?.trim() ?? "",
+    city: (customer ? user?.preferred_city?.trim() : local) ?? "",
     served: list,
     /** The list has arrived (or failed): decide only then, so the booking form never flashes before "coming soon". */
     ready: served.isFetched,

@@ -114,7 +114,19 @@ export interface Category {
   is_active: boolean;
 }
 
+/** One city's own prices for a service or combo; `price` missing = the primary prices. */
+export interface CityPrice {
+  available?: boolean;
+  price?: number | null;
+  discounted_price?: number | null;
+  original_price?: number | null;
+  vehicle_type_prices?: Record<string, number>;
+  vehicle_type_discounted_prices?: Record<string, number>;
+  vehicle_type_original_prices?: Record<string, number>;
+}
+
 export interface Service {
+  city_pricing?: Record<string, CityPrice>;
   id: string;
   category_id: string;
   name: string;
@@ -185,6 +197,7 @@ export interface VisitorStats {
 }
 
 export interface ComboOffer {
+  city_pricing?: Record<string, CityPrice>;
   id: string;
   name: string;
   slug: string;

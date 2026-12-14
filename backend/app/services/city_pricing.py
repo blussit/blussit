@@ -1,0 +1,88 @@
+"""City prices for services and combos.
+
+The prices on a service are its PRIMARY prices. `city_pricing[<city>]` may give a city its own price sheet, or say the
+city doesn't offer it. `localized()` returns a copy of the service as that city sells it, so every pricing rule in the
+platform (per-vehicle-type price, first-wash price, coupons, passes) keeps working on it unchanged. A service with no
+`city_pricing` is the same everywhere. The city of a booking is the city of the service center doing the job.
+"""
+from typing import Any, Iterable, Optional
+
+from motor.motor_asyncio import AsyncIOMotorDatabase
+
+PRICE_FIELDS = ("price", "discounted_price", "original_price", "vehicle_type_prices", "vehicle_type_discounted_prices", "vehicle_type_original_prices")
+_EMPTY = {"vehicle_type_prices": {}, "vehicle_type_discounted_prices": {}, "vehicle_type_original_prices": {}}
+
+
+def city_key(name: Any) -> str:
+    """"  Indore " and "indore" are one city. Dots are dropped: the key is a field name in the database."""
+    return " ".join(str(name or "").replace(".", " ").split()).lower()
+
+
+def clean_city_pricing(sheets: Optional[dict]) -> dict:
+    """What gets stored: keys normalised; a sheet that changes nothing (offered, no price of its own) is dropped."""
+    out: dict[str, dict] = {}
+    for name, sheet in (sheets or {}).items():
+        key = city_key(name).replace("$", "")
+        if not key or not isinstance(sheet, dict):
+            continue
+        offered = sheet.get("available", True) is not False
+        own = sheet.get("price") is not None
+        if offered and not own:
+            continue
+        row: dict[str, Any] = {"available": offered}
+        if own:
+            row.update({f: sheet.get(f) if sheet.get(f) is not None else _EMPTY.get(f) for f in PRICE_FIELDS})
+        out[key] = row
+    return out
+
+
+def offered_in(item: dict, city: Any) -> bool:
+    return (item.get("city_pricing") or {}).get(city_key(city), {}).get("available", True) is not False
+
+
+def localized(item: dict, city: Any) -> dict:
+    """The service or combo with this city's prices. A city's own sheet replaces ALL the price fields, so the primary
+    offer price never leaks into a city that has its own prices. No city, or no sheet: unchanged."""
+    sheet = (item.get("city_pricing") or {}).get(city_key(city)) if city_key(city) else None
+    if not sheet or sheet.get("price") is None:
+        return item
+    return {**item, **{f: sheet.get(f) if sheet.get(f) is not None else _EMPTY.get(f) for f in PRICE_FIELDS}}
+
+
+def for_city(items: Iterable[dict], city: Any) -> list[dict]:
+    """The items a city sells, at its prices."""
+    return [localized(i, city) for i in items if offered_in(i, city)]
+
+
+def center_city(center: Optional[dict]) -> str:
+    return str(((center or {}).get("location") or {}).get("city") or "")
+
+
+async def served_cities(db: AsyncIOMotorDatabase) -> list[str]:
+    """The cities with a working service center, spelt as the first center spells them."""
+    rows = await db.service_centers.find({"is_deleted": {"$ne": True}, "is_active": {"$ne": False}}, {"location.city": 1}).to_list(500)
+    names: dict[str, str] = {}
+    for row in rows:
+        name = " ".join(center_city(row).split())
+        if name:
+            names.setdefault(city_key(name), name)
+    return sorted(names.values())
+
+
+class CityCatalogue:
+    """The service repository as one city sells it: reads come back with that city's prices and without the services it
+    doesn't offer. `city` is set by the caller ("" = primary prices); everything else passes straight through."""
+
+    def __init__(self, repo):
+        self._repo = repo
+        self.city = ""
+
+    async def find_by_id(self, *args, **kwargs):
+        item = await self._repo.find_by_id(*args, **kwargs)
+        return localized(item, self.city) if item and offered_in(item, self.city) else None
+
+    async def find_all_no_paginate(self, *args, **kwargs):
+        return for_city(await self._repo.find_all_no_paginate(*args, **kwargs), self.city)
+
+    def __getattr__(self, name):
+        return getattr(self._repo, name)

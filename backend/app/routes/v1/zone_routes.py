@@ -2,10 +2,13 @@
 Service-zone management (admin draws polygons) + the public pin-based
 coverage check the booking wizard uses. Zone edits are audited.
 """
+import httpx
 from fastapi import APIRouter, Depends
 from motor.motor_asyncio import AsyncIOMotorDatabase
 from pydantic import BaseModel, Field
 
+from app.utils import map_link
+from app.core.exceptions import BadRequestException
 from app.core.dependencies import CurrentUser, get_current_user, get_db, require_admin
 from app.core.responses import success
 from app.services.audit_service import AuditService
@@ -57,6 +60,22 @@ async def delete_zone(zone_id: str, current_user: CurrentUser = Depends(get_curr
     await ZoneService(db).delete_zone(zone_id)
     await AuditService(db).log_action(current_user.id, current_user.role, "DELETE_SERVICE_ZONE", "zones", zone_id, {})
     return success({}, message="Zone removed")
+
+
+class MapLinkRequest(BaseModel):
+    url: str = Field(min_length=10, max_length=500)
+
+
+@router.post("/map-link")
+async def read_map_link(payload: MapLinkRequest):
+    """Coordinates behind a Google Maps short link a customer shared (public: the booking page uses it; rate limited)."""
+    try:
+        point = await map_link.resolve(payload.url.strip())
+    except httpx.HTTPError:
+        point = None
+    if not point:
+        raise BadRequestException("Couldn't read a location from that link. Paste the coordinates instead.")
+    return success({"lat": point[0], "lng": point[1]})
 
 
 @router.post("/coverage-check")

@@ -29,6 +29,7 @@ import { addressApi } from "../../api/profile";
 import { adminServiceCenterApi } from "../../api/admin";
 import { Button, DiscountBadge, Input, Modal, OfferTag, Spinner, Switch, discountPercent } from "../ui";
 import { LocationPicker, INDORE_CENTER, type LocationValue } from "../shared/LocationPicker";
+import { getPriceCity } from "../../lib/city";
 import { WizardShell, WizardStepHeader } from "../shared/WizardShell";
 import { ServicePrepNotice } from "../shared/ServicePrepNotice";
 import { QtyStepper } from "../shared/QtyStepper";
@@ -193,6 +194,7 @@ export function QuickBookFlow({ mode, layout }: { mode: Mode; layout?: "page" | 
   const isCustomer = mode === "customer";
   const isLog = mode === "manager-log";
   const isManager = mode === "manager" || isLog;
+  const queuePath = user?.role === "admin" ? "/admin/bookings" : "/manager/bookings";
   // Whether the first-wash price applies is the server's call (by phone,
   // platform-wide) — it arrives with the quote below. Until then a guest is
   // assumed new and everyone else isn't.
@@ -205,21 +207,10 @@ export function QuickBookFlow({ mode, layout }: { mode: Mode; layout?: "page" | 
     isFetching: typesFetching,
     refetch: refetchTypes,
   } = useQuery({ queryKey: ["vehicle-types"], queryFn: () => vehicleTypeApi.list() });
-  const {
-    data: catalogue,
-    isLoading: servicesLoading,
-    isError: servicesFailed,
-    isFetching: servicesFetching,
-    refetch: refetchServices,
-  } = useQuery({
-    queryKey: ["public-services"],
-    queryFn: () => catalogApi.services({ page_size: 100 }),
-  });
   const { data: policy } = useQuery({ queryKey: ["booking-policy"], queryFn: bookingPolicyApi.get, staleTime: 5 * 60 * 1000 });
   const { data: myAddresses, isError: addressesFailed } = useQuery({ queryKey: ["addresses"], queryFn: addressApi.list, enabled: isCustomer });
   const { data: myPasses, isError: passesFailed } = useQuery({ queryKey: ["my-subscriptions"], queryFn: subscriptionApi.mySubscriptions, enabled: isCustomer });
 
-  const services = useMemo(() => (catalogue?.data || []).filter((s) => s.is_active !== false), [catalogue]);
   const types: VehicleTypeOption[] = useMemo(
     () => (vehicleTypes || []).filter((t) => t.is_active !== false).sort((a, b) => a.display_order - b.display_order),
     [vehicleTypes]
@@ -274,6 +265,26 @@ export function QuickBookFlow({ mode, layout }: { mode: Mode; layout?: "page" | 
   const [centerId, setCenterId] = useState("");
   const [centerCity, setCenterCity] = useState("");
   const [centerState, setCenterState] = useState("");
+  // An admin books into a center they pick; everyone else gets the one serving the address.
+  const isAdmin = mode === "manager" && user?.role === "admin";
+  const [staffCenter, setStaffCenter] = useState("");
+  const { data: centerPage } = useQuery({ queryKey: ["booking-centers"], queryFn: () => adminServiceCenterApi.list({ active_only: true, page_size: 100 }), enabled: isAdmin });
+  const centerOptions = centerPage?.data || [];
+  const picked = centerOptions.find((c) => c.id === staffCenter);
+  // Prices follow the city of the center doing the job; until it is known, the app-wide chosen city.
+  const flowCity = picked ? picked.location.city : coverage === "covered" ? centerCity : "";
+  const {
+    data: catalogue,
+    isLoading: servicesLoading,
+    isError: servicesFailed,
+    isFetching: servicesFetching,
+    refetch: refetchServices,
+  } = useQuery({
+    queryKey: flowCity ? ["public-services", flowCity] : ["public-services"],
+    queryFn: () => catalogApi.services({ page_size: 100, ...(flowCity ? { city: flowCity } : {}) }),
+    placeholderData: (prev) => prev,
+  });
+  const services = useMemo(() => (catalogue?.data || []).filter((s) => s.is_active !== false), [catalogue]);
   // Distance quote from the coverage check that resolved the current address.
   const [travel, setTravel] = useState<TravelQuote | null>(null);
   const [date, setDate] = useState(todayIST());
@@ -936,6 +947,8 @@ export function QuickBookFlow({ mode, layout }: { mode: Mode; layout?: "page" | 
         lines: quoteLines,
         customer_phone: quotePhone,
         ...quoteAddress,
+        ...(staffCenter ? { service_center_id: staffCenter } : {}),
+        ...(coverage !== "covered" && getPriceCity() ? { city: getPriceCity() } : {}),
         coupon_code: !isLog && couponCode.trim() ? couponCode.trim().toUpperCase() : undefined,
         ...(isManager && !isLog && extraNum > 0 ? { extra_charge: extraNum } : {}),
         ...(isLog ? { mode: "log" as const, scheduled_date: date, service_time: logTime || undefined } : {}),
@@ -1028,7 +1041,17 @@ export function QuickBookFlow({ mode, layout }: { mode: Mode; layout?: "page" | 
   const afterDiscount = Math.max(0, displayTotal - discountNum);
   const finalTotal = afterDiscount + tipNum;
   const allServices = lines.flatMap((l) => l.services);
-  const step1Ready = lines.length > 0 && lines.every((l) => !!l.base) && (!draft.typeId || draftReady);
+  const step1Ready = lines.length > 0 && lines.every((l) => !!l.base) && (!draft.typeId || draftReady) && (!isAdmin || !!staffCenter);
+
+  // The picked center wins over whatever the address check found: its slots, its city's prices.
+  useEffect(() => {
+    if (!picked || (coverage !== "covered" && coverage !== "uncovered") || centerId === picked.id) return;
+    setCenterId(picked.id);
+    setCenterCity(picked.location.city);
+    setCenterState(picked.location.state);
+    setCoverage("covered");
+    setSlot("");
+  }, [picked, coverage, centerId]);
 
   const otherVehicles = added.reduce((n, d) => n + d.count, 0);
   /** A new vehicle type keeps the chosen service when it's sold for that
@@ -1408,7 +1431,7 @@ export function QuickBookFlow({ mode, layout }: { mode: Mode; layout?: "page" | 
         title: "Job Logged As Done",
         message: `${result.booking_numbers.join(" + ")} · ₹${result.total_amount}${sendWhatsApp ? " · customer notified on WhatsApp" : ""}`,
       });
-      navigate("/manager/bookings");
+      navigate(queuePath);
     } catch (err) {
       const message = getErrorMessage(err);
       if (getErrorCode(err) === "ACCOUNT_INACTIVE" || getErrorCode(err) === "STAFF_ACCOUNT_PHONE") setFieldErrors((prev) => ({ ...prev, phone: message }));
@@ -1470,6 +1493,7 @@ export function QuickBookFlow({ mode, layout }: { mode: Mode; layout?: "page" | 
           latitude: pinned?.latitude ?? null,
           longitude: pinned?.longitude ?? null,
         };
+      if (staffCenter) payload.service_center_id = staffCenter;
       const result = isManager ? await bookingApi.managerQuick(payload) : await bookingApi.quick(payload);
       try {
         sessionStorage.removeItem(storageKey);
@@ -1490,7 +1514,7 @@ export function QuickBookFlow({ mode, layout }: { mode: Mode; layout?: "page" | 
             ? `${result.booking_numbers.join(" + ")} · the payment link couldn't be sent.`
             : `${result.booking_numbers.join(" + ")} · service code ${result.service_code || "—"}`,
         });
-        navigate("/manager/bookings");
+        navigate(queuePath);
         return;
       }
       if (isCustomer) {
@@ -1677,6 +1701,7 @@ export function QuickBookFlow({ mode, layout }: { mode: Mode; layout?: "page" | 
           )}
         </p>
       )}
+      {quote?.center_warning && <p className="text-right text-xs font-medium text-amber-700">{quote.center_warning}</p>}
       {(error || quoteError) && <p className="text-right text-xs font-medium text-[var(--color-error)]">{error || quoteError}</p>}
       <div className="flex items-center justify-between gap-3">
         <Button variant="outline" className="rounded-[12px]" disabled={submitting} onClick={() => (step > 0 ? setStep(0) : navigate(-1))}>
@@ -2003,10 +2028,10 @@ export function QuickBookFlow({ mode, layout }: { mode: Mode; layout?: "page" | 
       {duplicateBooking && isManager && duplicateBooking.id && (
         <p className="text-[12px]">
           <a
-            href={`/manager/bookings?highlight=${duplicateBooking.id}`}
+            href={`${queuePath}?highlight=${duplicateBooking.id}`}
             onClick={(e) => {
               e.preventDefault();
-              navigate(`/manager/bookings?highlight=${duplicateBooking.id}`);
+              navigate(`${queuePath}?highlight=${duplicateBooking.id}`);
             }}
             className="font-semibold text-[#0A66F0] hover:underline"
           >
@@ -2316,6 +2341,17 @@ export function QuickBookFlow({ mode, layout }: { mode: Mode; layout?: "page" | 
           {step === 0 && (
             <div className="space-y-5">
               <WizardStepHeader title={(isLog ? LOG_STEPS : STEPS)[0]} />
+
+              {isAdmin && (
+                <label className="block">
+                  <span className="mb-1.5 block text-sm font-medium text-[#0E1A33]">Service Center <span className="text-[var(--color-error)]">*</span></span>
+                  <select value={staffCenter} onChange={(e) => { setStaffCenter(e.target.value); setSlot(""); }} className="h-11 w-full rounded-xl border border-[#D5DDEA] bg-white px-3 text-sm font-semibold">
+                    <option value="">Choose A Center</option>
+                    {centerOptions.map((c) => <option key={c.id} value={c.id}>{c.name} ({c.location.city})</option>)}
+                  </select>
+                  <span className="mt-1 block text-xs text-[var(--color-text-secondary)]">Prices and time slots are this center's.</span>
+                </label>
+              )}
 
               {/* Vehicles already on the visit */}
               {added.length > 0 && (
@@ -2858,7 +2894,7 @@ export function QuickBookFlow({ mode, layout }: { mode: Mode; layout?: "page" | 
             </div>
           )}
         </WizardShell>
-        <Modal open={!!sentLink} onClose={() => navigate("/manager/bookings")} title="Booking Created" maxWidth="max-w-md">
+        <Modal open={!!sentLink} onClose={() => navigate(queuePath)} title="Booking Created" maxWidth="max-w-md">
           {sentLink && (
             <div className="space-y-4">
               <p className="text-sm text-[#5F6878]">{sentLink.numbers} · payment link sent to the customer on WhatsApp. It confirms once paid.</p>
@@ -2868,7 +2904,7 @@ export function QuickBookFlow({ mode, layout }: { mode: Mode; layout?: "page" | 
                   <Copy className="h-3.5 w-3.5" /> {copied ? "Copied" : "Copy"}
                 </Button>
               </div>
-              <Button className="w-full font-semibold" onClick={() => navigate("/manager/bookings")}>
+              <Button className="w-full font-semibold" onClick={() => navigate(queuePath)}>
                 Done
               </Button>
             </div>

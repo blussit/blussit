@@ -31,8 +31,7 @@ import {
   Ticket,
   User,
   Users,
-  Wrench,
-} from "lucide-react";
+  Wrench, CalendarPlus } from "lucide-react";
 import { DashboardShell, type NavEntry, type NavGroup, type NavItem } from "../../components/layout/DashboardShell";
 import { CustomerLookup } from "../../components/shared/CustomerLookup";
 import { useSocietyEnabled } from "../../hooks/useFeatures";
@@ -43,6 +42,7 @@ import { WorkspaceSwitch } from "../../components/admin/WorkspaceSwitch";
 const dashboard: NavItem = { label: "Dashboard", to: "/admin", icon: LayoutDashboard, end: true };
 const whatsapp: NavItem = { label: "WhatsApp", to: "/admin/whatsapp", icon: MessageCircle };
 const bookings: NavItem = { label: "Bookings", to: "/admin/bookings", icon: ListChecks };
+const newBooking: NavItem = { label: "New Booking", to: "/admin/new-booking", icon: CalendarPlus };
 const contactMessages: NavItem = { label: "Contact Messages", to: "/admin/contact-messages", icon: Mail };
 const planRequests: NavItem = { label: "Custom Plan Requests", to: "/admin/plan-enquiries", icon: ClipboardList };
 const coverageRequests: NavItem = { label: "Coverage Requests", to: "/admin/coverage-requests", icon: MapPin };
@@ -152,7 +152,7 @@ export default function AdminLayout() {
   const items: NavEntry[] = [
     dashboard,
     { ...whatsapp, badge: waBadge?.unread_conversations || 0 },
-    bookings,
+    bookings, newBooking,
     ...groups.map((g) => withMarkers({ ...g, children: g.children.filter((c) => societyOn || !SOCIETY_PATHS.includes(c.to)) }, markers)),
   ];
   return (

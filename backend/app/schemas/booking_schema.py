@@ -246,6 +246,9 @@ class ManagerQuickBookingRequest(QuickBookingRequest):
     ("x + distance + z") and what it is for. Public bookings never carry it."""
     extra_charge: Optional[float] = Field(default=None, ge=0, le=MAX_EXTRA_CHARGE, allow_inf_nan=False)
     extra_charge_note: Optional[str] = Field(default=None, max_length=120)
+    # The center the job is booked into. An admin may pick any; a manager only
+    # their own. Empty = the center that serves the address.
+    service_center_id: Optional[str] = Field(default=None, max_length=40)
 
     @field_validator("extra_charge")
     @classmethod
@@ -277,6 +280,10 @@ class BookingQuoteRequest(BaseModel):
     # "log" = a manager-logged done job (no distance charge / prepaid rule /
     # coupon); scheduled_date + service_time then say when it happened.
     mode: str = Field(default="book", pattern=r"^(book|log)$")
+    # The city chosen before an address is known (its prices are shown).
+    city: Optional[str] = Field(default=None, max_length=60)
+    # Staff only (ignored for everyone else): the center picked for the booking.
+    service_center_id: Optional[str] = Field(default=None, max_length=40)
     # Staff only (ignored for everyone else): the variable amount a manager adds on top.
     extra_charge: Optional[float] = Field(default=None, ge=0, le=MAX_EXTRA_CHARGE, allow_inf_nan=False)
     scheduled_date: Optional[str] = Field(default=None, pattern=r"^\d{4}-\d{2}-\d{2}$")
