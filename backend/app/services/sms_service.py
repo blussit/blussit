@@ -85,10 +85,14 @@ class Msg91Provider(SmsProvider):
             r = await shared_client("msg91_sms", 10).post("https://control.msg91.com/api/v5/otp", params=params, headers={"authkey": self.auth_key})
             body = r.json() if r.headers.get("content-type", "").startswith("application/json") else {}
             ok = r.status_code < 300 and body.get("type") == "success"
-            outbox.update({"status_code": r.status_code, "ok": ok, "response_body": r.text[:1000]})
+            # MSG91 shouldn't echo the code back, but if an error response ever
+            # quoted the request (ours or any provider's) the code must never
+            # land in the database or the logs it's stored/printed from.
+            safe_text = r.text.replace(code, "[code]")
+            outbox.update({"status_code": r.status_code, "ok": ok, "response_body": safe_text[:1000]})
             await self.db.sms_outbox.insert_one(outbox)
             if not ok:
-                logger.error("MSG91 OTP send failed (%s): %s", r.status_code, r.text[:300])
+                logger.error("MSG91 OTP send failed (%s): %s", r.status_code, safe_text[:300])
             return ok
         except (httpx.HTTPError, ValueError, AttributeError) as exc:  # network, or a malformed body
             logger.error("MSG91 send raised %r for %s", exc, mask_phone(phone))
