@@ -54,7 +54,7 @@ export function ProductsBand() {
           <div className="flex items-end justify-between gap-6">
             <div className="min-w-0">
               <h2 className="font-display text-[24px] font-extrabold leading-tight tracking-[-0.01em] md:text-[32px]">Car Care Products</h2>
-              <p className="mt-1.5 max-w-[46ch] text-[14px] leading-snug text-[#B9C4D9] md:text-[16px]">Keep the shine between washes. Order online, delivered to your door.</p>
+              <p className="mt-1.5 max-w-[46ch] text-[14px] leading-snug text-[#B9C4D9] md:text-[16px]">Order Online, All Over India</p>
             </div>
             <Link to="/products" className="btn-gold hidden h-12 shrink-0 items-center gap-2 rounded-full px-7 text-[15px] font-bold text-[#0E1A33] md:inline-flex">
               Shop All Products

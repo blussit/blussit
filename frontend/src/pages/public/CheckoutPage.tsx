@@ -252,7 +252,7 @@ export default function CheckoutPage() {
       )}
 
       {isCustomer && (
-        <div className={`fixed inset-x-0 border-t bg-white px-4 pt-2.5 shadow-[0_-8px_24px_rgba(14,26,51,0.08)] md:hidden ${inApp ? "bottom-[calc(4.1rem+env(safe-area-inset-bottom))] z-[41] pb-2.5" : "bottom-0 z-30 pb-[max(0.75rem,env(safe-area-inset-bottom))]"}`} style={{ borderColor: RULE, color: NAVY }}>
+        <div className={`fixed inset-x-0 border-t bg-white px-4 pt-2.5 shadow-[0_-8px_24px_rgba(14,26,51,0.08)] md:hidden ${inApp ? "bottom-[calc(4.65rem+env(safe-area-inset-bottom))] z-[39] pb-2.5" : "bottom-0 z-30 pb-[max(0.75rem,env(safe-area-inset-bottom))]"}`} style={{ borderColor: RULE, color: NAVY }}>
           {blocked && <p className="mb-1.5 text-[12.5px] text-[#B42318]" role="alert">{blocked}</p>}
           <div className="mx-auto flex max-w-md items-center gap-3">
             <div className="min-w-0"><p className="text-[12px] font-semibold" style={{ color: MUTED }}>Total</p><p className="text-[20px] font-bold leading-tight">{q ? INR(q.total) : "..."}</p></div>

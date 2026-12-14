@@ -83,7 +83,7 @@ export function useMonthlyFromPrice(): number | null {
 }
 
 /** The society plan's starting price per car, from the server. */
-export function useSocietyFromPrice(): number {
+function useSocietyFromPrice(): number {
   const info = useQuery({ queryKey: ["society-pitch"], queryFn: societyLeadApi.info, staleTime: 10 * 60 * 1000, retry: false });
   return info.data?.from_price ?? FALLBACK_SOCIETY_FROM;
 }

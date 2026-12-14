@@ -1,7 +1,7 @@
 /**
  * The customer app's frame (theme v2). Phones and tablets get an app-style
- * top bar and a four-tab bottom bar (Home, Bookings, Plans, Profile — active
- * tab in blue); from 1024px a left sidebar takes over and the tab bar goes.
+ * top bar and a bottom tab bar (Home, Bookings, Products, Plans, Profile —
+ * Products larger in the middle, active tab in blue); from 1024px a left sidebar takes over and the tab bar goes.
  *
  * Kept separate from the staff DashboardShell on purpose: the staff portals
  * keep their own look, and nothing here can leak into them. It carries the
@@ -41,8 +41,8 @@ interface Tab {
 const TABS: Tab[] = [
   { label: "Home", to: "/app", icon: Home },
   { label: "Bookings", to: "/app/bookings", icon: CalendarDays },
-  { label: "Plans", to: "/app/subscriptions", icon: Gift },
   { label: "Products", to: "/products", icon: Store, also: ["/checkout", "/app/shop"] },
+  { label: "Plans", to: "/app/subscriptions", icon: Gift },
   { label: "Profile", to: "/app/profile", icon: UserIcon, also: ["/app/garage", "/app/settings", "/app/addresses", "/app/support", "/app/notifications", "/app/offers", "/app/wallet"] },
 ];
 
@@ -258,6 +258,8 @@ export function CustomerShell({ children }: { children: ReactNode }) {
       >
         {tabs.map((tab) => {
           const active = isActive(tab, pathname);
+          // Products sits in the middle, larger than its neighbours. The pull-up keeps every label on one line.
+          const big = tab.to === "/products";
           return (
             <Link
               key={tab.to}
@@ -265,8 +267,14 @@ export function CustomerShell({ children }: { children: ReactNode }) {
               aria-current={active ? "page" : undefined}
               className={cn("flex flex-col items-center gap-1 rounded-xl py-1.5 text-[11px] transition-colors", active ? "font-semibold text-[#0A66F0]" : "font-medium text-[#8A94A6] hover:text-[#0E1A33]")}
             >
-              <span className={cn("flex h-7 w-12 items-center justify-center rounded-full transition-colors", active && "bg-[#E8F0FE]")}>
-                <tab.icon className="h-[20px] w-[20px]" strokeWidth={active ? 2.3 : 1.9} />
+              <span
+                className={cn(
+                  "flex items-center justify-center rounded-full transition-colors",
+                  big ? "-mt-4 h-11 w-11" : "h-7 w-12",
+                  big ? (active ? "bg-[#0A66F0] text-white shadow-[0_6px_14px_rgba(10,102,240,0.32)]" : "bg-[#E8F0FE] text-[#0A66F0]") : active && "bg-[#E8F0FE]"
+                )}
+              >
+                <tab.icon className={big ? "h-6 w-6" : "h-[20px] w-[20px]"} strokeWidth={active ? 2.3 : 1.9} />
               </span>
               {tab.label}
             </Link>
