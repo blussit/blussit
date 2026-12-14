@@ -35,8 +35,8 @@ export function JobListItem({ slab }: { slab: BookingSlab }) {
       to={`/captain/jobs/${car.id}`}
       className="flex min-h-[76px] items-center gap-3 rounded-[16px] border border-[#E4E9F1] bg-white px-3.5 py-3 active:bg-[#EEF3FA]"
     >
-      <div className="w-[68px] shrink-0">
-        <p className="tabular-nums text-[15px] font-extrabold text-[#0E1A33]">
+      <div className="w-[74px] shrink-0">
+        <p className="whitespace-nowrap tabular-nums text-[15px] font-extrabold text-[#0E1A33]">
           {done ? clock(car.completed_at) : formatTime12(car.scheduled_slot.split("-")[0])}
         </p>
         <p className="text-xs font-semibold text-[#5F6878]">
@@ -52,8 +52,10 @@ export function JobListItem({ slab }: { slab: BookingSlab }) {
               : t("captain.collect.title").replace("{amount}", rupees(pay.due))
             : car.address_snapshot?.line1 || car.customer_name || ""}
         </p>
+        <div className="mt-1">
+          <Pill tone={status.tone}>{status.text}</Pill>
+        </div>
       </div>
-      <Pill tone={status.tone}>{status.text}</Pill>
       <ChevronRight className="h-5 w-5 shrink-0 text-[#A3AAB6]" />
     </Link>
   );

@@ -60,7 +60,7 @@ export default function ManagerComplaintsPage() {
         <p className="mt-1 text-sm text-[var(--color-text-secondary)]">Resolve customer issues for your service center — click a complaint for the full thread.</p>
       </div>
 
-      <div className="flex flex-col gap-3 sm:flex-row sm:items-center">
+      <div className="flex flex-col gap-3 sm:flex-row sm:flex-wrap sm:items-center">
         <div className="flex flex-wrap gap-1.5">
           {STATUS_TABS.map((t) => (
             <button
@@ -85,7 +85,7 @@ export default function ManagerComplaintsPage() {
           }}
           aria-pressed={category === "society"}
           data-testid="filter-society-issues"
-          className={`rounded-full border px-3 py-1 text-xs font-medium ${
+          className={`self-start whitespace-nowrap rounded-full border px-3 py-1 text-xs font-medium sm:self-auto ${
             category === "society" ? "border-[#0A66F0] bg-[#E8F0FE] text-[#0A66F0]" : "border-gray-200 text-gray-500 hover:border-gray-300"
           }`}
         >

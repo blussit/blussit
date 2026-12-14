@@ -1,6 +1,27 @@
 import { cn } from "../../lib/cn";
 
 /**
+ * The one on/off track and knob. Every switch in the app draws this inside its
+ * own <button role="switch">, so none can drift: the knob is pinned with
+ * `left-0.5` (without it, a button's centred text put the knob's start point in
+ * the middle of the track and "on" pushed it outside).
+ */
+export function SwitchTrack({ checked, size = "md" }: { checked: boolean; size?: "sm" | "md" }) {
+  const sm = size === "sm";
+  return (
+    <span aria-hidden className={cn("relative inline-block shrink-0 rounded-full transition-colors", sm ? "h-5 w-9" : "h-6 w-11", checked ? "bg-[var(--ui-accent,#0A66F0)]" : "bg-gray-300")}>
+      <span
+        className={cn(
+          "absolute left-0.5 top-0.5 rounded-full bg-white shadow transition-transform",
+          sm ? "h-4 w-4" : "h-5 w-5",
+          checked ? (sm ? "translate-x-4" : "translate-x-5") : "translate-x-0"
+        )}
+      />
+    </span>
+  );
+}
+
+/**
  * A labelled on/off row. Same selection language as the booking cards:
  * light tint + black border when on, plain white when off; the track is
  * the brand gold.
@@ -34,9 +55,7 @@ export function Switch({
         <span className="block text-sm font-semibold text-[var(--ui-ink,#0E1A33)]">{label}</span>
         {description && <span className="block text-xs text-gray-500">{description}</span>}
       </span>
-      <span aria-hidden className={cn("relative h-6 w-11 shrink-0 rounded-full transition-colors", checked ? "bg-[var(--ui-accent,#0A66F0)]" : "bg-gray-300")}>
-        <span className={cn("absolute top-0.5 h-5 w-5 rounded-full bg-white shadow transition-transform", checked ? "translate-x-[22px]" : "translate-x-0.5")} />
-      </span>
+      <SwitchTrack checked={checked} />
     </button>
   );
 }

@@ -4,7 +4,8 @@
  */
 import { useEffect, useState } from "react";
 import { useMutation } from "@tanstack/react-query";
-import { Modal } from "../../ui";
+import { Modal, Select } from "../../ui";
+import { DatePicker } from "../../ui/DatePicker";
 import { getErrorMessage } from "../../../lib/api-client";
 import { todayIST } from "../../../lib/date";
 import type { Person } from "../../../api/society";
@@ -67,8 +68,8 @@ export function SocietyRuleModal({ open, onClose, societyId, rule, slots, captai
           <input type="number" min={1} max={20} className={ui.input} value={washes} onChange={(e) => setWashes(Math.max(1, Math.min(20, Number(e.target.value) || 1)))} />
         </Field>
         <div className="grid gap-3 sm:grid-cols-2">
-          <Field label="From (Optional)"><input type="date" className={ui.input} min={addDays(todayIST(), 1)} value={startDate} onChange={(e) => setStartDate(e.target.value)} /></Field>
-          <Field label="Until (Optional)"><input type="date" className={ui.input} min={addDays(todayIST(), 1)} value={endDate} onChange={(e) => setEndDate(e.target.value)} /></Field>
+          <Field label="From (Optional)"><DatePicker compact min={addDays(todayIST(), 1)} value={startDate} onChange={setStartDate} /></Field>
+          <Field label="Until (Optional)"><DatePicker compact min={addDays(todayIST(), 1)} value={endDate} onChange={setEndDate} /></Field>
         </div>
         {rule && <Banner tone="warn">Saving re-plans the upcoming days of this repeat — single-day changes on days not booked yet are reset. Booked days stay.</Banner>}
         {error && <Banner tone="error">{error}</Banner>}
@@ -109,12 +110,12 @@ export function AddVisitModal({ open, onClose, societyId, slots, captains, defau
       <div className="space-y-4">
         {societies && (
           <Field label="Society">
-            <select className={ui.input} value={target} onChange={(e) => setTarget(e.target.value)}>
+            <Select compact value={target} onChange={(e) => setTarget(e.target.value)}>
               {societies.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
-            </select>
+            </Select>
           </Field>
         )}
-        <Field label="Date" hint="Tomorrow or later."><input type="date" className={ui.input} min={addDays(todayIST(), 1)} value={date} onChange={(e) => setDate(e.target.value)} /></Field>
+        <Field label="Date" hint="Tomorrow or later."><DatePicker compact required min={addDays(todayIST(), 1)} value={date} onChange={setDate} /></Field>
         <FieldGroup label="Slots The Captains Work"><SlotPicker slots={slots} value={slotKeys} onChange={setSlotKeys} /></FieldGroup>
         <FieldGroup label="Captains"><CaptainPicker captains={captains} value={captainIds} onChange={setCaptainIds} /></FieldGroup>
         <Field label="Premium Washes Per Captain" hint={`Up to ${Math.max(1, captainIds.length) * washes} cars that day.`}>

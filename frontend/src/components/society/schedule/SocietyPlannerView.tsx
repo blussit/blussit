@@ -8,7 +8,8 @@ import { useEffect, useMemo, useState } from "react";
 import { Link } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ArrowDown, ArrowUp, CalendarPlus, ChevronLeft, ChevronRight, Shuffle } from "lucide-react";
-import { ErrorState, Modal, Spinner } from "../../ui";
+import { ErrorState, Modal, Select, Spinner } from "../../ui";
+import { DatePicker } from "../../ui/DatePicker";
 import { adminServiceCenterApi } from "../../../api/admin";
 import { useToast } from "../../../context/ToastContext";
 import { getErrorMessage } from "../../../lib/api-client";
@@ -79,9 +80,9 @@ export function SocietyPlannerView({ isAdmin = false, societyBasePath }: { isAdm
         </div>
         <div className="flex flex-wrap items-center gap-2">
           {isAdmin && (
-            <select aria-label="Service center" className="h-9 rounded-[10px] border border-[#E4E9F1] bg-white px-3 text-sm" value={effectiveCenter} onChange={(e) => setCenterId(e.target.value)}>
+            <Select compact aria-label="Service center" wrapperClassName="w-full sm:w-60" value={effectiveCenter} onChange={(e) => setCenterId(e.target.value)}>
               {(centers.data?.data || []).map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
-            </select>
+            </Select>
           )}
           <Btn onClick={() => setAddVisit(true)} disabled={!p?.societies.length}><CalendarPlus className="h-4 w-4" /> Add Visit Day</Btn>
           <Btn kind="cta" onClick={() => setRotation(true)} disabled={!p?.societies.length}><Shuffle className="h-4 w-4" /> Build Rotation</Btn>
@@ -241,7 +242,7 @@ function RotationModal({ open, onClose, planner, centerId, onSaved }: { open: bo
           </div>
         </FieldGroup>
         <div className="grid gap-3 sm:grid-cols-2">
-          <Field label="First Day"><input type="date" className={ui.input} min={addDays(todayIST(), 1)} value={startDate} onChange={(e) => { setStartDate(e.target.value); setPreview(null); }} /></Field>
+          <Field label="First Day"><DatePicker compact required min={addDays(todayIST(), 1)} value={startDate} onChange={(v) => { setStartDate(v); setPreview(null); }} /></Field>
           <Field label="Premium Washes Per Captain"><input type="number" min={1} max={20} className={ui.input} value={washes} onChange={(e) => setWashes(Math.max(1, Math.min(20, Number(e.target.value) || 1)))} /></Field>
         </div>
         <FieldGroup label="Slots The Captains Work"><SlotPicker slots={planner.slots} value={slotKeys} onChange={setSlotKeys} /></FieldGroup>

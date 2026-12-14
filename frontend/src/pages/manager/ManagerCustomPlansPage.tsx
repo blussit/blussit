@@ -9,7 +9,7 @@ import {
   type CustomPlanPreview,
   type CustomPlanStatus,
 } from "../../api/customPlans";
-import { catalogApi, vehicleTypeApi } from "../../api/catalog";
+import { vehicleTypeApi, planServicesQuery } from "../../api/catalog";
 import { crmApi } from "../../api/crm";
 import { Button, EmptyState, ErrorState, Input, PageLoader, SegmentedTabs, Select, Spinner } from "../../components/ui";
 import { CustomerNamePhoneFields } from "../../components/shared/CustomerNamePhoneFields";
@@ -340,10 +340,7 @@ function PlanBuilder({
   const cleanPhone = validateIndianMobile(phone);
 
   const { data: vehicleTypes } = useQuery({ queryKey: ["vehicle-types"], queryFn: () => vehicleTypeApi.list() });
-  const { data: servicesData, isError: servicesFailed, refetch: refetchServices } = useQuery({
-    queryKey: ["services-for-custom-plan"],
-    queryFn: () => catalogApi.services({ page_size: 100 }),
-  });
+  const { data: servicesData, isError: servicesFailed, refetch: refetchServices } = useQuery(planServicesQuery());
   const { data: customer } = useQuery({
     queryKey: ["customer-360", pickedId],
     queryFn: () => crmApi.customer360(pickedId),

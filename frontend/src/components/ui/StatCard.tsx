@@ -54,12 +54,12 @@ export function StatCard({
   const body = (
     <div
       className={cn(
-        "group relative flex h-full min-w-0 flex-col rounded-2xl border border-[var(--color-card-border)] bg-white p-5 transition-colors",
+        "group relative flex h-full min-w-0 flex-col rounded-2xl border border-[var(--color-card-border)] bg-white p-3.5 transition-colors sm:p-5",
         clickable && "hover:border-[var(--ui-hover-line,#0A66F0)] active:bg-[var(--ui-row-hover,#F7F9FC)]",
         className
       )}
     >
-      <div className="flex flex-wrap items-start justify-between gap-x-2 gap-y-1">
+      <div className="flex items-start justify-between gap-2">
         <span className="flex min-w-0 items-center gap-1.5 text-[13px] font-medium text-[var(--ui-muted,#5F6878)]">
           {Icon && <Icon className="h-3.5 w-3.5 shrink-0" />}
           {label}
@@ -67,7 +67,8 @@ export function StatCard({
         </span>
         {clickable && (
           <span className="flex shrink-0 items-center gap-1 text-xs font-semibold text-[var(--ui-hover-line,#0A66F0)] opacity-0 transition-opacity group-hover:opacity-100 max-sm:opacity-100">
-            {linkLabel} <ArrowRight className="h-3 w-3" />
+            <span className="sr-only">{linkLabel}</span>
+            <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
           </span>
         )}
       </div>

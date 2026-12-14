@@ -67,7 +67,11 @@ function Lightbox({ images, start, name, onClose }: { images: string[]; start: n
  * The product's pictures and videos in the order the admin set. One horizontal scroll-snap track: a swipe on a phone,
  * arrows and thumbnails on a laptop. Plain scrolling, no animation library; videos pause when you leave their slide.
  */
-export function ProductGallery({ media, name, fallback, overlay }: { media: MediaItem[]; name: string; fallback: ReactNode; overlay?: ReactNode }) {
+export function ProductGallery({ media: all, name, fallback, overlay }: { media: MediaItem[]; name: string; fallback: ReactNode; overlay?: ReactNode }) {
+  // A photo that won't load leaves the gallery (the drawn product shows if none are left), never a broken-image mark.
+  const [broken, setBroken] = useState<string[]>([]);
+  const media = all.filter((m) => !(m.type === "image" && broken.includes(m.url)));
+  const drop = (url: string) => setBroken((b) => (b.includes(url) ? b : [...b, url]));
   const track = useRef<HTMLDivElement>(null);
   const [idx, setIdx] = useState(0);
   const [zoom, setZoom] = useState<number | null>(null);
@@ -114,7 +118,7 @@ export function ProductGallery({ media, name, fallback, overlay }: { media: Medi
               <div key={`${m.type}-${m.url}`} className="relative h-full w-full shrink-0 snap-center" role="group" aria-roledescription="slide" aria-label={`${i + 1} of ${count}`}>
                 {m.type === "image" ? (
                   <button type="button" onClick={() => setZoom(images.indexOf(m.url))} aria-label={`Enlarge photo ${i + 1}`} tabIndex={i === idx ? 0 : -1} className="flex h-full w-full cursor-zoom-in items-center justify-center">
-                    <img src={m.url} alt={`${name}, photo ${i + 1}`} className="h-full w-full object-contain" loading={i === 0 ? "eager" : "lazy"} decoding="async" draggable={false} />
+                    <img src={m.url} alt={`${name}, photo ${i + 1}`} onError={() => drop(m.url)} className="h-full w-full object-contain" loading={i === 0 ? "eager" : "lazy"} decoding="async" draggable={false} />
                   </button>
                 ) : m.type === "video" ? (
                   <video src={m.url} controls playsInline preload="metadata" className="h-full w-full bg-black object-contain" aria-label={`${name} video`} />

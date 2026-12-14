@@ -13,7 +13,7 @@ import { translateCaptainError } from "../../lib/captainErrorTranslations";
 import { useCaptainTranslation } from "../../context/i18n/CaptainI18nContext";
 import { cn } from "../../lib/cn";
 import type { Booking, Service } from "../../types";
-import { vehicleTypeApi } from "../../api/catalog";
+import { vehicleTypeApi, catalogApi } from "../../api/catalog";
 import { bikeTypeIds, eligibleFor, offeredAddons } from "../../lib/serviceMix";
 import { priceForType, titleCase } from "../public/landing/shared";
 import { carTitle, rupees, visitMoney, type CarTypes } from "./jobState";
@@ -48,10 +48,11 @@ export function AddServicesSheet({
 
   const vt = car.vehicle_type || car.vehicle_snapshot?.vehicle_type || "";
   const catalogue = useQuery({
-    queryKey: ["captain-onsite-services"],
-    queryFn: captainOnsiteApi.services,
+    // What THIS booking can still take: its city's prices, add-on rules applied by the server.
+    queryKey: ["captain-onsite-services", car.id],
+    queryFn: () => catalogApi.addableServices(car.id),
     enabled: open,
-    staleTime: 10 * 60_000,
+    staleTime: 60_000,
   });
 
   // What the car already has — a one-per-car service can't go on twice,
@@ -150,6 +151,7 @@ export function AddServicesSheet({
           <span className="min-w-0 flex-1">
             <span className="block text-[15px] font-bold text-[#0E1A33]">{titleCase(s.name)}</span>
             {already && <span className="block text-xs font-semibold text-[#5F6878]">{t("captain.onsite.onBooking")}</span>}
+            {!already && s.prepaid_only && <span className="block text-xs font-semibold text-[#5F6878]">{t("captain.onsite.paidOnline")}</span>}
           </span>
           <span className="shrink-0 tabular-nums text-[15px] font-extrabold text-[#0E1A33]">{rupees(price(s))}</span>
         </button>

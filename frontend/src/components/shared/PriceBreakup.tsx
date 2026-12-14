@@ -32,9 +32,9 @@ const TIP_LABEL: Record<string, string> = { cash: "Cash", online: "Online" };
  * each service (add-ons marked) at the price charged, the coupon / plan /
  * manager discount, distance charge, previous balance, extras added on site
  * and the tip. The caller adds the Total (and wallet / paid / due) below.
- * `staff` only changes the wording of the manager's own discount.
+ * `discountBy` (staff screens) says who gave the discount and when.
  */
-export function PriceBreakup({ cars, staff = false }: { cars: BillCar[]; staff?: boolean }) {
+export function PriceBreakup({ cars, discountBy }: { cars: BillCar[]; discountBy?: string }) {
   const billed = cars.filter((c): c is BillCar & { bill: Bill } => !!c.bill);
   if (!billed.length) return null;
   const multi = billed.length > 1;
@@ -88,7 +88,8 @@ export function PriceBreakup({ cars, staff = false }: { cars: BillCar[]; staff?:
           </div>
         );
       })}
-      {managerDiscount > 0 && <BillRow tone="green" label={staff ? "Manager Discount" : "Discount"} value={`−${money(managerDiscount)}`} />}
+      {/* A manager's and an admin's discount read the same. */}
+      {managerDiscount > 0 && <BillRow testId="extra-discount" tone="green" label="Discount" sub={discountBy} value={`−${money(managerDiscount)}`} />}
       {onSite.map((e, i) => (
         <BillRow key={`site-${i}`} label={`Added On Site · ${toTitle(e.name) || "Extra Service"}${e.qty > 1 ? ` ×${e.qty}` : ""}`} value={money(e.amount)} />
       ))}

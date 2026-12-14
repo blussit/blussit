@@ -67,7 +67,7 @@ export const Select = forwardRef<HTMLSelectElement, SelectProps>(
     );
 
     const currentValue = value !== undefined ? value : defaultValue;
-    const selected = options.find((o) => (o.props.value ?? String(o.props.children)) === currentValue) ?? options[0];
+    const selected = options.find((o) => String(o.props.value ?? o.props.children) === String(currentValue)) ?? options[0];
     const selectedValue = selected ? (selected.props.value ?? String(selected.props.children)) : undefined;
     // An empty-value option ("Select a category", "All statuses") reads as the placeholder.
     const showingPlaceholder = selectedValue === "";
@@ -111,9 +111,12 @@ export const Select = forwardRef<HTMLSelectElement, SelectProps>(
         if (!rect) return;
         const margin = 8;
         const panelHeight = Math.min(options.length * 40 + 16, 256);
-        const spaceBelow = window.innerHeight - rect.bottom;
-        const upward = spaceBelow < panelHeight && rect.top > panelHeight;
-        const vw = window.innerWidth;
+        const spaceBelow = window.innerHeight - rect.bottom - 6 - margin;
+        const spaceAbove = rect.top - 6 - margin;
+        // Whichever side has room; when neither does (short screen), the
+        // bigger one, and the list shrinks to fit and scrolls.
+        const upward = spaceBelow < panelHeight && spaceAbove > spaceBelow;
+        const vw = document.documentElement.clientWidth;
         const minWidth = Math.min(Math.max(rect.width, compact ? 184 : 0), vw - margin * 2);
         const growLeft = rect.left + rect.width / 2 > vw / 2;
         const room = growLeft ? Math.min(rect.right, vw - margin) - margin : vw - Math.max(rect.left, margin) - margin;
@@ -123,7 +126,7 @@ export const Select = forwardRef<HTMLSelectElement, SelectProps>(
           width: "max-content",
           minWidth,
           maxWidth: Math.max(minWidth, Math.min(room, 360)),
-          maxHeight: 256,
+          maxHeight: Math.max(120, Math.min(256, upward ? spaceAbove : spaceBelow)),
           ...(upward ? { bottom: window.innerHeight - rect.top + 6 } : { top: rect.bottom + 6 }),
         });
       };
@@ -246,7 +249,7 @@ export const Select = forwardRef<HTMLSelectElement, SelectProps>(
                           : cn("cursor-pointer", isSelected ? MENU_ITEM_SELECTED : MENU_ITEM_IDLE)
                       )}
                     >
-                      <span className="truncate">{opt.props.children}</span>
+                      <span className="min-w-0 break-words">{opt.props.children}</span>
                       {isSelected && <Check className="h-4 w-4 shrink-0 text-[#0A66F0]" />}
                     </li>
                   );

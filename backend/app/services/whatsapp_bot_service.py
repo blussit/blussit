@@ -53,6 +53,7 @@ from app.repositories.booking_repository import BookingRepository
 from app.repositories.catalog_repository import ServiceRepository
 from app.repositories.user_repository import UserRepository
 from app.repositories.vehicle_repository import VehicleRepository
+from app.services.addon_rules import addon_allowed
 from app.services.city_pricing import CityCatalogue, center_city, city_key, served_cities
 from app.services.coverage_lead_service import CoverageLeadService
 from app.services.auth_service import AuthService
@@ -1087,11 +1088,20 @@ class WhatsAppBotService:
 
     async def _price_addons(self, tid: str, is_bike: bool) -> list[dict]:
         services = await self.services.find_all_no_paginate({"is_active": True}, sort_by="display_order", sort_order=1)
+        washes = self._washes_for(services, tid)
         return [
             s for s in services
             if s.get("is_addon") and (not s.get("vehicle_types") or tid in s["vehicle_types"])
             and (is_bike or not BookingService._BIKE_WORD.search(s.get("name") or ""))  # a bike extra is not a car one
+            and addon_allowed(s, washes, tid)
         ]
+
+    def _washes_for(self, services: list[dict], tid: str) -> dict[str, str]:
+        """{id: name} of the washes on sale for a vehicle type — what an add-on rule is checked against."""
+        return {
+            str(s["_id"]): self._display_name(s) for s in services
+            if not s.get("is_addon") and (not s.get("vehicle_types") or tid in s["vehicle_types"])
+        }
 
     async def _ask_price_service(self, phone: str, vt: dict, offer: bool = False) -> None:
         tid = str(vt["_id"])
@@ -1141,7 +1151,13 @@ class WhatsAppBotService:
         more = [{"id": f"pt:{tid}{suffix}", "title": "Other Service"}, {"id": f"ptypes{suffix}", "title": "Other Vehicle"}]
         if pick == "addons":
             addons = await self._price_addons(tid, bool(BookingService._BIKE_WORD.search(type_name)))
-            lines = [f"• {self._display_name(a)} — {self._price_text(a, tid, first_time)}" for a in addons[:12]]
+            washes = self._washes_for(await self.services.find_all_no_paginate({"is_active": True}), tid)
+
+            def only_with(addon: dict) -> str:
+                names = dict.fromkeys(washes[r["service_id"]] for r in addon.get("addon_rules") or [] if r.get("service_id") in washes)
+                return f" (with {', '.join(names)})" if names else ""
+
+            lines = [f"• {self._display_name(a)} — {self._price_text(a, tid, first_time)}{only_with(a)}" for a in addons[:12]]
             await self.wa.send_buttons(phone, f"*Add-Ons* · {type_name}\n" + ("\n".join(lines) or "No add-ons right now.") + "\n\nAdd these while booking.", more)
             return
         service = await self.services.find_by_id(pick)
@@ -1265,7 +1281,10 @@ class WhatsAppBotService:
         addon_prices: dict[str, tuple[dict, list[float]]] = {}
         for t in shown:
             tid = str(t["_id"])
+            washes = self._washes_for(services, tid)
             for a in for_type(tid, True):
+                if not addon_allowed(a, washes, tid):
+                    continue
                 if not is_bike_shown and BookingService._BIKE_WORD.search(a.get("name") or ""):
                     continue  # "Extra Bike Wash" is a bike add-on, not a car one
                 addon_prices.setdefault(str(a["_id"]), (a, []))[1].append(BookingService.price_view(a, tid, first_time)["price"])
@@ -1382,7 +1401,7 @@ class WhatsAppBotService:
     async def _service_names_for(self, booking: dict) -> str:
         names = []
         for sid in booking.get("service_ids") or []:
-            svc = await self.services.find_by_id(sid)
+            svc = await self.booking_service.service_repo.find_by_id(sid)
             if svc:
                 names.append(svc.get("name", ""))
         return ", ".join(n for n in names if n) or "Service"
@@ -1802,7 +1821,7 @@ class WhatsAppBotService:
                 name = exact.get("name") or name
             else:
                 addons = await self.services.find_all_no_paginate({"is_active": True, "is_addon": True})
-                add_bike = next((a for a in addons if BookingService._BIKE_WORD.search(a.get("name", "")) and "polish" not in a.get("name", "").lower()), None)
+                add_bike = next((a for a in addons if BookingService._BIKE_WORD.search(a.get("name", "")) and "polish" not in a.get("name", "").lower() and addon_allowed(a, service_ids, vt)), None)
                 extra = count - self._variant_count(service)
                 if add_bike and extra > 0:
                     service_ids.append(str(add_bike["_id"]))
@@ -2024,6 +2043,7 @@ class WhatsAppBotService:
         return [
             a for a in addons
             if str(a["_id"]) not in have and not BookingService._adds_bikes(a) and (not a.get("vehicle_types") or vt in a["vehicle_types"])
+            and addon_allowed(a, have, vt)
         ]
 
     def _extra_qty(self, line: dict, addon: dict) -> int:
@@ -2085,7 +2105,7 @@ class WhatsAppBotService:
         for a in options:
             view = BookingService.price_view(a, vt, False)
             qty = self._extra_qty(line, a)
-            note = f"₹{view['price']:g}" + (f" per bike × {qty}" if qty > 1 else "")
+            note = f"₹{view['price']:g}" + (f" per bike × {qty}" if qty > 1 else "") + (" · pay online" if a.get("prepaid_only") else "")
             rows.append({"id": f"ext:{a['_id']}", "title": _short(a.get("name") or "Extra"), "description": _short(note, 72)})
         rows.append({"id": "ext:done", "title": "Done, Continue", "description": "No more extras"})
         body = header or "Pick an extra to add (paid separately from your plan):"
@@ -2583,7 +2603,8 @@ class WhatsAppBotService:
         if quote.get("wallet_applied"):
             out += f"👛 Wallet Credit: −₹{quote['wallet_applied']:g}\n"
         if quote.get("online_only"):
-            out += "💳 Prepaid — pay online to confirm\n"
+            name = quote.get("prepaid_service")
+            out += f"💳 Prepaid — pay online to confirm (no cash on service for {name})\n" if name else "💳 Prepaid — pay online to confirm\n"
         return out
 
     @staticmethod
@@ -2677,6 +2698,8 @@ class WhatsAppBotService:
             # dropped rather than failing the whole booking at confirm.
             services = [await self.services.find_by_id(sid) for sid in (c.get("service_ids") or [])]
             services = [s for s in services if s and s.get("is_active")]
+            washes = [str(s["_id"]) for s in services if not s.get("is_addon")]
+            services = [s for s in services if not s.get("is_addon") or addon_allowed(s, washes, vt)]
             if not services or not any(not s.get("is_addon") for s in services):
                 continue
             service_ids = [str(s["_id"]) for s in services]
@@ -2749,6 +2772,14 @@ class WhatsAppBotService:
                 await self.wa.send_buttons(
                     phone,
                     f"*{booking['booking_number']}* is prepaid — it can only be paid online.",
+                    [{"id": f"pay:online:{booking_id}", "title": "💳 Pay Online Now"}],
+                )
+                return
+            no_cash = await self.booking_service.no_cash_items(booking)
+            if no_cash:
+                await self.wa.send_buttons(
+                    phone,
+                    f"{no_cash} doesn't allow cash on service — *{booking['booking_number']}* is paid online.",
                     [{"id": f"pay:online:{booking_id}", "title": "💳 Pay Online Now"}],
                 )
                 return

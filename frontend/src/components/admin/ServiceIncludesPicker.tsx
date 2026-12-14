@@ -192,9 +192,9 @@ export function ServiceIncludesPicker({
 
   return (
     <div className="space-y-5">
-      <div className="flex items-center justify-between">
+      <div className="flex items-center justify-between gap-3">
         <span className="text-xs text-[var(--color-text-secondary)]">{manage ? "Rename or delete items. A deleted item must not be on any service." : "Tick the items this service covers and leaves out."}</span>
-        <Button type="button" size="sm" variant="ghost" onClick={() => setManage((m) => !m)}>{manage ? "Done" : "Edit Items"}</Button>
+        <Button type="button" size="sm" variant="ghost" className="shrink-0 whitespace-nowrap" onClick={() => setManage((m) => !m)}>{manage ? "Done" : "Edit Items"}</Button>
       </div>
       {err && <p className="text-xs text-[var(--color-error)]">{err}</p>}
       <div>

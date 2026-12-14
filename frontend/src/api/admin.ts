@@ -492,34 +492,6 @@ export const kpiApi = {
    *  type, plans sold, today's slot load, captains, alarms. One center. */
   managerDashboard: (serviceCenterId: string, params: KpiPeriodParams) =>
     apiClient.get<ApiSuccess<ManagerDashboard>>(`/analytics/manager-dashboard/${serviceCenterId}`, { params }).then((r) => r.data.data),
-  getSettings: () => apiClient.get<ApiSuccess<BusinessSettings>>("/analytics/business-settings").then((r) => r.data.data),
-  updateSettings: (payload: Partial<BusinessSettings>) =>
-    apiClient.put<ApiSuccess<BusinessSettings>>("/analytics/business-settings", payload).then((r) => r.data.data),
-};
-
-export type MarketingEntry = {
-  date: string;
-  source: string;
-  campaign?: string;
-  spend: number;
-  leads?: number;
-  customers?: number;
-  revenue?: number;
-};
-
-export type BusinessSettings = {
-  variable_cost_per_wash: number;
-  fixed_cost_monthly: number;
-  kit_cost: number;
-  kits_count: number;
-  targets: {
-    washes_per_captain_per_day: number;
-    repeat_rate_pct: number;
-    capacity_utilisation_pct: number;
-    avg_rating: number;
-    cac: number;
-  };
-  marketing_entries: MarketingEntry[];
 };
 
 // ---- WhatsApp CRM ---------------------------------------------------------

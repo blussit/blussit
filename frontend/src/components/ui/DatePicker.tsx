@@ -1,8 +1,10 @@
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { Calendar, ChevronLeft, ChevronRight, X } from "lucide-react";
 import { cn } from "../../lib/cn";
 import { FIELD_ERROR, FIELD_ICON, FIELD_LABEL, FIELD_PLACEHOLDER, MENU_PANEL, fieldBox } from "./fieldStyles";
 import { todayIST } from "../../lib/date";
+import { useFloatingPanel } from "./useFloatingPanel";
 
 const MONTH_NAMES = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
 const WEEKDAY_LABELS = ["Su", "Mo", "Tu", "We", "Th", "Fr", "Sa"];
@@ -54,25 +56,20 @@ export interface DatePickerProps {
   placeholder?: string;
   id?: string;
   className?: string;
+  /** 40px tall, to sit beside compact fields. */
+  compact?: boolean;
 }
 
-// A calendar built entirely in-DOM, styled to match Select's trigger/panel
+// A calendar built entirely in-DOM (portalled to <body>, see useFloatingPanel), styled to match Select's trigger/panel
 // exactly (the shared v2 field box + menu panel from ./fieldStyles) — native
 // <input type="date"> hands its calendar popup to the OS/webview shell the
 // same way native <select> did, which is what made it render detached and
 // off-panel. This keeps everything anchored, themed, and on-screen.
-interface PanelPosition {
-  top: number;
-  left: number;
-  width: number;
-  openUpward: boolean;
-}
-
-export function DatePicker({ label, value, onChange, min, max, error, required, disabled, placeholder = "Select Date", id, className }: DatePickerProps) {
+export function DatePicker({ label, value, onChange, min, max, error, required, disabled, placeholder = "Select Date", id, className, compact = false }: DatePickerProps) {
   const fieldId = id || label?.toLowerCase().replace(/\s+/g, "-");
   const [open, setOpen] = useState(false);
-  const [pos, setPos] = useState<PanelPosition | null>(null);
   const wrapperRef = useRef<HTMLDivElement>(null);
+  const { panelRef, style } = useFloatingPanel(open, () => setOpen(false), wrapperRef, 288);
 
   const selected = parseKey(value);
   const todayKey = todayIST();
@@ -86,60 +83,6 @@ export function DatePicker({ label, value, onChange, min, max, error, required, 
     setViewY(base.y);
     setViewM(base.m);
   }, [open]); // eslint-disable-line react-hooks/exhaustive-deps
-
-  useEffect(() => {
-    if (!open) return;
-    const onClick = (e: MouseEvent) => {
-      if (wrapperRef.current && !wrapperRef.current.contains(e.target as Node)) setOpen(false);
-    };
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") setOpen(false);
-    };
-    document.addEventListener("mousedown", onClick);
-    document.addEventListener("keydown", onKey);
-    return () => {
-      document.removeEventListener("mousedown", onClick);
-      document.removeEventListener("keydown", onKey);
-    };
-  }, [open]);
-
-  // Positioned with `position: fixed` in real viewport pixels — computed
-  // fresh each time, not CSS-anchored to the trigger's own stacking context
-  // — so it always lands fully inside the visible viewport (never clipped
-  // by an ancestor's width, never bleeding past the right/bottom edge) and
-  // shrinks to fit narrow/mobile viewports instead of overflowing them.
-  useLayoutEffect(() => {
-    if (!open) {
-      setPos(null);
-      return;
-    }
-    const margin = 8;
-    const estimatedHeight = 330;
-    const compute = () => {
-      if (!wrapperRef.current) return;
-      const rect = wrapperRef.current.getBoundingClientRect();
-      const viewportW = window.innerWidth;
-      const viewportH = window.innerHeight;
-      // Never wider than the screen, even below 288 px.
-      const width = Math.min(288, viewportW - margin * 2);
-      const openUpward = viewportH - rect.bottom < estimatedHeight && rect.top > estimatedHeight;
-      const top = openUpward ? Math.max(margin, rect.top - estimatedHeight - 6) : rect.bottom + 6;
-      const left = Math.min(Math.max(rect.left, margin), Math.max(margin, viewportW - width - margin));
-      setPos({ top, left, width, openUpward });
-    };
-    compute();
-    // Recompute on resize (orientation change, keyboard opening on mobile);
-    // close on scroll rather than tracking it — the trigger itself scrolled
-    // out from under the calendar, so re-anchoring would feel like it jumped.
-    const onResize = () => compute();
-    const onScroll = () => setOpen(false);
-    window.addEventListener("resize", onResize);
-    window.addEventListener("scroll", onScroll, true);
-    return () => {
-      window.removeEventListener("resize", onResize);
-      window.removeEventListener("scroll", onScroll, true);
-    };
-  }, [open]);
 
   const goMonth = (delta: number) => {
     let y = viewY;
@@ -180,7 +123,7 @@ export function DatePicker({ label, value, onChange, min, max, error, required, 
           aria-haspopup="dialog"
           aria-expanded={open}
           className={cn(
-            fieldBox({ error, open, disabled }),
+            fieldBox({ error, open, disabled, compact }),
             "flex items-center justify-between gap-2 pr-3 text-left",
             !disabled && "cursor-pointer",
             className
@@ -203,11 +146,13 @@ export function DatePicker({ label, value, onChange, min, max, error, required, 
           </span>
         </button>
 
-        {open && pos && (
+        {open && createPortal(
           <div
+            ref={panelRef}
             role="dialog"
-            style={{ position: "fixed", top: pos.top, left: pos.left, width: pos.width }}
-            className={cn("z-50 p-3", MENU_PANEL)}
+            aria-label={label || "Choose A Date"}
+            style={style ?? { position: "fixed", top: 0, left: 0, width: 288, visibility: "hidden" }}
+            className={cn("z-[100010] p-3", MENU_PANEL)}
           >
             <div className="mb-2 flex items-center justify-between">
               <button
@@ -294,7 +239,8 @@ export function DatePicker({ label, value, onChange, min, max, error, required, 
                 </button>
               )}
             </div>
-          </div>
+          </div>,
+          document.body
         )}
       </div>
       {error && <p className={FIELD_ERROR}>{error}</p>}

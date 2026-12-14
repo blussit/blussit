@@ -26,6 +26,7 @@ from app.schemas.subscription_schema import (
 from app.utils.serializers import serialize_doc, serialize_list
 from app.utils.text import slugify
 from app.utils.timezone import IST, day_label, from_stored, now_ist, to_ist
+from app.services.city_pricing import primary_listed
 
 # Car vs bike classification of a vehicle-type name (the booking mix rules use
 # the same words) — a car plan never pays for a bike.
@@ -1787,7 +1788,7 @@ class UserSubscriptionService:
         if menu and service_id not in menu:
             raise BadRequestException("That service isn't available on this pass.")
         service = await self.service_repo.find_by_id(service_id)
-        if not service or not service.get("is_active", True) or service.get("is_addon"):
+        if not service or not service.get("is_active", True) or service.get("is_addon") or not primary_listed(service):
             raise BadRequestException("That service isn't available on this pass.")
         # THE CAR AND THE SERVICE HAVE TO FIT EACH OTHER. A bike wash on a
         # Thar is not a pass anyone can ever redeem, and hiding the option
@@ -1818,7 +1819,7 @@ class UserSubscriptionService:
         if menu and service_id not in menu:
             raise BadRequestException("That service isn't available on this pass.")
         service = await self.service_repo.find_by_id(service_id)
-        if not service or not service.get("is_active", True) or service.get("is_addon"):
+        if not service or not service.get("is_active", True) or service.get("is_addon") or not primary_listed(service):
             raise BadRequestException("That service isn't available on this pass.")
         service_types = service.get("vehicle_types") or []
         if service_types and vehicle_type not in service_types:

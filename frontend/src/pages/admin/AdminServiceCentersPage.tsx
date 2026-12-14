@@ -20,6 +20,9 @@ import { useConfirm } from "../../context/ConfirmContext";
 import { toTitle } from "../../lib/titleCase";
 import { centerState } from "../../lib/centerLabel";
 import type { ServiceCenter } from "../../types";
+import { catalogApi, serviceCenterApi } from "../../api/catalog";
+import { CopyCityDialog } from "../../components/admin/city/CopyCityDialog";
+import { cityKey } from "../../components/admin/city/cityPrices";
 
 const emptyForm = {
   name: "",
@@ -58,6 +61,18 @@ export default function AdminServiceCentersPage() {
   const [op, setOp] = useState<OperationForm>(emptyOperation);
   const [error, setError] = useState("");
   const [locating, setLocating] = useState(false);
+  // A center in a city that has no prices of its own yet: offer to copy the catalogue for it.
+  const [copyFor, setCopyFor] = useState<{ city: string; cities: string[] } | null>(null);
+  const offerCopy = async (typed: string) => {
+    const key = cityKey(typed);
+    if ((data?.data || []).some((c) => cityKey(c.location.city) === key)) return; // the city is already running
+    try {
+      const [services, cities] = await Promise.all([catalogApi.services({ page_size: 100, active_only: false }), serviceCenterApi.cities()]);
+      if (!services.data.some((s) => s.city_pricing?.[key])) setCopyFor({ city: typed.trim(), cities });
+    } catch {
+      // Services → the city → More does the same copy any time.
+    }
+  };
 
   const buildPayload = () => ({
     name: form.name,
@@ -88,6 +103,7 @@ export default function AdminServiceCentersPage() {
       queryClient.invalidateQueries({ queryKey: ["admin-centers"] });
       queryClient.invalidateQueries({ queryKey: ["franchise-centers"] });
       pushToast({ tone: "success", title: "Service Center Added" });
+      void offerCopy(form.city);
       closeModal();
     },
     onError: (err) => setError(getErrorMessage(err)),
@@ -323,6 +339,15 @@ export default function AdminServiceCentersPage() {
           },
         ]}
       />
+
+      {copyFor && (
+        <CopyCityDialog
+          city={copyFor.city}
+          cities={copyFor.cities}
+          intro={`${toTitle(copyFor.city)} is a new city. Copy the services it will sell, then edit its prices under Services. Close this to keep it on the primary prices.`}
+          onClose={() => setCopyFor(null)}
+        />
+      )}
 
       <Modal open={open} onClose={closeModal} title={editing ? "Edit Service Center" : "Add Service Center"} maxWidth="max-w-xl">
         <form

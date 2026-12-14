@@ -3,11 +3,12 @@ import { streetLine } from "../../../lib/shopAddress";
 import { useSearchParams } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { AlertTriangle, Copy, Download, ExternalLink, LifeBuoy, Printer, Search } from "lucide-react";
-import { Badge, Button, DataTable, Input, Modal } from "../../../components/ui";
+import { Badge, Button, DataTable, Input, Modal, Select } from "../../../components/ui";
 import { SegmentedTabs } from "../../../components/ui/SegmentedTabs";
 import { getErrorMessage } from "../../../lib/api-client";
 import { useConfirm } from "../../../context/ConfirmContext";
 import { useToast } from "../../../context/ToastContext";
+import { Thumb } from "../../../components/admin/shop/Thumb";
 import { saveBlob } from "../../../api/shop";
 import { asUtcInstant } from "../../../lib/date";
 import { printPackingSlip } from "./packingSlip";
@@ -149,7 +150,7 @@ function Detail({ id, onClose }: { id: string; onClose: () => void }) {
             <ul className="divide-y divide-[#E4E9F1] rounded-xl border border-[#E4E9F1]">
               {o.items.map((it, i) => (
                 <li key={i} className="flex items-center gap-3 p-3 text-sm">
-                  {it.image ? <img src={it.image} alt="" className="h-11 w-11 rounded-lg object-cover" /> : <span className="h-11 w-11 rounded-lg bg-gray-100" />}
+                  <Thumb src={it.image} className="h-11 w-11" />
                   <div className="min-w-0 flex-1"><p className="truncate font-medium">{it.name}</p><p className="text-xs text-gray-500">{[it.size_label, it.kind === "combo" ? "Combo" : "", `${INR(it.unit_price)} × ${it.qty}`].filter(Boolean).join(" · ")}</p></div>
                   <b>{INR(it.line_total)}</b>
                 </li>
@@ -211,6 +212,8 @@ function Detail({ id, onClose }: { id: string; onClose: () => void }) {
 
 type Tab = "all" | "needs_attention" | "help" | OrderStatus;
 
+const STATUS_TABS: readonly { key: string; label: string }[] = [{ key: "all", label: "All" }, { key: "confirmed", label: "To Pack" }, { key: "packed", label: "Packed" }, { key: "shipped", label: "Shipped" }, { key: "delivered", label: "Delivered" }, { key: "pending_payment", label: "Unpaid" }, { key: "cancelled", label: "Cancelled" }, { key: "returned", label: "Returned" }, { key: "needs_attention", label: "Needs Attention" }, { key: "help", label: "Help Requests" }];
+
 export default function AdminShopOrdersPage() {
   const [params, setParams] = useSearchParams();
   const tab = (params.get("status") ?? "all") as Tab;
@@ -223,6 +226,7 @@ export default function AdminShopOrdersPage() {
   const meta = (list.data as { meta?: { total_pages?: number; total?: number } } | undefined)?.meta;
   const toast = useToast();
   const [exporting, setExporting] = useState(false);
+  const pickTab = (v: string) => { setParams(v === "all" ? {} : { status: v }, { replace: true }); setPage(1); };
   const exportCsv = async () => {
     setExporting(true);
     try { saveBlob(await shopAdminApi.exportOrders({ status: tab === "all" ? "" : tab, q: dq }), `blussit-orders-${new Date().toLocaleDateString("en-CA")}.csv`); } catch (e) { toast.push({ tone: "error", title: getErrorMessage(e) }); } finally { setExporting(false); }
@@ -237,8 +241,12 @@ export default function AdminShopOrdersPage() {
         <Button variant="outline" isLoading={exporting} onClick={exportCsv}><Download className="mr-1.5 h-4 w-4" />Export CSV</Button>
       </div>
       <CourierToolbar />
-      <div className="overflow-x-auto">
-        <SegmentedTabs label="Order status" value={tab} onChange={(v) => { setParams(v === "all" ? {} : { status: v }, { replace: true }); setPage(1); }} tabs={[{ key: "all", label: "All" }, { key: "confirmed", label: "To Pack" }, { key: "packed", label: "Packed" }, { key: "shipped", label: "Shipped" }, { key: "delivered", label: "Delivered" }, { key: "pending_payment", label: "Unpaid" }, { key: "cancelled", label: "Cancelled" }, { key: "returned", label: "Returned" }, { key: "needs_attention", label: "Needs Attention" }, { key: "help", label: "Help Requests" }] as const} />
+      {/* Ten statuses: a dropdown on a phone, tabs where there's room. */}
+      <Select aria-label="Order status" wrapperClassName="w-full sm:hidden" value={tab} onChange={(e) => pickTab(e.target.value)}>
+        {STATUS_TABS.map((t) => <option key={t.key} value={t.key}>{t.label}</option>)}
+      </Select>
+      <div className="hidden sm:block">
+        <SegmentedTabs label="Order status" value={tab} onChange={pickTab} tabs={STATUS_TABS} />
       </div>
       <div className="relative max-w-md">
         <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-gray-400" aria-hidden="true" />

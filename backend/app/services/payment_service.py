@@ -2332,6 +2332,8 @@ class PaymentService:
             raise BadRequestException("Already paid — nothing to collect.")
         if any(c.get("prepaid_only") and bm.amount_paid_of(c) + bm.wallet_applied_of(c) <= 0 for c in unpaid):
             raise BadRequestException("This booking is prepaid — no cash. Show the QR so the customer pays online.")
+        if any(c.get("cash_blocked") for c in unpaid):
+            raise BadRequestException("This booking has a service with no cash on service. Show the QR so the customer pays online.")
         if any(c.get("status") != "completed" for c in cars):
             raise BadRequestException(
                 "Finish every vehicle first — cash for the visit is collected once the last wash is done."

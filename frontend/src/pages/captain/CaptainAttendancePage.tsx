@@ -6,6 +6,7 @@ import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Plus } from "lucide-react";
 import { leaveApi } from "../../api/staffOps";
+import { DatePicker } from "../../components/ui/DatePicker";
 import { getErrorMessage } from "../../lib/api-client";
 import { translateCaptainError } from "../../lib/captainErrorTranslations";
 import { formatShortDate, todayIST } from "../../lib/date";
@@ -122,18 +123,18 @@ export default function CaptainAttendancePage() {
           }}
         >
           <div className="grid grid-cols-2 gap-2">
-            <label className="text-xs font-bold text-[#5F6878]">
+            <div className="text-xs font-bold text-[#5F6878]">
               {t("captain.attendance.from")}
-              <input type="date" required className={`${field} mt-1`} min={todayIST()} value={startDate} onChange={(e) => setStartDate(e.target.value)} />
-            </label>
-            <label className="text-xs font-bold text-[#5F6878]">
+              <DatePicker className="mt-1" required placeholder="—" min={todayIST()} value={startDate} onChange={setStartDate} />
+            </div>
+            <div className="text-xs font-bold text-[#5F6878]">
               {t("captain.attendance.to")}
-              <input type="date" required className={`${field} mt-1`} min={startDate || todayIST()} value={endDate} onChange={(e) => setEndDate(e.target.value)} />
-            </label>
+              <DatePicker className="mt-1" required placeholder="—" min={startDate || todayIST()} value={endDate} onChange={setEndDate} />
+            </div>
           </div>
           <input required className={field} placeholder={t("captain.attendance.reason")} value={reason} onChange={(e) => setReason(e.target.value)} />
           {error && <p className="text-sm font-medium text-[#B91C1C]">{error}</p>}
-          <Btn type="submit" className="w-full" loading={request.isPending}>
+          <Btn type="submit" className="w-full" loading={request.isPending} disabled={!startDate || !endDate}>
             {t("captain.attendance.submit_req")}
           </Btn>
         </form>

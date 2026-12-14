@@ -16,7 +16,7 @@ function queueDepthFor(captainId: string, centerBookings: Booking[], scheduledDa
 
 export function CaptainPicker({
   bookingId,
-  captains,
+  captains: everyCaptain,
   centerBookings,
   scheduledDate,
   selectedId,
@@ -33,6 +33,8 @@ export function CaptainPicker({
    *  instead of "No captains available at this center". */
   captainsError?: { onRetry: () => void; busy?: boolean } | null;
 }) {
+  // A suspended or inactive captain can't be assigned (the server refuses).
+  const captains = everyCaptain.filter((c) => !c.status || c.status === "active");
   // Server-computed eligibility for THIS booking's exact time window — reuses
   // the real conflict-check logic so the manager sees why a captain can't
   // take it (busy until X, wallet balance) instead of only finding out via a

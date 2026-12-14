@@ -3,7 +3,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import { Banknote, Check, Copy, CreditCard, Gauge, Power, RefreshCw } from "lucide-react";
 import { subscriptionApi, type ManagerOfferResult } from "../../api/engagement";
-import { catalogApi, vehicleTypeApi } from "../../api/catalog";
+import { vehicleTypeApi, planServicesQuery } from "../../api/catalog";
 import { Badge, Button, EmptyState, Input, Select, Spinner, Switch } from "../../components/ui";
 import { VehicleIcon } from "../../components/shared/VehicleIcon";
 import { CustomerNamePhoneFields } from "../../components/shared/CustomerNamePhoneFields";
@@ -80,7 +80,7 @@ export default function ManagerSellPlanPage() {
     refetch: refetchPlans,
   } = useQuery({ queryKey: ["subscription-plans-for-sale"], queryFn: () => subscriptionApi.plans(true) });
   const { data: vehicleTypes } = useQuery({ queryKey: ["vehicle-types"], queryFn: () => vehicleTypeApi.list() });
-  const { data: servicesData } = useQuery({ queryKey: ["services-for-manager-offer"], queryFn: () => catalogApi.services({ page_size: 100 }) });
+  const { data: servicesData } = useQuery(planServicesQuery());
 
   // Prefilled when arriving from a customer's drawer ("Sell a plan").
   const [searchParams] = useSearchParams();

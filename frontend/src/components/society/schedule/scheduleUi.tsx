@@ -5,6 +5,8 @@
  */
 import type { ReactNode } from "react";
 import { Check } from "lucide-react";
+import { Select } from "../../ui/Select";
+import { DatePicker } from "../../ui/DatePicker";
 import { cn } from "../../../lib/cn";
 import { todayIST } from "../../../lib/date";
 import type { Person } from "../../../api/society";
@@ -172,13 +174,13 @@ export function PatternEditor({ value, onChange }: { value: RulePattern; onChang
       {value.kind === "every_n_weeks" && (
         <div className="grid gap-3 sm:grid-cols-2">
           <Field label="Every">
-            <select className={ui.input} value={value.interval_weeks || 2} onChange={(e) => set({ interval_weeks: Number(e.target.value) })}>
-              {[1, 2, 3, 4, 5, 6, 8].map((n) => <option key={n} value={n}>{n === 1 ? "Week" : `${n} Weeks`}</option>)}
-            </select>
+            <Select compact value={String(value.interval_weeks || 2)} onChange={(e) => set({ interval_weeks: Number(e.target.value) })}>
+              {[1, 2, 3, 4, 5, 6, 8].map((n) => <option key={n} value={String(n)}>{n === 1 ? "Week" : `${n} Weeks`}</option>)}
+            </Select>
           </Field>
           <Field label="Starting" hint={`Must be a ${WEEKDAYS[value.weekday]}.`}>
-            <input type="date" className={ui.input} value={value.anchor_date || ""} min={addDays(todayIST(), 1)}
-              onChange={(e) => set({ anchor_date: e.target.value, weekday: e.target.value ? weekdayOf(e.target.value) : value.weekday })} />
+            <DatePicker compact required value={value.anchor_date || ""} min={addDays(todayIST(), 1)}
+              onChange={(v) => set({ anchor_date: v, weekday: v ? weekdayOf(v) : value.weekday })} />
           </Field>
         </div>
       )}

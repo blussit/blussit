@@ -1,7 +1,9 @@
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { Clock, X } from "lucide-react";
 import { cn } from "../../lib/cn";
 import { FIELD_ERROR, FIELD_ICON, FIELD_LABEL, FIELD_PLACEHOLDER, MENU_ITEM_IDLE, MENU_ITEM_SELECTED, MENU_PANEL, fieldBox } from "./fieldStyles";
+import { useFloatingPanel } from "./useFloatingPanel";
 
 const ALL_HOURS_12 = Array.from({ length: 12 }, (_, i) => i + 1); // 1-12
 const ALL_MINUTES = Array.from({ length: 12 }, (_, i) => i * 5); // 0,5,...,55
@@ -30,9 +32,8 @@ function parseValue(value: string | undefined): Parsed | null {
   const h24 = Number(hStr);
   const m = Number(mStr);
   if (Number.isNaN(h24) || Number.isNaN(m)) return null;
-  // Snap to the nearest 5-minute stop shown in the picker's minute column.
-  const minute = Math.round(m / 5) * 5;
-  return { ...to12(h24), minute: minute === 60 ? 0 : minute };
+  // Shown as it is (23:59 stays 11:59 PM); the minute column offers 5-minute stops.
+  return { ...to12(h24), minute: m };
 }
 
 function toValue({ hour12, minute, period }: Parsed): string {
@@ -71,12 +72,7 @@ export interface TimePickerProps {
   maxTime?: string;
 }
 
-interface PanelPosition {
-  top: number;
-  left: number;
-}
-
-// Same in-DOM, fixed-position, theme-matched approach as DatePicker/Select —
+// Same portalled, theme-matched approach as DatePicker/Select —
 // native <input type="time"> hands its picker to the OS/webview shell too,
 // which is what let it render detached and cut off the visible panel.
 export function TimePicker({
@@ -86,7 +82,7 @@ export function TimePicker({
   error,
   required,
   disabled,
-  placeholder = "Select time",
+  placeholder = "Select Time",
   id,
   className,
   minTime,
@@ -94,67 +90,13 @@ export function TimePicker({
 }: TimePickerProps) {
   const fieldId = id || label?.toLowerCase().replace(/\s+/g, "-");
   const [open, setOpen] = useState(false);
-  const [pos, setPos] = useState<PanelPosition | null>(null);
   const wrapperRef = useRef<HTMLDivElement>(null);
-  const panelRef = useRef<HTMLDivElement>(null);
+  const { panelRef, style } = useFloatingPanel(open, () => setOpen(false), wrapperRef, 232);
 
   const selected = parseValue(value);
   const ranged = Boolean(minTime || maxTime);
   const minHM = minTime ? parseHM(minTime) : { h: 0, m: 0 };
   const maxHM = maxTime ? parseHM(maxTime) : { h: 23, m: 59 };
-
-  useEffect(() => {
-    if (!open) return;
-    const onClick = (e: MouseEvent) => {
-      if (wrapperRef.current && !wrapperRef.current.contains(e.target as Node)) setOpen(false);
-    };
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") setOpen(false);
-    };
-    document.addEventListener("mousedown", onClick);
-    document.addEventListener("keydown", onKey);
-    return () => {
-      document.removeEventListener("mousedown", onClick);
-      document.removeEventListener("keydown", onKey);
-    };
-  }, [open]);
-
-  // Positioned in real viewport pixels, clamped inside the visible viewport
-  // on every edge — see DatePicker.tsx for why this replaced CSS anchoring.
-  useLayoutEffect(() => {
-    if (!open) {
-      setPos(null);
-      return;
-    }
-    const margin = 8;
-    const panelWidth = 232;
-    const panelHeight = 300;
-    const compute = () => {
-      if (!wrapperRef.current) return;
-      const rect = wrapperRef.current.getBoundingClientRect();
-      const viewportW = window.innerWidth;
-      const viewportH = window.innerHeight;
-      const openUpward = viewportH - rect.bottom < panelHeight && rect.top > panelHeight;
-      const top = openUpward ? Math.max(margin, rect.top - panelHeight - 6) : Math.min(rect.bottom + 6, viewportH - panelHeight - margin);
-      const left = Math.min(Math.max(rect.left, margin), Math.max(margin, viewportW - panelWidth - margin));
-      setPos({ top, left });
-    };
-    compute();
-    const onResize = () => compute();
-    // Close only when the PAGE scrolls out from under the trigger — a scroll
-    // event whose target is inside our own panel is the user scrolling one
-    // of the hour/minute columns, which must NOT close the picker.
-    const onScroll = (e: Event) => {
-      if (panelRef.current && e.target instanceof Node && panelRef.current.contains(e.target)) return;
-      setOpen(false);
-    };
-    window.addEventListener("resize", onResize);
-    window.addEventListener("scroll", onScroll, true);
-    return () => {
-      window.removeEventListener("resize", onResize);
-      window.removeEventListener("scroll", onScroll, true);
-    };
-  }, [open]);
 
   // Every hour in the working-hours range, in one chronological sequence —
   // each entry already knows its own AM/PM, so e.g. "7" can legitimately
@@ -249,12 +191,13 @@ export function TimePicker({
           </span>
         </button>
 
-        {open && pos && (
+        {open && createPortal(
           <div
             ref={panelRef}
             role="dialog"
-            style={{ position: "fixed", top: pos.top, left: pos.left, width: 232 }}
-            className={cn("z-50 p-2", MENU_PANEL)}
+            aria-label={label || "Choose A Time"}
+            style={style ?? { position: "fixed", top: 0, left: 0, width: 232, visibility: "hidden" }}
+            className={cn("z-[100010] p-2", MENU_PANEL)}
           >
             {ranged && minTime && maxTime && (
               <p className="mb-1.5 px-1 text-[11px] text-[#5F6878]">
@@ -345,7 +288,8 @@ export function TimePicker({
                 Done
               </button>
             </div>
-          </div>
+          </div>,
+          document.body
         )}
       </div>
       {error && <p className={FIELD_ERROR}>{error}</p>}

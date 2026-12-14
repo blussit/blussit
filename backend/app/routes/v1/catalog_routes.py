@@ -20,6 +20,7 @@ from app.core.storage import record_photo_upload, save_photo_upload
 from app.schemas.catalog_schema import (
     CategoryCreateRequest,
     CategoryUpdateRequest,
+    CityPrice,
     ComboOfferCreateRequest,
     ComboOfferUpdateRequest,
     IncludeItemCreateRequest,
@@ -129,6 +130,12 @@ async def update_service(service_id: str, payload: ServiceUpdateRequest, current
     return await ServiceController(db).update(current_user, service_id, payload)
 
 
+@service_router.put("/{service_id}/cities/{city}", dependencies=[Depends(require_admin)])
+async def set_service_city(service_id: str, city: str, payload: CityPrice, current_user: CurrentUser = Depends(get_current_user), db: AsyncIOMotorDatabase = Depends(get_db)):
+    """One city's Offered switch and prices. No prices + offered = the same as primary."""
+    return await ServiceController(db).set_city(current_user, service_id, city, payload)
+
+
 @service_router.delete("/{service_id}", dependencies=[Depends(require_admin)])
 async def delete_service(service_id: str, current_user: CurrentUser = Depends(get_current_user), db: AsyncIOMotorDatabase = Depends(get_db)):
     return await ServiceController(db).delete(current_user, service_id)
@@ -155,6 +162,11 @@ async def create_combo_offer(payload: ComboOfferCreateRequest, current_user: Cur
 @combo_router.put("/{combo_id}", dependencies=[Depends(require_admin)])
 async def update_combo_offer(combo_id: str, payload: ComboOfferUpdateRequest, current_user: CurrentUser = Depends(get_current_user), db: AsyncIOMotorDatabase = Depends(get_db)):
     return await ComboOfferController(db).update(current_user, combo_id, payload)
+
+
+@combo_router.put("/{combo_id}/cities/{city}", dependencies=[Depends(require_admin)])
+async def set_combo_city(combo_id: str, city: str, payload: CityPrice, current_user: CurrentUser = Depends(get_current_user), db: AsyncIOMotorDatabase = Depends(get_db)):
+    return await ComboOfferController(db).set_city(current_user, combo_id, city, payload)
 
 
 @combo_router.delete("/{combo_id}", dependencies=[Depends(require_admin)])

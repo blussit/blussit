@@ -5,6 +5,7 @@ from app.core.responses import paginated, success
 from app.schemas.catalog_schema import (
     CategoryCreateRequest,
     CategoryUpdateRequest,
+    CityPrice,
     ComboOfferCreateRequest,
     ComboOfferUpdateRequest,
     IncludeItemCreateRequest,
@@ -12,7 +13,8 @@ from app.schemas.catalog_schema import (
     ServiceCreateRequest,
     ServiceUpdateRequest,
 )
-from app.services.city_pricing import localized
+from app.core.exceptions import NotFoundException
+from app.services.city_pricing import localized, offered_in, primary_listed
 from app.services.audit_service import AuditService, field_changes
 from app.services.catalog_service import CategoryService, ComboOfferService, ServiceCatalogService, public_for_city, public_service
 from app.services.service_include_service import ServiceIncludeItemService
@@ -59,6 +61,8 @@ class ServiceController:
 
     async def get(self, service_id: str, public: bool = False, city: str | None = None):
         service = await self.service.get(service_id)
+        if public and not primary_listed(service) and not offered_in(service, city):
+            raise NotFoundException("Service not found")
         return success(public_service(localized(service, city)) if public else service)
 
     async def create(self, current_user: CurrentUser, payload: ServiceCreateRequest):
@@ -73,6 +77,11 @@ class ServiceController:
         changes = field_changes(before, result, [*payload.model_dump(exclude_unset=True), "slug"])
         await self.audit.log_action(current_user.id, current_user.role, "UPDATE_SERVICE", "services", service_id, {"changes": changes})
         return success(result, "Service updated successfully")
+
+    async def set_city(self, current_user: CurrentUser, service_id: str, city: str, sheet: CityPrice):
+        result = await self.service.set_city(service_id, city, sheet)
+        await self.audit.log_action(current_user.id, current_user.role, "UPDATE_SERVICE_CITY_PRICE", "services", service_id, {"city": city, **sheet.model_dump()})
+        return success(result, "City price saved")
 
     async def delete(self, current_user: CurrentUser, service_id: str):
         before = await self.service.repo.find_by_id(service_id)
@@ -92,6 +101,8 @@ class ComboOfferController:
 
     async def get(self, combo_id: str, public: bool = False, city: str | None = None):
         combo = await self.service.get(combo_id)
+        if public and not primary_listed(combo) and not offered_in(combo, city):
+            raise NotFoundException("Combo offer not found")
         return success(public_service(localized(combo, city)) if public else combo)
 
     async def create(self, current_user: CurrentUser, payload: ComboOfferCreateRequest):
@@ -106,6 +117,11 @@ class ComboOfferController:
         changes = field_changes(before, result, [*payload.model_dump(exclude_unset=True), "slug"])
         await self.audit.log_action(current_user.id, current_user.role, "UPDATE_COMBO_OFFER", "combo_offers", combo_id, {"changes": changes})
         return success(result, "Combo offer updated successfully")
+
+    async def set_city(self, current_user: CurrentUser, combo_id: str, city: str, sheet: CityPrice):
+        result = await self.service.set_city(combo_id, city, sheet)
+        await self.audit.log_action(current_user.id, current_user.role, "UPDATE_COMBO_CITY_PRICE", "combo_offers", combo_id, {"city": city, **sheet.model_dump()})
+        return success(result, "City price saved")
 
     async def delete(self, current_user: CurrentUser, combo_id: str):
         before = await self.service.repo.find_by_id(combo_id)

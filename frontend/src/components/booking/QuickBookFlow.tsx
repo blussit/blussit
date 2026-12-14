@@ -27,7 +27,7 @@ import { bookingApi, type BookingQuotePayload, type ManagerLogPayload, type Phon
 import { TIP_METHOD_LABELS, type TipMethod } from "../../api/staffBookings";
 import { addressApi } from "../../api/profile";
 import { adminServiceCenterApi } from "../../api/admin";
-import { Button, DiscountBadge, Input, Modal, OfferTag, Spinner, Switch, discountPercent } from "../ui";
+import { Button, DiscountBadge, Input, Modal, OfferTag, Select, Spinner, Switch, discountPercent } from "../ui";
 import { LocationPicker, INDORE_CENTER, type LocationValue } from "../shared/LocationPicker";
 import { getPriceCity } from "../../lib/city";
 import { WizardShell, WizardStepHeader } from "../shared/WizardShell";
@@ -51,7 +51,7 @@ import { bookingEventId, trackInitiateCheckout, trackPurchase } from "../../lib/
 import { ensureGoogleMaps } from "../../lib/googleMaps";
 import { daysAgoIST, formatSlot, formatTime12, nowTimeIST, todayIST } from "../../lib/date";
 import { validateIndianMobile, cleanMobileInput } from "../../lib/validators";
-import { addonKit, baseGroups, bikeTypeIds, eligibleFor, offeredAddons, variantCount, type BaseGroup } from "../../lib/serviceMix";
+import { addonAllowed, addonKit, baseGroups, bikeTypeIds, eligibleFor, offeredAddons, variantCount, type BaseGroup } from "../../lib/serviceMix";
 import { INR, parseIncludes, priceForType, priceView, titleCase } from "../public/landing/shared";
 import { subscriptionApi } from "../../api/engagement";
 import { CommissionFields, commissionError, commissionPayload, emptyCommissionDraft, useCenterPayCaptains, useCommissionEnabled, type CommissionDraft } from "../payroll/CommissionFields";
@@ -271,8 +271,15 @@ export function QuickBookFlow({ mode, layout }: { mode: Mode; layout?: "page" | 
   const { data: centerPage } = useQuery({ queryKey: ["booking-centers"], queryFn: () => adminServiceCenterApi.list({ active_only: true, page_size: 100 }), enabled: isAdmin });
   const centerOptions = centerPage?.data || [];
   const picked = centerOptions.find((c) => c.id === staffCenter);
+  // A manager books at their own center, so its city's catalogue shows before any address is entered.
+  const { data: ownCenter } = useQuery({
+    queryKey: ["own-center-city", user?.service_center_id],
+    queryFn: () => adminServiceCenterApi.get(user!.service_center_id!),
+    enabled: mode === "manager" && !isAdmin && !!user?.service_center_id,
+    staleTime: 5 * 60 * 1000,
+  });
   // Prices follow the city of the center doing the job; until it is known, the app-wide chosen city.
-  const flowCity = picked ? picked.location.city : coverage === "covered" ? centerCity : "";
+  const flowCity = picked ? picked.location.city : coverage === "covered" ? centerCity : ownCenter?.location.city || "";
   const {
     data: catalogue,
     isLoading: servicesLoading,
@@ -284,7 +291,9 @@ export function QuickBookFlow({ mode, layout }: { mode: Mode; layout?: "page" | 
     queryFn: () => catalogApi.services({ page_size: 100, ...(flowCity ? { city: flowCity } : {}) }),
     placeholderData: (prev) => prev,
   });
-  const services = useMemo(() => (catalogue?.data || []).filter((s) => s.is_active !== false), [catalogue]);
+  // With no city to ask for, staff get the editor's list, which carries city-only services: they wait for the center.
+  const unscoped = !flowCity && !getPriceCity() && (user?.role === "admin" || user?.role === "manager");
+  const services = useMemo(() => (catalogue?.data || []).filter((s) => s.is_active !== false && (!unscoped || s.primary_listed !== false)), [catalogue, unscoped]);
   // Distance quote from the coverage check that resolved the current address.
   const [travel, setTravel] = useState<TravelQuote | null>(null);
   const [date, setDate] = useState(todayIST());
@@ -648,27 +657,18 @@ export function QuickBookFlow({ mode, layout }: { mode: Mode; layout?: "page" | 
     const c = d;
     const group = groups.find((g) => g.key === c.base) || null;
     return (() => {
-        const kit = addonKit(services, t.id, bikeIds);
         // Bikes: the count IS the bike count — base wash + (count-1) extra
         // bikes on one booking (the catalogue's per-bike pricing), or the
         // exact variant when the group sells one for that count.
-        let base: Service | null = null;
-        let extraBikes = 0;
-        if (group) {
-          if (isBike) {
-            const exact = group.variants.find((v) => variantCount(v) === count);
-            if (exact) base = exact;
-            else {
-              base = group.primary;
-              extraBikes = kit.addBike ? Math.max(0, count - variantCount(group.primary)) : 0;
-            }
-          } else {
-            base = group.primary;
-          }
-        }
-        const addons = c.addons.map((id) => services.find((s) => s.id === id)).filter(Boolean) as Service[];
+        const exact = group && isBike ? group.variants.find((v) => variantCount(v) === count) : undefined;
+        const base: Service | null = group ? exact || group.primary : null;
+        const kit = addonKit(services, t.id, bikeIds, base ? [base.id] : undefined);
+        const extraBikes = base && isBike && !exact && kit.addBike ? Math.max(0, count - variantCount(base)) : 0;
+        const addons = (c.addons.map((id) => services.find((s) => s.id === id)).filter(Boolean) as Service[]).filter((a) => !base || addonAllowed(a, [base.id], t.id));
         const perUnit = (s: Service) => unit(s, t.id);
         const perUnitRegular = (s: Service) => priceFor(s, t.id);
+        // No per-bike extra sold with this wash (and no variant for the count): each bike is its own wash.
+        const bikesApart = isBike && !!base && !exact && !kit.addBike && count > variantCount(base);
         let subtotal = 0;
         let regularSubtotal = 0;
         const serviceIds: string[] = [];
@@ -686,14 +686,14 @@ export function QuickBookFlow({ mode, layout }: { mode: Mode; layout?: "page" | 
           for (const a of addons) {
             serviceIds.push(a.id);
             // Bike polish is per bike; every other add-on is one per vehicle.
-            const qty = isBike && kit.bikePolish && a.id === kit.bikePolish.id ? count : 1;
+            const qty = isBike && kit.bikePolish && a.id === kit.bikePolish.id && !bikesApart ? count : 1;
             if (qty > 1) quantities[a.id] = qty;
             subtotal += perUnit(a) * qty;
             regularSubtotal += perUnitRegular(a) * qty;
           }
         }
         // Cars: every car of this type is its own booking with the same service.
-        const quantity = isBike ? 1 : count;
+        const quantity = isBike && !bikesApart ? 1 : count;
         const lineServices = base ? [base, ...(extraBikes > 0 && kit.addBike ? [kit.addBike] : []), ...addons] : [];
         return {
           draft: d,
@@ -904,10 +904,11 @@ export function QuickBookFlow({ mode, layout }: { mode: Mode; layout?: "page" | 
   // The editor's own line (may be incomplete — used for the chips/prices).
   const editing = draft.typeId ? lineFor({ ...draft, base: draft.base }) : null;
   const editingGroups = draft.typeId ? baseGroups(services, draft.typeId) : [];
-  const editingKit = draft.typeId ? addonKit(services, draft.typeId, bikeIds) : null;
+  const editingMains = editing?.base ? [editing.base.id] : undefined;
+  const editingKit = draft.typeId ? addonKit(services, draft.typeId, bikeIds, editingMains) : null;
   const editingIsBike = bikeIds.has(draft.typeId);
   // The add-on chips — the same filter every other add-on picker uses.
-  const editingAddons = draft.typeId ? offeredAddons(services, draft.typeId, bikeIds) : [];
+  const editingAddons = draft.typeId ? offeredAddons(services, draft.typeId, bikeIds, editingMains) : [];
 
   // use_subscription defaults true (server auto-applies a matching pass) —
   // false only for a line whose "use the plan" switch was turned off.
@@ -948,7 +949,7 @@ export function QuickBookFlow({ mode, layout }: { mode: Mode; layout?: "page" | 
         customer_phone: quotePhone,
         ...quoteAddress,
         ...(staffCenter ? { service_center_id: staffCenter } : {}),
-        ...(coverage !== "covered" && getPriceCity() ? { city: getPriceCity() } : {}),
+        ...(coverage !== "covered" && (ownCenter?.location.city || getPriceCity()) ? { city: ownCenter?.location.city || getPriceCity() } : {}),
         coupon_code: !isLog && couponCode.trim() ? couponCode.trim().toUpperCase() : undefined,
         ...(isManager && !isLog && extraNum > 0 ? { extra_charge: extraNum } : {}),
         ...(isLog ? { mode: "log" as const, scheduled_date: date, service_time: logTime || undefined } : {}),
@@ -1028,7 +1029,7 @@ export function QuickBookFlow({ mode, layout }: { mode: Mode; layout?: "page" | 
   const onlineOnly = liveQuote && !isLog ? liveQuote.online_only : payable > 0 && (!!prepaidName || planExtrasOnline);
   const payMethod: "cash" | "online" = onlineOnly ? "online" : paymentMethod;
   const onlineReason = prepaidName
-    ? `${titleCase(prepaidName)} is prepaid${isManager ? " — the customer gets a payment link on WhatsApp." : "."}`
+    ? `${titleCase(prepaidName)}: pay online — cash on service isn't available for it${isManager ? ". The customer gets a payment link on WhatsApp." : "."}`
     : "Extras on a plan wash are paid online.";
   const payOptions = [
     { id: "cash", icon: Banknote, title: isManager ? "Cash" : "Pay After The Wash", sub: isManager ? "Collected at the visit" : "Cash or UPI to the captain" },
@@ -1472,7 +1473,8 @@ export function QuickBookFlow({ mode, layout }: { mode: Mode; layout?: "page" | 
         lines: linesForPayload(),
         scheduled_date: date,
         scheduled_slot: slot,
-        payment_method: payable > 0 ? payMethod : "cash",
+        // Online even when wallet credit covers it: the server takes no "cash" for these.
+        payment_method: prepaidName ? "online" : payable > 0 ? payMethod : "cash",
         coupon_code: !isLog && couponCode.trim() ? couponCode.trim().toUpperCase() : undefined,
         customer_notes: notes.trim() || undefined,
         alternate_contact_name: altName.trim() || undefined,
@@ -1506,7 +1508,7 @@ export function QuickBookFlow({ mode, layout }: { mode: Mode; layout?: "page" | 
           return;
         }
         // Prepaid but no link came back (e.g. the gateway was down): say so.
-        const linkMissing = payMethod === "online" && !!prepaidName;
+        const linkMissing = payMethod === "online" && !!prepaidName && !!result.awaiting_payment;
         pushToast({
           tone: linkMissing ? "warning" : "success",
           title: "Booking Created",
@@ -2343,14 +2345,13 @@ export function QuickBookFlow({ mode, layout }: { mode: Mode; layout?: "page" | 
               <WizardStepHeader title={(isLog ? LOG_STEPS : STEPS)[0]} />
 
               {isAdmin && (
-                <label className="block">
-                  <span className="mb-1.5 block text-sm font-medium text-[#0E1A33]">Service Center <span className="text-[var(--color-error)]">*</span></span>
-                  <select value={staffCenter} onChange={(e) => { setStaffCenter(e.target.value); setSlot(""); }} className="h-11 w-full rounded-xl border border-[#D5DDEA] bg-white px-3 text-sm font-semibold">
+                <div>
+                  <Select label="Service Center" required value={staffCenter} onChange={(e) => { setStaffCenter(e.target.value); setSlot(""); }}>
                     <option value="">Choose A Center</option>
                     {centerOptions.map((c) => <option key={c.id} value={c.id}>{c.name} ({c.location.city})</option>)}
-                  </select>
+                  </Select>
                   <span className="mt-1 block text-xs text-[var(--color-text-secondary)]">Prices and time slots are this center's.</span>
-                </label>
+                </div>
               )}
 
               {/* Vehicles already on the visit */}
@@ -2405,13 +2406,13 @@ export function QuickBookFlow({ mode, layout }: { mode: Mode; layout?: "page" | 
                           type="button"
                           onClick={() => pickType(t.id)}
                           aria-pressed={on}
-                          className={`flex min-w-0 items-center gap-2.5 rounded-[12px] p-2.5 text-left ${choiceClass(on)}`}
+                          className={`flex min-w-0 items-center gap-2 rounded-[12px] p-2 text-left sm:gap-2.5 sm:p-2.5 ${choiceClass(on)}`}
                         >
-                          <span className="flex h-10 w-[54px] shrink-0 items-center justify-center rounded-[9px] bg-[#EEF3FA]">
+                          <span className="flex h-10 w-11 shrink-0 items-center justify-center rounded-[9px] bg-[#EEF3FA] sm:w-[54px]">
                             <img src={meta.image} alt="" loading="lazy" className="max-h-8 max-w-[48px] object-contain" />
                           </span>
                           <span className="min-w-0">
-                            <span className="block truncate text-sm font-semibold text-[#0E1A33]">{titleCase(t.name)}</span>
+                            <span className="block text-[13px] font-semibold leading-tight text-[#0E1A33] sm:text-sm">{titleCase(t.name)}</span>
                             {meta.examples && <span className="block truncate text-[11px] text-[#5F6878]">{meta.examples}</span>}
                           </span>
                         </button>

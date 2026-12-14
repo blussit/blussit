@@ -109,7 +109,7 @@ export function CollectionsReportCard({
   // Paid back / net columns only when a manager paid something back.
   const showBack = !!t?.paid_back_by_managers;
   const money = (n?: number | null) => `₹${Math.round(Number(n || 0)).toLocaleString("en-IN")}`;
-  // Only when a manager discounted or a tip came in during the range.
+  // Only when staff discounted or a tip came in during the range.
   const showExtras = !!t?.manager_discount_amount || !!t?.tip_amount;
 
   return (
@@ -260,7 +260,7 @@ export function CollectionsReportCard({
           <p className="mt-3 text-sm text-[var(--color-text-secondary)]" data-testid="collections-discount-tip">
             {!!t?.manager_discount_amount && (
               <>
-                Manager discounts: <span className="font-mono-num font-bold text-[var(--color-text-primary)]">₹{t.manager_discount_amount}</span> taken off jobs managers did
+                Discounts given by staff: <span className="font-mono-num font-bold text-[var(--color-text-primary)]">₹{t.manager_discount_amount}</span> off completed jobs
                 {t?.tip_amount ? " · " : "."}
               </>
             )}

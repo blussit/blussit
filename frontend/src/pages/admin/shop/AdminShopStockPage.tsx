@@ -5,6 +5,7 @@ import { History, Minus, Plus, Search } from "lucide-react";
 import { Button, DataTable, Input, Modal, Select } from "../../../components/ui";
 import { SegmentedTabs } from "../../../components/ui/SegmentedTabs";
 import { getErrorMessage } from "../../../lib/api-client";
+import { Thumb } from "../../../components/admin/shop/Thumb";
 import { shopAdminApi, type ShopProductAdmin, type StockMove } from "../../../api/shopAdmin";
 import { StockBadge } from "./AdminShopProductsPage";
 
@@ -106,7 +107,7 @@ export default function AdminShopStockPage() {
         data={rows}
         mobileCard={(p) => (
           <div className="flex items-center gap-3 text-sm">
-            {p.images[0] ? <img src={p.images[0]} alt="" className="h-11 w-11 shrink-0 rounded-lg object-cover" /> : <span className="h-11 w-11 shrink-0 rounded-lg bg-gray-100" />}
+            <Thumb src={p.images[0]} className="h-11 w-11" />
             <div className="min-w-0 flex-1"><p className="font-semibold">{p.name}</p><p className="text-xs text-gray-500">{p.sku}</p><div className="mt-1"><StockBadge p={p} /></div></div>
             <div className="flex shrink-0 flex-col items-end gap-1.5" onClick={(e) => e.stopPropagation()}>
               <Button size="sm" disabled={!p.track_stock} onClick={() => setAdjust(p)}>Update</Button>
@@ -120,7 +121,7 @@ export default function AdminShopStockPage() {
         emptyTitle={status || dq ? "Nothing Here" : "No Products Yet"}
         emptyDescription={dq ? "No product matches that search." : status ? "Every product is above its alert level." : "Add a product first."}
         columns={[
-          { header: "Product", accessor: (p) => <div className="flex items-center gap-3">{p.images[0] ? <img src={p.images[0]} alt="" className="h-10 w-10 rounded-lg object-cover" /> : <span className="h-10 w-10 rounded-lg bg-gray-100" />}<div><p className="font-medium">{p.name}</p><p className="text-xs text-gray-500">{p.sku}</p></div></div> },
+          { header: "Product", accessor: (p) => <div className="flex items-center gap-3"><Thumb src={p.images[0]} className="h-10 w-10" /><div><p className="font-medium">{p.name}</p><p className="text-xs text-gray-500">{p.sku}</p></div></div> },
           { header: "In Stock", accessor: (p) => <span className="font-mono-num text-base font-bold">{p.track_stock ? p.stock_qty : "—"}</span> },
           { header: "Alert At", accessor: (p) => (p.track_stock ? p.low_stock_threshold : "—") },
           { header: "Status", accessor: (p) => <StockBadge p={p} /> },

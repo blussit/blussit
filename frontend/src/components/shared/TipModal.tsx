@@ -3,6 +3,7 @@ import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { HandCoins } from "lucide-react";
 import { staffBookingApi, TIP_METHOD_LABELS, type TipMethod } from "../../api/staffBookings";
 import { getErrorMessage } from "../../lib/api-client";
+import { refreshBookings } from "../../lib/bookingActions";
 import { useToast } from "../../context/ToastContext";
 import { Button, Input, Modal } from "../ui";
 import type { Booking } from "../../types";
@@ -40,14 +41,12 @@ export function TipModal({
   currentTip,
   currentMethod,
   onClose,
-  onSaved,
 }: {
   booking: Booking | null;
   currentTip: number;
   /** The saved tip's method (a tip without one is cash). */
   currentMethod?: TipMethod | null;
   onClose: () => void;
-  onSaved?: (tip: number, method: TipMethod) => void;
 }) {
   const queryClient = useQueryClient();
   const { push: pushToast } = useToast();
@@ -67,12 +66,8 @@ export function TipModal({
   const save = useMutation({
     mutationFn: () => staffBookingApi.setTip(booking!.id, tip, method),
     onSuccess: () => {
-      queryClient.invalidateQueries({
-        predicate: (q) =>
-          typeof q.queryKey[0] === "string" && /^(center-bookings|admin-bookings|booking|staff-booking|manager-kpi|manager-dashboard|collections|customer-360)/.test(q.queryKey[0]),
-      });
+      void refreshBookings(queryClient);
       pushToast({ tone: "success", title: tip > 0 ? `Tip Of ₹${tip} Saved (${TIP_METHOD_LABELS[method]})` : "Tip Removed" });
-      onSaved?.(tip, method);
       onClose();
     },
     onError: (err) => setError(getErrorMessage(err)),
@@ -105,7 +100,7 @@ export function TipModal({
           {error && <p className="text-sm text-[var(--color-error)]">{error}</p>}
           <div className="flex gap-2">
             <Button variant="outline" className="min-h-11 flex-1" onClick={onClose}>
-              Cancel
+              Back
             </Button>
             <Button className="min-h-11 flex-1" isLoading={save.isPending} disabled={unchanged} onClick={() => save.mutate()}>
               <HandCoins className="h-4 w-4" /> Save Tip

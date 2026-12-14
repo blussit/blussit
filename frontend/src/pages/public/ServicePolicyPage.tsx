@@ -2,6 +2,7 @@ import { useQuery } from "@tanstack/react-query";
 import { Ban, Camera, CheckCircle2, ClipboardCheck, Wrench } from "lucide-react";
 import { catalogApi } from "../../api/catalog";
 import { parseIncludes, titleCase } from "../../components/public/landing/shared";
+import { addonWashNames } from "../../lib/serviceMix";
 import { PolicyCard, PolicyPage, Points } from "./PolicyKit";
 
 /**
@@ -62,8 +63,13 @@ export default function ServicePolicyPage() {
           </ul>
           {addons.length > 0 && (
             <p className="mt-3 text-[14px]">
-              <span className="font-semibold text-[#0E1A33]">Add-Ons You Can Book With Any Wash: </span>
-              {addons.map((a) => titleCase(a.name)).join(", ")}.
+              <span className="font-semibold text-[#0E1A33]">Add-Ons You Can Book With A Wash: </span>
+              {addons
+                .map((a) => {
+                  const only = addonWashNames(a, services);
+                  return only.length ? `${titleCase(a.name)} (with ${only.map(titleCase).join(", ")})` : titleCase(a.name);
+                })
+                .join(", ")}.
             </p>
           )}
         </PolicyCard>

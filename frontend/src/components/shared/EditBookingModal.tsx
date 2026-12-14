@@ -1,27 +1,26 @@
 import { useEffect, useState } from "react";
-import { useMutation } from "@tanstack/react-query";
+import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { Button, Input, Modal } from "../ui";
 import { bookingApi } from "../../api/booking";
 import { getErrorMessage } from "../../lib/api-client";
+import { refreshBookings } from "../../lib/bookingActions";
+import { useToast } from "../../context/ToastContext";
 import type { Booking } from "../../types";
 
 /**
- * Notes / alternate contact only — never price, capacity, service, vehicle
- * or time (those drive pricing/capacity and need a repricing step this
- * doesn't do; see BookingUpdateDetailsRequest's own docstring). Shared by
- * the manager's own queue and the admin's centerIdOverride-wrapped one.
- * Only ever rendered for a booking that isn't completed/cancelled — the
- * caller decides that, same as every other conditional action here.
+ * "Notes & Contact": customer notes and the alternate contact of a booking
+ * that isn't completed or cancelled. Time, captain, services and money have
+ * their own buttons.
  */
 export function EditBookingModal({
   booking,
   onClose,
-  onSaved,
 }: {
   booking: Booking | null;
   onClose: () => void;
-  onSaved: () => void;
 }) {
+  const queryClient = useQueryClient();
+  const { push: pushToast } = useToast();
   const [notes, setNotes] = useState("");
   const [altName, setAltName] = useState("");
   const [altPhone, setAltPhone] = useState("");
@@ -34,7 +33,8 @@ export function EditBookingModal({
       setAltPhone(booking.alternate_contact_phone || "");
       setError("");
     }
-  }, [booking]);
+    // A fresh form per booking — a background refresh must not wipe typing.
+  }, [booking?.id]);
 
   const mutation = useMutation({
     mutationFn: () =>
@@ -44,14 +44,15 @@ export function EditBookingModal({
         alternate_contact_phone: altPhone,
       }),
     onSuccess: () => {
-      onSaved();
+      void refreshBookings(queryClient);
+      pushToast({ tone: "success", title: "Booking Updated" });
       onClose();
     },
     onError: (err) => setError(getErrorMessage(err)),
   });
 
   return (
-    <Modal open={!!booking} onClose={onClose} title={`Edit ${booking?.booking_number || "booking"}`}>
+    <Modal open={!!booking} onClose={onClose} title={`Notes & Contact · ${booking?.booking_number || ""}`}>
       <div className="space-y-4">
         {booking?.booking_group_id && (
           <p className="-mt-1 text-xs text-gray-400">This visit has more than one vehicle — the notes and contact below apply to all of them.</p>

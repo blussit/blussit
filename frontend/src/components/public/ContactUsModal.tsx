@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type FormEvent, type RefObject } from "rea
 import { createPortal } from "react-dom";
 import { Check, MessageCircle, X } from "lucide-react";
 import { AnimatePresence, motion } from "framer-motion";
+import { Select } from "../ui/Select";
 import { contentApi } from "../../api/catalog";
 import { getErrorMessage } from "../../lib/api-client";
 import { openBlussitWhatsApp } from "./WhatsAppFloatingButton";
@@ -42,7 +43,7 @@ const vehicleTypes = [
 
 const topics = [
   "General Enquiry",
-  "Book a Service",
+  "Book A Service",
   "Service Information",
   "Pricing",
   "Product Enquiry",
@@ -451,14 +452,16 @@ export function ContactUsModal({
                     <label className={labelClass}>
                       Vehicle Type
 
-                      <select
+                      <Select
                         value={form.vehicle_type}
                         onChange={(e) =>
                           update("vehicle_type", e.target.value)
                         }
-                        className={inputClass}
+                        aria-label="Vehicle type"
+                        wrapperClassName="mt-1 w-full"
+                        className="!h-[46px] font-normal sm:!h-12"
                       >
-                        <option value="">Select vehicle</option>
+                        <option value="">Select Vehicle</option>
 
                         {vehicleTypes.map((option) => (
                           <option
@@ -468,7 +471,7 @@ export function ContactUsModal({
                             {option}
                           </option>
                         ))}
-                      </select>
+                      </Select>
                     </label>
                   </div>
 
@@ -477,12 +480,14 @@ export function ContactUsModal({
                     How Can We Help?{" "}
                     <span className="text-[#C62828]">*</span>
 
-                    <select
+                    <Select
                       value={form.topic}
                       onChange={(e) =>
                         update("topic", e.target.value)
                       }
-                      className={inputClass}
+                      aria-label="How can we help"
+                        wrapperClassName="mt-1 w-full"
+                        className="!h-[46px] font-normal sm:!h-12"
                     >
                       <option value="">Select A Topic</option>
 
@@ -494,7 +499,7 @@ export function ContactUsModal({
                           {option}
                         </option>
                       ))}
-                    </select>
+                    </Select>
 
                     {error(errors.topic)}
                   </label>

@@ -21,9 +21,10 @@ export const emptyCommissionDraft = (): CommissionDraft => ({ captainId: "", amo
  * center the partner pays captains, so the fields are hidden and nothing is
  * sent. A center payload with no `operation` counts as self-operated.
  */
-export function useCommissionEnabled(enabled = true): boolean {
+export function useCommissionEnabled(enabled = true, forCenterId?: string): boolean {
   const { user } = useAuth();
-  const centerId = user?.service_center_id;
+  // An admin has no center of their own: the booking's center is passed in.
+  const centerId = forCenterId || user?.service_center_id;
   const query = useQuery({
     queryKey: ["center-detail-for-pay", centerId],
     queryFn: () => adminServiceCenterApi.get(centerId!),
@@ -33,11 +34,12 @@ export function useCommissionEnabled(enabled = true): boolean {
   return query.data?.operation?.type !== "franchise";
 }
 
-/** The center's active captains with their pay terms (the manager's own center). */
-export function useCenterPayCaptains(enabled = true) {
+/** The center's active captains with their pay terms (the manager's own center,
+ *  or `centerId` when an admin works another center's booking). */
+export function useCenterPayCaptains(enabled = true, centerId?: string) {
   return useQuery({
-    queryKey: ["payroll-captains", "picker", currentMonth()],
-    queryFn: () => payrollApi.captains({ month: currentMonth(), status: "active" }),
+    queryKey: ["payroll-captains", "picker", currentMonth(), centerId ?? ""],
+    queryFn: () => payrollApi.captains({ month: currentMonth(), status: "active", center_id: centerId }),
     enabled,
     staleTime: 60_000,
     select: (d) => d.rows,
@@ -84,14 +86,16 @@ export function CommissionFields({
   onChange,
   baseRupees,
   vehicles = 1,
+  centerId,
 }: {
   value: CommissionDraft;
   onChange: (next: CommissionDraft) => void;
   baseRupees: number;
   vehicles?: number;
+  centerId?: string;
 }) {
-  const enabled = useCommissionEnabled();
-  const captains = useCenterPayCaptains(enabled);
+  const enabled = useCommissionEnabled(true, centerId);
+  const captains = useCenterPayCaptains(enabled, centerId);
   if (!enabled) return null;
   const rows = captains.data || [];
   const cap = rows.find((c) => c.id === value.captainId);

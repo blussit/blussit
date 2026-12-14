@@ -69,6 +69,8 @@ export interface CancellationChargePreview {
   window_hours: number;
   /** false = one car of a visit that still goes ahead: always free. */
   ends_visit: boolean;
+  /** Plan washes this cancel would use up (inside the last hour). */
+  plan_wash_forfeited_count?: number;
 }
 
 /** The result's charge summary on a cancel response. */

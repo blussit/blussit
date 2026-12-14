@@ -2,6 +2,7 @@ import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Pencil, Power, Trash2 } from "lucide-react";
 import { Badge, Button, DataTable, Input, Modal, Select } from "../../../components/ui";
+import { DateTimeField } from "../../../components/ui/DateTimeField";
 import { ProductPicker } from "../../../components/admin/shop/ProductPicker";
 import { getErrorMessage } from "../../../lib/api-client";
 import { useConfirm } from "../../../context/ConfirmContext";
@@ -65,15 +66,9 @@ function Editor({ offer, onClose }: { offer: ShopOffer | "new"; onClose: () => v
             ))}
           </div>
         )}
-        <div className="grid gap-3 sm:grid-cols-2">
-          <div>
-            <label className="mb-1.5 block text-sm font-medium" htmlFor="of-start">Starts (Optional)</label>
-            <input id="of-start" type="datetime-local" value={f.starts_at} onChange={(e) => set("starts_at", e.target.value)} className="h-11 w-full rounded-xl border border-[#D5DDEA] px-3 text-sm" />
-          </div>
-          <div>
-            <label className="mb-1.5 block text-sm font-medium" htmlFor="of-end">Ends (Optional)</label>
-            <input id="of-end" type="datetime-local" value={f.ends_at} onChange={(e) => set("ends_at", e.target.value)} className="h-11 w-full rounded-xl border border-[#D5DDEA] px-3 text-sm" />
-          </div>
+        <div className="grid gap-3">
+          <DateTimeField label="Starts (Optional)" value={f.starts_at} onChange={(v) => set("starts_at", v)} defaultTime="00:00" />
+          <DateTimeField label="Ends (Optional)" value={f.ends_at} onChange={(v) => set("ends_at", v)} defaultTime="23:55" />
         </div>
         <Input label="Minimum Cart Value (₹)" type="number" min={0} value={f.min_cart_value} onChange={(e) => set("min_cart_value", e.target.value)} hint="0 shows the discount on the product. Above 0 it applies only at checkout, once the cart reaches this amount." />
         {err && <p className="rounded-lg bg-red-50 px-3 py-2 text-sm text-[var(--color-error)]" role="alert">{err}</p>}

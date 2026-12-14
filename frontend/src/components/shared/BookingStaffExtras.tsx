@@ -2,20 +2,20 @@ import { useEffect, useMemo, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { PencilLine, Plus } from "lucide-react";
 import { catalogApi, vehicleTypeApi } from "../../api/catalog";
-import { EDITED_FIELD_LABELS, staffBookingApi, type AddedService, type StaffBooking, type StatusHistoryRow } from "../../api/staffBookings";
+import { EDITED_FIELD_LABELS, staffBookingApi, type StaffBooking, type StatusHistoryRow } from "../../api/staffBookings";
 import { useToast } from "../../context/ToastContext";
 import { getErrorMessage } from "../../lib/api-client";
-import { asUtcInstant, formatDateTime } from "../../lib/date";
+import { asUtcInstant, formatDateTime, formatShortDate, formatSlot } from "../../lib/date";
+import { refreshBookings } from "../../lib/bookingActions";
 import { bikeTypeIds, eligibleFor, offeredAddons } from "../../lib/serviceMix";
 import { toTitle } from "../../lib/titleCase";
 import type { Service } from "../../types";
 import { Badge, Button, Input, Modal, Spinner } from "../ui";
 
 /**
- * Staff-side pieces for the wallet / edits / on-site add-ons backend:
- * the "Customer Edited" chip, "Added On Site By …" lines, the edit diff on
- * the timeline, the payment-status words (incl. "Part Paid"), and the
- * manager's "Add Service" dialog.
+ * Staff-side pieces of a booking: the "Customer Edited" chip, the History
+ * list, the payment-status words (incl. "Part Paid") and the manager's
+ * "Add Service" dialog.
  */
 
 const rupees = (n?: number | null) => `₹${Math.round(Number(n || 0)).toLocaleString("en-IN")}`;
@@ -47,73 +47,72 @@ export function CustomerEditedChip({ booking, withTime = false }: { booking: Sta
   );
 }
 
-function addedLine(a: AddedService): string {
-  const who = a.by_name ? `${a.by_name}${a.role ? ` (${toTitle(a.role)})` : ""}` : toTitle(a.role) || "Staff";
-  return `Added On Site By ${who}`;
-}
-
-/** Every service added after booking, with who, when and the stage. */
-export function AddedOnSiteLines({ cars, showCar = false }: { cars: StaffBooking[]; showCar?: boolean }) {
-  const rows = cars.flatMap((c) => (c.added_services || []).map((a) => ({ car: c, a })));
-  if (!rows.length) return null;
-  return (
-    <ul className="space-y-1.5" data-testid="added-on-site">
-      {rows.map(({ car, a }, i) => (
-        <li key={`${car.id}-${i}`} className="rounded-lg bg-amber-50 px-2.5 py-1.5 text-sm">
-          <div className="flex items-start justify-between gap-3">
-            <span className="min-w-0 font-medium text-[var(--color-text-primary)]">
-              {toTitle(a.name) || "Service"}
-              {a.qty > 1 ? ` ×${a.qty}` : ""}
-              {showCar ? <span className="font-mono-num ml-1.5 text-xs font-normal text-gray-500">{car.booking_number}</span> : null}
-            </span>
-            <span className="font-mono-num shrink-0 font-semibold">{rupees(a.amount)}</span>
-          </div>
-          <p className="text-xs text-amber-900">
-            {addedLine(a)}
-            {a.stage === "completed" ? " · After The Wash" : ""}
-            {a.at ? ` · ${when(a.at)}` : ""}
-          </p>
-          {a.note && <p className="text-xs text-gray-600">&ldquo;{a.note}&rdquo;</p>}
-        </li>
-      ))}
-    </ul>
-  );
-}
+const MONEY_FIELDS = new Set(["total", "total_amount", "discount", "manager_discount", "coupon_discount", "tip_amount", "amount_paid", "travel_charge"]);
 
 function changeValue(field: string, v: unknown): string {
   if (v == null || v === "") return "—";
-  if ((field === "total" || field === "total_amount") && !Number.isNaN(Number(v))) return rupees(Number(v));
-  return String(v);
+  const text = String(v);
+  if (MONEY_FIELDS.has(field) && !Number.isNaN(Number(v))) return rupees(Number(v));
+  if (field === "scheduled_slot") return formatSlot(text);
+  if (field === "scheduled_date" && /^\d{4}-\d{2}-\d{2}/.test(text)) return formatShortDate(text);
+  return text;
 }
 
-/** History rows that carry a field-by-field diff (edits, reschedules, add-ons). */
-export function HistoryChanges({ rows }: { rows?: StatusHistoryRow[] | null }) {
-  const withChanges = (rows || []).filter((r) => r.changes?.length || /edit|added|reschedul/i.test(r.note || ""));
-  if (!withChanges.length) return null;
+/**
+ * Everything that happened to the booking, newest first — the same list for a
+ * manager and an admin: status changes, discounts, tips, reschedules, add-ons,
+ * admin corrections. A visit's cars are read together; a line written once per
+ * car shows once.
+ */
+export function BookingHistory({ cars }: { cars: StaffBooking[] }) {
+  const [all, setAll] = useState(false);
+  const isVisit = cars.length > 1;
+  // The same line written for several cars is one row, naming each of them.
+  const merged = new Map<string, StatusHistoryRow & { numbers: string[] }>();
+  for (const c of cars) {
+    for (const r of (c.status_history || []) as StatusHistoryRow[]) {
+      const changes = (r.changes || []).filter((x) => String(x.from ?? "") !== String(x.to ?? ""));
+      const key = `${r.created_at.slice(0, 18)}|${r.status}|${r.note}|${changes.map((x) => `${x.field}:${x.to}`).join()}`;
+      const row = merged.get(key) ?? { ...r, changes, numbers: [] };
+      if (!row.numbers.includes(c.booking_number)) row.numbers.push(c.booking_number);
+      merged.set(key, row);
+    }
+  }
+  const rows = [...merged.values()].sort((a, b) => (a.created_at < b.created_at ? 1 : -1));
+  if (!rows.length) return <p className="text-sm text-[var(--color-text-secondary)]">Nothing Yet</p>;
+  const shown = all ? rows : rows.slice(0, 5);
   return (
-    <ol className="mt-2 space-y-2 border-t border-gray-100 pt-2" data-testid="history-changes">
-      {[...withChanges].reverse().map((r, i) => (
-        <li key={i} className="text-sm">
-          <p className="flex flex-wrap items-baseline justify-between gap-x-3">
-            <span className="font-medium text-[var(--color-text-primary)]">{r.changes?.some((c) => c.field === "added_services") ? "Services Added" : "Changed"}</span>
-            <span className="font-mono-num text-xs text-[var(--color-text-secondary)]">{when(r.created_at)}</span>
-          </p>
-          {r.changes?.length ? (
-            <ul className="mt-0.5 space-y-0.5">
-              {r.changes.map((c, j) => (
-                <li key={j} className="text-xs text-[var(--color-text-secondary)]">
-                  <span className="font-semibold text-[var(--color-text-primary)]">{fieldLabel(c.field)}</span>
-                  {c.field === "added_services" ? `: ${changeValue(c.field, c.to)}` : `: ${changeValue(c.field, c.from)} → ${changeValue(c.field, c.to)}`}
-                  {c.booking_number ? <span className="font-mono-num ml-1 text-gray-400">{c.booking_number}</span> : null}
-                </li>
-              ))}
-            </ul>
-          ) : r.note ? (
-            <p className="text-xs text-[var(--color-text-secondary)]">{r.note}</p>
-          ) : null}
-        </li>
-      ))}
-    </ol>
+    <div data-testid="history-changes">
+      <ol className="space-y-2.5">
+        {shown.map((r, i) => (
+          <li key={i} className="text-sm">
+            <p className="flex flex-wrap items-baseline justify-between gap-x-3">
+              <span className="font-medium text-[var(--color-text-primary)]">
+                {toTitle(r.status.replace(/_/g, " "))}
+                {isVisit && <span className="font-mono-num ml-1.5 text-xs font-normal text-gray-400">{r.numbers.join(" · ")}</span>}
+              </span>
+              <span className="font-mono-num text-xs text-[var(--color-text-secondary)]">{when(r.created_at)}</span>
+            </p>
+            {r.note && <p className="text-xs text-[var(--color-text-secondary)]">{r.note}</p>}
+            {!!r.changes?.length && (
+              <ul className="mt-0.5 space-y-0.5">
+                {r.changes.map((c, j) => (
+                  <li key={j} className="text-xs text-[var(--color-text-secondary)]">
+                    <span className="font-semibold text-[var(--color-text-primary)]">{fieldLabel(c.field)}</span>
+                    {c.field === "added_services" ? `: ${changeValue(c.field, c.to)}` : `: ${changeValue(c.field, c.from)} → ${changeValue(c.field, c.to)}`}
+                  </li>
+                ))}
+              </ul>
+            )}
+          </li>
+        ))}
+      </ol>
+      {rows.length > 5 && (
+        <button type="button" className="mt-2 min-h-11 text-sm font-semibold text-[var(--color-primary)] sm:min-h-0" onClick={() => setAll((v) => !v)}>
+          {all ? "Show Less" : `Show All ${rows.length}`}
+        </button>
+      )}
+    </div>
   );
 }
 
@@ -151,16 +150,17 @@ export function AddServiceDialog({ booking, onClose, onAdded }: { booking: Staff
     if (booking) setPayment(defaultPayment(booking));
   }, [booking?.id]);
 
+  // What the server will accept for this car: the booking's city and prices, the car type and the add-on rules.
   const { data, isLoading } = useQuery({
-    queryKey: ["services-for-add-on-site"],
-    queryFn: () => catalogApi.services({ page_size: 100 }),
+    queryKey: ["services-for-add-on-site", booking?.id],
+    queryFn: () => catalogApi.addableServices(booking!.id),
     enabled: !!booking,
     staleTime: 5 * 60 * 1000,
   });
   const { data: vehicleTypes } = useQuery({ queryKey: ["vehicle-types"], queryFn: () => vehicleTypeApi.list(), enabled: !!booking, staleTime: 30 * 60_000 });
   const typeId = booking?.vehicle_type || "";
   const menu = useMemo(() => {
-    const active = (data?.data || []).filter((s) => s.is_active !== false);
+    const active = (data || []).filter((s) => s.is_active !== false);
     const mains = active.filter((s) => !s.is_addon && (!typeId || eligibleFor(s, typeId)));
     // Add-ons: the booking page's own chips for this type (the server refuses the rest).
     const addons = typeId ? offeredAddons(active, typeId, bikeTypeIds(vehicleTypes)) : [];
@@ -179,9 +179,7 @@ export function AddServiceDialog({ booking, onClose, onAdded }: { booking: Staff
         payment,
       }),
     onSuccess: (r) => {
-      queryClient.invalidateQueries({
-        predicate: (q) => typeof q.queryKey[0] === "string" && /^(center-bookings|admin-center-bookings|admin-bookings|booking|manager-dashboard|staff-booking)/.test(q.queryKey[0]),
-      });
+      void refreshBookings(queryClient);
       pushToast({
         tone: "success",
         title: `Added ${rupees(r.added_total)}`,
@@ -311,7 +309,7 @@ export function AddServiceDialog({ booking, onClose, onAdded }: { booking: Staff
             {error && <p className="text-sm text-[var(--color-error)]">{error}</p>}
             <div className="flex gap-2">
               <Button variant="outline" className="min-h-11 flex-1" onClick={onClose}>
-                Cancel
+                Back
               </Button>
               <Button className="min-h-11 flex-1" disabled={!lines.length} onClick={() => { setError(""); setConfirming(true); }}>
                 <Plus className="h-4 w-4" /> {lines.length ? `Add ${rupees(addedTotal)}` : "Pick A Service"}

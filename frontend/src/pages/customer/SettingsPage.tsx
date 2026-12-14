@@ -8,11 +8,10 @@ import { useMutation, useQuery } from "@tanstack/react-query";
 import { FileText, KeyRound, MapPin, MessageCircle, ShieldCheck } from "lucide-react";
 import { addressApi, userApi } from "../../api/profile";
 import { authApi } from "../../api/auth";
-import { Input } from "../../components/ui";
+import { Input, SwitchTrack } from "../../components/ui";
 import { btn, card, MenuRow, PageHeader } from "../../components/customer/ui";
 import { useAuth } from "../../context/AuthContext";
 import { getErrorMessage } from "../../lib/api-client";
-import { cn } from "../../lib/cn";
 
 function Group({ title, children }: { title: string; children: React.ReactNode }) {
   return (
@@ -133,9 +132,7 @@ export default function SettingsPage() {
             <span className="block text-[15px] font-medium text-[#0E1A33]">WhatsApp Reminders & Offers</span>
             <span className="block text-xs text-[#5F6878]">Booking updates always come.</span>
           </span>
-          <span aria-hidden className={cn("relative h-6 w-11 shrink-0 rounded-full transition-colors", optedIn ? "bg-[#0A66F0]" : "bg-[#CBD3DF]")}>
-            <span className={cn("absolute top-0.5 h-5 w-5 rounded-full bg-white shadow transition-transform", optedIn ? "translate-x-[22px]" : "translate-x-0.5")} />
-          </span>
+          <SwitchTrack checked={optedIn} />
         </button>
       </Group>
       {marketingError && <p className="-mt-3 px-1 text-sm text-[#C62828]">{marketingError}</p>}

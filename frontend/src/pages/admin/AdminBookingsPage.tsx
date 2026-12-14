@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import RemovedTypeTag from "../../components/shared/RemovedTypeTag";
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useSearchParams } from "react-router-dom";
-import { AlertTriangle, ChevronLeft, ClipboardEdit, LogOut, Pencil, RotateCcw, ShieldCheck, Star, Trash2 } from "lucide-react";
+import { AlertTriangle, ChevronLeft, ClipboardEdit, LogOut, RotateCcw, ShieldCheck, Star, Trash2 } from "lucide-react";
 import { bookingApi } from "../../api/booking";
 import { analyticsApi, staffDirectoryApi } from "../../api/admin";
 import { centerLabel } from "../../lib/centerLabel";
@@ -11,8 +11,6 @@ import { Badge, Button, Card, DataTable, ErrorState, Select, StatusBadge } from 
 import type { Column } from "../../components/ui/DataTable";
 import { BookingFilterBar } from "../../components/shared/BookingFilterBar";
 import { BookingDetailDrawer } from "../../components/shared/BookingDetailDrawer";
-import { EditBookingModal } from "../../components/shared/EditBookingModal";
-import { StaffCancelDialog } from "../../components/shared/StaffCancelDialog";
 import { CustomerEditedChip } from "../../components/shared/BookingStaffExtras";
 import type { StaffBooking } from "../../api/staffBookings";
 import { normalisePhoneSearch, Pager, useDebouncedValue } from "../../components/shared/ListControls";
@@ -149,16 +147,10 @@ function Stat({ label, value, tone }: { label: string; value: number; tone?: "su
   );
 }
 
-const isClosed = (b: Booking) => b.status === "completed" || b.status === "cancelled";
-
 function CenterBookings({ centerId, onBack, onShowRecycleBin }: { centerId: string; onBack: () => void; onShowRecycleBin: () => void }) {
   const queryClient = useQueryClient();
-  const confirm = useConfirm();
-  const { push: pushToast } = useToast();
   const [status, setStatus] = useState("");
   const [selectedBooking, setSelectedBooking] = useState<Booking | null>(null);
-  const [editingBooking, setEditingBooking] = useState<Booking | null>(null);
-  const [cancellingBooking, setCancellingBooking] = useState<Booking | null>(null);
   // Read-only browse (reviews, ratings, every status at a glance) is the
   // default; "Manage" swaps in the SAME queue a manager works from —
   // reassign/self-assign a captain, mark done, cancel, resolve an issue —
@@ -221,41 +213,6 @@ function CenterBookings({ centerId, onBack, onShowRecycleBin }: { centerId: stri
     queryClient.invalidateQueries({ queryKey: ["admin-center-bookings", centerId] });
     queryClient.invalidateQueries({ queryKey: ["admin-center-summaries"] });
     queryClient.invalidateQueries({ queryKey: ["admin-recycle-bin"] });
-  };
-
-  const deleteMutation = useMutation({
-    mutationFn: (id: string) => bookingApi.softDelete(id),
-    onSuccess: (res) => {
-      refreshLists();
-      pushToast({
-        tone: "success",
-        title: res.deleted_count > 1 ? `${res.deleted_count} bookings moved to the recycle bin` : "Moved to the recycle bin",
-      });
-    },
-    onError: (err) => pushToast({ tone: "error", title: getErrorMessage(err) }),
-  });
-
-  const requestDelete = async (b: Booking) => {
-    // The shared confirm dialog renders beneath an open drawer, so close it first.
-    setSelectedBooking(null);
-    const count = slabs.find((s) => s.bookings.some((x) => x.id === b.id))?.vehicleCount ?? 1;
-    const visitNote =
-      count > 1
-        ? `All ${count} vehicles on this visit are deleted together. `
-        : b.booking_group_id
-          ? "Any other vehicle on the same visit is deleted with it. "
-          : "";
-    const ok = await confirm({
-      title: `Delete ${b.booking_number}?`,
-      message: `${visitNote}It moves to the recycle bin — restorable for 30 days, or permanently removable from there.`,
-      tone: "danger",
-    });
-    if (ok) deleteMutation.mutate(b.id);
-  };
-
-  const openEdit = (b: Booking) => {
-    setSelectedBooking(null);
-    setEditingBooking(b);
   };
 
   if (manageMode) {
@@ -383,35 +340,6 @@ function CenterBookings({ centerId, onBack, onShowRecycleBin }: { centerId: stri
         );
       },
     },
-    {
-      header: "",
-      accessor: (slab) => {
-        // Edit is refused server-side once a car is closed; any open car edits the whole visit.
-        const editable = slab.bookings.find((b) => !isClosed(b));
-        return (
-          <div className="flex gap-1.5 whitespace-nowrap" onClick={(e) => e.stopPropagation()}>
-            <Button
-              size="sm"
-              variant="outline"
-              disabled={!editable}
-              title={editable ? "Edit notes and alternate contact" : "A completed or cancelled booking can't be edited"}
-              onClick={() => editable && openEdit(editable)}
-            >
-              <Pencil className="h-3.5 w-3.5" /> Edit
-            </Button>
-            <Button
-              size="sm"
-              variant="ghost"
-              title="Move to the recycle bin"
-              isLoading={deleteMutation.isPending && deleteMutation.variables === slab.primary.id}
-              onClick={() => requestDelete(slab.primary)}
-            >
-              <Trash2 className="h-3.5 w-3.5 text-[var(--color-error)]" /> Delete
-            </Button>
-          </div>
-        );
-      },
-    },
   ];
 
   return (
@@ -422,7 +350,7 @@ function CenterBookings({ centerId, onBack, onShowRecycleBin }: { centerId: stri
             <ChevronLeft className="h-4 w-4" /> All Service Centers
           </button>
           <h1 className="text-2xl font-bold text-[var(--color-text-primary)]">{centerName ? `Bookings · ${centerName}` : "Bookings"}</h1>
-          <p className="mt-1 text-sm text-[var(--color-text-secondary)]">Tap a row for full details. To assign a captain or cancel, open the center's queue.</p>
+          <p className="mt-1 text-sm text-[var(--color-text-secondary)]">Tap a booking to see it and act on it.</p>
         </div>
         <div className="flex flex-wrap gap-2">
           <Button variant="outline" onClick={onShowRecycleBin}>
@@ -507,7 +435,6 @@ function CenterBookings({ centerId, onBack, onShowRecycleBin }: { centerId: stri
                 {cell("Status")}
                 {cell("Booking #")}
               </div>
-              <div className="flex justify-end pt-1">{cell("")}</div>
             </div>
           );
         }}
@@ -520,22 +447,6 @@ function CenterBookings({ centerId, onBack, onShowRecycleBin }: { centerId: stri
         onClose={() => setSelectedBooking(null)}
         centerName={centerName}
         captainName={selectedBooking ? captainNameOf(selectedBooking.captain_id) : null}
-        onEdit={openEdit}
-        onDelete={requestDelete}
-        onCancel={(b) => {
-          setSelectedBooking(null);
-          setCancellingBooking(b);
-        }}
-      />
-      <StaffCancelDialog booking={cancellingBooking} onClose={() => setCancellingBooking(null)} />
-      <EditBookingModal
-        booking={editingBooking}
-        onClose={() => setEditingBooking(null)}
-        onSaved={() => {
-          queryClient.invalidateQueries({ queryKey: ["admin-center-bookings", centerId] });
-          if (editingBooking?.booking_group_id) queryClient.invalidateQueries({ queryKey: ["booking-group", editingBooking.booking_group_id] });
-          pushToast({ tone: "success", title: "Booking updated" });
-        }}
       />
     </div>
   );

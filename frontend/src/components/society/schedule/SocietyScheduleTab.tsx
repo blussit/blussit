@@ -8,7 +8,7 @@ import { useState } from "react";
 import { Link } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { CalendarDays, CalendarPlus, Repeat, UserRound } from "lucide-react";
-import { ErrorState, Spinner } from "../../ui";
+import { ErrorState, Select, Spinner } from "../../ui";
 import { useToast } from "../../../context/ToastContext";
 import { useConfirm } from "../../../context/ConfirmContext";
 import { getErrorMessage } from "../../../lib/api-client";
@@ -123,11 +123,11 @@ export function SocietyScheduleTab({ societyId, plannerPath }: { societyId: stri
             </ul>
           )}
           {residentsWithout.length > 0 ? (
-            <select aria-label="Add a repeat wash for a resident" className="h-10 w-full rounded-[10px] border border-[#E4E9F1] bg-white px-3 text-sm text-[#0E1A33]" value=""
+            <Select compact aria-label="Add a repeat wash for a resident" value=""
               onChange={(e) => { const r = s.residents.find((x) => x.enrollment_id === e.target.value); if (r) setResidentRule({ resident: r, rule: null }); }}>
               <option value="">+ Add A Repeat Wash For…</option>
               {residentsWithout.map((r) => <option key={r.enrollment_id} value={r.enrollment_id}>{r.flat} · {r.resident_name}{r.cars.length ? ` · ${r.cars.map((c) => carLabel(c.plate, c.vehicle_type_name)).join(", ")}` : ""}</option>)}
-            </select>
+            </Select>
           ) : !s.residents.length ? <p className="text-[13px] text-[#5F6878]">No Resident With A Live Plan Yet</p> : null}
         </Section>
 

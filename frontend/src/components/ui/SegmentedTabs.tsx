@@ -23,7 +23,7 @@ export function SegmentedTabs<T extends string>({
     <div
       role="tablist"
       aria-label={label}
-      className={cn("inline-flex max-w-full gap-1 overflow-x-auto rounded-[12px] border border-[var(--color-card-border)] bg-white p-1", className)}
+      className={cn("inline-flex max-w-full flex-wrap gap-1 rounded-[12px] border border-[var(--color-card-border)] bg-white p-1", className)}
     >
       {tabs.map((t) => {
         const on = value === t.key;

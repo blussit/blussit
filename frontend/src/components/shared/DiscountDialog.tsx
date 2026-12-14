@@ -3,11 +3,10 @@ import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { BadgePercent } from "lucide-react";
 import { adjustmentApi, newIdempotencyKey, type DiscountResult, type StaffBooking } from "../../api/staffBookings";
 import { getErrorCode, getErrorMessage } from "../../lib/api-client";
+import { refreshBookings } from "../../lib/bookingActions";
 import { useToast } from "../../context/ToastContext";
 import { useConfirm } from "../../context/ConfirmContext";
 import { Button, Input, Modal } from "../ui";
-
-const REFRESH = /^(center-bookings|admin-center-bookings|admin-bookings|booking|staff-booking|manager-kpi|manager-dashboard|collections|customer-360)/;
 
 const rupees = (n: number) => `₹${(Number(n) || 0).toLocaleString("en-IN", { maximumFractionDigits: 2 })}`;
 
@@ -100,9 +99,7 @@ export function DiscountDialog({
   const save = useMutation({
     mutationFn: () => adjustmentApi.discount(car.id, { ...body!, idempotency_key: keyRef.current }),
     onSuccess: (r) => {
-      queryClient.invalidateQueries({ predicate: (q) => typeof q.queryKey[0] === "string" && REFRESH.test(q.queryKey[0]) });
-      queryClient.invalidateQueries({ queryKey: ["booking-group"] });
-      queryClient.invalidateQueries({ queryKey: ["booking-adjustments"] });
+      void refreshBookings(queryClient);
       pushToast({ tone: "success", title: r.discount_after > 0 ? `Discount Of ${rupees(r.discount_after)} Saved` : "Discount Removed", message: r.message });
       onClose();
     },
@@ -127,7 +124,7 @@ export function DiscountDialog({
 
   const unchanged = !!preview && !preview.changed;
   return (
-    <Modal open={open} onClose={onClose} title="Give Discount" maxWidth="max-w-md">
+    <Modal open={open} onClose={onClose} title={current > 0 ? "Change Discount" : "Give Discount"} maxWidth="max-w-md">
       <div className="space-y-4">
         <p className="text-sm text-[var(--color-text-secondary)]">
           For <span className="font-mono-num font-semibold text-[#0E1A33]">{car.booking_number}</span>
@@ -248,7 +245,7 @@ export function DiscountDialog({
         )}
         <div className="flex gap-2">
           <Button variant="outline" className="min-h-11 flex-1" onClick={onClose}>
-            Cancel
+            Back
           </Button>
           <Button className="min-h-11 flex-1" isLoading={save.isPending} disabled={!body || !preview || unchanged || previewing} onClick={apply}>
             <BadgePercent className="h-4 w-4" /> Save Discount

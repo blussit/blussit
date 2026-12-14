@@ -3,8 +3,9 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Ban, CheckCircle2, IndianRupee } from "lucide-react";
 import { bookingApi } from "../../api/booking";
 import { TIER_LABELS, type LateCancellationCharge } from "../../api/charges";
-import { staffBookingApi, type CancelWalletResult } from "../../api/staffBookings";
+import { staffBookingApi, type CancelWalletResult, type StaffBooking } from "../../api/staffBookings";
 import { minutesUntilSlotStart } from "../../lib/date";
+import { refreshBookings } from "../../lib/bookingActions";
 import { getErrorMessage } from "../../lib/api-client";
 import { useToast } from "../../context/ToastContext";
 import { Button, Input, Modal } from "../ui";
@@ -80,9 +81,10 @@ export function StaffCancelDialog({
   // "Yes" needs the server's tier first — never a charge we didn't show.
   const ready = reasonValid && (!atRequest || (!!preview.data && (!chargeApplies || amountValid)));
 
-  // A plan wash inside its last hour is used up by default — staff may hand it back.
+  // A plan wash inside its last hour is used up when the CUSTOMER asked to
+  // cancel (our own cancels always return it) — staff may hand it back.
   const minutesToSlot = preview.data?.minutes_to_slot ?? (booking ? minutesUntilSlotStart(booking.scheduled_date, booking.scheduled_slot) : Infinity);
-  const planInsideHour = !!booking?.subscription_id && minutesToSlot < 60;
+  const planInsideHour = atRequest && (preview.data ? (preview.data.plan_wash_forfeited_count ?? 0) > 0 : !!booking?.subscription_id && minutesToSlot < 60);
 
   const cancel = useMutation({
     mutationFn: async () => {
@@ -97,13 +99,8 @@ export function StaffCancelDialog({
       const charge = r.late_cancellation_charge ?? null;
       const wallet = r.wallet ?? null;
       const forfeited = !!r.plan_wash_forfeited;
-      queryClient.invalidateQueries({
-        predicate: (q) =>
-          typeof q.queryKey[0] === "string" &&
-          /^(center-bookings|admin-center-bookings|admin-bookings|booking|manager-dashboard|manager-kpi|charges|customer-360|cancellation-charge-preview)/.test(q.queryKey[0]),
-      });
+      void refreshBookings(queryClient);
       onCancelled?.();
-      queryClient.invalidateQueries({ queryKey: ["customer-wallet"] });
       if ((charge && charge.amount > 0) || (wallet && (wallet.credited || wallet.charge || wallet.net)) || forfeited) {
         setResult({ number: booking!.booking_number, charge, wallet, forfeited });
         return;
@@ -115,7 +112,7 @@ export function StaffCancelDialog({
   });
 
   const title = result ? "Cancelled" : isVisit ? "Cancel Visit" : "Cancel Booking";
-  const paidOnline = booking?.payment_status === "paid" && booking.payment_method === "online";
+  const paid = booking ? (Number((booking as StaffBooking).amount_paid) || 0) + (Number((booking as StaffBooking).wallet_applied) || 0) : 0;
 
   return (
     <Modal open={!!booking} onClose={onClose} title={title} maxWidth="max-w-md">
@@ -130,7 +127,7 @@ export function StaffCancelDialog({
               {result.charge && result.charge.amount > 0 && (
                 <p className="text-[#5F6878]">
                   <span className="font-mono-num font-semibold text-[#0E1A33]">₹{Math.round(result.charge.amount)}</span> late-cancellation charge (
-                  {TIER_LABELS[result.charge.tier] || result.charge.tier}) — added to {booking.customer_name || "the customer"}&apos;s wallet as due.
+                  {TIER_LABELS[result.charge.tier] || result.charge.tier}) — on {booking.customer_name || "the customer"}&apos;s wallet.
                 </p>
               )}
               {result.wallet && (
@@ -140,12 +137,11 @@ export function StaffCancelDialog({
                       Credited <span className="font-mono-num font-semibold text-[var(--color-success)]">₹{Math.round(result.wallet.credited)}</span> to the wallet.
                     </p>
                   ) : null}
-                  {result.wallet.wallet_line ? <p>{result.wallet.wallet_line}</p> : null}
                   {result.wallet.balance != null && (
                     <p>
                       Wallet now{" "}
                       <span className={`font-mono-num font-semibold ${result.wallet.balance < 0 ? "text-[var(--color-error)]" : "text-[#0E1A33]"}`}>
-                        {result.wallet.balance < 0 ? "−" : ""}₹{Math.abs(Math.round(result.wallet.balance))}
+                        {result.wallet.balance < 0 ? "−" : ""}₹{Math.abs(Math.round(result.wallet.balance))}{result.wallet.balance < 0 ? " (Due On Their Next Booking)" : ""}
                       </span>
                       .
                     </p>
@@ -165,7 +161,7 @@ export function StaffCancelDialog({
             {isVisit
               ? "This cancels every vehicle on this visit — the customer and captain (if assigned) are notified."
               : "This cancels the booking — the customer and captain (if assigned) are notified."}
-            {paidOnline ? " What was paid goes back to the customer's wallet (less any charge)." : ""}
+            {paid > 0 ? " What was paid goes back to the customer's wallet (less any charge)." : ""}
           </p>
           <textarea
             aria-label="Reason"

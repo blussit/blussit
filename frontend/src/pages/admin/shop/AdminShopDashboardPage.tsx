@@ -73,7 +73,7 @@ export default function AdminShopDashboardPage() {
           <div className="flex items-center justify-between"><h2 className="font-semibold">Needs Restocking</h2><Link to="/admin/shop/stock?status=low" className="text-sm font-semibold text-[var(--color-primary)]">Open Stock</Link></div>
           {!restock ? <p className="mt-3 text-sm text-[var(--color-text-secondary)]">Loading</p> : restock.length === 0 ? <p className="mt-3 text-sm text-[var(--color-text-secondary)]">Every product is well stocked.</p> : (
             <ul className="mt-3 divide-y divide-[#EEF2F7]">
-              {restock.map((p) => <li key={p.id} className="flex items-center justify-between gap-3 py-2 text-sm"><span className="min-w-0 truncate font-medium">{p.name}<span className="ml-1.5 text-xs font-normal text-gray-500">{p.size_label}</span></span>{p.stock_qty <= 0 ? <Badge tone="error">Out Of Stock</Badge> : <Badge tone="warning">{p.stock_qty} Left</Badge>}</li>)}
+              {restock.map((p) => <li key={p.id} className="flex items-center justify-between gap-3 py-2 text-sm"><span className="min-w-0 break-words font-medium">{p.name}<span className="ml-1.5 whitespace-nowrap text-xs font-normal text-gray-500">{p.size_label}</span></span><span className="shrink-0 whitespace-nowrap">{p.stock_qty <= 0 ? <Badge tone="error">Out Of Stock</Badge> : <Badge tone="warning">{p.stock_qty} Left</Badge>}</span></li>)}
             </ul>
           )}
         </div>

@@ -294,7 +294,7 @@ export function ChargesList({ centerNames }: { /** Admin: center id → name, ad
             onClick={() => setStatus(f.value)}
             aria-pressed={status === f.value}
             className={`min-h-11 rounded-full px-3.5 py-1.5 text-sm font-medium transition-colors sm:min-h-0 ${
-              status === f.value ? "bg-[var(--color-primary)] text-white" : "bg-gray-100 text-gray-600 hover:bg-gray-200"
+              status === f.value ? "border border-[#0A66F0] bg-[#E8F0FE] text-[#0A66F0]" : "border border-[#E4E9F1] bg-white text-gray-600 hover:border-[#C9D6EA]"
             }`}
           >
             {f.label}

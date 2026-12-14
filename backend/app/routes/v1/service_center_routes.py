@@ -7,6 +7,7 @@ from app.core.authz import ensure_own_center
 from app.core.dependencies import CurrentUser, PaginationParams, get_current_user, get_db, require_admin, require_manager_or_admin
 from app.core.responses import success
 from app.schemas.service_center_schema import ServiceCenterCreateRequest, ServiceCenterUpdateRequest
+from app.schemas.catalog_schema import CityCopyRequest
 from app.services import city_pricing
 from app.services.audit_service import AuditService
 from app.services.booking_service import BookingService
@@ -51,6 +52,14 @@ async def lookup_by_pincode(pincode: str = Query(..., max_length=10), db: AsyncI
 async def served_cities(db: AsyncIOMotorDatabase = Depends(get_db)):
     """Public — the cities with a working service center, for the app's city picker."""
     return success(await city_pricing.served_cities(db))
+
+
+@router.post("/cities/{city}/copy", dependencies=[Depends(require_admin)])
+async def copy_city_catalogue(city: str, payload: CityCopyRequest, current_user: CurrentUser = Depends(get_current_user), db: AsyncIOMotorDatabase = Depends(get_db)):
+    """This city's own copy of what another city (or the primary list) sells, at its prices and cash settings."""
+    result = await city_pricing.copy_city(db, payload.source, city)
+    await AuditService(db).log_action(current_user.id, current_user.role, "COPY_CITY_CATALOGUE", "services", result["city"], {"source": result["source"] or "primary", "changed": result["changed"]})
+    return success(result, "Copied")
 
 
 @router.get("/{center_id}/slots")

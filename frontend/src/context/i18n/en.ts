@@ -371,6 +371,7 @@ export const en = {
   "captain.onsite.addons": "Add-Ons",
   "captain.onsite.services": "Services",
   "captain.onsite.onBooking": "On Booking",
+  "captain.onsite.paidOnline": "Paid Online Only",
   "captain.onsite.none": "No services for this car type.",
   "captain.onsite.loadFailed": "Couldn't load services — try again.",
   "captain.onsite.continue": "Continue · {amount}",

@@ -3,7 +3,7 @@ import { MessageCircle } from "lucide-react";
 import { staffMessagingApi } from "../../api/crm";
 import { useToast } from "../../context/ToastContext";
 import { getErrorMessage } from "../../lib/api-client";
-import { Card, CardBody, CardHeader, ErrorState, Spinner, Switch } from "../ui";
+import { Card, CardBody, CardHeader, ErrorState, Spinner, Switch, SwitchTrack } from "../ui";
 
 /**
  * The manager's own "WhatsApp Alerts For New Bookings" switch (on by
@@ -78,9 +78,7 @@ export function ManagerAlertsToggle({ userId, enabled, name }: { userId: string;
       }}
       className="inline-flex min-h-11 items-center gap-2 text-xs font-medium text-[var(--color-text-secondary)] disabled:opacity-60 sm:min-h-0"
     >
-      <span aria-hidden className={`relative h-5 w-9 shrink-0 rounded-full transition-colors ${on ? "bg-[var(--ui-accent,var(--color-primary))]" : "bg-gray-300"}`}>
-        <span className={`absolute top-0.5 h-4 w-4 rounded-full bg-white shadow transition-transform ${on ? "translate-x-[18px]" : "translate-x-0.5"}`} />
-      </span>
+      <SwitchTrack checked={on} size="sm" />
       {on ? "On" : "Off"}
     </button>
   );

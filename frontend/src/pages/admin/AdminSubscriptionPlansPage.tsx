@@ -2,7 +2,7 @@ import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Pencil, Plus, Power, Trash2 } from "lucide-react";
 import { subscriptionApi } from "../../api/engagement";
-import { catalogApi, vehicleTypeApi } from "../../api/catalog";
+import { catalogApi, vehicleTypeApi, planServicesQuery } from "../../api/catalog";
 import { adminSubscriptionPlanApi } from "../../api/admin";
 import { Badge, Button, DataTable, ErrorState, Input, Modal, Select } from "../../components/ui";
 import { useConfirm } from "../../context/ConfirmContext";
@@ -70,7 +70,7 @@ export default function AdminSubscriptionPlansPage() {
   const categories = categoriesQuery.data;
   const vehicleTypesQuery = useQuery({ queryKey: ["vehicle-types"], queryFn: () => vehicleTypeApi.list(false) });
   const vehicleTypes = vehicleTypesQuery.data;
-  const servicesQuery = useQuery({ queryKey: ["admin-services-for-plans"], queryFn: () => catalogApi.services({ page_size: 100 }) });
+  const servicesQuery = useQuery(planServicesQuery());
   const servicesData = servicesQuery.data;
   const services = servicesData?.data || [];
   const [open, setOpen] = useState(false);
@@ -328,7 +328,7 @@ export default function AdminSubscriptionPlansPage() {
                   key={s.id}
                   onClick={() => toggleIncludedService(s.id)}
                   className={`rounded-full px-3 py-1.5 text-xs font-medium ${
-                    form.included_service_ids.includes(s.id) ? "bg-[var(--color-primary)] text-white" : "bg-gray-100 text-gray-600"
+                    form.included_service_ids.includes(s.id) ? "border border-[#0A66F0] bg-[#E8F0FE] text-[#0A66F0]" : "border border-[#E4E9F1] bg-white text-gray-600 hover:border-[#C9D6EA]"
                   }`}
                 >
                   {toTitle(s.name)}
@@ -439,7 +439,7 @@ export default function AdminSubscriptionPlansPage() {
                   key={t.id}
                   onClick={() => toggleVehicleType(t.id)}
                   className={`rounded-full px-3 py-1.5 text-xs font-medium ${
-                    form.vehicle_types.includes(t.id) ? "bg-[var(--color-primary)] text-white" : "bg-gray-100 text-gray-600"
+                    form.vehicle_types.includes(t.id) ? "border border-[#0A66F0] bg-[#E8F0FE] text-[#0A66F0]" : "border border-[#E4E9F1] bg-white text-gray-600 hover:border-[#C9D6EA]"
                   }`}
                 >
                   {toTitle(t.name)}

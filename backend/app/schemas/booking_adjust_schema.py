@@ -297,7 +297,9 @@ class AdminBookingEditRequest(BaseModel):
             if name in skip:
                 continue
             value = getattr(self, name)
-            if value in (None, False, [], {}):
+            # Not `in (None, False, …)`: 0 == False, and "discount 0" / "tip 0"
+            # are real changes (removing them).
+            if value is None or value is False or value == [] or value == {}:
                 continue
             out.append(name)
         return out

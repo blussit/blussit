@@ -143,7 +143,7 @@ export function CaptainsPage({ scope }: { scope: "manager" | "admin" }) {
                 <CaptainAvatar photoUrl={c.photo_url} name={c.full_name} />
                 <span className="min-w-0 flex-1">
                   <span className="block truncate font-semibold text-[var(--color-text-primary)]">{c.full_name}</span>
-                  <span className="block truncate text-xs text-[var(--color-text-secondary)]">
+                  <span className="block break-words text-xs text-[var(--color-text-secondary)]">
                     {[c.employee_id, admin ? centerName(c.service_center_id) : c.phone].filter(Boolean).join(" · ")}
                   </span>
                   <span className="mt-1 flex flex-wrap items-center gap-1.5">

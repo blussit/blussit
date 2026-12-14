@@ -1,5 +1,6 @@
 import { Link } from "react-router-dom";
 import { Clock } from "lucide-react";
+import { addonWashNames } from "../../../lib/serviceMix";
 import { SERVICES } from "../../../seo/content";
 import { usePublicServices } from "../../../seo/useLiveServices";
 import { INR, priceView, titleCase } from "../../../components/public/landing/shared";
@@ -78,6 +79,9 @@ export default function AddOnsPage() {
                 <p className="mt-1 text-[14px] leading-[1.55]" style={{ color: MUTED }}>
                   {COPY[a.slug].text}
                 </p>
+                {addonWashNames(a, all).length > 0 && (
+                  <p className="mt-2 text-[13px] font-semibold">Only With {addonWashNames(a, all).map(titleCase).join(", ")}</p>
+                )}
                 <p className="mt-3 flex items-center gap-1.5 text-[13px]" style={{ color: MUTED }}>
                   <Clock className="h-4 w-4" aria-hidden="true" /> About {a.duration_minutes || 10} Mins
                 </p>

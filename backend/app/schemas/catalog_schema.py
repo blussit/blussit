@@ -36,6 +36,24 @@ class CityPrice(BaseModel):
     vehicle_type_prices: dict[str, float] = Field(default_factory=dict)
     vehicle_type_discounted_prices: dict[str, float] = Field(default_factory=dict)
     vehicle_type_original_prices: dict[str, float] = Field(default_factory=dict)
+    prepaid_only: Optional[bool] = Field(default=None, description="True = no Cash On Service in this city; empty = as the item says")
+
+    @field_validator("vehicle_type_prices", "vehicle_type_discounted_prices", "vehicle_type_original_prices")
+    @classmethod
+    def _no_negative_prices(cls, value: dict[str, float]) -> dict[str, float]:
+        if any(v < 0 for v in value.values()):
+            raise ValueError("A price can't be below zero")
+        return value
+
+
+class AddonRule(BaseModel):
+    """A wash an add-on is sold with; `vehicle_types` empty = every type (see services/addon_rules)."""
+    service_id: str
+    vehicle_types: list[str] = Field(default_factory=list)
+
+
+class CityCopyRequest(BaseModel):
+    source: str = Field(default="", max_length=60, description="City to copy from; empty = the primary list")
 
 
 class ServiceCreateRequest(BaseModel):
@@ -51,6 +69,8 @@ class ServiceCreateRequest(BaseModel):
     original_price: Optional[float] = Field(default=None, ge=0, description="Struck-through 'actual' price shown on the website; display only, never charged")
     vehicle_type_original_prices: dict[str, float] = Field(default_factory=dict, description="Per-vehicle-type original-price overrides; falls back to `original_price`")
     is_addon: bool = Field(default=False, description="Optional extra sold only on top of a main service; hidden from landing cards")
+    addon_rules: list[AddonRule] = Field(default_factory=list, max_length=100, description="Washes this add-on is sold with; empty = all")
+    primary_listed: bool = Field(default=True, description="False = sold only in cities whose sheet offers it")
     is_waterless: bool = Field(default=False, description="Waterless wash — needs shade; no water/power from the customer.")
     variant_group: Optional[str] = Field(default=None, max_length=60, description="Services sharing a group are variants of one product (e.g. Bike Wash 1–4 bikes)")
     variant_label: Optional[str] = Field(default=None, max_length=40, description="Short label for this variant, e.g. '2 bikes'")
@@ -83,6 +103,8 @@ class ServiceUpdateRequest(BaseModel):
     original_price: Optional[float] = Field(default=None, ge=0)
     vehicle_type_original_prices: Optional[dict[str, float]] = None
     is_addon: Optional[bool] = None
+    addon_rules: Optional[list[AddonRule]] = Field(default=None, max_length=100)
+    primary_listed: Optional[bool] = None
     is_waterless: Optional[bool] = None
     variant_group: Optional[str] = Field(default=None, max_length=60)
     variant_label: Optional[str] = Field(default=None, max_length=40)
@@ -122,6 +144,8 @@ class ComboOfferCreateRequest(BaseModel):
     service_ids: list[str] = Field(min_length=2, description="A combo bundles 2+ services sold together at one price")
     vehicle_types: list[str] = Field(default_factory=list)
     city_pricing: dict[str, CityPrice] = Field(default_factory=dict)
+    primary_listed: bool = True
+    prepaid_only: bool = False
     price: float = Field(gt=0)
     discounted_price: Optional[float] = Field(default=None, ge=0)
     vehicle_type_prices: dict[str, float] = Field(default_factory=dict)
@@ -138,6 +162,8 @@ class ComboOfferUpdateRequest(BaseModel):
     service_ids: Optional[list[str]] = None
     vehicle_types: Optional[list[str]] = None
     city_pricing: Optional[dict[str, CityPrice]] = None
+    primary_listed: Optional[bool] = None
+    prepaid_only: Optional[bool] = None
     price: Optional[float] = Field(default=None, gt=0)
     discounted_price: Optional[float] = Field(default=None, ge=0)
     vehicle_type_prices: Optional[dict[str, float]] = None

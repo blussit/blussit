@@ -390,7 +390,7 @@ class BookingAdjustService:
             note = (
                 f"{who.get('name') or role.title()} {'removed the discount' if car['discount_after'] <= EPSILON else 'set the discount to ₹%g' % car['discount_after']}"
                 f" — {payload.reason}"
-            )
+            ) + (f" · ₹{car['wallet_credit']:g} back to the wallet" if car["wallet_credit"] > EPSILON else "")
             changes = [
                 {"booking_id": car["booking_id"], "booking_number": car["booking_number"], "field": "discount", "from": car["discount_before"], "to": car["discount_after"]},
                 {"booking_id": car["booking_id"], "booking_number": car["booking_number"], "field": "total", "from": car["total_before"], "to": car["total_after"]},

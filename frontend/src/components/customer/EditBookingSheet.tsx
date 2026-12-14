@@ -95,7 +95,14 @@ export function EditBookingSheet({
   onExtrasAdded?: (result: AddExtrasResult) => void;
 }) {
   const lead = cars[0];
-  const { data: servicesPage } = useQuery({ queryKey: ["public-services"], queryFn: () => catalogApi.services({ page_size: 100 }), staleTime: 60_000, enabled: open });
+  // The booking's own city: what it sells and at what price (the server prices a change by it).
+  const city = lead?.service_city || "";
+  const { data: servicesPage } = useQuery({
+    queryKey: city ? ["public-services", city] : ["public-services"],
+    queryFn: () => catalogApi.services({ page_size: 100, ...(city ? { city } : {}) }),
+    staleTime: 60_000,
+    enabled: open,
+  });
   const services = useMemo(() => (servicesPage?.data || []).filter((s) => s.is_active !== false), [servicesPage]);
   const { data: addresses } = useQuery({ queryKey: ["addresses"], queryFn: addressApi.list, staleTime: 60_000, enabled: open });
   const bikeIds = useMemo(() => bikeTypeIds(vehicleTypes), [vehicleTypes]);
@@ -138,10 +145,13 @@ export function EditBookingSheet({
     return g ? g.variants : own ? [own] : [];
   };
   const isBikeType = (typeId: string) => bikeIds.has(typeId);
+  /** Same car type and wash as booked: the car keeps its add-ons whatever the catalogue's rules say today. */
+  const asBooked = (carId: string, typeId: string, base: string) => originals.find((o) => o.id === carId && o.typeId === typeId && o.base === base);
+  const mainsOf = (d: CarDraft) => (d.base && !asBooked(d.id, d.typeId, d.base) ? [d.base] : undefined);
   /** What the car is booked for, as the booking page builds it. */
   const mixOf = (d: CarDraft): CarMix => {
     if (isBikeType(d.typeId) && svcById.get(d.base)) {
-      const kit = addonKit(services, d.typeId, bikeIds);
+      const kit = addonKit(services, d.typeId, bikeIds, mainsOf(d));
       const m = composeBikeLine({ variants: variantsOf(d.base, d.typeId), count: d.bikes, kit, addonIds: d.addons });
       return { ids: m.serviceIds, quantities: m.quantities };
     }
@@ -230,7 +240,11 @@ export function EditBookingSheet({
   // The booking page's service cards: one per product (bike-wash variants collapsed).
   const groupsFor = (typeId: string) => baseGroups(services, typeId);
   // The booking page's own add-on chips for this type (never Extra Bike Wash on a car).
-  const addonsFor = (typeId: string) => offeredAddons(services, typeId, bikeIds);
+  const addonsFor = (typeId: string, base: string, carId: string) => {
+    const offered = offeredAddons(services, typeId, bikeIds, base ? [base] : undefined);
+    const had = asBooked(carId, typeId, base)?.addons ?? [];
+    return [...offered, ...services.filter((s) => had.includes(s.id) && !offered.includes(s))];
+  };
 
   // Paid add-ons on a plan car: picked here, added in one tap (their own request).
   const [extraPicks, setExtraPicks] = useState<Record<string, string[]>>({});
@@ -329,7 +343,7 @@ export function EditBookingSheet({
             // Add-ons already on this car (booked with it, or added later) can't go on twice; a bike's per-bike lines stay with the booking page.
             const onCar = new Set([...(car?.service_ids || []), ...(((car as { added_services?: { service_id: string }[] } | undefined)?.added_services) || []).map((a) => a.service_id)]);
             const planKit = isBikeType(d.typeId) ? addonKit(services, d.typeId, bikeIds) : null;
-            const extraChoices = addonsFor(d.typeId).filter((a) => !onCar.has(a.id) && a.id !== planKit?.addBike?.id && a.id !== planKit?.bikePolish?.id);
+            const extraChoices = offeredAddons(services, d.typeId, bikeIds, d.base ? [d.base] : undefined).filter((a) => !onCar.has(a.id) && a.id !== planKit?.addBike?.id && a.id !== planKit?.bikePolish?.id);
             const picked = extraPicks[d.id] || [];
             const pickedTotal = picked.reduce((sum, id) => sum + priceOf(svcById.get(id)!, d.typeId), 0);
             return (
@@ -380,9 +394,9 @@ export function EditBookingSheet({
           }
           const groups = groupsFor(d.typeId);
           const baseGroup = groups.find((g) => g.variants.some((v) => v.id === d.base));
-          const addons = addonsFor(d.typeId);
+          const addons = addonsFor(d.typeId, d.base, d.id);
           const isBike = isBikeType(d.typeId);
-          const kit = addonKit(services, d.typeId, bikeIds);
+          const kit = addonKit(services, d.typeId, bikeIds, mainsOf(d));
           // The booking page's own counter: extra bikes beyond the largest
           // variant ride as the add-a-bike line (accepted on a bike edit).
           const bikeRange = isBike && baseGroup ? bikeCountRange(baseGroup.variants, kit) : null;
@@ -398,10 +412,11 @@ export function EditBookingSheet({
                   const typeId = e.target.value;
                   const keep = groupsFor(typeId).find((g) => g.variants.some((v) => v.id === d.base));
                   const bikes = bikeIds.has(typeId) ? d.bikes : 1;
+                  const base = keep ? d.base : groupsFor(typeId)[0]?.primary.id || "";
                   setDraft(d.id, {
                     typeId,
-                    base: keep ? d.base : groupsFor(typeId)[0]?.primary.id || "",
-                    addons: d.addons.filter((id) => addonsFor(typeId).some((s) => s.id === id)),
+                    base,
+                    addons: d.addons.filter((id) => addonsFor(typeId, base, d.id).some((s) => s.id === id)),
                     bikes: keep || !bikeIds.has(typeId) ? bikes : 1,
                   });
                 }}
@@ -418,7 +433,12 @@ export function EditBookingSheet({
                 onChange={(e) => {
                   const g = groups.find((x) => x.key === e.target.value);
                   // A bike product keeps the count; its variant follows the count.
-                  setDraft(d.id, { base: g?.primary.id || "", bikes: isBike && g ? Math.max(variantCount(g.primary), d.bikes) : 1 });
+                  const base = g?.primary.id || "";
+                  setDraft(d.id, {
+                    base,
+                    bikes: isBike && g ? Math.max(variantCount(g.primary), d.bikes) : 1,
+                    addons: d.addons.filter((id) => addonsFor(d.typeId, base, d.id).some((s) => s.id === id)),
+                  });
                 }}
               >
                 {!baseGroup && <option value="">Pick A Service</option>}

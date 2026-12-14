@@ -124,7 +124,7 @@ export function SidebarNav({ entries, storageKey, onNavigate }: { entries: NavEn
               }`}
             >
               <entry.icon className="h-[18px] w-[18px]" />
-              <span className="min-w-0 flex-1 truncate">{entry.label}</span>
+              <span className="min-w-0 flex-1 leading-snug">{entry.label}</span>
               {count > 0 ? <Count n={count} /> : anyDot ? <Dot label="New requests inside" /> : null}
               <ChevronDown className={`h-4 w-4 shrink-0 transition-transform ${isOpen ? "rotate-180" : ""}`} aria-hidden="true" />
             </button>
@@ -133,7 +133,7 @@ export function SidebarNav({ entries, storageKey, onNavigate }: { entries: NavEn
                 {entry.children.map((item) => (
                   <NavLink key={item.to} to={item.to} end={item.end} onClick={onNavigate} className={({ isActive }) => linkClass(isActive, true)}>
                     <item.icon className="h-4 w-4" />
-                    <span className="min-w-0 truncate">{item.label}</span>
+                    <span className="min-w-0 leading-snug">{item.label}</span>
                     <Marker item={item} />
                   </NavLink>
                 ))}

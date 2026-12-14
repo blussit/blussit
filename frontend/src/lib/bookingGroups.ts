@@ -106,7 +106,10 @@ function buildSlab(key: string, bookings: Booking[]): BookingSlab {
     primary,
     isVisit: ordered.length > 1,
     vehicleCount: ordered.length,
-    totalAmount: ordered.reduce((sum, b) => sum + (b.total_amount || 0), 0),
+    // A car cancelled off a still-live visit isn't charged.
+    totalAmount: ordered
+      .filter((b) => b.status !== "cancelled" || ordered.every((x) => x.status === "cancelled"))
+      .reduce((sum, b) => sum + (b.total_amount || 0), 0),
     serviceLabel: ordered.map(serviceOf).join(" + "),
     vehicleLabel: ordered.map(vehicleLabel).filter(Boolean).join(" + "),
     status: combinedStatus(ordered),

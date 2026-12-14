@@ -6,6 +6,7 @@ import { Badge, Button, DataTable, Input, Modal } from "../../../components/ui";
 import { getErrorMessage } from "../../../lib/api-client";
 import { useConfirm } from "../../../context/ConfirmContext";
 import { useToast } from "../../../context/ToastContext";
+import { Thumb } from "../../../components/admin/shop/Thumb";
 import { shopAdminApi, type ShopCategory } from "../../../api/shopAdmin";
 
 export default function AdminShopCategoriesPage() {
@@ -59,7 +60,7 @@ export default function AdminShopCategoriesPage() {
         emptyDescription="Add one, then put products in it."
         mobileCard="auto"
         columns={[
-          { header: "Category", accessor: (c) => <div className="flex items-center gap-3">{c.image ? <img src={c.image} alt="" className="h-10 w-10 rounded-lg object-cover" /> : <span className="h-10 w-10 rounded-lg bg-gray-100" />}<span className="font-medium">{c.name}</span></div> },
+          { header: "Category", accessor: (c) => <div className="flex items-center gap-3"><Thumb src={c.image} className="h-10 w-10" /><span className="font-medium">{c.name}</span></div> },
           { header: "Order", accessor: (c) => c.display_order },
           { header: "Status", accessor: (c) => <Badge tone={c.is_active ? "success" : "neutral"}>{c.is_active ? "Visible" : "Hidden"}</Badge> },
           {

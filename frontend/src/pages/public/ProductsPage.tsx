@@ -13,6 +13,7 @@ import { FilterSheet } from "../../components/shop/FilterSheet";
 import { ComboCard } from "../../components/shop/ComboCard";
 import { IVORY, MUTED, NAVY, RULE, SERIF } from "../../components/shop/tokens";
 import { shopApi } from "../../api/shop";
+import { Select } from "../../components/ui/Select";
 import { DEFAULT_FILTERS, SORT_LABELS, activeFilterCount, filterProducts, type ShopFilters, type SortKey } from "../../lib/shop";
 
 /** One white block of the shop page, with its heading. */
@@ -136,10 +137,10 @@ export default function ProductsPage() {
                 right={
                   <div className="flex items-center gap-2">
                     {searching && <button type="button" onClick={() => setFilters(DEFAULT_FILTERS)} className="mr-1 text-[13px] font-semibold underline underline-offset-4">Clear All</button>}
-                    <select aria-label="Sort products" value={filters.sort} onChange={(e) => setFilters((f) => ({ ...f, sort: e.target.value as SortKey }))} className="h-9 rounded-[10px] border bg-white px-2.5 text-[13px] font-semibold outline-none" style={{ borderColor: RULE }}>
+                    <Select compact aria-label="Sort products" wrapperClassName="w-44 sm:w-52" value={filters.sort} onChange={(e) => setFilters((f) => ({ ...f, sort: e.target.value as SortKey }))}>
                       {(Object.keys(SORT_LABELS) as SortKey[]).map((k) => <option key={k} value={k}>{SORT_LABELS[k]}</option>)}
-                    </select>
-                    <button type="button" onClick={() => setFiltersOpen(true)} className="inline-flex h-9 items-center gap-1.5 rounded-[10px] border bg-white px-3 text-[13px] font-semibold" style={{ borderColor: RULE }}>
+                    </Select>
+                    <button type="button" onClick={() => setFiltersOpen(true)} className="inline-flex h-10 items-center gap-1.5 rounded-[10px] border bg-white px-3 text-[13px] font-semibold" style={{ borderColor: RULE }}>
                       <SlidersHorizontal className="h-3.5 w-3.5" aria-hidden="true" />Filters
                       {nActive > 0 && <span className="flex h-4 min-w-4 items-center justify-center rounded px-1 text-[10.5px] font-bold text-white" style={{ backgroundColor: NAVY }}>{nActive}</span>}
                     </button>

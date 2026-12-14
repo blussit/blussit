@@ -38,6 +38,7 @@ from app.utils.slots import format_slot_12h
 from app.utils.text import normalize_plate, slugify
 from app.utils.timezone import day_label, from_stored, now_ist, to_ist
 # Plan month = same day next month; full-month bucket allowance follows it.
+from app.services.city_pricing import primary_listed
 from app.services.society_month import plan_month_end, sub_bucket_allowance  # noqa: E402
 
 logger = logging.getLogger(__name__)
@@ -425,7 +426,7 @@ class SocietyService:
         services = await self._services_by_id(data["premium_service_ids"])
         for sid in data["premium_service_ids"]:
             svc = services.get(sid)
-            if not svc or svc.get("is_addon"):
+            if not svc or svc.get("is_addon") or not primary_listed(svc):
                 raise BadRequestException("Premium services must be real, non add-on services.")
         await self.db.society_settings.update_one(
             {"_id": "rate_card"}, {"$set": {**data, "updated_by": actor_id, "updated_at": now_ist()}}, upsert=True
@@ -525,7 +526,7 @@ class SocietyService:
 
     async def _premium_service_checked(self, service_id: str, allowed_ids: list[str] | None = None) -> dict:
         service = await self._service(service_id)
-        if not service or not service.get("is_active", True) or service.get("is_addon"):
+        if not service or not service.get("is_active", True) or service.get("is_addon") or not primary_listed(service):
             raise BadRequestException("Pick Star Wash or Deep Cleaning as the premium wash.")
         if allowed_ids is not None and service_id not in allowed_ids:
             raise BadRequestException("That premium wash isn't offered for society plans.")

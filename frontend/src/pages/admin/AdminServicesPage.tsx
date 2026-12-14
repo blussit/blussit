@@ -1,19 +1,23 @@
 import { useRef, useState, type ReactNode } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { ImagePlus, Pencil, Plus, Power, Star, Trash2 } from "lucide-react";
-import { catalogApi, vehicleTypeApi } from "../../api/catalog";
+import { ImagePlus, MoreHorizontal, Pencil, Plus, Power, Star, Trash2 } from "lucide-react";
+import { catalogApi, cityAdminApi, vehicleTypeApi } from "../../api/catalog";
 import { adminCatalogApi, analyticsApi } from "../../api/admin";
-import { Badge, Button, DataTable, ErrorState, Input, Modal, Select, Spinner } from "../../components/ui";
+import { Badge, Button, DataTable, ErrorState, Input, Modal, Select, Spinner, Switch } from "../../components/ui";
 import { ImageUploader } from "../../components/admin/ImageUploader";
 import { UploadedPicker } from "../../components/admin/UploadedPicker";
-import { CityPricingEditor } from "../../components/admin/CityPricingEditor";
+import { AddonRulesPicker } from "../../components/admin/AddonRulesPicker";
+import { CityPriceDialog } from "../../components/admin/city/CityPriceDialog";
+import { CopyCityDialog } from "../../components/admin/city/CopyCityDialog";
+import { CityCatalogueList, CitySwitcher, PriceLine } from "../../components/admin/city/CityViews";
+import { citiesSelling, sheetOf, useAdminCity } from "../../components/admin/city/cityPrices";
 import { ServiceIncludesPicker, tilesFromDescription } from "../../components/admin/ServiceIncludesPicker";
 import { getErrorMessage } from "../../lib/api-client";
 import { toTitle } from "../../lib/titleCase";
 import { useVehicleTypeNames } from "../../lib/vehicleTypeNames";
 import { useConfirm } from "../../context/ConfirmContext";
 import { useToast } from "../../context/ToastContext";
-import type { Service, VehicleType, CityPrice } from "../../types";
+import type { AddonRule, CityPrice, Service, VehicleType } from "../../types";
 
 function Stat({ label, value, tone, icon }: { label: string; value: number | string; tone?: "error"; icon?: ReactNode }) {
   return (
@@ -52,7 +56,8 @@ const emptyForm = {
   exclude_item_ids: [] as string[],
   /** Old description lines no library tile matched: kept so saving never drops them. */
   extra_lines: [] as string[],
-  city_pricing: {} as Record<string, CityPrice>,
+  addon_rules: null as AddonRule[] | null,
+  primary_listed: true,
 };
 
 function toNumberMap(input: Record<string, string>): Record<string, number> {
@@ -82,6 +87,7 @@ export default function AdminServicesPage() {
 
   const libraryQuery = useQuery({ queryKey: ["include-items-admin"], queryFn: () => catalogApi.includeItems(false) });
   const library = libraryQuery.data ?? [];
+  const activeTypes = (vehicleTypes ?? []).filter((t) => t.is_active !== false);
   const [photoBusy, setPhotoBusy] = useState(false);
   const photoRef = useRef<HTMLInputElement>(null);
 
@@ -93,13 +99,20 @@ export default function AdminServicesPage() {
   const [form, setForm] = useState(emptyForm);
   const [error, setError] = useState("");
   const [statsFor, setStatsFor] = useState<Service | null>(null);
+  // Primary, or one city's catalogue.
+  const { city, setCity, cities } = useAdminCity();
+  const [pricing, setPricing] = useState<Service | null>(null);
+  const [copying, setCopying] = useState(false);
 
   const [catOpen, setCatOpen] = useState(false);
   const [catImage, setCatImage] = useState<string | null>(null);
   const [catName, setCatName] = useState("");
   const [editingCatId, setEditingCatId] = useState<string | null>(null);
 
-  const invalidate = () => queryClient.invalidateQueries({ queryKey: ["admin-services"] });
+  const invalidate = () => {
+    queryClient.invalidateQueries({ queryKey: ["admin-services"] });
+    queryClient.invalidateQueries({ queryKey: ["public-services"] });
+  };
   const closeModal = () => {
     setOpen(false);
     setEditing(null);
@@ -109,8 +122,9 @@ export default function AdminServicesPage() {
 
   // Per-type overrides only for the types still selected — a deselected
   // type's hidden price used to stay live (prices are read by key).
+  // (none selected = every type, so every override stays)
   const selectedOnly = (m: Record<string, string>) =>
-    toNumberMap(form.vehicle_types.length ? Object.fromEntries(Object.entries(m).filter(([k]) => form.vehicle_types.includes(k as VehicleType))) : {});
+    toNumberMap(form.vehicle_types.length ? Object.fromEntries(Object.entries(m).filter(([k]) => form.vehicle_types.includes(k as VehicleType))) : m);
   // Optional prices / variant fields go as null when blank: the API only
   // clears a field it receives as null (undefined keys vanish from JSON, so
   // a removed first-time price used to keep undercutting the offer price).
@@ -133,8 +147,10 @@ export default function AdminServicesPage() {
     vehicle_type_discounted_prices: selectedOnly(form.vehicle_type_discounted_prices),
     original_price: form.original_price ? Number(form.original_price) : null,
     vehicle_type_original_prices: selectedOnly(form.vehicle_type_original_prices),
-    city_pricing: form.city_pricing,
     is_addon: form.is_addon,
+    addon_rules: form.is_addon ? form.addon_rules ?? [] : [],
+    // A service added from a city's view is sold only there; city prices are edited in that view, never here.
+    ...(!editing && city ? { primary_listed: false, city_pricing: { [city]: { available: true } } } : editing ? { primary_listed: form.primary_listed } : {}),
     is_waterless: form.is_waterless,
     variant_group: form.variant_group.trim() || null,
     variant_label: form.variant_label.trim() || null,
@@ -176,6 +192,17 @@ export default function AdminServicesPage() {
     onSuccess: () => {
       invalidate();
       pushToast({ tone: "success", title: "Service deleted" });
+    },
+    onError: (err) => pushToast({ tone: "error", title: getErrorMessage(err) }),
+  });
+
+  // One row's switch (Offered / Cash), written onto this city's sheet and nothing else.
+  const citySwitch = useMutation({
+    mutationFn: ({ s, change }: { s: Service; change: CityPrice; done: string }) =>
+      cityAdminApi.setServiceCity(s.id, city, { available: true, ...sheetOf(s, city), ...change }),
+    onSuccess: (s, v) => {
+      invalidate();
+      pushToast({ tone: "success", title: `${toTitle(s.name)} ${v.done} in ${toTitle(city)}` });
     },
     onError: (err) => pushToast({ tone: "error", title: getErrorMessage(err) }),
   });
@@ -228,7 +255,8 @@ export default function AdminServicesPage() {
       vehicle_type_discounted_prices: discMap,
       original_price: service.original_price != null ? String(service.original_price) : "",
       vehicle_type_original_prices: origMap,
-      city_pricing: service.city_pricing ?? {},
+      addon_rules: service.addon_rules?.length ? service.addon_rules : null,
+      primary_listed: service.primary_listed !== false,
       is_addon: !!service.is_addon,
       is_waterless: !!service.is_waterless,
       variant_group: service.variant_group || "",
@@ -250,24 +278,61 @@ export default function AdminServicesPage() {
 
   return (
     <div className="space-y-8">
-      <div className="flex items-center justify-between">
+      <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h1 className="text-2xl font-bold text-[var(--color-text-primary)]">Services</h1>
           <p className="mt-1 text-sm text-[var(--color-text-secondary)]">Manage the service catalog customers can book.</p>
         </div>
-        <div className="flex gap-2">
-          <Button variant="outline" onClick={() => setCatOpen(true)}>
+        <div className="flex flex-wrap gap-2">
+          {city && (
+            <Button variant="outline" onClick={() => setCopying(true)}>
+              <MoreHorizontal className="h-4 w-4" /> More
+            </Button>
+          )}
+          <Button variant="outline" className="whitespace-nowrap" onClick={() => setCatOpen(true)}>
             <Plus className="h-4 w-4" /> Add Category
           </Button>
-          <Button onClick={() => setOpen(true)}>
-            <Plus className="h-4 w-4" /> Add Service
+          <Button className="whitespace-nowrap" onClick={() => setOpen(true)}>
+            <Plus className="h-4 w-4" /> Add Service{city ? ` In ${toTitle(city)}` : ""}
           </Button>
         </div>
       </div>
 
+      <CitySwitcher city={city} cities={cities} onChange={setCity} />
+
+      {city ? (
+        <div className="space-y-5">
+          {isLoading ? (
+            <Spinner />
+          ) : servicesError && !services ? (
+            <ErrorState message="Couldn't load services." onRetry={() => void refetchServices()} />
+          ) : (
+            <CityCatalogueList<Service>
+              items={services?.data || []}
+              city={city}
+              cities={cities}
+              typeIds={activeTypes.map((t) => t.id)}
+              typeName={vehicleTypeName}
+              busyId={citySwitch.isPending ? citySwitch.variables?.s.id : null}
+              onToggle={(s, offered) => citySwitch.mutate({ s, change: { available: offered }, done: offered ? "is offered" : "is no longer offered" })}
+              onToggleCash={(s, allowed) => citySwitch.mutate({ s, change: { prepaid_only: !allowed }, done: allowed ? "takes cash on service" : "is paid online only" })}
+              onEditPrice={setPricing}
+              // A service only this city added has its name and photo edited here; shared ones are edited in Primary.
+              extraActions={(s) =>
+                s.primary_listed === false ? (
+                  <Button size="sm" variant="ghost" aria-label={`Edit details of ${toTitle(s.name)}`} title="Edit Details" onClick={() => openEdit(s)}>
+                    <Pencil className="h-3.5 w-3.5" />
+                  </Button>
+                ) : null
+              }
+              emptyText={`Nothing Is Sold In ${toTitle(city)} Yet`}
+            />
+          )}
+        </div>
+      ) : (
       <DataTable<Service>
         isLoading={isLoading}
-        data={services?.data || []}
+        data={[...(services?.data || [])].sort((a, b) => Number(a.primary_listed === false) - Number(b.primary_listed === false))}
         error={servicesError}
         onRetry={() => void refetchServices()}
         emptyTitle="No Services Yet"
@@ -278,10 +343,11 @@ export default function AdminServicesPage() {
             accessor: (s) => (
               <span>
                 {toTitle(s.name)}
-                {(s.offer_tag || s.prepaid_only || s.charges_travel) && (
+                {(s.offer_tag || s.prepaid_only || s.charges_travel || s.primary_listed === false) && (
                   <span className="mt-1 flex flex-wrap gap-1">
+                    {s.primary_listed === false && <Badge tone="info" className="px-2 py-0.5 text-[10px]">Only In {citiesSelling(s, cities).map(toTitle).join(", ") || "No City"}</Badge>}
                     {s.offer_tag && <Badge tone="info" className="px-2 py-0.5 text-[10px]">{toTitle(s.offer_tag)}</Badge>}
-                    {s.prepaid_only && <Badge className="px-2 py-0.5 text-[10px]">Prepaid</Badge>}
+                    {s.prepaid_only && <Badge className="px-2 py-0.5 text-[10px]">Online Payment Only</Badge>}
                     {s.charges_travel && <Badge className="px-2 py-0.5 text-[10px]">Distance Charge</Badge>}
                   </span>
                 )}
@@ -291,9 +357,8 @@ export default function AdminServicesPage() {
           {
             header: "Price",
             accessor: (s) => (
-              <span className="font-mono-num">
-                ₹{s.price}
-                {s.original_price != null && s.original_price > s.price && <span className="ml-1.5 text-xs text-gray-400 line-through">₹{s.original_price}</span>}
+              <span>
+                <PriceLine item={s} city="" typeIds={activeTypes.map((t) => t.id)} typeName={vehicleTypeName} />
                 {s.is_addon && <span className="ml-1.5 text-xs text-[var(--color-text-secondary)]">Add-On</span>}
                 {s.variant_label && <span className="ml-1.5 text-xs text-[var(--color-text-secondary)]">{toTitle(s.variant_label)}</span>}
               </span>
@@ -339,6 +404,25 @@ export default function AdminServicesPage() {
           },
         ]}
       />
+      )}
+
+      {copying && city && <CopyCityDialog city={city} cities={cities} onClose={() => setCopying(false)} />}
+
+      {pricing && (
+        <CityPriceDialog
+          item={pricing}
+          city={city}
+          types={activeTypes.filter((t) => !pricing.vehicle_types.length || pricing.vehicle_types.includes(t.id))}
+          typeName={vehicleTypeName}
+          save={(sheet) => cityAdminApi.setServiceCity(pricing.id, city, sheet)}
+          onSaved={() => {
+            invalidate();
+            setPricing(null);
+            pushToast({ tone: "success", title: `Price saved for ${toTitle(city)}` });
+          }}
+          onClose={() => setPricing(null)}
+        />
+      )}
 
       <Modal open={!!statsFor} onClose={() => setStatsFor(null)} title={statsFor ? `${toTitle(statsFor.name)} — Bookings` : ""}>
         {statsFor && (() => {
@@ -416,7 +500,7 @@ export default function AdminServicesPage() {
         )}
       </Modal>
 
-      <Modal open={open} onClose={closeModal} title={editing ? "Edit Service" : "Add Service"} maxWidth="max-w-xl">
+      <Modal open={open} onClose={closeModal} title={editing ? "Edit Service" : city ? `Add Service In ${toTitle(city)}` : "Add Service"} maxWidth="max-w-xl">
         <form
           className="space-y-4"
           onSubmit={(e) => {
@@ -426,9 +510,22 @@ export default function AdminServicesPage() {
               setError("Add a photo of the service first");
               return;
             }
+            if (form.is_addon && form.addon_rules && !form.addon_rules.length) {
+              setError("Tick the services this add-on is offered with, or choose All Services.");
+              return;
+            }
             editing ? updateServiceMutation.mutate() : createServiceMutation.mutate();
           }}
         >
+          {!editing && city && (
+            <p className="rounded-lg bg-[var(--color-primary-light)] p-2.5 text-xs">Sold only in {toTitle(city)}. Other cities and Primary won't show it.</p>
+          )}
+          {editing && editing.primary_listed === false && (
+            <label className="flex min-h-11 cursor-pointer items-center gap-3 text-sm font-medium">
+              <input type="checkbox" className="h-4 w-4 rounded border-gray-300" checked={form.primary_listed} onChange={(e) => setForm({ ...form, primary_listed: e.target.checked })} />
+              Also Sell In Primary And Other Cities
+            </label>
+          )}
           <Select label="Category" value={form.category_id} onChange={(e) => setForm({ ...form, category_id: e.target.value })} required>
             <option value="">Choose A Category</option>
             {(categories || []).map((c) => (
@@ -599,20 +696,12 @@ export default function AdminServicesPage() {
             </div>
           </div>
           <div className="rounded-xl border border-dashed border-gray-300 p-4">
-            <label className="flex cursor-pointer items-start gap-3">
-              <input
-                type="checkbox"
-                className="mt-0.5 h-4 w-4 rounded border-gray-300"
-                checked={form.prepaid_only}
-                onChange={(e) => setForm({ ...form, prepaid_only: e.target.checked })}
-              />
-              <span>
-                <span className="block text-sm font-medium text-[var(--color-text-primary)]">Prepaid Only (Online Payment Required)</span>
-                <span className="block text-xs text-[var(--color-text-secondary)]">
-                  The booking is confirmed only once paid online — no cash option. Plan-covered washes are unaffected.
-                </span>
-              </span>
-            </label>
+            <Switch
+              label="Cash On Service"
+              description={form.prepaid_only ? "Off: a booking with this is paid online before it is confirmed." : "Customers can pay after the wash."}
+              checked={!form.prepaid_only}
+              onChange={(on) => setForm((f) => ({ ...f, prepaid_only: !on }))}
+            />
             <label className="mt-3 flex cursor-pointer items-start gap-3 border-t border-gray-100 pt-3">
               <input
                 type="checkbox"
@@ -676,15 +765,15 @@ export default function AdminServicesPage() {
             <p className="mt-1 text-xs text-[var(--color-text-secondary)]">Leave all unselected to allow every vehicle type.</p>
           </div>
 
-          {form.vehicle_types.length > 0 && (
+          {(form.vehicle_types.length > 0 || activeTypes.length > 0) && (
             <div className="rounded-xl border border-dashed border-gray-300 p-4">
-              <p className="mb-1 text-sm font-medium text-[var(--color-text-primary)]">Per-Vehicle-Type Pricing (Optional)</p>
+              <p className="mb-1 text-sm font-medium text-[var(--color-text-primary)]">Price By Car Type (Optional)</p>
               <p className="mb-3 text-xs text-[var(--color-text-secondary)]">
                 A hatchback wash and a luxury SUV wash aren't the same job — override the price for any type here; anything left
                 blank falls back to the selling / first-time / actual price above. Columns: selling, first-time, actual.
               </p>
               <div className="space-y-2">
-                {form.vehicle_types.map((vt) => {
+                {(form.vehicle_types.length ? form.vehicle_types : activeTypes.map((t) => t.id)).map((vt) => {
                   // A deleted type keeps its saved prices but can't be edited: struck through and locked.
                   const removed = !!vehicleTypes && !vehicleTypes.some((t) => t.id === vt);
                   return (
@@ -722,19 +811,19 @@ export default function AdminServicesPage() {
             </div>
           )}
 
-          <CityPricingEditor
-            value={form.city_pricing}
-            onChange={(city_pricing) => setForm((f) => ({ ...f, city_pricing }))}
-            types={(vehicleTypes || []).filter((t) => !form.vehicle_types.length || form.vehicle_types.includes(t.id))}
-            primary={{
-              price: Number(form.price) || null,
-              discounted_price: form.discounted_price ? Number(form.discounted_price) : null,
-              original_price: form.original_price ? Number(form.original_price) : null,
-              vehicle_type_prices: selectedOnly(form.vehicle_type_prices),
-              vehicle_type_discounted_prices: selectedOnly(form.vehicle_type_discounted_prices),
-              vehicle_type_original_prices: selectedOnly(form.vehicle_type_original_prices),
-            }}
-          />
+          {form.is_addon && (
+            <AddonRulesPicker
+              services={(services?.data || []).filter((x) => x.id !== editing?.id)}
+              types={activeTypes}
+              addonTypes={form.vehicle_types}
+              value={form.addon_rules}
+              onChange={(addon_rules) => setForm((f) => ({ ...f, addon_rules }))}
+            />
+          )}
+
+          {cities.length > 0 && !(!editing && city) && (
+            <p className="text-xs text-[var(--color-text-secondary)]">These are the primary prices. For a city's own prices, pick the city at the top of the page.</p>
+          )}
 
           {error && <p className="text-sm text-[var(--color-error)]">{error}</p>}
           <Button type="submit" className="w-full" isLoading={createServiceMutation.isPending || updateServiceMutation.isPending}>

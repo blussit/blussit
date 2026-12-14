@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Check } from "lucide-react";
 import { subscriptionApi } from "../../api/engagement";
-import { catalogApi, vehicleTypeApi } from "../../api/catalog";
+import { vehicleTypeApi, planServicesQuery } from "../../api/catalog";
 import { Button, Modal, Spinner } from "../ui";
 import { baseGroups } from "../../lib/serviceMix";
 import { getErrorMessage } from "../../lib/api-client";
@@ -58,11 +58,7 @@ export function PassPurchaseSheet({
     isError: servicesFailed,
     isFetching: servicesFetching,
     refetch: refetchServices,
-  } = useQuery({
-    queryKey: ["services-for-passes"],
-    queryFn: () => catalogApi.services({ page_size: 100 }),
-    enabled: open,
-  });
+  } = useQuery({ ...planServicesQuery(), enabled: open });
 
   const [vehicleType, setVehicleType] = useState<string | null>(null);
   const [serviceId, setServiceId] = useState<string | null>(null);

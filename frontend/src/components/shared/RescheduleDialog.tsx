@@ -5,11 +5,10 @@ import { bookingApi } from "../../api/booking";
 import { getErrorMessage } from "../../lib/api-client";
 import { useToast } from "../../context/ToastContext";
 import { formatSlot } from "../../lib/date";
+import { refreshBookings } from "../../lib/bookingActions";
 import { Button, Modal } from "../ui";
 import { SlotPicker } from "./SlotPicker";
 import type { Booking } from "../../types";
-
-const REFRESH = /^(center-bookings|admin-center-bookings|admin-bookings|booking|staff-booking|manager-dashboard)/;
 
 /**
  * Manager / admin: move a booking that hasn't started to another date and
@@ -34,9 +33,8 @@ export function RescheduleDialog({ booking, open, onClose }: { booking: Booking;
   const move = useMutation({
     mutationFn: () => bookingApi.reschedule(booking.id, date, slot),
     onSuccess: () => {
-      queryClient.invalidateQueries({ predicate: (q) => typeof q.queryKey[0] === "string" && REFRESH.test(q.queryKey[0]) });
-      queryClient.invalidateQueries({ queryKey: ["booking-group"] });
-      pushToast({ tone: "success", title: "Booking Rescheduled", message: "The customer and the captain were told. The money is unchanged." });
+      void refreshBookings(queryClient);
+      pushToast({ tone: "success", title: "Booking Rescheduled", message: "The customer is told. Assign a captain for the new time." });
       onClose();
     },
     onError: (e) => setError(getErrorMessage(e)),
@@ -46,8 +44,8 @@ export function RescheduleDialog({ booking, open, onClose }: { booking: Booking;
     <Modal open={open} onClose={onClose} title="Reschedule Booking" maxWidth="max-w-md">
       <div className="space-y-4">
         <p className="text-sm text-[var(--color-text-secondary)]">
-          <span className="font-mono-num font-semibold text-[#0E1A33]">{booking.booking_number}</span> is now on <span className="font-semibold">{was}</span>. Moving it clears the
-          assigned captain (you assign again afterwards), tells the customer, and leaves the amount unchanged.
+          <span className="font-mono-num font-semibold text-[#0E1A33]">{booking.booking_number}</span> is now on <span className="font-semibold">{was}</span>. Moving it releases the
+          captain (assign again afterwards) and tells the customer. The amount stays the same.{booking.booking_group_id ? " Every vehicle on this visit moves together." : ""}
         </p>
         <SlotPicker serviceCenterId={booking.service_center_id} date={date} onDateChange={setDate} value={slot} onChange={setSlot} />
         {date && slot && (
@@ -62,7 +60,7 @@ export function RescheduleDialog({ booking, open, onClose }: { booking: Booking;
         )}
         <div className="flex gap-2">
           <Button variant="outline" className="min-h-11 flex-1" onClick={onClose}>
-            Cancel
+            Back
           </Button>
           <Button className="min-h-11 flex-1" disabled={!date || !slot} isLoading={move.isPending} onClick={() => move.mutate()}>
             <CalendarClock className="h-4 w-4" /> Confirm Reschedule

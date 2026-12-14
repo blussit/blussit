@@ -371,6 +371,7 @@ export const hi = {
   "captain.onsite.addons": "ऐड-ऑन",
   "captain.onsite.services": "सर्विस",
   "captain.onsite.onBooking": "बुकिंग में है",
+  "captain.onsite.paidOnline": "सिर्फ़ ऑनलाइन भुगतान",
   "captain.onsite.none": "इस गाड़ी के लिए कोई सर्विस नहीं।",
   "captain.onsite.loadFailed": "सर्विस लोड नहीं हुईं — फिर से कोशिश करो।",
   "captain.onsite.continue": "आगे बढ़ो · {amount}",

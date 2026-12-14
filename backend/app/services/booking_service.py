@@ -21,7 +21,9 @@ from app.repositories.captain_location_repository import CaptainLocationReposito
 from app.repositories.catalog_repository import ComboOfferRepository, ServiceRepository
 from app.repositories.inventory_repository import InventoryRepository
 from app.repositories.service_center_repository import ServiceCenterRepository
-from app.services.city_pricing import center_city, localized, offered_in
+from app.services.addon_rules import addon_allowed, ensure_addons_allowed
+from app.services.city_pricing import center_city, city_key, localized, offered_in
+from app.services.catalog_service import public_service, serialize_service
 from app.repositories.slot_capacity_repository import DailyCapacityRepository, SlotCapacityRepository
 from app.repositories.user_repository import UserRepository
 from app.repositories.vehicle_repository import VehicleRepository
@@ -843,29 +845,63 @@ class BookingService:
     _NO_TERMS = {"charges_travel": False, "prepaid_service": None}
 
     @classmethod
-    def _car_terms(cls, services: list[dict], plan_covered: bool) -> dict:
-        """What one car's services impose on its visit. A plan-covered car
-        imposes nothing — the plan already paid for the trip."""
-        if plan_covered:
-            return dict(cls._NO_TERMS)
+    def _car_terms(cls, lines: list[dict], plan_covered: bool) -> dict:
+        """What one car's lines (services, add-ons, combo — as its city sells
+        them) impose on the visit. `prepaid_service` names every line with no
+        Cash On Service. A plan-covered car pays no distance charge and its
+        wash is already paid; only its paid add-ons can ask for online."""
+        paid = [s for s in lines if s.get("is_addon")] if plan_covered else lines
         return {
-            "charges_travel": any(s.get("charges_travel") for s in services),
-            "prepaid_service": next((s.get("name") or "This service" for s in services if s.get("prepaid_only")), None),
+            "charges_travel": not plan_covered and any(s.get("charges_travel") for s in lines),
+            "prepaid_service": cls._join_names(s.get("name") or "This service" for s in paid if s.get("prepaid_only")),
         }
 
-    async def _visit_terms(self, cars) -> dict:
+    @staticmethod
+    def _join_names(names) -> str | None:
+        return ", ".join(dict.fromkeys(n for n in names if n)) or None
+
+    async def _city_serving(self, address_id: str | None, forced_center: dict | None, allow_pinless: bool) -> str:
+        """The city whose center would do a visit at this address ("" when
+        it can't be told yet — the create path reports why)."""
+        if forced_center:
+            return center_city(forced_center)
+        address = await self.address_repo.find_by_id(address_id) if address_id else None
+        if not address:
+            return ""
+        try:
+            center, _ = await self._resolve_service_center(address, allow_pinless=allow_pinless)
+        except BadRequestException:
+            return ""
+        return center_city(center)
+
+    async def no_cash_items(self, booking: dict) -> str | None:
+        """The lines of this visit that don't allow cash on service today, in
+        its city — asked before anyone is moved to cash."""
+        city = await self._city_of_booking(booking)
+        names: list[str | None] = []
+        for car in await self._visit_cars(booking):
+            ids = [str(i) for i in car.get("service_ids") or []] + [e.get("service_id") for e in car.get("added_services") or []]
+            lines = [s for s in [await self.service_repo.find_by_id(i) for i in ids if i] if s]
+            if car.get("combo_id"):
+                combo = await self.combo_repo.find_by_id(car["combo_id"])
+                lines += [combo] if combo else []
+            names.append(self._car_terms([localized(s, city) for s in lines], bool(car.get("subscription_id")))["prepaid_service"])
+        return self._join_names(names)
+
+    async def _visit_terms(self, cars, city: str = "") -> dict:
         """Merged terms for every car of a visit (GroupVehicleRequest-like
-        objects), read before any car is created."""
+        objects), as `city` sells them, read before any car is created."""
         terms = dict(self._NO_TERMS)
         for car in cars:
             ids = list(car.service_ids or [])
+            combo = None
             if car.combo_id:
                 combo = await self.combo_repo.find_by_id(car.combo_id)
                 ids = list((combo or {}).get("service_ids") or [])
             services = [s for s in [await self.service_repo.find_by_id(sid) for sid in ids] if s]
-            car_terms = self._car_terms(services, bool(car.subscription_id))
+            car_terms = self._car_terms([localized(s, city) for s in [*services, *([combo] if combo else [])]], bool(car.subscription_id))
             terms["charges_travel"] = terms["charges_travel"] or car_terms["charges_travel"]
-            terms["prepaid_service"] = terms["prepaid_service"] or car_terms["prepaid_service"]
+            terms["prepaid_service"] = self._join_names([terms["prepaid_service"], car_terms["prepaid_service"]])
         return terms
 
     @staticmethod
@@ -883,15 +919,19 @@ class BookingService:
         its prepaid visits online."""
         method = payment_method.value if hasattr(payment_method, "value") else payment_method
         if terms["prepaid_service"] and source != "whatsapp" and method in (None, PaymentMethod.CASH.value):
-            raise BadRequestException(f"{terms['prepaid_service']} is prepaid — choose Pay online.")
+            raise BadRequestException(f"{terms['prepaid_service']} is prepaid — cash on service isn't available for it. Choose Pay online.")
 
     async def visit_is_prepaid(self, booking: dict) -> bool:
         return any(c.get("prepaid_only") for c in await self._visit_cars(booking))
 
     async def visit_is_online_only(self, booking: dict) -> bool:
-        """No cash switch for this visit: a prepaid service, or the paid extras on a plan wash."""
+        """No cash switch for this visit: a line without Cash On Service, or the paid extras on a plan wash."""
         cars = await self._visit_cars(booking)
-        return any(c.get("prepaid_only") for c in cars) or self._plan_extras_online_only(self._plan_rows(cars))
+        return (
+            any(c.get("prepaid_only") for c in cars)
+            or self._plan_extras_online_only(self._plan_rows(cars))
+            or bool(await self.no_cash_items(booking))
+        )
 
     async def create_booking(
         self,
@@ -1006,16 +1046,6 @@ class BookingService:
         else:
             quantities = await self._validate_service_mix(services, vehicle_type, payload.service_quantities or {})
 
-        # Offer terms are decided for the whole VISIT (one trip, one
-        # payment): a group passes them in, a single car is its own visit.
-        # A manager-logged job is exempt from both.
-        visit_terms = (_group or {}).get("terms") or self._car_terms(services, bool(payload.subscription_id))
-        if _completed_by:
-            visit_terms = self._NO_TERMS
-        elif _group is None:
-            self._ensure_prepaid_method(visit_terms, source, payload.payment_method)
-        prepaid = bool(visit_terms["prepaid_service"])
-
         duration_minutes = sum(s.get("duration_minutes", 30) * quantities[str(s["_id"])] for s in services) or 30
 
         policy = await self.policy_service.get_policy()
@@ -1034,6 +1064,19 @@ class BookingService:
             from app.services.society_service import ensure_society_lead_time
 
             await ensure_society_lead_time(self.db, payload.subscription_id, payload.scheduled_date, source)
+        # Offer terms are decided for the whole VISIT (one trip, one
+        # payment): a group passes them in, a single car is its own visit.
+        # They are read as the serving city sells each line (Cash On Service
+        # can differ per city). A manager-logged job is exempt from both.
+        city = center_city(service_center)
+        visit_terms = (_group or {}).get("terms") or self._car_terms(
+            [localized(s, city) for s in [*services, *([combo] if combo else [])]], bool(payload.subscription_id),
+        )
+        if _completed_by:
+            visit_terms = self._NO_TERMS
+        elif _group is None:
+            self._ensure_prepaid_method(visit_terms, source, payload.payment_method)
+        prepaid = bool(visit_terms["prepaid_service"])
         date_str = to_ist(payload.scheduled_date).strftime("%Y-%m-%d")
         slot_start, slot_end = _resolve_slot_window(service_center, payload.scheduled_date, payload.scheduled_slot, policy)
         if not _completed_by and _slot_cutoff_passed(slot_end, policy):
@@ -1830,6 +1873,9 @@ class BookingService:
             raise BadRequestException(PREPAID_CASH_REFUSAL)
         if self._plan_extras_online_only(self._plan_rows(await self._visit_cars(booking))):
             raise BadRequestException(PLAN_EXTRAS_CASH_REFUSAL)
+        no_cash = await self.no_cash_items(booking)
+        if no_cash:
+            raise BadRequestException(f"{no_cash} doesn't allow cash on service — pay online.")
         if booking.get("status") != BookingStatus.AWAITING_PAYMENT.value:
             raise BadRequestException("This booking is already confirmed.")
         result = await self.confirm_awaiting_payment_booking(
@@ -2020,7 +2066,7 @@ class BookingService:
 
         # One trip, one payment: the distance charge and the prepaid rule
         # are decided for the whole visit before any car exists.
-        terms = await self._visit_terms(cars)
+        terms = await self._visit_terms(cars, await self._city_serving(payload.address_id, forced_center, allow_pinless))
         self._ensure_prepaid_method(terms, source, payload.payment_method)
 
         group_id = str(ObjectId())
@@ -2373,7 +2419,6 @@ class BookingService:
             if not vt_doc or not vt_doc.get("is_active", True):
                 raise BadRequestException("Pick a valid vehicle type.")
             await self._car_services(car)
-        self._ensure_prepaid_method(await self._visit_terms(cars), source, payload.payment_method)
 
         if payload.address is not None:
             addr = payload.address
@@ -2384,6 +2429,15 @@ class BookingService:
             if not saved:
                 return  # create_quick_booking reports it, with the owner check
             center, _ = await self._resolve_service_center(saved, allow_pinless=allow_pinless)
+        city = center_city(center)
+        for car in cars:
+            services, combo, _quantities = await self._car_services(car)
+            for item in ([combo] if combo else services):
+                if not offered_in(item, city):
+                    raise BadRequestException(f"{item.get('name')} isn't offered in {city} yet.")
+            if not combo:
+                ensure_addons_allowed(services, car.vehicle_type)
+        self._ensure_prepaid_method(await self._visit_terms(cars, city), source, payload.payment_method)
         try:
             scheduled_date = datetime.strptime(payload.scheduled_date, "%Y-%m-%d")
         except ValueError:
@@ -2881,7 +2935,9 @@ class BookingService:
     # payment write before giving up (each loss means the money changed).
     _MONEY_GUARD_ATTEMPTS = 3
 
-    async def _close_as_manager_done(self, car: dict, actor_id: str, now: datetime, extra: dict | None = None) -> tuple[dict | None, dict]:
+    async def _close_as_manager_done(
+        self, car: dict, actor_id: str, now: datetime, extra: dict | None = None, actor_role: str = "manager",
+    ) -> tuple[dict | None, dict]:
         """One car's manager-done close, in ONE transaction: the car is
         re-read, closed guarded on the state it was read in, and whatever it
         still owes (amount_due — after wallet credit and anything already
@@ -2911,8 +2967,8 @@ class BookingService:
             if due > bm.EPSILON:
                 await self.money.apply_payment(
                     [car_id], due, method=PaymentMethod.CASH.value, key=f"manager_done:{car_id}", session=session,
-                    actor_id=actor_id, actor_role="manager", collected_by=actor_id,
-                    note=f"Collected by the manager for {done.get('booking_number')}",
+                    actor_id=actor_id, actor_role=actor_role, collected_by=actor_id,
+                    note=f"Collected by the {actor_role} for {done.get('booking_number')}",
                 )
             # Franchise share, and the commission of a captain the manager named (D17).
             await after_booking_money_change(self.db, car_id, session=session)
@@ -2963,12 +3019,12 @@ class BookingService:
         for car in closing:
             car_id = str(car["_id"])
             _ensure_transition_allowed(car["status"], BookingStatus.COMPLETED.value)
-            updated, car = await self._close_as_manager_done(car, actor_id, now, extras.get(car_id))
+            updated, car = await self._close_as_manager_done(car, actor_id, now, extras.get(car_id), actor_role)
             if updated is None:
                 if car_id == booking_id:
                     raise BadRequestException("This booking just changed state — refresh and try again.")
                 continue
-            await self._record_history(car_id, BookingStatus.COMPLETED, actor_id, "Marked done by the manager")
+            await self._record_history(car_id, BookingStatus.COMPLETED, actor_id, f"Marked done by the {actor_role}")
             done.append(updated)
             await self._broadcast_booking_changed(updated)
             released = car.get("captain_id")
@@ -3492,22 +3548,31 @@ class BookingService:
         center_id: str | None = None,
         scheduled_slot: str | None = None,
         city: str | None = None,
+        kept_services: frozenset[str] = frozenset(),
+        kept_addons: frozenset[str] = frozenset(),
     ) -> dict:
         """THE price of one car: per-vehicle-type price (or the first-time
         price), then EITHER its plan's waiver OR a coupon. create_booking
         charges it and quote_visit shows it — one function, so no screen or
         chat can quote a price the booking won't honour. `scheduled_date`:
         the booking's day — a pass covers only washes inside its own period
-        (PASS-3), checked by plan_consumption for quote and create alike."""
+        (PASS-3), checked by plan_consumption for quote and create alike.
+        `kept_services` / `kept_addons`: what a booking being changed already
+        has — never refused for a catalogue rule made after it was booked."""
         # City prices (services/city_pricing): the city of the center doing the
         # job, or the chosen city while no center is known. None = primary.
         city = city or await self._city_of_center(center_id)
+        for item in ([combo] if combo else services):
+            if str(item.get("_id")) not in kept_services and not offered_in(item, city):
+                raise BadRequestException(
+                    f"{item.get('name')} isn't offered in {city} yet." if city
+                    else f"{item.get('name')} is sold only in some cities — choose your address first."
+                )
         if city:
-            for item in ([combo] if combo else services):
-                if not offered_in(item, city):
-                    raise BadRequestException(f"{item.get('name')} isn't offered in {city} yet.")
             services = [localized(s, city) for s in services]
             combo = localized(combo, city) if combo else None
+        if not combo:
+            ensure_addons_allowed(services, vehicle_type, exempt=kept_addons)
 
         def subtotal_at(first_time: bool) -> float:
             if combo:
@@ -3714,7 +3779,6 @@ class BookingService:
             first_time = False
         else:
             first_time = await self._first_time_eligible(phone, first_plate) if phone else True
-        terms = dict(self._NO_TERMS) if log_mode else await self._visit_terms(cars)
         # Whose prices: the chosen (or logging) center's city, else the
         # address's center, else the city the customer picked.
         quote_city = await self._city_of_center(center_id or (log_center_id if log_mode else None))
@@ -3733,6 +3797,7 @@ class BookingService:
             except BadRequestException:
                 pass
         quote_city = quote_city or (city or "")
+        terms = dict(self._NO_TERMS) if log_mode else await self._visit_terms(cars, quote_city)
         coupon_error: str | None = None
         coupon_applied: str | None = None
         # The coupon rides on the first car that pays — create_booking_group
@@ -5371,8 +5436,10 @@ class BookingService:
         if charge:
             await self._post_commit("charge audit", lead_row, self.charges.audit_created(charge, actor))
 
-        for before, after in done:
-            await self._after_cancel(before, after, payload.reason, actor_id)
+        for index, (before, after) in enumerate(done):
+            # The visit's one charge is noted once, on its first car's history.
+            charge_note = f" — ₹{float(charge['amount']):g} late-cancellation charge" if charge and index == 0 else ""
+            await self._after_cancel(before, after, payload.reason + charge_note, actor_id)
             await self._broadcast_booking_changed(after)
         cancelled = [before for before, _after in done]
         await self._post_commit("cancel audit", lead_row, self._audit_cancel(
@@ -7446,7 +7513,8 @@ class BookingService:
 
         if charge:
             await self._post_commit("charge audit", booking, self.charges.audit_created(charge, actor))
-        await self._after_cancel(booking, updated, payload.reason, actor_id)
+        charge_note = f" — ₹{float(charge['amount']):g} late-cancellation charge" if charge else ""
+        await self._after_cancel(booking, updated, payload.reason + charge_note, actor_id)
         await self._post_commit("cancel audit", booking, self._audit_cancel(
             actor, "CANCEL_BOOKING", booking_id, booking, payload, charge=charge, money=money, forfeited=sorted(forfeits),
         ))
@@ -8077,9 +8145,19 @@ class BookingService:
             quantities = {str(s["_id"]): 1 for s in services}
         else:
             quantities = await self._validate_service_mix(services, vehicle_type, raw_quantities)
+        # What the car was booked with stays bookable (kept_services); its add-ons are only judged again by the
+        # add-on rules when the wash or the car type under them changes.
+        old_ids = {str(i) for i in car.get("service_ids") or []}
+        kept_addons: set[str] = set()
+        if vehicle_type == car.get("vehicle_type"):
+            new_mains = {str(s["_id"]) for s in services if not s.get("is_addon")}
+            old_mains = {i for i in old_ids if not (await self.service_repo.find_by_id(i) or {}).get("is_addon")}
+            if new_mains == old_mains:
+                kept_addons = old_ids
         line_key = car.get("visit_line_key") or ""
         index = line_key.rsplit("#", 1)[1] if "#" in line_key else "0"
         return {
+            "kept_services": frozenset(old_ids), "kept_addons": frozenset(kept_addons),
             "vehicle_id": vehicle_id, "vehicle_type": vehicle_type, "vehicle_label": vehicle_label,
             "vehicle_registration_number": registration, "visit_line_key": vehicle_id or f"{vehicle_type}#{index}",
             "services": services, "service_ids": [str(s["_id"]) for s in services] if not combo else list(car.get("service_ids") or []),
@@ -8226,7 +8304,15 @@ class BookingService:
                 services = [s for s in [await self.service_repo.find_by_id(i) for i in ids] if s]
             car_terms = self._car_terms(services, bool(car.get("subscription_id")))
             terms["charges_travel"] = terms["charges_travel"] or car_terms["charges_travel"]
-            terms["prepaid_service"] = terms["prepaid_service"] or car_terms["prepaid_service"]
+            # Cash On Service is only asked of what the change ADDS: a booking
+            # is never re-judged for what it already has.
+            if cid in plans:
+                city = await self._city_of_booking(car)
+                added = [localized(s, city) for s in services if str(s["_id"]) not in plans[cid]["kept_services"]]
+                new_no_cash = self._car_terms(added, bool(car.get("subscription_id")))["prepaid_service"]
+                if new_no_cash:
+                    terms["prepaid_service"] = self._join_names([terms["prepaid_service"], new_no_cash])
+                    plans[cid]["adds_no_cash"] = True
         if terms["prepaid_service"] and not lead.get("prepaid_only"):
             raise BadRequestException(
                 f"{terms['prepaid_service']} is prepaid, so it can't be added by changing this booking — "
@@ -8272,6 +8358,7 @@ class BookingService:
                     vehicle_type=plan["vehicle_type"], vehicle_id=plan["vehicle_id"], first_time_eligible=first_time,
                     subscription_id=None, coupon_code=None, scheduled_date=payload.scheduled_date or car["scheduled_date"],
                     city=await self._city_of_booking(car),
+                    kept_services=plan["kept_services"], kept_addons=plan["kept_addons"],
                 )
                 subtotal, discount = float(priced["subtotal"]), 0.0
                 if car.get("coupon_code"):
@@ -8283,24 +8370,29 @@ class BookingService:
                         dropped_coupons.append(car)
                         fields["coupon_code"] = None
                 discount = min(discount, subtotal)
-                # A manager's discount on the booking (BookingAdjustService)
-                # survives the customer re-pricing it — as far as the new
-                # price can still bear it.
-                kept_md = min(float(car.get("manager_discount") or 0), max(0.0, subtotal - discount))
-                kept_md = float(int(kept_md + 1e-9))
-                if kept_md != float(car.get("manager_discount") or 0):
-                    fields["manager_discount"] = kept_md
-                discount = round(discount + kept_md, 2)
                 fields.update({
                     "vehicle_id": plan["vehicle_id"], "vehicle_type": plan["vehicle_type"], "vehicle_label": plan["vehicle_label"],
                     "vehicle_registration_number": plan["vehicle_registration_number"], "visit_line_key": plan["visit_line_key"],
                     "service_ids": plan["service_ids"], "combo_id": car.get("combo_id") if plan["combo"] else None,
                     "service_quantities": {sid: q for sid, q in plan["quantities"].items() if q > 1},
-                    "subtotal": round(subtotal, 2), "discount_amount": round(discount, 2),
+                    "subtotal": round(subtotal, 2),
+                    **({"cash_blocked": True, "prepaid_only": True} if plan.get("adds_no_cash") else {}),
                     "duration_minutes": plan["duration_minutes"],
                 })
             if plan is not None or (reprice_travel and abs(new_travel - old_travel) > 0.004) or (address_changed and index == 0):
-                base = round(max(0.0, subtotal - discount) + new_travel, 2)
+                # A manager's discount on the booking (BookingAdjustService)
+                # survives the customer re-pricing it — as far as the new bill
+                # can still bear it, by the same rule that gave it (the whole
+                # bill but a carried balance, not just the service price).
+                old_md = float(car.get("manager_discount") or 0)
+                coupon = discount if plan is not None else max(0.0, round(discount - old_md, 2))
+                beside = float(car.get("cancellation_charge") or 0) + float(car.get("added_services_total") or 0) + float(car.get("extra_charge") or 0)
+                kept_md = float(int(min(old_md, max(0.0, subtotal - coupon + new_travel + beside)) + 1e-9))
+                if kept_md != old_md:
+                    fields["manager_discount"] = kept_md
+                if plan is not None or kept_md != old_md:
+                    fields["discount_amount"] = round(coupon + kept_md, 2)
+                base = round(subtotal - coupon - kept_md + new_travel, 2)
                 extras = round(
                     float(car.get("wallet_due_carried") or 0) + float(car.get("cancellation_charge") or 0)
                     + float(car.get("added_services_total") or 0) + float(car.get("extra_charge") or 0), 2,
@@ -8650,6 +8742,38 @@ class BookingService:
             tuple((e.get("service_id"), int(e.get("qty") or 1)) for e in doc.get("added_services") or []),
         )
 
+    async def addable_services(self, booking_id: str, actor_id: str, actor_role: str, actor_center_id: str | None = None) -> list[dict]:
+        """What can still be added to this car: on sale in the booking's city, at its prices, fitting the car type,
+        add-ons only where the add-on rules allow them with the washes it already has. The same rules
+        add_services_on_site refuses by."""
+        booking = await self.repo.find_by_id(booking_id)
+        if not booking:
+            raise NotFoundException("Booking not found")
+        await self._ensure_may_add_services(booking, await self._visit_cars(booking), actor_id, actor_role, actor_center_id)
+        vehicle_type = booking.get("vehicle_type")
+        if not vehicle_type and booking.get("vehicle_id"):
+            vehicle_type = (await self.vehicle_repo.find_by_id(booking["vehicle_id"]) or {}).get("vehicle_type")
+        city = await self._city_of_booking(booking)
+        on_car = [str(i) for i in booking.get("service_ids") or []] + [e["service_id"] for e in booking.get("added_services") or []]
+        if booking.get("combo_id"):
+            combo = await self.combo_repo.find_by_id(booking["combo_id"])
+            on_car += [str(i) for i in (combo or {}).get("service_ids") or []]
+        bike = await self._is_bike_type(vehicle_type)
+        menu = []
+        for svc in await self.service_repo.find_all_no_paginate({"is_active": True}, sort_by="display_order", sort_order=1):
+            if not offered_in(svc, city) or (actor_role == "customer" and not svc.get("is_addon")):
+                continue
+            listed = svc.get("vehicle_types") or []
+            if self._adds_bikes(svc):
+                if not bike:
+                    continue
+            elif listed and vehicle_type not in listed:
+                continue
+            if svc.get("is_addon") and not addon_allowed(svc, on_car, vehicle_type):
+                continue
+            menu.append(public_service(serialize_service(localized(svc, city))))
+        return menu
+
     async def add_services_on_site(
         self, booking_id: str, service_ids: list[str], quantities: dict[str, int], actor_id: str, actor_role: str,
         actor_center_id: str | None = None, *, note: str | None = None, payment: str | None = None,
@@ -8710,6 +8834,12 @@ class BookingService:
             merged_qty[sid] = merged_qty.get(sid, 0) + qty
         self._ensure_offered_for_type(new_services, vehicle_type, bike_type=await self._is_bike_type(vehicle_type))
         merged_services = [s for s in [await self.service_repo.find_by_id(i) for i in merged_qty] if s]
+        ensure_addons_allowed(merged_services, vehicle_type, exempt=set(merged_qty) - set(wanted))
+        # Something added that has no Cash On Service: the car can't be settled
+        # in cash any more — what is due is collected online (QR / pay link).
+        added_no_cash = self._join_names(s.get("name") for s in new_services if s.get("prepaid_only"))
+        if payment == "cash" and (added_no_cash or booking.get("cash_blocked")):
+            raise BadRequestException(f"{added_no_cash or 'This booking'} can't be paid in cash — the amount is paid online.")
         try:
             await self._validate_service_mix(merged_services, vehicle_type, merged_qty)
         except BadRequestException as exc:
@@ -8755,6 +8885,7 @@ class BookingService:
                 "total_amount": new_total,
                 # Captain earning unchanged: the whole extra is platform money.
                 "platform_earning": round(float(fresh.get("platform_earning") or 0) + added_total, 2),
+                **({"prepaid_only": True, "cash_blocked": True} if added_no_cash and payment != "online" else {}),
                 "added_services_total": round(float(fresh.get("added_services_total") or 0) + added_total, 2),
                 "duration_minutes": int(fresh.get("duration_minutes") or 60) + added_minutes,
                 "updated_at": datetime.now(timezone.utc),
@@ -8772,7 +8903,7 @@ class BookingService:
                 raise BadRequestException("This booking just changed — refresh and try again.")
             # An extra on a job that is already done moves its commission / franchise base.
             await after_booking_money_change(self.db, booking_id, session=session)
-            paid_how = self._paid_on_the_spot(fresh, payment, actor_role)
+            paid_how = self._paid_on_the_spot({**fresh, "cash_blocked": bool(added_no_cash or fresh.get("cash_blocked"))}, payment, actor_role)
             if paid_how:
                 # Same transaction as the add: never a moment (or a crash) where the
                 # extra shows as owed after the manager said it was paid.
@@ -8890,6 +9021,7 @@ class BookingService:
         if (
             booking.get("status") == BookingStatus.COMPLETED.value
             and not booking.get("subscription_id")
+            and not booking.get("cash_blocked")
             and bm.money_view(booking)["payment_status"] == bm.PAID
             and booking.get("payment_method") == "cash"
         ):
@@ -9045,7 +9177,20 @@ class BookingService:
         # The visit's tip stays on whichever car already holds it.
         holder = next((c for c in cars if float(c.get("tip_amount") or 0) > 0), None)
         primary = str(holder["_id"]) if holder else booking_id
+        tip_before = round(sum(float(c.get("tip_amount") or 0) for c in cars), 2)
+        total_before = float((holder or booking).get("total_amount") or 0)
+        method_before = (holder or {}).get("tip_method") or "cash"
         updated = await self._record_tip(primary, [str(c["_id"]) for c in cars], amount, actor_id, tip_method)
+        method = "online" if tip_method == "online" else "cash"
+        if updated is not None and (abs(float(amount) - tip_before) > 0.004 or (amount > 0 and method != method_before)):
+            name = await self._staff_name(actor_id)
+            line = f"{name} set the tip to ₹{float(amount):g} ({method})" if amount > 0 else f"{name} removed the tip"
+            changes = [
+                {"booking_id": primary, "booking_number": updated.get("booking_number"), "field": field, "from": old, "to": new}
+                for field, old, new in (("tip_amount", tip_before, float(amount)), ("total", total_before, float(updated.get("total_amount") or 0)))
+                if old != new
+            ]
+            await self._record_history(primary, BookingStatus(updated["status"]), actor_id, line, changes=changes or None)
         await self._broadcast_booking_changed(updated or booking)
         return serialize_doc(updated) if updated else serialize_doc(booking)
 

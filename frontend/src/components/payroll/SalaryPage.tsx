@@ -170,12 +170,12 @@ export function SalaryPage({ scope }: { scope: "manager" | "admin" }) {
             <Panel title="Set Pay Terms" description={`${legacy.length} ${legacy.length === 1 ? "captain is" : "captains are"} still on the old per-job fee. Choose salary or commission for each.`}>
               <ul className="divide-y divide-gray-100">
                 {(allLegacy ? legacy : legacy.slice(0, 3)).map((r) => (
-                  <li key={r.id} className="flex flex-wrap items-center justify-between gap-2 py-2.5 first:pt-0 last:pb-0">
+                  <li key={r.id} className="flex items-center justify-between gap-3 py-2.5 first:pt-0 last:pb-0">
                     <div className="min-w-0">
                       <p className="text-sm font-semibold text-[var(--color-text-primary)]">{r.full_name}</p>
                       <p className="text-xs text-[var(--color-text-secondary)]">{[r.employee_id, r.service_center_name].filter(Boolean).join(" · ") || "Captain"}</p>
                     </div>
-                    <Button size="sm" onClick={() => setOpen(r.id, "terms")}>
+                    <Button size="sm" className="shrink-0 whitespace-nowrap" onClick={() => setOpen(r.id, "terms")}>
                       Set Pay Terms
                     </Button>
                   </li>
@@ -198,7 +198,7 @@ export function SalaryPage({ scope }: { scope: "manager" | "admin" }) {
           ) : (
             (!!configured.length || basis === "legacy") && (
               <>
-                <div className="hidden md:block">
+                <div className="hidden xl:block">
                   <DataTable<PayrollCaptainRow>
                     data={basis === "legacy" ? legacy : configured}
                     onRowClick={(r) => setOpen(r.id)}
@@ -223,7 +223,7 @@ export function SalaryPage({ scope }: { scope: "manager" | "admin" }) {
                     ]}
                   />
                 </div>
-                <ul className="space-y-3 md:hidden">
+                <ul className="grid gap-3 md:grid-cols-2 xl:hidden">
                   {(basis === "legacy" ? legacy : configured).map((r) => (
                     <li key={r.id}>
                       <button

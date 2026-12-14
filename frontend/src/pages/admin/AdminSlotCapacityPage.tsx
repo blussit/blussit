@@ -52,13 +52,13 @@ export default function AdminSlotCapacityPage() {
       <div className="flex gap-2">
         <button
           onClick={() => setSection("overview")}
-          className={`rounded-full px-3.5 py-1.5 text-sm font-medium transition-colors ${section === "overview" ? "bg-[var(--color-primary)] text-white" : "bg-gray-100 text-gray-600 hover:bg-gray-200"}`}
+          className={`rounded-full px-3.5 py-1.5 text-sm font-medium transition-colors ${section === "overview" ? "border border-[#0A66F0] bg-[#E8F0FE] text-[#0A66F0]" : "border border-[#E4E9F1] bg-white text-gray-600 hover:border-[#C9D6EA]"}`}
         >
           Overview
         </button>
         <button
           onClick={() => setSection("policy")}
-          className={`rounded-full px-3.5 py-1.5 text-sm font-medium transition-colors ${section === "policy" ? "bg-[var(--color-primary)] text-white" : "bg-gray-100 text-gray-600 hover:bg-gray-200"}`}
+          className={`rounded-full px-3.5 py-1.5 text-sm font-medium transition-colors ${section === "policy" ? "border border-[#0A66F0] bg-[#E8F0FE] text-[#0A66F0]" : "border border-[#E4E9F1] bg-white text-gray-600 hover:border-[#C9D6EA]"}`}
         >
           Capacity Policy & Scheduling
         </button>
@@ -155,39 +155,45 @@ function OverviewSection({ centerId }: { centerId: string }) {
 
       <Card className="overflow-hidden">
         <div className="overflow-x-auto">
-          <table className="w-full min-w-[560px] text-left text-sm">
-            <thead>
+          {/* Phones: each slot reads as a small card — five columns don't fit and the actions fell off the edge. */}
+          <table className="w-full text-left text-sm max-sm:block sm:min-w-[560px]">
+            <thead className="max-sm:hidden">
               <tr className="border-b border-gray-100 bg-gray-50/60">
-                <th className="px-4 py-3 font-medium text-[var(--color-text-secondary)]">Time Slot</th>
-                <th className="px-4 py-3 font-medium text-[var(--color-text-secondary)]">Capacity</th>
-                <th className="px-4 py-3 font-medium text-[var(--color-text-secondary)]">Booked</th>
-                <th className="px-4 py-3 font-medium text-[var(--color-text-secondary)]">Remaining</th>
-                <th className="px-4 py-3 font-medium text-[var(--color-text-secondary)]"></th>
+                <th className="px-2 py-3 sm:px-4 text-xs font-medium sm:text-sm text-[var(--color-text-secondary)]">Time Slot</th>
+                <th className="px-2 py-3 sm:px-4 text-xs font-medium sm:text-sm text-[var(--color-text-secondary)]">Capacity</th>
+                <th className="px-2 py-3 sm:px-4 text-xs font-medium sm:text-sm text-[var(--color-text-secondary)]">Booked</th>
+                <th className="px-2 py-3 sm:px-4 text-xs font-medium sm:text-sm text-[var(--color-text-secondary)]">Remaining</th>
+                <th className="px-2 py-3 sm:px-4 text-xs font-medium sm:text-sm text-[var(--color-text-secondary)]"></th>
               </tr>
             </thead>
-            <tbody>
+            <tbody className="max-sm:block">
               {data.slots.map((s) => (
-                <tr key={s.key} className={`border-b border-gray-50 last:border-0 ${s.is_closed ? "bg-gray-50/50" : ""}`}>
-                  <td className="px-4 py-3 font-mono-num font-medium text-[var(--color-text-primary)]">
-                    {formatTime12(s.start)} – {formatTime12(s.end)}
+                <tr key={s.key} className={`max-sm:grid max-sm:grid-cols-3 border-b border-gray-50 last:border-0 ${s.is_closed ? "bg-gray-50/50" : ""}`}>
+                  <td className="px-2 py-3 max-sm:col-span-3 max-sm:pb-0 sm:px-4 font-mono-num font-medium text-[var(--color-text-primary)]">
+                    <span className="whitespace-nowrap">{formatTime12(s.start)} –</span> <span className="whitespace-nowrap">{formatTime12(s.end)}</span>
                     {s.is_closed && (
                       <Badge tone="neutral" className="ml-2">
                         Closed
                       </Badge>
                     )}
                   </td>
-                  <td className="px-4 py-3 font-mono-num">
+                  <td className="px-2 py-3 sm:px-4 font-mono-num">
+                    <span className="block font-sans text-xs text-[var(--color-text-secondary)] sm:hidden">Capacity</span>
                     {editingKey === s.key ? (
                       <Input type="number" min={0} value={editValue} onChange={(e) => setEditValue(e.target.value)} className="w-20" />
                     ) : (
                       s.capacity
                     )}
                   </td>
-                  <td className="px-4 py-3 font-mono-num text-[var(--color-text-secondary)]">{s.booked_count}</td>
-                  <td className="px-4 py-3">
+                  <td className="px-2 py-3 sm:px-4 font-mono-num text-[var(--color-text-secondary)]">
+                    <span className="block font-sans text-xs sm:hidden">Booked</span>
+                    {s.booked_count}
+                  </td>
+                  <td className="px-2 py-3 sm:px-4">
+                    <span className="block text-xs text-[var(--color-text-secondary)] sm:hidden">Remaining</span>
                     <Badge tone={s.remaining <= 5 ? "warning" : "success"}>{s.remaining}</Badge>
                   </td>
-                  <td className="px-4 py-3">
+                  <td className="px-2 py-3 max-sm:col-span-3 max-sm:pt-0 sm:px-4">
                     {editingKey === s.key ? (
                       <div className="flex gap-1.5">
                         <Button size="sm" isLoading={setMutation.isPending} onClick={() => setMutation.mutate({ slot_key: s.key, capacity: Number(editValue) })}>
@@ -226,12 +232,13 @@ function OverviewSection({ centerId }: { centerId: string }) {
                 </tr>
               ))}
             </tbody>
-            <tfoot>
+            {/* Phones already show the totals in the tiles above. */}
+            <tfoot className="max-sm:hidden">
               <tr className="bg-gray-50/60 font-semibold text-[var(--color-text-primary)]">
-                <td className="px-4 py-3">Total</td>
-                <td className="px-4 py-3 font-mono-num">{totals.capacity}</td>
-                <td className="px-4 py-3 font-mono-num">{totals.booked}</td>
-                <td className="px-4 py-3 font-mono-num">{totals.remaining}</td>
+                <td className="px-2 py-3 sm:px-4">Total</td>
+                <td className="px-2 py-3 sm:px-4 font-mono-num">{totals.capacity}</td>
+                <td className="px-2 py-3 sm:px-4 font-mono-num">{totals.booked}</td>
+                <td className="px-2 py-3 sm:px-4 font-mono-num">{totals.remaining}</td>
                 <td></td>
               </tr>
             </tfoot>

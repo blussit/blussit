@@ -4,7 +4,7 @@ import { Link, useNavigate } from "react-router-dom";
 import { ArrowRight, Building2, CalendarCheck, Check, CarFront, Users } from "lucide-react";
 import type { ReactNode } from "react";
 import { subscriptionApi } from "../../../api/engagement";
-import { catalogApi, vehicleTypeApi } from "../../../api/catalog";
+import { vehicleTypeApi, planServicesQuery } from "../../../api/catalog";
 import { societyLeadApi } from "../../../api/society";
 import { useAuth } from "../../../context/AuthContext";
 import { CustomPlanEnquiryModal } from "../../shared/CustomPlanEnquiryModal";
@@ -42,7 +42,7 @@ interface PlanOption {
 
 function useMonthlyPlans() {
   const plansQ = useQuery({ queryKey: ["public-plans"], queryFn: () => subscriptionApi.plans(true) });
-  const servicesQ = useQuery({ queryKey: ["public-services"], queryFn: () => catalogApi.services({ page_size: 100 }) });
+  const servicesQ = useQuery(planServicesQuery());
   const typesQ = useQuery({ queryKey: ["vehicle-types"], queryFn: () => vehicleTypeApi.list() });
 
   return useMemo(() => {
@@ -399,7 +399,7 @@ export function PlanOptions() {
   ];
   return (
     <>
-      <div className="grid gap-4 md:grid-cols-3 md:gap-5">
+      <div className="grid gap-4 lg:grid-cols-3 lg:gap-5">
         {cards.map(({ title, price, text, Icon, action }) => (
           <div key={title} className={`${CARD} flex flex-col p-5 sm:p-6`}>
             <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-[#EEF4FF]" aria-hidden="true">

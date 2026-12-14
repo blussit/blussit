@@ -117,12 +117,19 @@ export interface Category {
 /** One city's own prices for a service or combo; `price` missing = the primary prices. */
 export interface CityPrice {
   available?: boolean;
+  /** True = no Cash On Service in this city; empty = as the item says. */
+  prepaid_only?: boolean | null;
   price?: number | null;
   discounted_price?: number | null;
   original_price?: number | null;
   vehicle_type_prices?: Record<string, number>;
   vehicle_type_discounted_prices?: Record<string, number>;
   vehicle_type_original_prices?: Record<string, number>;
+}
+
+export interface AddonRule {
+  service_id: string;
+  vehicle_types: string[];
 }
 
 export interface Service {
@@ -142,6 +149,10 @@ export interface Service {
   vehicle_type_original_prices?: Record<string, number>;
   // Optional extra sold only on top of a main service (e.g. exterior polish +₹200).
   is_addon?: boolean;
+  /** Add-on only: the washes (and their car types; none = all) it is sold with. Empty = every wash. */
+  addon_rules?: AddonRule[];
+  /** False = sold only in the cities whose own sheet offers it. */
+  primary_listed?: boolean;
   /** Waterless wash — needs shade, and the customer supplies no water/power. */
   is_waterless?: boolean;
   // Sibling variants of one product (Bike Wash 1–4 bikes) share a group; each has a label.
@@ -198,6 +209,9 @@ export interface VisitorStats {
 
 export interface ComboOffer {
   city_pricing?: Record<string, CityPrice>;
+  primary_listed?: boolean;
+  /** No Cash On Service: a booking with it is paid online. */
+  prepaid_only?: boolean;
   id: string;
   name: string;
   slug: string;
@@ -414,6 +428,8 @@ export interface Booking {
   id: string;
   /** Several cars wash on ONE visit share this. Null on a single booking. */
   booking_group_id?: string | null;
+  /** City of the center doing the job: whose prices and services apply to it. */
+  service_city?: string | null;
   /** Minutes after the slot start this car begins — 0 for the first. */
   group_offset_minutes?: number;
   booking_number: string;

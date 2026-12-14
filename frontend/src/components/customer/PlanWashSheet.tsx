@@ -167,7 +167,7 @@ export function PlanWashSheet({
   const addressReady = isNew ? !!newAddress && !!coverage.data?.covered : !!address;
   const slotCenter = coverage.data?.center?.id || serviceCenterId || "";
   // The booking page's own add-on chips for this car type.
-  const extras = typeId ? offeredAddons(services, typeId, bikeIds) : [];
+  const extras = typeId ? offeredAddons(services, typeId, bikeIds, serviceId ? [serviceId] : undefined) : [];
   // The pass's own window: from its start (or today) to its last bookable day.
   const firstDay = [todayIST(), (car?.start_date || "").slice(0, 10)].filter(Boolean).sort().pop() || todayIST();
   const lastDay = car?.last_bookable_day || "";
@@ -179,13 +179,15 @@ export function PlanWashSheet({
   // bike polish is per bike. A car line has no per-unit extras.
   const isBike = !!typeId && bikeIds.has(typeId);
   const passService = services.find((s) => s.id === serviceId) || null;
-  const kit = typeId ? addonKit(services, typeId, bikeIds) : null;
+  const kit = typeId ? addonKit(services, typeId, bikeIds, serviceId ? [serviceId] : undefined) : null;
+  // A pick made under another wash may not be sold with this one.
+  const pickedAddons = addons.filter((id) => extras.some((s) => s.id === id));
   const bikeRange = isBike && kit && passService ? bikeCountRange([passService], kit, passService) : null;
   const bikeCount = bikeRange ? Math.min(bikeRange.max, Math.max(bikeRange.min, bikes)) : 1;
   const mix =
     isBike && kit && passService
-      ? composeBikeLine({ variants: [passService], count: bikeCount, kit, addonIds: addons, fixedBase: passService })
-      : { serviceIds: serviceId ? [serviceId, ...addons] : [], quantities: {} as Record<string, number> };
+      ? composeBikeLine({ variants: [passService], count: bikeCount, kit, addonIds: pickedAddons, fixedBase: passService })
+      : { serviceIds: serviceId ? [serviceId, ...pickedAddons] : [], quantities: {} as Record<string, number> };
   const line: QuickBookingLine | null =
     car && serviceId && typeId
       ? {

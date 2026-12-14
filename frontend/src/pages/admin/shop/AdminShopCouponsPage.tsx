@@ -2,6 +2,7 @@ import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Copy, Pencil, Power, Trash2 } from "lucide-react";
 import { Badge, Button, DataTable, Input, Modal, Select } from "../../../components/ui";
+import { DateTimeField } from "../../../components/ui/DateTimeField";
 import { ProductPicker } from "../../../components/admin/shop/ProductPicker";
 import { getErrorMessage } from "../../../lib/api-client";
 import { useConfirm } from "../../../context/ConfirmContext";
@@ -83,15 +84,9 @@ function Editor({ coupon, onClose }: { coupon: ShopCoupon | "new"; onClose: () =
             ))}
           </div>
         )}
-        <div className="grid gap-3 sm:grid-cols-2">
-          <div>
-            <label className="mb-1.5 block text-sm font-medium" htmlFor="cp-start">Starts (Optional)</label>
-            <input id="cp-start" type="datetime-local" value={f.starts_at} onChange={(e) => set("starts_at", e.target.value)} className="h-11 w-full rounded-xl border border-[#D5DDEA] px-3 text-sm" />
-          </div>
-          <div>
-            <label className="mb-1.5 block text-sm font-medium" htmlFor="cp-end">Ends (Optional)</label>
-            <input id="cp-end" type="datetime-local" value={f.ends_at} onChange={(e) => set("ends_at", e.target.value)} className="h-11 w-full rounded-xl border border-[#D5DDEA] px-3 text-sm" />
-          </div>
+        <div className="grid gap-3">
+          <DateTimeField label="Starts (Optional)" value={f.starts_at} onChange={(v) => set("starts_at", v)} defaultTime="00:00" />
+          <DateTimeField label="Ends (Optional)" value={f.ends_at} onChange={(v) => set("ends_at", v)} defaultTime="23:55" />
         </div>
         <div className="grid gap-3 sm:grid-cols-2">
           <Input label="Total Uses (Optional)" type="number" min={1} value={f.total_limit} onChange={(e) => set("total_limit", e.target.value)} hint="Empty = unlimited." />

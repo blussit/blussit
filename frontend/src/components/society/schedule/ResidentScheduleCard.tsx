@@ -7,6 +7,8 @@
 import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { CalendarDays, Clock } from "lucide-react";
+import { Select } from "../../ui/Select";
+import { DatePicker } from "../../ui/DatePicker";
 import { getErrorMessage } from "../../../lib/api-client";
 import { todayIST } from "../../../lib/date";
 import { scheduleApi, type MySchedule, type MyScheduleItem } from "../../../api/societySchedule";
@@ -150,16 +152,16 @@ function ChangeForm({ item, slots, onDone }: { item: MyScheduleItem; slots: { ke
       </div>
       {kind === "move" && (
         <div className="grid gap-2 sm:grid-cols-2">
-          <label className="block text-xs font-semibold text-[#5F6878]">Preferred Date
-            <input type="date" className="mt-1 h-11 w-full rounded-[12px] border border-[#E4E9F1] px-3 text-sm text-[#0E1A33]" min={addDays(todayIST(), 1)} max={addDays(todayIST(), 30)} value={date} onChange={(e) => setDate(e.target.value)} />
-          </label>
+          <div className="text-xs font-semibold text-[#5F6878]">Preferred Date
+            <DatePicker className="mt-1" min={addDays(todayIST(), 1)} max={addDays(todayIST(), 30)} value={date} onChange={setDate} />
+          </div>
           {slots.length > 0 && (
-            <label className="block text-xs font-semibold text-[#5F6878]">Preferred Time
-              <select className="mt-1 h-11 w-full rounded-[12px] border border-[#E4E9F1] bg-white px-3 text-sm text-[#0E1A33]" value={slot} onChange={(e) => setSlot(e.target.value)}>
+            <div className="text-xs font-semibold text-[#5F6878]">Preferred Time
+              <Select aria-label="Preferred time" wrapperClassName="mt-1 w-full" value={slot} onChange={(e) => setSlot(e.target.value)}>
                 <option value="">Any Time</option>
                 {slots.map((s) => <option key={s.key} value={s.key}>{s.label}</option>)}
-              </select>
-            </label>
+              </Select>
+            </div>
           )}
         </div>
       )}

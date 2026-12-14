@@ -108,7 +108,7 @@ export function StuckCaptainDialog({
         )}
         <div className="flex justify-end gap-2">
           <Button variant="outline" onClick={onClose}>
-            Cancel
+            Back
           </Button>
           <Button isLoading={run.isPending} disabled={!ready} onClick={() => run.mutate()}>
             {mode === "arrived" ? "Confirm Arrival" : "Complete Job"}

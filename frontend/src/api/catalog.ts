@@ -1,6 +1,6 @@
 import { apiClient, type ApiPaginated, type ApiSuccess } from "../lib/api-client";
 import { getPriceCity } from "../lib/city";
-import type { BookingPolicy, Category, Service, ServiceCenter, ServiceIncludeItem, SlotAvailability, TravelQuote, VehicleTypeOption } from "../types";
+import type { BookingPolicy, Category, CityPrice, ComboOffer, Service, ServiceCenter, ServiceIncludeItem, SlotAvailability, TravelQuote, VehicleTypeOption } from "../types";
 
 export const catalogApi = {
   categories: (activeOnly = true) =>
@@ -14,9 +14,35 @@ export const catalogApi = {
 
   service: (id: string) => apiClient.get<ApiSuccess<Service>>(`/services/${id}`, { params: { city: getPriceCity() || undefined } }).then((r) => r.data.data),
 
+  /** What an existing booking can still take: its city's services at its prices, add-on rules applied. */
+  addableServices: (bookingId: string) =>
+    apiClient.get<ApiSuccess<Service[]>>(`/bookings/${bookingId}/addable-services`).then((r) => r.data.data),
+
   /** The "what's included" tiles (picture + tag). Visitors get the active ones; admins can ask for all. */
   includeItems: (activeOnly = true) =>
     apiClient.get<ApiSuccess<ServiceIncludeItem[]>>("/service-includes", { params: { active_only: activeOnly } }).then((r) => r.data.data),
+};
+
+/**
+ * The services a PLAN is built from. A plan costs the same in every city, so its menu reads the primary prices and
+ * never a service sold only in some cities (the server refuses one on a plan).
+ */
+export const planServicesQuery = () => ({
+  queryKey: getPriceCity() ? ["plan-services"] : ["public-services"],
+  queryFn: () => catalogApi.services({ page_size: 100, city: "" }),
+  select: (page: ApiPaginated<Service>) => ({ ...page, data: page.data.filter((s) => s.primary_listed !== false) }),
+});
+
+/** Admin: what one city sells. */
+export const cityAdminApi = {
+  /** `source` "" = the primary list. */
+  copy: (city: string, source: string) =>
+    apiClient.post<ApiSuccess<{ changed: number }>>(`/service-centers/cities/${encodeURIComponent(city)}/copy`, { source }).then((r) => r.data.data),
+  /** The city's Offered switch, prices and cash setting; offered with nothing of its own = the same as primary. */
+  setServiceCity: (id: string, city: string, sheet: CityPrice) =>
+    apiClient.put<ApiSuccess<Service>>(`/services/${id}/cities/${encodeURIComponent(city)}`, sheet).then((r) => r.data.data),
+  setComboCity: (id: string, city: string, sheet: CityPrice) =>
+    apiClient.put<ApiSuccess<ComboOffer>>(`/combo-offers/${id}/cities/${encodeURIComponent(city)}`, sheet).then((r) => r.data.data),
 };
 
 export const vehicleTypeApi = {

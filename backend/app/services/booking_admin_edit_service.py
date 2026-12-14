@@ -46,7 +46,7 @@ from app.core.exceptions import BadRequestException, ForbiddenException, NotFoun
 from app.models.enums import BookingStatus, CustomerWalletEntryKind as Kind, NotificationType
 from app.schemas.booking_schema import BookingRescheduleRequest
 from app.services import booking_money as bm
-from app.services.city_pricing import center_city
+from app.services.city_pricing import center_city, city_key, localized
 from app.services.booking_adjust_service import (
     EPSILON, BookingAdjustService, StaleBooking, booking_version, discountable_rupees, money_snapshot, payback_cap,
 )
@@ -374,13 +374,22 @@ class BookingAdminEditService:
             edit = SimpleNamespace(vehicle_id=None, vehicle_type=p.vehicle_type, service_ids=p.service_ids, service_quantities=p.service_quantities)
             cplan = await svc._edit_car_plan(car, edit, customer_id)
             first_time = bool(car.get("first_time_eligible")) if car.get("first_time_eligible") is not None else await svc._first_time_of(car, {str(car["_id"])})
+            city = center_city(plan.new_center) or await svc._city_of_booking(car)
             priced = await svc._price_services(
                 customer_id=customer_id, services=cplan["services"], quantities=cplan["quantities"], combo=cplan["combo"],
                 vehicle_type=cplan["vehicle_type"], vehicle_id=cplan["vehicle_id"], first_time_eligible=first_time,
                 subscription_id=None, coupon_code=None, scheduled_date=car.get("scheduled_date"),
-                city=center_city(plan.new_center) or await svc._city_of_booking(car),
+                city=city, kept_addons=cplan["kept_addons"],
+                # Moved to another city: that city must sell it.
+                kept_services=cplan["kept_services"] if city_key(city) == city_key(await svc._city_of_booking(car)) else frozenset(),
             )
             subtotal, coupon_discount = float(priced["subtotal"]), 0.0
+            # A newly added line with no Cash On Service: the balance is paid online from now on.
+            added = [localized(s, city) for s in cplan["services"] if str(s["_id"]) not in cplan["kept_services"]]
+            no_cash = svc._car_terms(added, bool(car.get("subscription_id")))["prepaid_service"]
+            if no_cash:
+                fields.update({"prepaid_only": True, "cash_blocked": True})
+                plan.warnings.append(f"{no_cash} has no cash on service — anything still due is paid online.")
             if car.get("coupon_code") and not p.remove_coupon:
                 coupon_discount, why = await svc._held_coupon_discount(
                     car, subtotal, cplan["services"], cplan["quantities"], cplan["vehicle_type"], first_time,
@@ -444,6 +453,10 @@ class BookingAdminEditService:
             plan.captain = {"id": p.captain_id, "name": captain.get("full_name")}
         else:
             plan.captain = {"id": None, "name": None}
+        # The history reads names, not ids.
+        old_id = booking.get("captain_id")
+        old = await self.db.users.find_one({"_id": ObjectId(old_id)}, {"full_name": 1}) if old_id and ObjectId.is_valid(old_id) else None
+        plan.captain["old_name"] = (old or {}).get("full_name")
 
     def _plan_status(self, plan, booking, p, status) -> None:
         new = p.status
@@ -572,7 +585,7 @@ class BookingAdminEditService:
                 if not new_captain and car.get("status") == BookingStatus.ASSIGNED.value and not plan.status:
                     s.update({"status": BookingStatus.PENDING.value, "assigned_at": None, "estimated_start_at": None})
             if new_captain != captain_before:
-                changes.append(_change(lead, "captain_id", "Captain", captain_before, new_captain))
+                changes.append(_change(lead, "captain_id", "Captain", plan.captain.get("old_name"), plan.captain.get("name")))
                 if bm.captain_wallet_posted(lead) != 0 and captain_before:
                     wallet_move = captain_before
 
@@ -690,21 +703,9 @@ class BookingAdminEditService:
         old_tip = r2(lead.get("tip_amount"))
         subtotal = plan.subtotal_new if plan.subtotal_new is not None else r2(lead.get("subtotal"))
         total_disc_old = r2(lead.get("discount_amount"))
-        if plan.service_fields or plan.md_target is not None or plan.coupon_discount_new is not None:
-            coupon_part = plan.coupon_discount_new if plan.coupon_discount_new is not None else max(0.0, total_disc_old - old_md)
-            md = float(plan.md_target) if plan.md_target is not None else old_md
-            if plan.md_target is None:
-                md = min(old_md, max(0.0, subtotal - coupon_part))
-            else:
-                limit = max(0.0, subtotal - coupon_part)
-                if md > limit + EPSILON:
-                    raise BadRequestException(f"The discount can't be more than the price (₹{int(limit):g}).")
-            discount_total = round(coupon_part + md, 2)
-        else:
-            md = old_md
-            discount_total = total_disc_old
-        old_base = max(0.0, r2(lead.get("subtotal")) - total_disc_old)
-        new_base = max(0.0, subtotal - discount_total)
+        coupon_old = max(0.0, r2(total_disc_old - old_md))
+        reprice = bool(plan.service_fields) or plan.md_target is not None or plan.coupon_discount_new is not None
+        coupon_part = plan.coupon_discount_new if plan.coupon_discount_new is not None else coupon_old
         travel_new = r2(target_set.get("travel_charge", lead.get("travel_charge")))
         d_travel = r2(travel_new - r2(lead.get("travel_charge")))
         d_added = r2(r2(target_set.get("added_services_total", lead.get("added_services_total"))) - r2(lead.get("added_services_total")))
@@ -714,10 +715,23 @@ class BookingAdminEditService:
         if plan.tip_target is not None and tip_new > 0 and not will_be_done:
             raise BadRequestException("A tip can only be recorded on a completed booking.")
         d_tip = r2(tip_new - old_tip)
+        total_old = bm.total_of(lead)
+        # The bill with no manager discount on it, after these changes — and the
+        # part of it a discount may take: the SAME rule as Give Discount.
+        undiscounted = r2(total_old + old_md + (subtotal - r2(lead.get("subtotal"))) - (coupon_part - coupon_old) + d_travel + d_added + d_tip)
+        md = old_md
+        if reprice:
+            limit = discountable_rupees({**lead, "total_amount": undiscounted, "manager_discount": 0, "tip_amount": tip_new})
+            if plan.md_target is None:
+                md = min(old_md, float(limit))
+            elif plan.md_target > limit:
+                raise BadRequestException(f"The discount can't be more than the bill (₹{limit:g}).")
+            else:
+                md = float(plan.md_target)
+        discount_total = round(coupon_part + md, 2) if reprice else total_disc_old
         earning_old = r2(lead.get("captain_earning"))
         earning_new = plan.earning_new if plan.earning_new is not None else earning_old
-        total_old = bm.total_of(lead)
-        total_new = r2(total_old + (new_base - old_base) + d_travel + d_added + d_tip)
+        total_new = r2(undiscounted - md)
         if total_new < -EPSILON:
             raise BadRequestException("That would make the total negative.")
         total_new = max(0.0, total_new)
@@ -838,8 +852,10 @@ class BookingAdminEditService:
              "idempotency_key": payload.idempotency_key},
             service_center_id=lead.get("service_center_id"),
         ))
+        credit = r2(result["money"]["wallet_credit"])
+        line = f"Edited by admin {who.get('name') or ''} — {payload.reason}".strip() + (f" · ₹{credit:g} back to the wallet" if credit > EPSILON else "")
         await post("history row", lead, svc._record_history(
-            bid, BookingStatus(lead["status"]), actor["id"], f"Edited by admin {who.get('name') or ''} — {payload.reason}".strip(),
+            bid, BookingStatus(lead["status"]), actor["id"], line,
             changes=[{k: c[k] for k in ("booking_id", "booking_number", "field", "from", "to") if k in c} for c in result["changes"]][:30],
         ))
         await post("admin edit notices", lead, self._tell(booking, lead, plan, result, who))

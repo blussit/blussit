@@ -92,6 +92,9 @@ export interface BookingMoneyFields {
   version?: string;
   manager_discount_reason?: string | null;
   admin_notes?: string | null;
+  /** The city whose prices this booking was made at. */
+  service_city?: string | null;
+  commission_captain_id?: string | null;
 }
 
 export type StaffBooking = Booking & BookingMoneyFields;
@@ -286,7 +289,6 @@ export function newIdempotencyKey(): string {
 
 export const EDITED_FIELD_LABELS: Record<string, string> = {
   scheduled_date: "Date",
-  scheduled_slot: "Slot",
   slot: "Slot",
   date: "Date",
   address: "Address",
@@ -303,4 +305,14 @@ export const EDITED_FIELD_LABELS: Record<string, string> = {
   total: "Total",
   total_amount: "Total",
   added_services: "Added Services",
+  discount: "Discount",
+  manager_discount: "Discount",
+  coupon_discount: "Coupon Discount",
+  coupon_code: "Coupon",
+  tip_amount: "Tip",
+  amount_paid: "Amount Paid",
+  travel_charge: "Distance Charge",
+  scheduled_slot: "Slot",
+  captain_id: "Captain",
+  service_center_id: "Service Center",
 };

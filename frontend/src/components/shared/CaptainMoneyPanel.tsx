@@ -48,11 +48,9 @@ function Body({ data }: { data: BookingCaptainMoney }) {
 
   // A salary captain earns no commission, even on a job a manager logged for them.
   const c = data.basis === "salary" && !data.commission?.mode ? null : data.commission;
+  // Only undoes an old by-hand "paid" mark (§7.15 A).
   const mark = useMutation({
-    mutationFn: (paid: boolean) =>
-      paid
-        ? payrollApi.markPaid(data.captain_id!, { booking_ids: [data.booking_id], reason: "Already paid" })
-        : payrollApi.markUnpaid(data.captain_id!, { booking_ids: [data.booking_id], reason: "Marked unpaid from the booking" }),
+    mutationFn: () => payrollApi.markUnpaid(data.captain_id!, { booking_ids: [data.booking_id], reason: "Marked unpaid from the booking" }),
     onSuccess: (res) => write.ok("Done", res.message),
     onError: (err) => write.fail(err),
   });
@@ -87,7 +85,7 @@ function Body({ data }: { data: BookingCaptainMoney }) {
                 <Pencil className="h-3.5 w-3.5" /> {c.not_set ? "Set Commission" : "Change Commission"}
               </Button>
               {(c.marked_paise ?? 0) > 0 && (
-                <Button size="sm" variant="outline" isLoading={mark.isPending} onClick={() => mark.mutate(false)} data-testid="cm-mark-unpaid">
+                <Button size="sm" variant="outline" isLoading={mark.isPending} onClick={() => mark.mutate()} data-testid="cm-mark-unpaid">
                   <Undo2 className="h-3.5 w-3.5" /> Mark Unpaid
                 </Button>
               )}
@@ -192,7 +190,7 @@ function DeductForm({ data, onClose }: { data: BookingCaptainMoney; onClose: () 
       )}
       <div className="flex gap-2">
         <Button type="button" variant="outline" className="flex-1" onClick={onClose}>
-          Cancel
+          Back
         </Button>
         <Button type="submit" className="flex-1" isLoading={mutation.isPending}>
           Deduct

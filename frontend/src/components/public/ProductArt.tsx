@@ -1,4 +1,4 @@
-import { useId } from "react";
+import { useId, useState } from "react";
 import type { Product } from "../../data/products";
 
 /**
@@ -235,7 +235,9 @@ export function ProductArt({ product, className = "" }: { product: Pick<Product,
   // Gradient names must be unique per drawing: a second copy of the same product inside a hidden element would
   // otherwise be the one the browser reads, and the bottle disappears.
   const u = `pa-${useId().replace(/[^a-zA-Z0-9]/g, "")}`;
-  if (product.image) return <img src={product.image} alt={product.name} loading="lazy" decoding="async" className={`object-contain ${className}`} />;
+  // A photo that no longer loads falls back to the drawing, never a broken-image mark.
+  const [broken, setBroken] = useState<string | null>(null);
+  if (product.image && broken !== product.image) return <img src={product.image} alt={product.name} loading="lazy" decoding="async" onError={() => setBroken(product.image!)} className={`object-contain ${className}`} />;
   const pal: Pal = product.tone === "yellow" ? "yellow" : product.tone === "blue" ? "blue" : product.tone === "green" ? "green" : "black";
   const label: Label = { name: SHORT[product.id] ?? product.name, size: product.size, dark: pal === "black" ? false : false, accent: pal === "yellow" ? "#0A66F0" : "#FFC800" };
   return (

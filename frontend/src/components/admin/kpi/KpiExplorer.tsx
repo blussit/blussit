@@ -179,7 +179,7 @@ export function KpiExplorer() {
                 setPreset(pr.key);
                 setShowCustom(false);
               }}
-              className={`h-9 rounded-[10px] px-3 text-xs font-semibold transition-colors ${preset === pr.key ? "bg-[#0A66F0] text-white" : "border border-[#E4E9F1] bg-white text-[#5F6878] hover:border-[#C9D6EA] hover:text-[#0E1A33]"}`}
+              className={`h-9 rounded-[10px] px-3 text-xs font-semibold transition-colors ${preset === pr.key ? "border border-[#0A66F0] bg-[#E8F0FE] text-[#0A66F0]" : "border border-[#E4E9F1] bg-white text-[#5F6878] hover:border-[#C9D6EA] hover:text-[#0E1A33]"}`}
             >
               {pr.label}
             </button>
@@ -188,12 +188,12 @@ export function KpiExplorer() {
             type="button"
             onClick={() => setShowCustom((v) => !v)}
             aria-expanded={showCustom}
-            className={`inline-flex h-9 items-center gap-1 rounded-[10px] px-3 text-xs font-semibold transition-colors ${preset === "custom" ? "bg-[#0A66F0] text-white" : "border border-[#E4E9F1] bg-white text-[#5F6878] hover:border-[#C9D6EA] hover:text-[#0E1A33]"}`}
+            className={`inline-flex h-9 items-center gap-1 rounded-[10px] px-3 text-xs font-semibold transition-colors ${preset === "custom" ? "border border-[#0A66F0] bg-[#E8F0FE] text-[#0A66F0]" : "border border-[#E4E9F1] bg-white text-[#5F6878] hover:border-[#C9D6EA] hover:text-[#0E1A33]"}`}
           >
             <SlidersHorizontal className="h-3 w-3" /> {preset === "custom" && custom.start ? `${dayLabel(custom.start)} – ${dayLabel(custom.end)}` : "Custom"}
           </button>
         </div>
-        <div className="grid w-full grid-cols-2 gap-2 sm:flex sm:w-auto sm:flex-1 sm:flex-wrap sm:justify-end">
+        <div className="grid w-full grid-cols-2 gap-2 sm:flex sm:flex-wrap">
           {multiCenter && (
             <Select compact aria-label="Service center" wrapperClassName="sm:w-44" value={center} onChange={(e) => setCenter(e.target.value)}>
               <option value="">All Centers</option>
@@ -220,8 +220,8 @@ export function KpiExplorer() {
               <option key={s.key} value={s.key}>{toTitle(s.name)}</option>
             ))}
           </Select>
-          <Select compact aria-label="Group by" wrapperClassName="sm:w-32" value={granularity} onChange={(e) => setGranularity(e.target.value as typeof granularity)}>
-            <option value="auto">Auto</option>
+          <Select compact aria-label="Group by" wrapperClassName="sm:w-44" value={granularity} onChange={(e) => setGranularity(e.target.value as typeof granularity)}>
+            <option value="auto">Auto Grouping</option>
             <option value="day">By Day</option>
             <option value="week">By Week</option>
             <option value="month">By Month</option>

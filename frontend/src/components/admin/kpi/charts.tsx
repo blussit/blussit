@@ -114,52 +114,6 @@ export function HBars({ rows, valueLabel }: { rows: { label: string; value: numb
   );
 }
 
-export function RatingBars({ distribution }: { distribution: Record<string, number> }) {
-  const total = Object.values(distribution).reduce((a, b) => a + b, 0);
-  return (
-    <ul className="space-y-1.5">
-      {["5", "4", "3", "2", "1"].map((star) => {
-        const count = distribution[star] || 0;
-        return (
-          <li key={star} className="flex items-center gap-2 text-xs">
-            <span className="w-6 shrink-0 text-[var(--color-text-secondary)]">{star}★</span>
-            <div className="h-2 flex-1 rounded-full bg-black/[0.08]">
-              <div className={`h-2 rounded-full ${star >= "4" ? "bg-[var(--color-success)]" : star === "3" ? "bg-amber-400" : "bg-[var(--color-error)]"}`} style={{ width: total ? `${(count / total) * 100}%` : 0 }} />
-            </div>
-            <span className="w-6 shrink-0 text-right font-mono-num text-[var(--color-text-secondary)]">{count}</span>
-          </li>
-        );
-      })}
-    </ul>
-  );
-}
-
-export function Funnel({ steps }: { steps: { label: string; value: number }[] }) {
-  const max = Math.max(...steps.map((s) => s.value), 1);
-  return (
-    <ol className="space-y-1.5">
-      {steps.map((s, i) => {
-        const prev = i > 0 ? steps[i - 1].value : null;
-        const conv = prev ? Math.round((s.value / prev) * 100) : null;
-        return (
-          <li key={s.label} className="flex items-center gap-3">
-            <div className="h-8 min-w-[3rem] rounded-lg bg-[var(--color-primary)] px-2 text-right leading-8" style={{ width: `${Math.max((s.value / max) * 100, 12)}%`, opacity: SERIES_OPACITIES[Math.min(i, SERIES_OPACITIES.length - 1)] }}>
-              <span className="font-mono-num text-xs font-bold text-white">{s.value}</span>
-            </div>
-            <span className="text-xs text-[var(--color-text-primary)]">
-              {s.label}
-              {conv != null && <span className="ml-1.5 text-[var(--color-text-secondary)]">({conv}%)</span>}
-            </span>
-          </li>
-        );
-      })}
-    </ol>
-  );
-}
-
-/* ------------------------------------------------------------------ */
-/* Small building blocks                                               */
-/* ------------------------------------------------------------------ */
 export function MiniStat({
   label, value, tip, children, onClick,
 }: { label: string; value: ReactNode; tip?: string; children?: ReactNode; onClick?: () => void }) {

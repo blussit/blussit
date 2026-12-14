@@ -9,7 +9,8 @@
  *    Wash, per bike) and polish exactly those bikes;
  *  - bike-wash variants ("1 bike"…"5 bikes") collapse into one service
  *    with a "how many bikes?" count — never sibling chips;
- *  - bike polish is per bike and can't exceed the bikes in the booking.
+ *  - bike polish is per bike and can't exceed the bikes in the booking;
+ *  - an add-on may be limited to chosen washes and car types (`addon_rules`).
  */
 import type { Service } from "../types";
 
@@ -26,6 +27,18 @@ export function bikeTypeIds(types: VehicleTypeLike[] | undefined): Set<string> {
 
 export function eligibleFor(s: Service, typeId: string): boolean {
   return !s.vehicle_types?.length || s.vehicle_types.includes(typeId);
+}
+
+/** Is this add-on sold with one of these washes, on this car type? No rules = with every wash. */
+export function addonAllowed(addon: Service, mainIds: string[], typeId: string): boolean {
+  if (!addon.addon_rules?.length) return true;
+  return addon.addon_rules.some((r) => mainIds.includes(r.service_id) && (!r.vehicle_types.length || !typeId || r.vehicle_types.includes(typeId)));
+}
+
+/** The washes a limited add-on goes with, by name (one per product). Empty = no limit. */
+export function addonWashNames(addon: Service, services: Service[]): string[] {
+  const ids = new Set((addon.addon_rules ?? []).map((r) => r.service_id));
+  return [...new Set(services.filter((s) => ids.has(s.id)).map((s) => (s.variant_group ? s.name.split("(")[0].trim() : s.name)))];
 }
 
 /** "Bike Wash (3 bikes)" -> 3; non-variant services count as 1. */
@@ -73,9 +86,10 @@ export interface AddonKit {
   bikePolish: Service | null;
 }
 
-export function addonKit(services: Service[], typeId: string, bikeIds: Set<string>): AddonKit {
+export function addonKit(services: Service[], typeId: string, bikeIds: Set<string>, mainIds?: string[]): AddonKit {
   const isBike = bikeIds.has(typeId);
-  const addons = services.filter((s) => s.is_addon);
+  // With the line's wash known, only the add-ons sold with it.
+  const addons = services.filter((s) => s.is_addon && (!mainIds || addonAllowed(s, mainIds, typeId)));
   const bikePolish =
     addons.find((s) => (s.vehicle_types || []).some((i) => bikeIds.has(i)) && /polish/i.test(s.name)) || null;
   // The add-a-bike line rides on BOTH classes: ₹60/bike added to a car
@@ -100,8 +114,8 @@ export function addonKit(services: Service[], typeId: string, bikeIds: Set<strin
  * booking it is the bike counter. The server refuses the same on edits and
  * on-site adds (BookingService._ensure_offered_for_type).
  */
-export function offeredAddons(services: Service[], typeId: string, bikeIds: Set<string> = new Set()): Service[] {
-  const kit = addonKit(services, typeId, bikeIds);
+export function offeredAddons(services: Service[], typeId: string, bikeIds: Set<string> = new Set(), mainIds?: string[]): Service[] {
+  const kit = addonKit(services, typeId, bikeIds, mainIds);
   return bikeIds.has(typeId) && kit.bikePolish ? [...kit.simple, kit.bikePolish] : kit.simple;
 }
 

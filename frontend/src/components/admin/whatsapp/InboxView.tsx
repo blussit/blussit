@@ -124,7 +124,7 @@ export function InboxView({ initialActive = null }: { initialActive?: string | n
                 key={f.key}
                 type="button"
                 onClick={() => setFilter(f.key)}
-                className={`shrink-0 rounded-full px-2.5 py-1 text-[11px] font-semibold transition-colors ${filter === f.key ? "bg-[var(--color-primary)] text-white" : "bg-gray-100 text-gray-600 hover:bg-gray-200"}`}
+                className={`shrink-0 rounded-full px-2.5 py-1 text-[11px] font-semibold transition-colors ${filter === f.key ? "border border-[#0A66F0] bg-[#E8F0FE] text-[#0A66F0]" : "border border-[#E4E9F1] bg-white text-gray-600 hover:border-[#C9D6EA]"}`}
               >
                 {f.label}
               </button>
@@ -636,7 +636,7 @@ function CustomerPanel({ waId, onClose }: { waId: string; onClose: () => void })
                   key={t}
                   type="button"
                   onClick={() => setTags.mutate(on ? tags.filter((x) => x !== t) : [...tags, t])}
-                  className={`rounded-full px-2 py-0.5 text-[10px] font-medium transition-colors ${on ? "bg-[var(--color-primary)] text-white" : "bg-gray-100 text-gray-600 hover:bg-gray-200"}`}
+                  className={`rounded-full px-2 py-0.5 text-[10px] font-medium transition-colors ${on ? "border border-[#0A66F0] bg-[#E8F0FE] text-[#0A66F0]" : "border border-[#E4E9F1] bg-white text-gray-600 hover:border-[#C9D6EA]"}`}
                 >
                   {toTitle(t)}
                 </button>

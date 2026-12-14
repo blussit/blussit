@@ -694,6 +694,9 @@ class BookingController:
         )
         return success(result, "Extras added")
 
+    async def addable_services(self, current_user: CurrentUser, booking_id: str):
+        return success(await self.service.addable_services(booking_id, current_user.id, current_user.role, current_user.service_center_id))
+
     async def add_services(self, current_user: CurrentUser, booking_id: str, payload: AddServicesRequest):
         """On-site add-ons (spec 1.4) — audited by the service."""
         result = await self.service.add_services_on_site(

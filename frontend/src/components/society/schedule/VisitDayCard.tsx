@@ -9,6 +9,7 @@ import { useState } from "react";
 import { useMutation } from "@tanstack/react-query";
 import { CalendarClock, ChevronDown, ChevronUp, Repeat, UserRound, X } from "lucide-react";
 import { Modal } from "../../ui";
+import { DatePicker } from "../../ui/DatePicker";
 import { useToast } from "../../../context/ToastContext";
 import { useConfirm } from "../../../context/ConfirmContext";
 import { getErrorMessage } from "../../../lib/api-client";
@@ -208,7 +209,7 @@ export function VisitEditModal({ open, onClose, visit, slots, captains, onSaved 
       <div className="space-y-4">
         {generated && <Banner tone="warn">Already booked. Moving the day cancels its bookings and books them again for the new date; new captains take over the bookings.</Banner>}
         <Field label="Date" hint="Tomorrow or later — residents get a day's notice.">
-          <input type="date" className={ui.input} value={date} min={addDays(todayIST(), 1)} onChange={(e) => setDate(e.target.value)} />
+          <DatePicker compact required value={date} min={addDays(todayIST(), 1)} onChange={setDate} />
         </Field>
         <FieldGroup label={isResident ? "Slot" : "Slots The Captains Work"}>
           <SlotPicker slots={slots} value={slotKeys} onChange={setSlotKeys} single={isResident} />

@@ -4,8 +4,8 @@
  *
  * Hierarchy: PRIMARY (6 cards answering "how is the business, right
  * now?") -> Action Required (only triggered exceptions) -> SECONDARY
- * (one tab at a time: Business / Customers / Captains / Financial /
- * Marketing / Operations / Areas). One global period filter drives
+ * (one tab at a time: Business / Customers / Captains / Areas). One
+ * global period filter drives
  * everything; every number compares against the previous equal-length
  * period.
  */
@@ -14,10 +14,10 @@ import { useQuery } from "@tanstack/react-query";
 import { AlertTriangle, CheckCircle2, Globe, IndianRupee, Percent, Repeat, ShoppingBag, SlidersHorizontal, Sparkles, UserPlus } from "lucide-react";
 import { analyticsApi, kpiApi, adminUserApi } from "../../api/admin";
 import { bookingApi } from "../../api/booking";
-import { Card, CardBody, ErrorState, PageLoader, Panel, StatCard, StatusBadge } from "../../components/ui";
+import { Card, CardBody, ErrorState, PageLoader, Panel, SegmentedTabs, StatCard, StatusBadge } from "../../components/ui";
 import { DatePicker } from "../../components/ui/DatePicker";
 import { DeltaPill, InfoTip, TargetChip, formatINR } from "../../components/admin/kpi/charts";
-import { AreasTab, BusinessTab, CaptainsTab, CustomersTab, FinancialTab, MarketingTab, OperationsTab } from "../../components/admin/kpi/sections";
+import { AreasTab, BusinessTab, CaptainsTab, CustomersTab } from "../../components/admin/kpi/sections";
 import { KpiListModal } from "../../components/admin/kpi/KpiListModal";
 import { KpiBriefModal } from "../../components/admin/kpi/KpiBriefModal";
 import { RevenueDrillModal } from "../../components/admin/kpi/RevenueDrillModal";
@@ -33,9 +33,6 @@ const TABS = [
   { key: "business", label: "Business" },
   { key: "customers", label: "Customers" },
   { key: "captains", label: "Captains" },
-  { key: "financial", label: "Financial" },
-  { key: "marketing", label: "Marketing" },
-  { key: "operations", label: "Operations" },
   { key: "areas", label: "Areas" },
 ] as const;
 
@@ -303,27 +300,11 @@ export default function AdminDashboardPage() {
       <KpiExplorer />
 
       {/* SECONDARY — one focus area at a time. */}
-      <div className="overflow-x-auto">
-        <div className="flex min-w-max gap-1 rounded-xl border border-[#F3E5B5] bg-white p-1">
-          {TABS.map((t) => (
-            <button
-              key={t.key}
-              type="button"
-              onClick={() => setTab(t.key)}
-              className={`rounded-lg px-4 py-2 text-sm font-semibold transition-colors ${tab === t.key ? "bg-[#E8F0FE] text-[#0A66F0]" : "text-gray-600 hover:bg-[#EEF3FA]"}`}
-            >
-              {t.label}
-            </button>
-          ))}
-        </div>
-      </div>
+      <SegmentedTabs tabs={TABS} value={tab} onChange={setTab} label="Dashboard sections" />
 
       {tab === "business" && <BusinessTab params={params} />}
       {tab === "customers" && <CustomersTab params={params} />}
       {tab === "captains" && <CaptainsTab params={params} />}
-      {tab === "financial" && <FinancialTab params={params} />}
-      {tab === "marketing" && <MarketingTab params={params} />}
-      {tab === "operations" && <OperationsTab params={params} />}
       {tab === "areas" && <AreasTab params={params} />}
 
       <KpiListModal<Booking>

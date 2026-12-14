@@ -8,6 +8,7 @@ import { ProductPicker } from "../../../components/admin/shop/ProductPicker";
 import { getErrorMessage } from "../../../lib/api-client";
 import { useConfirm } from "../../../context/ConfirmContext";
 import { useToast } from "../../../context/ToastContext";
+import { Thumb } from "../../../components/admin/shop/Thumb";
 import { shopAdminApi, type ShopCollection } from "../../../api/shopAdmin";
 
 function Editor({ item, onClose }: { item: ShopCollection | "new"; onClose: () => void }) {
@@ -76,7 +77,7 @@ export default function AdminShopGroupsPage() {
         emptyDescription="Add a group and pick its products."
         mobileCard="auto"
         columns={[
-          { header: "Group", accessor: (g) => <div className="flex items-center gap-3">{g.image ? <img src={g.image} alt="" className="h-10 w-14 rounded-lg object-cover" /> : <span className="h-10 w-14 rounded-lg bg-gray-100" />}<span className="font-medium">{g.title}</span></div> },
+          { header: "Group", accessor: (g) => <div className="flex items-center gap-3"><Thumb src={g.image} className="h-10 w-14" /><span className="font-medium">{g.title}</span></div> },
           { header: "Products", accessor: (g) => g.product_ids.length },
           { header: "On Shop Home", accessor: (g) => (g.show_on_home ? "Yes" : "No") },
           { header: "Status", accessor: (g) => <Badge tone={g.is_active ? "success" : "neutral"}>{g.is_active ? "Visible" : "Hidden"}</Badge> },

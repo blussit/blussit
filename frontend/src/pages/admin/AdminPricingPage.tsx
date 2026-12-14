@@ -9,7 +9,7 @@ import { walletApi } from "../../api/wallet";
 import { getErrorMessage } from "../../lib/api-client";
 import { useToast } from "../../context/ToastContext";
 import { useConfirm } from "../../context/ConfirmContext";
-import { Badge, Button, Card, CardBody, DataTable, ErrorState, Input, PageLoader } from "../../components/ui";
+import { Badge, Button, Card, CardBody, DataTable, ErrorState, Input, PageLoader, SwitchTrack } from "../../components/ui";
 import { format } from "../../lib/date";
 import { toTitle } from "../../lib/titleCase";
 import type { BookingPolicy, PricingConfig, WithdrawalRequest } from "../../types";
@@ -572,9 +572,9 @@ function Switch({
         aria-label={label}
         disabled={pending}
         onClick={() => onChange(!checked)}
-        className={`relative h-7 w-12 shrink-0 rounded-full transition-colors disabled:opacity-60 ${checked ? "bg-[var(--color-success)]" : "bg-gray-300"}`}
+        className="flex min-h-11 shrink-0 items-start pt-0.5 disabled:opacity-60 sm:min-h-0"
       >
-        <span className={`absolute top-1 h-5 w-5 rounded-full bg-white shadow transition-transform ${checked ? "translate-x-6" : "translate-x-1"}`} />
+        <SwitchTrack checked={checked} />
       </button>
     </div>
   );

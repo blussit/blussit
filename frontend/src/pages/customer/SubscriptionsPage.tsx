@@ -3,7 +3,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import { ArrowRight, Building2, CalendarClock, Gift, RefreshCw, RotateCcw, Sun } from "lucide-react";
 import { subscriptionApi } from "../../api/engagement";
-import { catalogApi, vehicleTypeApi } from "../../api/catalog";
+import { vehicleTypeApi, planServicesQuery } from "../../api/catalog";
 import { vehicleApi } from "../../api/profile";
 import { Badge, Button, Card, EmptyState, ErrorState, Modal, PageLoader } from "../../components/ui";
 import { usePassPurchase } from "../../components/customer/usePassPurchase";
@@ -66,7 +66,7 @@ export default function SubscriptionsPage() {
     isError: subsFailed,
     refetch: refetchSubs,
   } = useQuery({ queryKey: ["my-subscriptions"], queryFn: subscriptionApi.mySubscriptions });
-  const { data: servicesData } = useQuery({ queryKey: ["services-for-subscriptions"], queryFn: () => catalogApi.services({ page_size: 100 }) });
+  const { data: servicesData } = useQuery(planServicesQuery());
   const { data: vehicleTypes } = useQuery({ queryKey: ["vehicle-types"], queryFn: () => vehicleTypeApi.list() });
   const services = servicesData?.data || [];
   const serviceName = (id?: string | null) => titleCase(services.find((s) => s.id === id)?.name);

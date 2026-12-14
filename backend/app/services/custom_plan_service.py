@@ -66,6 +66,7 @@ from app.models.enums import CustomerWalletEntryKind, NotificationType, Subscrip
 from app.utils.money import round_rupees, split_whole_rupees
 from app.utils.text import normalize_plate
 from app.utils.timezone import day_label, from_stored, now_ist
+from app.services.city_pricing import primary_listed
 
 logger = logging.getLogger(__name__)
 
@@ -234,7 +235,7 @@ class CustomPlanService:
             items = []
             for item in car.items:
                 service = services.get(item.service_id)
-                if not service or not service.get("is_active", True) or service.get("is_addon"):
+                if not service or not service.get("is_active", True) or service.get("is_addon") or not primary_listed(service):
                     raise BadRequestException("Only active main services can go on a custom plan (add-ons are paid at the booking).")
                 offered = service.get("vehicle_types") or []
                 if offered and vehicle_type not in offered:

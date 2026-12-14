@@ -1,15 +1,18 @@
 import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Pencil, Plus, Power, Trash2 } from "lucide-react";
-import { catalogApi } from "../../api/catalog";
+import { catalogApi, cityAdminApi, vehicleTypeApi } from "../../api/catalog";
 import { adminCatalogApi, adminComboOfferApi } from "../../api/admin";
 import { ImageUploader } from "../../components/admin/ImageUploader";
-import { CityPricingEditor } from "../../components/admin/CityPricingEditor";
-import { Badge, Button, DataTable, ErrorState, Input, Modal } from "../../components/ui";
+import { CityPriceDialog } from "../../components/admin/city/CityPriceDialog";
+import { CityCatalogueList, CitySwitcher } from "../../components/admin/city/CityViews";
+import { citiesSelling, offeredIn, sheetOf, useAdminCity } from "../../components/admin/city/cityPrices";
+import { Badge, Button, DataTable, ErrorState, Input, Modal, Spinner, Switch } from "../../components/ui";
 import { useConfirm } from "../../context/ConfirmContext";
 import { useToast } from "../../context/ToastContext";
 import { getErrorMessage } from "../../lib/api-client";
 import { toTitle } from "../../lib/titleCase";
+import { useVehicleTypeNames } from "../../lib/vehicleTypeNames";
 import type { CityPrice, ComboOffer } from "../../types";
 
 const emptyForm = {
@@ -19,14 +22,20 @@ const emptyForm = {
   price: 0,
   discounted_price: "",
   image: "",
-  city_pricing: {} as Record<string, CityPrice>,
+  prepaid_only: false,
 };
 
 export default function AdminComboOffersPage() {
   const queryClient = useQueryClient();
   const { push: pushToast } = useToast();
   const confirm = useConfirm();
-  const servicesQuery = useQuery({ queryKey: ["admin-services-for-combo"], queryFn: () => catalogApi.services({ page_size: 100 }) });
+  // Every service, with what each city sells: the picker narrows to the view being edited.
+  const servicesQuery = useQuery({ queryKey: ["admin-services", "combo-picker"], queryFn: () => catalogApi.services({ page_size: 100, active_only: false }) });
+  const { city, setCity, cities } = useAdminCity();
+  const [pricing, setPricing] = useState<ComboOffer | null>(null);
+  const { data: vehicleTypes } = useQuery({ queryKey: ["vehicle-types"], queryFn: () => vehicleTypeApi.list(false) });
+  const activeTypes = (vehicleTypes ?? []).filter((t) => t.is_active !== false);
+  const typeNames = useVehicleTypeNames();
   const servicesData = servicesQuery.data;
   const { data: combos, isLoading, error: combosError, refetch: refetchCombos } = useQuery({ queryKey: ["admin-combos"], queryFn: () => adminComboOfferApi.list() });
 
@@ -52,7 +61,9 @@ export default function AdminComboOffersPage() {
     // null clears a removed first-time price (undefined would be dropped).
     discounted_price: form.discounted_price ? Number(form.discounted_price) : null,
     image: form.image || (editing ? "" : null), // "" clears a removed picture
-    city_pricing: form.city_pricing,
+    prepaid_only: form.prepaid_only,
+    // A combo added from a city's view is sold only there.
+    ...(!editing && city ? { primary_listed: false, city_pricing: { [city]: { available: true } } } : {}),
   });
 
   const createMutation = useMutation({
@@ -97,16 +108,23 @@ export default function AdminComboOffersPage() {
       price: combo.price,
       discounted_price: combo.discounted_price != null ? String(combo.discounted_price) : "",
       image: combo.image || "",
-      city_pricing: combo.city_pricing ?? {},
+      prepaid_only: !!combo.prepaid_only,
     });
     setOpen(true);
   };
 
   const serviceName = (id: string) => services.find((s) => s.id === id)?.name || id;
+  const pickable = services.filter((s) => s.is_active !== false && offeredIn(s, editing && editing.primary_listed === false ? citiesSelling(editing, cities)[0] ?? city : city));
+
+  const citySwitch = useMutation({
+    mutationFn: ({ c, change }: { c: ComboOffer; change: CityPrice }) => cityAdminApi.setComboCity(c.id, city, { available: true, ...sheetOf(c, city), ...change }),
+    onSuccess: invalidate,
+    onError: (err) => pushToast({ tone: "error", title: getErrorMessage(err) }),
+  });
 
   return (
     <div className="space-y-6">
-      <div className="flex items-center justify-between">
+      <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h1 className="text-2xl font-bold text-[var(--color-text-primary)]">Combo Offers</h1>
           <p className="mt-1 text-sm text-[var(--color-text-secondary)]">
@@ -114,10 +132,39 @@ export default function AdminComboOffersPage() {
           </p>
         </div>
         <Button onClick={() => setOpen(true)}>
-          <Plus className="h-4 w-4" /> Add Combo
+          <Plus className="h-4 w-4" /> Add Combo{city ? ` In ${toTitle(city)}` : ""}
         </Button>
       </div>
 
+      <CitySwitcher city={city} cities={cities} onChange={setCity} />
+
+      {city ? (
+        isLoading ? (
+          <Spinner />
+        ) : combosError && !combos ? (
+          <ErrorState message="Couldn't load combos." onRetry={() => void refetchCombos()} />
+        ) : (
+          <CityCatalogueList<ComboOffer>
+            items={combos || []}
+            city={city}
+            cities={cities}
+            typeIds={activeTypes.map((t) => t.id)}
+            typeName={typeNames.name}
+            busyId={citySwitch.isPending ? citySwitch.variables?.c.id : null}
+            onToggle={(c, offered) => citySwitch.mutate({ c, change: { available: offered } })}
+            onToggleCash={(c, allowed) => citySwitch.mutate({ c, change: { prepaid_only: !allowed } })}
+            onEditPrice={setPricing}
+            extraActions={(c) =>
+              c.primary_listed === false ? (
+                <Button size="sm" variant="ghost" aria-label={`Edit details of ${toTitle(c.name)}`} title="Edit Details" onClick={() => openEdit(c)}>
+                  <Pencil className="h-3.5 w-3.5" />
+                </Button>
+              ) : null
+            }
+            emptyText={`No Combo Offers In ${toTitle(city)} Yet`}
+          />
+        )
+      ) : (
       <DataTable<ComboOffer>
         isLoading={isLoading}
         data={combos || []}
@@ -125,7 +172,15 @@ export default function AdminComboOffersPage() {
         onRetry={() => void refetchCombos()}
         emptyTitle="No Combo Offers Yet"
         columns={[
-          { header: "Name", accessor: (c) => toTitle(c.name) },
+          {
+            header: "Name",
+            accessor: (c) => (
+              <span className="flex flex-wrap items-center gap-1.5">
+                {toTitle(c.name)}
+                {c.primary_listed === false && <Badge tone="info" className="px-2 py-0.5 text-[10px]">Only In {citiesSelling(c, cities).map(toTitle).join(", ") || "No City"}</Badge>}
+              </span>
+            ),
+          },
           { header: "Includes", accessor: (c) => <span className="text-xs">{c.service_ids.map((id) => toTitle(serviceName(id))).join(", ")}</span> },
           { header: "Price", accessor: (c) => <span className="font-mono-num">₹{c.discounted_price ?? c.price}</span> },
           { header: "Status", accessor: (c) => <Badge tone={c.is_active ? "success" : "neutral"}>{c.is_active ? "Active" : "Inactive"}</Badge> },
@@ -156,6 +211,24 @@ export default function AdminComboOffersPage() {
           },
         ]}
       />
+      )}
+
+      {pricing && (
+        <CityPriceDialog
+          item={pricing}
+          city={city}
+          types={activeTypes.filter((t) => !pricing.vehicle_types?.length || pricing.vehicle_types.includes(t.id))}
+          typeName={typeNames.name}
+          showActual={false}
+          save={(sheet) => cityAdminApi.setComboCity(pricing.id, city, sheet)}
+          onSaved={() => {
+            invalidate();
+            setPricing(null);
+            pushToast({ tone: "success", title: `Price saved for ${toTitle(city)}` });
+          }}
+          onClose={() => setPricing(null)}
+        />
+      )}
 
       <Modal open={open} onClose={closeModal} title={editing ? "Edit Combo Offer" : "Add Combo Offer"} maxWidth="max-w-xl">
         <form
@@ -181,7 +254,7 @@ export default function AdminComboOffersPage() {
               />
             )}
             <div className="flex flex-wrap gap-2">
-              {services.map((s) => {
+              {pickable.map((s) => {
                 const selected = form.service_ids.includes(s.id);
                 return (
                   <button
@@ -209,11 +282,11 @@ export default function AdminComboOffersPage() {
             />
           </div>
 
-          <CityPricingEditor
-            value={form.city_pricing}
-            onChange={(city_pricing) => setForm((f) => ({ ...f, city_pricing }))}
-            types={[]}
-            primary={{ price: Number(form.price) || null, discounted_price: form.discounted_price ? Number(form.discounted_price) : null, vehicle_type_prices: editing?.vehicle_type_prices ?? {}, vehicle_type_discounted_prices: editing?.vehicle_type_discounted_prices ?? {} }}
+          <Switch
+            label="Cash On Service"
+            description={form.prepaid_only ? "Off: a booking with this is paid online before it is confirmed." : "Customers can pay after the wash."}
+            checked={!form.prepaid_only}
+            onChange={(on) => setForm((f) => ({ ...f, prepaid_only: !on }))}
           />
 
           {error && <p className="text-sm text-[var(--color-error)]">{error}</p>}

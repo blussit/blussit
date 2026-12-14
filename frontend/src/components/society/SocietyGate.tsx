@@ -10,7 +10,7 @@ export function SocietyGate({ children }: { children: ReactNode }) {
   if (isLoading) return <Spinner />;
   if (data?.society_enabled === true) return <>{children}</>;
   return (
-    <div className="mx-auto max-w-md rounded-2xl border border-[#E4E9F1] bg-white p-8 text-center" data-testid="society-off">
+    <div className="mx-auto my-4 max-w-md rounded-2xl border border-[#E4E9F1] bg-white p-8 text-center" data-testid="society-off">
       <Building2 className="mx-auto h-8 w-8 text-gray-400" />
       <h1 className="mt-3 text-lg font-bold text-black">Society Features Are Off</h1>
       <p className="mt-1 text-sm text-gray-600">Society plans are not running right now. The admin can switch them on from Society Requests.</p>

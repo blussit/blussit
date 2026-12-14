@@ -1,6 +1,7 @@
 import { useEffect, useRef, type ChangeEvent, type ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Check, CircleAlert } from "lucide-react";
+import { Select } from "../../ui/Select";
 import { MUTED, NAVY, RULE, IVORY } from "../tokens";
 import { INDIAN_STATES } from "../../../lib/indianStates";
 import { addressErrors, isPincode } from "../../../lib/shopAddress";
@@ -63,7 +64,7 @@ export function ShopAddressForm({ value: f, onChange, showErrors, isDefault, onD
             {field("pincode", "Pincode", (p) => <input {...p} inputMode="numeric" autoComplete="postal-code" placeholder="6 digits" />)}
           </div>
           {field("city", "City", (p) => <input {...p} autoComplete="address-level2" maxLength={60} />)}
-          {field("state", "State", (p) => <select {...p} autoComplete="address-level1">{INDIAN_STATES.map((s) => <option key={s}>{s}</option>)}</select>)}
+          {field("state", "State", (p) => <Select id={p.id as string} value={f.state} onChange={set("state")} aria-label="State" autoComplete="address-level1" className="!h-12 !text-[15px]">{INDIAN_STATES.map((s) => <option key={s} value={s}>{s}</option>)}</Select>)}
         </div>
         {status && <p className="-mt-2 text-[13px] font-medium" aria-live="polite">{status}</p>}
         {field("line1", "House Or Flat Number And Building", (p) => <input {...p} autoComplete="address-line1" maxLength={100} placeholder="Flat 302, Shanti Residency" />)}

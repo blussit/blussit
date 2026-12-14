@@ -559,6 +559,16 @@ async def edit_booking(
     return await BookingController(db).edit(current_user, booking_id, payload)
 
 
+@router.get("/{booking_id}/addable-services")
+async def addable_services(
+    booking_id: str = Path(pattern=r"^[0-9a-fA-F]{24}$"),
+    current_user: CurrentUser = Depends(get_current_user),
+    db: AsyncIOMotorDatabase = Depends(get_db),
+):
+    """The services and add-ons this booking can still take: its city's, at its prices, after the add-on rules."""
+    return await BookingController(db).addable_services(current_user, booking_id)
+
+
 @router.post("/{booking_id}/add-services", dependencies=[Depends(require_staff)])
 async def add_services_on_site(
     payload: AddServicesRequest,

@@ -8,15 +8,17 @@ import { getErrorCode, getErrorMessage } from "../../lib/api-client";
 import { useToast } from "../../context/ToastContext";
 import { useConfirm } from "../../context/ConfirmContext";
 import { formatSlot } from "../../lib/date";
-import { Button, Input, Modal } from "../ui";
+import { Button, Input, Modal, Select } from "../ui";
+import { DateTimeField } from "../ui/DateTimeField";
 import { SlotPicker } from "./SlotPicker";
 import { toTitle } from "../../lib/titleCase";
-import { CaptainMoneyPanel } from "./CaptainMoneyPanel";
+import { addonAllowed } from "../../lib/serviceMix";
+import { refreshBookings } from "../../lib/bookingActions";
 
-const REFRESH = /^(center-bookings|admin-center-bookings|admin-bookings|booking|staff-booking|manager-kpi|manager-dashboard|collections|customer-360|admin-dashboard)/;
-const SECTIONS = ["Customer & Location", "Services & Prices", "Schedule & Captain", "Money", "Captain Money", "Status"] as const;
+const SECTIONS = ["Customer & Location", "Services & Prices", "Schedule & Captain", "Money", "Status"] as const;
 type Section = (typeof SECTIONS)[number];
-const STATUSES = ["awaiting_payment", "pending", "assigned", "rescheduled", "captain_on_the_way", "service_started", "completed", "cancelled"] as const;
+// Cancelling has its own button (with the charge and plan-wash choices).
+const STATUSES = ["awaiting_payment", "pending", "assigned", "rescheduled", "captain_on_the_way", "service_started", "completed"] as const;
 const rupees = (n: unknown) => `₹${(Number(n) || 0).toLocaleString("en-IN", { maximumFractionDigits: 2 })}`;
 
 interface Adj {
@@ -49,7 +51,6 @@ interface Draft {
   captain_id: string;
   clear_captain: boolean;
   completed_at: string;
-  discount: string;
   tip: string;
   tip_method: "cash" | "online";
   adjustments: Adj[];
@@ -82,7 +83,6 @@ function initial(car: StaffBooking): Draft {
     captain_id: car.captain_id || "",
     clear_captain: false,
     completed_at: "",
-    discount: String(Number(car.manager_discount) || 0),
     tip: String(Number(car.tip_amount) || 0),
     tip_method: car.tip_method === "online" ? "online" : "cash",
     adjustments: [],
@@ -127,7 +127,6 @@ function buildPayload(d: Draft, car: StaffBooking): Record<string, unknown> {
   if (d.clear_captain) p.clear_captain = true;
   else if (d.captain_id && d.captain_id !== (car.captain_id || "")) p.captain_id = d.captain_id;
   if (d.completed_at) p.completed_at = new Date(d.completed_at).toISOString();
-  if (d.discount !== "" && Number(d.discount) !== (Number(car.manager_discount) || 0)) p.manager_discount = Math.round(Number(d.discount));
   if (d.tip !== "" && (Number(d.tip) !== (Number(car.tip_amount) || 0) || (Number(d.tip) > 0 && d.tip_method !== (car.tip_method === "online" ? "online" : "cash")))) {
     p.tip_amount = Math.round(Number(d.tip));
     p.tip_method = d.tip_method;
@@ -207,10 +206,12 @@ export function AdminEditPanel({ car, cars, open, onClose }: { car: StaffBooking
   const typeId = draft.vehicle_type || car.vehicle_type || "";
   const { data: types = [] } = useQuery({ queryKey: ["admin-edit-vehicle-types"], queryFn: () => vehicleTypeApi.list(true), enabled: open });
   const { data: services } = useQuery({
-    queryKey: ["admin-edit-services", typeId],
-    queryFn: () => catalogApi.services({ vehicle_type: typeId || undefined, active_only: true, page_size: 100 }),
+    queryKey: ["admin-edit-services", typeId, car.service_city],
+    // The booking's own city: the prices the server will reprice it at.
+    queryFn: () => catalogApi.services({ vehicle_type: typeId || undefined, active_only: true, page_size: 100, city: car.service_city || "" }),
     enabled: open && !!typeId,
   });
+  const mainIds = draft.service_ids.filter((id) => (services?.data || []).some((x) => x.id === id && !x.is_addon));
   const { data: captains } = useQuery({
     queryKey: ["admin-edit-captains", car.service_center_id],
     queryFn: () => staffDirectoryApi.captainsForCenter(car.service_center_id, { page: 1, page_size: 100 }),
@@ -247,9 +248,7 @@ export function AdminEditPanel({ car, cars, open, onClose }: { car: StaffBooking
   const save = useMutation({
     mutationFn: () => adjustmentApi.adminEdit(car.id, { ...payload, reason: draft.reason.trim(), expected_version: car.version, idempotency_key: key }),
     onSuccess: (r) => {
-      queryClient.invalidateQueries({ predicate: (q) => typeof q.queryKey[0] === "string" && REFRESH.test(q.queryKey[0]) });
-      queryClient.invalidateQueries({ queryKey: ["booking-group"] });
-      queryClient.invalidateQueries({ queryKey: ["booking-adjustments"] });
+      void refreshBookings(queryClient);
       pushToast({ tone: "success", title: "Booking Updated", message: r.message });
       onClose();
     },
@@ -281,20 +280,28 @@ export function AdminEditPanel({ car, cars, open, onClose }: { car: StaffBooking
 
   const completed = car.status === "completed" || draft.status === "completed";
   const cancelled = car.status === "cancelled";
+  // Time and captain of a booking that hasn't started are moved with the
+  // Reschedule / Assign buttons; here only when those can't (a finished,
+  // cancelled or on-the-job booking).
+  const closed = car.status === "completed" || cancelled;
+  const onJob = ["captain_on_the_way", "service_started"].includes(car.status);
+  const sections = SECTIONS.filter((s) => s !== "Schedule & Captain" || closed || onJob);
+  // A job the manager did has its own Add / Edit Tip button.
+  const tipHere = car.completed_by_role !== "manager";
   const m = preview?.money;
   const payments = (car as unknown as { payment_keys?: string[] }).payment_keys || [];
 
   return (
-    <Modal open={open} onClose={onClose} title={`Edit Booking (Admin) · ${car.booking_number}`} maxWidth="max-w-3xl">
+    <Modal open={open} onClose={onClose} title={`Edit Everything · ${car.booking_number}`} maxWidth="max-w-3xl">
       <div className="space-y-4" data-testid="admin-edit-panel">
         <p className="flex items-start gap-2 text-xs text-[var(--color-text-secondary)]">
           <ShieldCheck className="mt-0.5 h-4 w-4 shrink-0" />
           <span>
-            Only admins can do this, on any booking. Every change is saved with your name, the reason and the before and after.
+            Corrections only an admin can make; saved with your name and reason. For everyday changes use the buttons on the booking.
             {cars.length > 1 ? " Date, time, address and captain apply to the whole visit; services and money to this vehicle only." : ""}
           </span>
         </p>
-        <Pills value={section} onChange={setSection} options={SECTIONS} label={(s) => s} />
+        <Pills value={section} onChange={setSection} options={sections} label={(s) => s} />
 
         {section === "Customer & Location" && (
           <div className="space-y-3">
@@ -327,7 +334,7 @@ export function AdminEditPanel({ car, cars, open, onClose }: { car: StaffBooking
             <Check checked={draft.recompute_travel} onChange={(v) => set("recompute_travel", v)}>
               Recalculate The Distance Charge
             </Check>
-            <Input label="Customer Notes" value={draft.customer_notes} maxLength={500} onChange={(e) => set("customer_notes", e.target.value)} />
+            {closed && <Input label="Customer Notes" value={draft.customer_notes} maxLength={500} onChange={(e) => set("customer_notes", e.target.value)} />}
             <Input label="Admin Notes (Staff Only)" value={draft.admin_notes} maxLength={500} onChange={(e) => set("admin_notes", e.target.value)} />
           </div>
         )}
@@ -354,7 +361,10 @@ export function AdminEditPanel({ car, cars, open, onClose }: { car: StaffBooking
             <div>
               <p className="mb-1.5 text-sm font-medium">Services</p>
               <div className="max-h-56 space-y-1 overflow-y-auto rounded-xl border border-gray-100 p-2">
-                {(services?.data || []).map((s) => (
+                {(services?.data || [])
+                  // A limited add-on shows only with its washes; one already on the car stays so it can be taken off.
+                  .filter((s) => !s.is_addon || draft.service_ids.includes(s.id) || addonAllowed(s, mainIds, typeId))
+                  .map((s) => (
                   <Check
                     key={s.id}
                     checked={draft.service_ids.includes(s.id)}
@@ -390,31 +400,31 @@ export function AdminEditPanel({ car, cars, open, onClose }: { car: StaffBooking
             <p className="text-sm text-[var(--color-text-secondary)]">
               Now: <span className="font-semibold">{new Date(car.scheduled_date).toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric" })} · {formatSlot(car.scheduled_slot)}</span>
             </p>
-            {!["captain_on_the_way", "service_started"].includes(car.status) ? (
+            {closed ? (
               <SlotPicker serviceCenterId={car.service_center_id} date={draft.date} onDateChange={(v) => set("date", v)} value={draft.slot} onChange={(v) => set("slot", v)} />
             ) : (
               <p className="text-sm text-[var(--color-text-secondary)]">The captain is on the job — the time can&apos;t move now.</p>
             )}
-            <div>
-              <p className="mb-1.5 text-sm font-medium">Captain</p>
-              <select
-                className="min-h-11 w-full rounded-xl border border-gray-200 bg-white px-3 text-sm"
-                value={draft.clear_captain ? "" : draft.captain_id}
-                onChange={(e) => {
-                  set("clear_captain", e.target.value === "");
-                  set("captain_id", e.target.value);
-                }}
-              >
-                <option value="">No Captain</option>
-                {(captains?.data || []).map((c) => (
-                  <option key={c.id} value={c.id}>
-                    {c.full_name}
-                  </option>
-                ))}
-              </select>
-            </div>
+            <Select
+              label="Captain"
+              value={draft.clear_captain ? "" : draft.captain_id}
+              onChange={(ev) => {
+                set("clear_captain", ev.target.value === "");
+                set("captain_id", ev.target.value);
+              }}
+            >
+              <option value="">No Captain</option>
+              {(captains?.data || []).filter((c) => c.status === "active" || c.id === car.captain_id).map((c) => (
+                <option key={c.id} value={c.id}>
+                  {c.full_name}
+                </option>
+              ))}
+            </Select>
             {completed && (
-              <Input label="Completed At" type="datetime-local" value={draft.completed_at} onChange={(e) => set("completed_at", e.target.value)} hint="Leave empty to keep the time it was completed." />
+              <div>
+                <DateTimeField label="Completed At" value={draft.completed_at} onChange={(v) => set("completed_at", v)} />
+                <p className="mt-1 text-xs text-[var(--color-text-secondary)]">Leave empty to keep the time it was completed.</p>
+              </div>
             )}
           </div>
         )}
@@ -422,14 +432,15 @@ export function AdminEditPanel({ car, cars, open, onClose }: { car: StaffBooking
         {section === "Money" && (
           <div className="space-y-3">
             {cancelled && <p className="text-sm text-[var(--color-text-secondary)]">A cancelled booking&apos;s money was settled to the wallet — use the customer&apos;s wallet adjustment for corrections.</p>}
-            <Input label="Discount (₹)" inputMode="numeric" value={draft.discount} disabled={cancelled} onChange={(e) => set("discount", e.target.value.replace(/\D/g, "").slice(0, 8))} hint="The total discount on this vehicle. Money already paid beyond the new total goes back to the customer's wallet." />
-            <div className="grid gap-3 sm:grid-cols-2">
-              <Input label="Tip (₹)" inputMode="numeric" value={draft.tip} disabled={!completed || cancelled} onChange={(e) => set("tip", e.target.value.replace(/\D/g, "").slice(0, 6))} hint={completed ? undefined : "Tips are recorded once the job is completed."} />
-              <div>
-                <p className="mb-1.5 text-sm font-medium">Tip Given In</p>
-                <Pills value={draft.tip_method} onChange={(v) => set("tip_method", v)} options={["cash", "online"] as const} label={(v) => toTitle(v)} />
+            {tipHere && (
+              <div className="grid gap-3 sm:grid-cols-2">
+                <Input label="Tip (₹)" inputMode="numeric" value={draft.tip} disabled={!completed || cancelled} onChange={(e) => set("tip", e.target.value.replace(/\D/g, "").slice(0, 6))} hint={completed ? undefined : "Tips are recorded once the job is completed."} />
+                <div>
+                  <p className="mb-1.5 text-sm font-medium">Tip Given In</p>
+                  <Pills value={draft.tip_method} onChange={(v) => set("tip_method", v)} options={["cash", "online"] as const} label={(v) => toTitle(v)} />
+                </div>
               </div>
-            </div>
+            )}
             <div className="rounded-xl border border-gray-100 p-3">
               <p className="mb-1 text-sm font-medium">Payment Corrections</p>
               <p className="mb-2 text-xs text-[var(--color-text-secondary)]">
@@ -445,14 +456,14 @@ export function AdminEditPanel({ car, cars, open, onClose }: { car: StaffBooking
                     </div>
                     <div>
                       <p className="mb-1.5 text-sm font-medium">Corrects Payment</p>
-                      <select className="min-h-11 w-full rounded-xl border border-gray-200 bg-white px-2 text-sm" value={a.payment_key} onChange={(e) => set("adjustments", draft.adjustments.map((x, j) => (j === i ? { ...x, payment_key: e.target.value } : x)))}>
+                      <Select aria-label="Corrects Payment" value={a.payment_key} onChange={(e) => set("adjustments", draft.adjustments.map((x, j) => (j === i ? { ...x, payment_key: e.target.value } : x)))}>
                         <option value="">None / New Money</option>
                         {payments.map((k) => (
                           <option key={k} value={k}>
                             {k}
                           </option>
                         ))}
-                      </select>
+                      </Select>
                     </div>
                     <div className="sm:col-span-3">
                       <Input label="Note" value={a.note} maxLength={200} onChange={(e) => set("adjustments", draft.adjustments.map((x, j) => (j === i ? { ...x, note: e.target.value } : x)))} />
@@ -477,13 +488,6 @@ export function AdminEditPanel({ car, cars, open, onClose }: { car: StaffBooking
           </div>
         )}
 
-        {section === "Captain Money" && (
-          <div className="space-y-2">
-            <p className="text-xs text-[var(--color-text-secondary)]">Each button here saves straight away with its own reason — you don&apos;t need to press Save Changes.</p>
-            <CaptainMoneyPanel bookingId={car.id} />
-          </div>
-        )}
-
         {section === "Status" && (
           <div className="space-y-3">
             <div className="flex flex-wrap gap-2">
@@ -491,7 +495,7 @@ export function AdminEditPanel({ car, cars, open, onClose }: { car: StaffBooking
                 <button
                   key={s}
                   type="button"
-                  disabled={cancelled && s !== "cancelled"}
+                  disabled={cancelled}
                   onClick={() => set("status", s)}
                   className={`min-h-11 rounded-full border px-3 py-1.5 text-xs font-medium sm:min-h-0 ${draft.status === s ? "border-black bg-[var(--color-primary-light)] text-black" : "border-gray-200 text-gray-600 hover:border-gray-400"} disabled:opacity-40`}
                 >
@@ -503,7 +507,7 @@ export function AdminEditPanel({ car, cars, open, onClose }: { car: StaffBooking
               Override The Status Rules (Allow Any Step)
             </Check>
             <p className="text-xs text-[var(--color-text-secondary)]">
-              Cancelling runs the normal cancel (seat, plan wash and paid money return to the customer, no charge). A cancelled booking can&apos;t be re-opened.
+              {cancelled ? "A cancelled booking can't be re-opened." : "Only to correct a wrong status — this records no payment. To finish or cancel a job use Mark As Done, Complete For Captain or Cancel."}
             </p>
           </div>
         )}
@@ -530,8 +534,6 @@ export function AdminEditPanel({ car, cars, open, onClose }: { car: StaffBooking
           </div>
         )}
 
-        {section !== "Captain Money" && (
-          <>
         <Input label="Reason For The Change" value={draft.reason} maxLength={300} onChange={(e) => set("reason", e.target.value)} placeholder="Customer called to fix the address pin" hint="At least 5 characters — kept in the booking's history." />
         {error && (
           <p role="alert" className="text-sm text-[var(--color-error)]">
@@ -540,14 +542,12 @@ export function AdminEditPanel({ car, cars, open, onClose }: { car: StaffBooking
         )}
         <div className="flex gap-2">
           <Button variant="outline" className="min-h-11 flex-1" onClick={onClose}>
-            Cancel
+            Back
           </Button>
           <Button className="min-h-11 flex-1" disabled={!changed || !!previewError || previewing} isLoading={save.isPending} onClick={submit}>
             Save Changes
           </Button>
         </div>
-          </>
-        )}
       </div>
     </Modal>
   );

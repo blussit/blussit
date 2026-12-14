@@ -7,6 +7,7 @@ import { Badge, Button, DataTable, Select } from "../../../components/ui";
 import { getErrorMessage } from "../../../lib/api-client";
 import { useConfirm } from "../../../context/ConfirmContext";
 import { useToast } from "../../../context/ToastContext";
+import { Thumb } from "../../../components/admin/shop/Thumb";
 import { shopAdminApi, type ShopProductAdmin } from "../../../api/shopAdmin";
 import { saveBlob } from "../../../api/shop";
 import { ProductEditor } from "./ProductEditor";
@@ -124,7 +125,7 @@ export default function AdminShopProductsPage() {
         mobileCard={(p) => (
           <div className="flex items-start gap-3 text-sm">
             <input type="checkbox" aria-label={`Select ${p.name}`} checked={picked.includes(p.id)} onClick={(e) => e.stopPropagation()} onChange={() => tick(p.id)} className="mt-3.5 h-4 w-4" />
-            {p.images[0] ? <img src={p.images[0]} alt="" className="h-12 w-12 shrink-0 rounded-lg object-cover" /> : <span className="h-12 w-12 shrink-0 rounded-lg bg-gray-100" />}
+            <Thumb src={p.images[0]} className="h-12 w-12" />
             <div className="min-w-0 flex-1">
               <p className="flex items-center gap-1 font-semibold">{p.name}{p.is_featured && <Star className="h-3.5 w-3.5 fill-amber-400 text-amber-400" aria-label="Featured" />}</p>
               <p className="text-xs text-gray-500">{p.sku}{p.size_label ? ` · ${p.size_label}` : ""} · {catName(p.category_id)}</p>
@@ -137,7 +138,7 @@ export default function AdminShopProductsPage() {
           { header: "Select", className: "w-10", accessor: (p) => <input type="checkbox" aria-label={`Select ${p.name}`} checked={picked.includes(p.id)} onClick={(e) => e.stopPropagation()} onChange={() => tick(p.id)} className="h-4 w-4" /> },
           { header: "Product", accessor: (p) => (
             <div className="flex items-center gap-3">
-              {p.images[0] ? <img src={p.images[0]} alt="" className="h-11 w-11 rounded-lg object-cover" /> : <span className="h-11 w-11 shrink-0 rounded-lg bg-gray-100" />}
+              <Thumb src={p.images[0]} className="h-11 w-11" />
               <div className="min-w-0">
                 <p className="flex items-center gap-1 truncate font-medium">{p.name}{p.is_featured && <Star className="h-3.5 w-3.5 fill-amber-400 text-amber-400" aria-label="Featured" />}</p>
                 <p className="text-xs text-[var(--color-text-secondary)]">{p.sku}{p.size_label ? ` · ${p.size_label}` : ""}</p>

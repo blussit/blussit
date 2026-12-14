@@ -351,7 +351,7 @@ export default function AdminUsersPage() {
         emptyTitle={debounced ? `No Users Match “${search.trim()}”` : "No Users Found"}
         onRowClick={(u) => (u.role === "customer" ? setDetailCustomerId(u.id) : openEdit(u))}
         columns={[
-          { header: "Name", accessor: (u) => <span className="font-medium text-black">{u.full_name}</span> },
+          { header: "Name", accessor: (u) => <span className="block font-medium text-black sm:min-w-[9rem]">{u.full_name}</span> },
           { header: "Contact", accessor: (u) => u.email || u.phone || "—" },
           { header: "Role", accessor: (u) => <span className="capitalize">{u.role}</span> },
           { header: "Center", accessor: (u) => <span className="whitespace-nowrap">{u.role === "customer" ? u.home_center_name || "—" : "—"}</span> },
