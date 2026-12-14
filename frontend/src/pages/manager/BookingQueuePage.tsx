@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState, type ReactNode } from "react";
 import RemovedTypeTag from "../../components/shared/RemovedTypeTag";
 import { keepPreviousData, useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useNavigate, useSearchParams } from "react-router-dom";
-import { AlertTriangle, Ban, CalendarClock, CheckCircle2, ClipboardCheck, Clock, EyeOff, HandCoins, LockOpen, MapPinOff, Pencil, Phone, Sparkles, Trash2 } from "lucide-react";
+import { AlertTriangle, Ban, CalendarClock, CheckCircle2, ClipboardCheck, ChevronDown, Clock, EyeOff, HandCoins, LockOpen, MapPinOff, Pencil, Phone, Sparkles, Trash2 } from "lucide-react";
 import { bookingApi } from "../../api/booking";
 import { adminServiceCenterApi, staffDirectoryApi } from "../../api/admin";
 import { Button, Card, DataTable, ErrorState, Input, Modal, Select, StatusBadge, Switch } from "../../components/ui";
@@ -11,6 +11,8 @@ import { vehicleLabel } from "../../lib/constants";
 import { toTitle } from "../../lib/titleCase";
 import { CaptainPicker } from "../../components/manager/CaptainPicker";
 import { BookingFilterBar } from "../../components/shared/BookingFilterBar";
+import { Filters } from "../../components/shared/Filters";
+import { WashTypeSelect } from "../../components/shared/WashTypeSelect";
 import { BookingDetailDrawer } from "../../components/shared/BookingDetailDrawer";
 import { CustomerEditedChip } from "../../components/shared/BookingStaffExtras";
 import { moneyOf, TIP_METHOD_LABELS, type StaffBooking, type TipMethod } from "../../api/staffBookings";
@@ -240,11 +242,15 @@ export default function BookingQueuePage({ centerIdOverride }: { centerIdOverrid
   const [selectedBooking, setSelectedBooking] = useState<Booking | null>(null);
   const { data: center } = useQuery({ queryKey: ["center-detail-for-queue", centerId], queryFn: () => adminServiceCenterApi.get(centerId), enabled: !!centerId });
 
+  // Wash type narrows every view of the queue.
+  const [washType, setWashType] = useState("");
+  const washSelect = <WashTypeSelect value={washType} onChange={setWashType} />;
+
   // "Needs attention" = every booking still waiting for a captain plus every
   // open flag, soonest first, however old — fetched by that exact filter.
   const attentionQuery = useInfiniteQuery({
-    queryKey: ["center-bookings", centerId, "attention"],
-    queryFn: ({ pageParam }) => bookingApi.forCenter(centerId, { scope: "attention", sort: "scheduled_asc", page: pageParam, page_size: PAGE_SIZE }),
+    queryKey: ["center-bookings", centerId, "attention", washType],
+    queryFn: ({ pageParam }) => bookingApi.forCenter(centerId, { scope: "attention", sort: "scheduled_asc", page: pageParam, page_size: PAGE_SIZE, service_id: washType || undefined }),
     initialPageParam: 1,
     getNextPageParam: nextPage,
     enabled: !!centerId,
@@ -260,8 +266,8 @@ export default function BookingQueuePage({ centerIdOverride }: { centerIdOverrid
   const isLoading = attentionQuery.isLoading;
 
   const lateQuery = useInfiniteQuery({
-    queryKey: ["center-bookings", centerId, "late-starts"],
-    queryFn: ({ pageParam }) => bookingApi.forCenter(centerId, { scope: "late_starts", sort: "scheduled_desc", page: pageParam, page_size: PAGE_SIZE }),
+    queryKey: ["center-bookings", centerId, "late-starts", washType],
+    queryFn: ({ pageParam }) => bookingApi.forCenter(centerId, { scope: "late_starts", sort: "scheduled_desc", page: pageParam, page_size: PAGE_SIZE, service_id: washType || undefined }),
     initialPageParam: 1,
     getNextPageParam: nextPage,
     enabled: !!centerId,
@@ -280,9 +286,9 @@ export default function BookingQueuePage({ centerIdOverride }: { centerIdOverrid
   const [dateFrom, setDateFrom] = useState("");
   const [dateTo, setDateTo] = useState("");
   const [page, setPage] = useState(1);
-  useEffect(() => setPage(1), [statusFilter, query, sortOrder, dateFrom, dateTo, centerId]);
+  useEffect(() => setPage(1), [statusFilter, query, sortOrder, dateFrom, dateTo, washType, centerId]);
   const allQuery = useQuery({
-    queryKey: ["center-bookings", centerId, "all", statusFilter, query, sortOrder, dateFrom, dateTo, page],
+    queryKey: ["center-bookings", centerId, "all", statusFilter, query, sortOrder, dateFrom, dateTo, washType, page],
     queryFn: () =>
       bookingApi.forCenter(centerId, {
         status: statusFilter || undefined,
@@ -290,6 +296,7 @@ export default function BookingQueuePage({ centerIdOverride }: { centerIdOverrid
         date_from: dateFrom || undefined,
         date_to: dateTo || undefined,
         sort: sortOrder === "newest" ? "scheduled_desc" : "scheduled_asc",
+        service_id: washType || undefined,
         page,
         page_size: PAGE_SIZE,
       }),
@@ -484,30 +491,22 @@ export default function BookingQueuePage({ centerIdOverride }: { centerIdOverrid
   });
 
   const prioritySelector = (b: Booking) => (
-    <div className="flex gap-1">
+    <select
+      aria-label={`Priority of ${b.booking_number}`}
+      value={b.priority || "medium"}
+      disabled={priorityMutation.isPending}
+      onClick={(e) => e.stopPropagation()}
+      onChange={(e) => priorityMutation.mutate({ id: b.id, priority: e.target.value as "high" | "medium" | "low" })}
+      className={`h-7 rounded-full border px-2 text-[11px] font-semibold outline-none disabled:opacity-50 ${
+        b.priority === "high" ? "border-red-200 bg-red-50 text-[var(--color-error)]" : b.priority === "low" ? "border-[#E4E9F1] bg-white text-gray-500" : "border-amber-200 bg-amber-50 text-amber-800"
+      }`}
+    >
       {PRIORITY_OPTIONS.map((p) => (
-        <button
-          key={p}
-          type="button"
-          disabled={priorityMutation.isPending}
-          onClick={(e) => {
-            e.stopPropagation();
-            if (p !== b.priority) priorityMutation.mutate({ id: b.id, priority: p });
-          }}
-          className={`rounded-full px-2 py-0.5 text-[10px] font-semibold capitalize transition-colors disabled:opacity-50 ${
-            b.priority === p
-              ? p === "high"
-                ? "bg-[var(--color-error)] text-white"
-                : p === "medium"
-                  ? "bg-amber-500 text-white"
-                  : "bg-gray-400 text-white"
-              : "bg-gray-100 text-gray-500 hover:bg-gray-200"
-          }`}
-        >
-          {p}
-        </button>
+        <option key={p} value={p}>
+          {toTitle(p)} Priority
+        </option>
       ))}
-    </div>
+    </select>
   );
 
   // Too many wrong arrival codes: the manager called the customer and the
@@ -621,6 +620,7 @@ export default function BookingQueuePage({ centerIdOverride }: { centerIdOverrid
   // Sits inside a row that now opens the booking detail drawer on click
   // (DataTable's onRowClick) — stopPropagation here so clicking any of
   // these action buttons doesn't ALSO trigger that row-open behavior.
+  const [moreFor, setMoreFor] = useState<string | null>(null);
   const bookingActions = (
     b: Booking,
     visitTip = Number(b.tip_amount) || 0,
@@ -678,16 +678,28 @@ export default function BookingQueuePage({ centerIdOverride }: { centerIdOverrid
           <ClipboardCheck className="h-3.5 w-3.5" /> Mark Done
         </Button>
       )}
+      {isOpenIssue(b) && (
+        <Button size="sm" variant="ghost" onClick={() => setResolvingBooking(b)}>
+          <CheckCircle2 className="h-3.5 w-3.5" /> Resolve
+        </Button>
+      )}
+      {(canCancel(b) || user?.role === "admin") && (
+        <button
+          type="button"
+          aria-expanded={moreFor === b.id}
+          onClick={() => setMoreFor((open) => (open === b.id ? null : b.id))}
+          className="flex h-8 items-center gap-1 rounded-lg px-2 text-[13px] font-semibold text-[#0A66F0] sm:hidden"
+        >
+          {moreFor === b.id ? "Less" : "More"}
+          <ChevronDown className={`h-3.5 w-3.5 ${moreFor === b.id ? "rotate-180" : ""}`} />
+        </button>
+      )}
+      <div className={moreFor === b.id ? "flex w-full flex-wrap gap-2 sm:contents" : "hidden sm:contents"}>
       {/* Any booking that hasn't started can be moved (the same rules as
           the customer's own move; the money doesn't change). */}
       {["awaiting_payment", "pending", "assigned", "rescheduled"].includes(b.status) && (
         <Button size="sm" variant="outline" onClick={() => setReschedulingBooking(b)}>
           <CalendarClock className="h-3.5 w-3.5" /> Reschedule
-        </Button>
-      )}
-      {isOpenIssue(b) && (
-        <Button size="sm" variant="ghost" onClick={() => setResolvingBooking(b)}>
-          <CheckCircle2 className="h-3.5 w-3.5" /> Resolve
         </Button>
       )}
       {canCancel(b) && (
@@ -721,6 +733,7 @@ export default function BookingQueuePage({ centerIdOverride }: { centerIdOverrid
           <Trash2 className="h-3.5 w-3.5 text-[var(--color-error)]" />
         </Button>
       )}
+      </div>
     </div>
   );
 
@@ -741,50 +754,40 @@ export default function BookingQueuePage({ centerIdOverride }: { centerIdOverrid
         )}
       </div>
 
-      <div className="flex flex-wrap gap-2">
-        <button
-          onClick={() => setView("attention")}
-          className={`rounded-full px-4 py-2 text-sm font-semibold transition-colors ${
-            view === "attention" ? "bg-[var(--color-primary)] text-white" : "bg-gray-100 text-gray-600 hover:bg-gray-200"
-          }`}
-        >
-          Needs Attention
-          {attentionTotal > 0 && (
-            <span className={`ml-2 rounded-full px-2 py-0.5 text-xs ${view === "attention" ? "bg-white/20" : "bg-gray-300"}`}>
-              {attentionTotal}
-            </span>
-          )}
-        </button>
-        <button
-          onClick={() => {
-            setView("late_starts");
-            markLateStartsSeen();
-          }}
-          className={`rounded-full px-4 py-2 text-sm font-semibold transition-colors ${
-            view === "late_starts" ? "bg-[var(--color-primary)] text-white" : "bg-gray-100 text-gray-600 hover:bg-gray-200"
-          }`}
-        >
-          Late Starts
-          {newLateStartsCount > 0 && (
-            <span className={`ml-2 rounded-full px-2 py-0.5 text-xs ${view === "late_starts" ? "bg-white/20" : "bg-gray-300"}`}>
-              {newLateStartsCount}
-            </span>
-          )}
-        </button>
-        <button
-          onClick={() => setView("all")}
-          className={`rounded-full px-4 py-2 text-sm font-semibold transition-colors ${
-            view === "all" ? "bg-[var(--color-primary)] text-white" : "bg-gray-100 text-gray-600 hover:bg-gray-200"
-          }`}
-        >
-          All Bookings
-        </button>
+      <div className="grid grid-cols-3 gap-1 rounded-xl bg-[#EEF3FA] p-1 sm:inline-grid sm:auto-cols-max sm:grid-flow-col" role="tablist">
+        {(
+          [
+            ["attention", "Needs Attention", attentionTotal],
+            ["late_starts", "Late Starts", newLateStartsCount],
+            ["all", "All Bookings", 0],
+          ] as const
+        ).map(([key, label, count]) => (
+          <button
+            key={key}
+            type="button"
+            role="tab"
+            aria-selected={view === key}
+            onClick={() => {
+              setView(key);
+              if (key === "late_starts") markLateStartsSeen();
+            }}
+            className={`flex min-h-10 items-center justify-center gap-1.5 rounded-lg px-2 text-[13px] font-semibold leading-tight sm:px-4 sm:text-sm ${
+              view === key ? "bg-white text-[#0A66F0] shadow-sm" : "text-[#5F6878]"
+            }`}
+          >
+            {label}
+            {count > 0 && <span className={`rounded-full px-1.5 text-[11px] font-bold ${view === key ? "bg-[#0A66F0] text-white" : "bg-white text-[#5F6878]"}`}>{count}</span>}
+          </button>
+        ))}
       </div>
 
       {view === "attention" && attentionQuery.isError && !attentionQuery.data ? (
         <ErrorState message="Couldn't load the queue." busy={attentionQuery.isFetching} onRetry={() => void attentionQuery.refetch()} />
       ) : view === "attention" ? (
-        <div className="space-y-8">
+        <div className="space-y-6">
+          <Filters active={washType ? 1 : 0} onClear={() => setWashType("")} className="!mb-0">
+            {washSelect}
+          </Filters>
           <section>
             <h2 className="mb-3 flex items-center gap-2 text-sm font-semibold text-[var(--color-text-secondary)]">
               <CalendarClock className="h-4 w-4" /> New Bookings — Need A Captain ({newBookings.length})
@@ -908,30 +911,28 @@ export default function BookingQueuePage({ centerIdOverride }: { centerIdOverrid
         </div>
       ) : view === "late_starts" ? (
         <div className="space-y-3">
-          {lateStartBookings.length > 0 && (
-            <div className="flex flex-wrap gap-3">
-              <div className="w-48">
-                <Select label="Month" value={lateStartMonth} onChange={(e) => setLateStartMonth(e.target.value)}>
-                  <option value="">All Months</option>
-                  {lateStartMonths.map((key) => (
-                    <option key={key} value={key}>
-                      {monthLabel(key)}
-                    </option>
-                  ))}
-                </Select>
-              </div>
-              <div className="w-48">
-                <Select label="Captain" value={lateStartCaptainId} onChange={(e) => setLateStartCaptainId(e.target.value)}>
-                  <option value="">All Captains</option>
-                  {lateStartCaptainIds.map((id) => (
-                    <option key={id} value={id}>
-                      {captainName(id)}
-                    </option>
-                  ))}
-                </Select>
-              </div>
-            </div>
-          )}
+          <Filters
+            active={[lateStartMonth, lateStartCaptainId, washType].filter(Boolean).length}
+            onClear={() => { setLateStartMonth(""); setLateStartCaptainId(""); setWashType(""); }}
+          >
+            <Select label="Month" value={lateStartMonth} onChange={(e) => setLateStartMonth(e.target.value)}>
+              <option value="">All Months</option>
+              {lateStartMonths.map((key) => (
+                <option key={key} value={key}>
+                  {monthLabel(key)}
+                </option>
+              ))}
+            </Select>
+            <Select label="Captain" value={lateStartCaptainId} onChange={(e) => setLateStartCaptainId(e.target.value)}>
+              <option value="">All Captains</option>
+              {lateStartCaptainIds.map((id) => (
+                <option key={id} value={id}>
+                  {captainName(id)}
+                </option>
+              ))}
+            </Select>
+            {washSelect}
+          </Filters>
           {lateQuery.isError && !lateQuery.data ? (
             <ErrorState message="Couldn't load late starts." busy={lateQuery.isFetching} onRetry={() => void lateQuery.refetch()} />
           ) : !lateQuery.isLoading && visibleLateStarts.length === 0 ? (
@@ -975,20 +976,6 @@ export default function BookingQueuePage({ centerIdOverride }: { centerIdOverrid
         </div>
       ) : (
         <div className="space-y-4">
-          <div className="flex flex-wrap gap-2">
-            {STATUS_FILTERS.map((f) => (
-              <button
-                key={f.label}
-                onClick={() => setStatusFilter(f.value)}
-                className={`rounded-full px-3.5 py-1.5 text-sm font-medium transition-colors ${
-                  statusFilter === f.value ? "bg-[var(--color-primary)] text-white" : "bg-gray-100 text-gray-600 hover:bg-gray-200"
-                }`}
-              >
-                {f.label}
-              </button>
-            ))}
-          </div>
-
           <BookingFilterBar
             searchPlaceholder="Booking #, phone or customer name"
             search={search}
@@ -999,6 +986,21 @@ export default function BookingQueuePage({ centerIdOverride }: { centerIdOverrid
             onDateFromChange={setDateFrom}
             dateTo={dateTo}
             onDateToChange={setDateTo}
+            extra={[
+              <Select key="status" label="Status" value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)}>
+                {STATUS_FILTERS.map((f) => (
+                  <option key={f.label} value={f.value}>
+                    {f.value ? f.label : "All Statuses"}
+                  </option>
+                ))}
+              </Select>,
+              <div key="wash">{washSelect}</div>,
+            ]}
+            extraActive={[statusFilter, washType].filter(Boolean).length}
+            onExtraClear={() => {
+              setStatusFilter("");
+              setWashType("");
+            }}
           />
 
           {/* One row per VISIT — several cars wash on one trip are one

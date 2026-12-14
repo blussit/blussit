@@ -5,7 +5,6 @@ import { Button, ErrorState, Input, Modal } from "../ui";
 import { payrollApi, type PayrollCaptainDetail, type PayrollStatement } from "../../api/payroll";
 import { getErrorMessage } from "../../lib/api-client";
 import { cleanAmountInput, rupeesText, toPaise } from "../../lib/paise";
-import { AttendanceTab } from "./AttendanceTab";
 import { CommissionsTab } from "./CommissionsTab";
 import { DepositKitTab } from "./DepositKitTab";
 import { AdjustmentModal, RecordPaymentModal } from "./PaymentModals";
@@ -17,41 +16,16 @@ import { TermsTab } from "./TermsTab";
 import { Banner, BasisBadge, Dues, Fact, FRANCHISE_BANNER, LEDGER_LABEL, MonthPicker, SkeletonRows, TabStrip, monthLabel, termsLine } from "./payrollUi";
 import { usePayrollWrite } from "./usePayrollWrite";
 
-export const DRAWER_TABS = [
+export const PAY_TABS = [
   { key: "summary", label: "Summary" },
   { key: "commissions", label: "Commissions" },
   { key: "payments", label: "Payments" },
-  { key: "attendance", label: "Attendance" },
-  { key: "terms", label: "Terms & Kit" },
+  { key: "terms", label: "Terms" },
 ] as const;
-export type DrawerTab = (typeof DRAWER_TABS)[number]["key"];
+export type PayTab = (typeof PAY_TABS)[number]["key"];
 
-/**
- * One captain's pay, in a big dialog with five tabs (invoices live on each payment, deposit and kit sit under Terms). Used by the manager's
- * and the admin's Salary page alike — the server decides who may see whom.
- */
-export function CaptainPayDrawer({
-  captainId,
-  month,
-  onMonthChange,
-  onClose,
-  initialTab = "summary",
-}: {
-  captainId: string | null;
-  month: string;
-  onMonthChange: (month: string) => void;
-  onClose: () => void;
-  initialTab?: DrawerTab;
-}) {
-  return (
-    <Modal open={!!captainId} onClose={onClose} title="Captain Pay" maxWidth="max-w-4xl">
-      {captainId && <DrawerBody captainId={captainId} month={month} onMonthChange={onMonthChange} initialTab={initialTab} />}
-    </Modal>
-  );
-}
-
-function DrawerBody({ captainId, month, onMonthChange, initialTab }: { captainId: string; month: string; onMonthChange: (m: string) => void; initialTab: DrawerTab }) {
-  const [tab, setTab] = useState<DrawerTab>(initialTab);
+/** The "Pay" tab of a captain's profile: what is owed, and everything that changes it. The server decides who may see whom. */
+export function PayPanel({ captainId, month, onMonthChange, tab, onTab }: { captainId: string; month: string; onMonthChange: (m: string) => void; tab: PayTab; onTab: (t: PayTab) => void }) {
   const detailQuery = useQuery({ queryKey: ["payroll-captain", captainId], queryFn: () => payrollApi.captain(captainId) });
   const statementQuery = useQuery({ queryKey: ["payroll-statement", captainId, month], queryFn: () => payrollApi.statement(captainId, month) });
   const detail = detailQuery.data;
@@ -63,32 +37,23 @@ function DrawerBody({ captainId, month, onMonthChange, initialTab }: { captainId
 
   return (
     <div className="space-y-4">
-      <div className="flex flex-wrap items-start justify-between gap-3 rounded-2xl bg-[var(--color-surface)] p-4">
-        <div className="min-w-0">
-          <p className="flex flex-wrap items-center gap-2 text-lg font-bold text-[var(--color-text-primary)]">
-            {detail.full_name}
-            {detail.employee_id && <span className="rounded-full bg-[#EEF3FA] px-2 py-0.5 font-mono-num text-[10px] font-bold text-[#0E1A33]">{detail.employee_id}</span>}
-            <BasisBadge basis={detail.pay.basis} />
-          </p>
-          <p className="mt-1 text-sm text-[var(--color-text-secondary)]">
-            {termsLine(detail.pay)}
-            {detail.service_center_name ? ` · ${detail.service_center_name}` : ""}
-          </p>
-        </div>
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <p className="flex flex-wrap items-center gap-2 text-sm text-[var(--color-text-secondary)]">
+          <BasisBadge basis={detail.pay.basis} /> {termsLine(detail.pay)}
+        </p>
         <MonthPicker value={month} onChange={onMonthChange} />
       </div>
 
       {!detail.finance_impact && <Banner>{FRANCHISE_BANNER}</Banner>}
       {detail.pay.basis === "legacy" && (
         <Banner tone="warning">
-          This captain is still on the old per-job fee. Open the Terms tab to set salary or commission — nothing is rewritten for work already done.
+          This captain is still on the old per-job fee. Open Terms to set salary or commission — nothing is rewritten for work already done.
         </Banner>
       )}
 
-      <TabStrip tabs={DRAWER_TABS.map((t) => ({ ...t, badge: t.key === "commissions" && detail.pending_commissions > 0 }))} value={tab} onChange={setTab} />
+      <TabStrip tabs={PAY_TABS.map((t) => ({ ...t, badge: t.key === "commissions" && detail.pending_commissions > 0 }))} value={tab} onChange={onTab} />
 
-      {tab === "summary" && <SummaryTab detail={detail} month={month} statement={statementQuery} onGo={setTab} />}
-      {tab === "attendance" && <AttendanceTab detail={detail} month={month} statement={statementQuery} />}
+      {tab === "summary" && <SummaryTab detail={detail} month={month} statement={statementQuery} onGo={onTab} />}
       {tab === "commissions" && <CommissionsTab detail={detail} month={month} />}
       {tab === "payments" && <PaymentsTab detail={detail} />}
       {tab === "terms" && (
@@ -106,7 +71,7 @@ function DrawerBody({ captainId, month, onMonthChange, initialTab }: { captainId
 
 type StatementQuery = ReturnType<typeof useQuery<PayrollStatement>>;
 
-function SummaryTab({ detail, month, statement, onGo }: { detail: PayrollCaptainDetail; month: string; statement: StatementQuery; onGo: (t: DrawerTab) => void }) {
+function SummaryTab({ detail, month, statement, onGo }: { detail: PayrollCaptainDetail; month: string; statement: StatementQuery; onGo: (t: PayTab) => void }) {
   const [paying, setPaying] = useState(false);
   const [other, setOther] = useState(false);
   const [adjusting, setAdjusting] = useState(false);

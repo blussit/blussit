@@ -48,6 +48,10 @@ NEW_BOOKING_ALERTS_FIELD = "whatsapp_new_booking_alerts"
 # (wa_marketing=True) behave the same way.
 TEMPLATE_ONLY_EVENTS = frozenset({"review_request_google", "book_now"})
 
+# Events whose message is useless without one of their parameters (by position): the confirmation's service code, which
+# the customer reads out to the captain. A shorter approved template is only the last resort for these.
+MUST_CARRY = {"booking_confirmed": 5}
+
 # Manager alerts that ask for an action, keyed by how their title starts.
 # Once the action is done the alert clears itself (see clear_handled_alerts).
 NEEDS_CAPTAIN_TITLES = ("New booking", "Still needs a captain")
@@ -405,47 +409,27 @@ class NotificationService:
         wa_event, wa_params = row.get("wa_event"), row.get("wa_params")
         opted_out = bool((user or {}).get("marketing_opt_out"))
         event_failure = None
+        tpl = None
         if wa_event and wa_params is not None:
             try:
                 from app.services.whatsapp_crm_service import WhatsAppCrmService
 
                 tpl = await WhatsAppCrmService(self.db).event_template_if_ready(wa_event)
-                if tpl and tpl.get("category") == "MARKETING" and opted_out:
-                    # Meta filed (or re-filed) this template as MARKETING:
-                    # it may not reach a customer who opted out — whatever
-                    # the call site thought it was.
-                    event_failure = "opted_out"
-                elif tpl:
-                    # Only a template actually approved WITH a URL
-                    # variable on its button gets one filled in — see
-                    # create_template's has_url_param. reference_id is
-                    # always the booking id for every event that has
-                    # one of these (see CURRENT_TEMPLATE_DEFS), which
-                    # is exactly what "/app/bookings/{{1}}" expects.
-                    button_param = None
-                    reference_id = row.get("reference_id")
-                    if tpl.get("has_url_param") and reference_id:
-                        button_param = f"{reference_id}?review=1" if wa_event == "service_completed" else reference_id
-                    # Templates can be shorter than the params a call site builds (the
-                    # service code was dropped from the _v5 bodies) — send exactly
-                    # as many as the approved template declares.
-                    expected = tpl.get("param_count")
-                    params = [str(p) for p in (wa_params if expected is None else wa_params[:expected])]
-                    outcome = await self.whatsapp.send_event_template_outcome(
-                        phone, tpl["name"], params, button_param=button_param, queue_id=queue_id, language=tpl.get("language"),
-                    )
-                    if outcome.ok:
-                        return _Result("sent", channel="event_template", template_name=tpl["name"])
-                    if outcome.transport_failure:
-                        return _Result("retry", "transport", "Meta was unreachable (event template)", template_name=tpl["name"])
-                    if outcome.reason == "auth":
-                        # The generic would fail on the same credentials.
-                        return _Result("retry", "auth", "Meta refused our WhatsApp credentials (401/403)", template_name=tpl["name"])
-                    if outcome.reason == "business_number":
-                        return _Result("failed", "business_number", "The phone is the business's own WhatsApp number")
-                    event_failure = "rejected"
             except Exception:  # noqa: BLE001 — automation must never block the fallback
-                logger.exception("WhatsApp event-template send failed (event=%s, user=%s) — falling back to generic", wa_event, row.get("user_id"))
+                logger.exception("WhatsApp event-template lookup failed (event=%s, user=%s)", wa_event, row.get("user_id"))
+        # A template too short to carry what the message is for (the confirmation whose approved version has no
+        # service-code line) waits behind the generic update, which carries the whole text.
+        short_tpl = None
+        needed = MUST_CARRY.get(wa_event)
+        if (
+            tpl and needed is not None and len(wa_params) > needed and str(wa_params[needed]) not in ("", "-")
+            and tpl.get("param_count") is not None and tpl["param_count"] <= needed
+        ):
+            short_tpl, tpl = tpl, None
+        if tpl:
+            sent, event_failure = await self._send_event_template(row, tpl, phone, queue_id, opted_out)
+            if sent:
+                return sent
         if row.get("wa_marketing") or wa_event in TEMPLATE_ONLY_EVENTS:
             # Approved template or nothing — no utility fallback.
             if event_failure == "opted_out":
@@ -464,11 +448,54 @@ class NotificationService:
             return _Result("retry", "auth", "Meta refused our WhatsApp credentials (401/403)")
         if outcome.reason == "business_number":
             return _Result("failed", "business_number", "The phone is the business's own WhatsApp number")
+        if short_tpl:
+            # The full text can't go out: the shorter confirmation is better than silence.
+            sent, _ = await self._send_event_template(row, short_tpl, phone, queue_id, opted_out)
+            if sent:
+                return sent
         if outcome.reason == "opted_out":
             return _Result("failed", "opted_out", "The update template is MARKETING and the customer opted out")
         if outcome.reason == "no_template":
             return _Result("failed", "no_template", "No approved update template and the 24-hour window is closed")
         return _Result("failed", "rejected", "Meta refused the message")
+
+    async def _send_event_template(
+        self, row: dict, tpl: dict, phone: str, queue_id, opted_out: bool,
+    ) -> tuple["_Result | None", str | None]:
+        """One attempt with a per-event template. (result, None) ends the delivery; (None, why) means try the next way."""
+        wa_event, wa_params = row.get("wa_event"), row.get("wa_params")
+        if tpl.get("category") == "MARKETING" and opted_out:
+            # Meta filed (or re-filed) this template as MARKETING: it may not reach a customer who opted out —
+            # whatever the call site thought it was.
+            return None, "opted_out"
+        try:
+            # Only a template actually approved WITH a URL variable on its button gets one filled in — see
+            # create_template's has_url_param. reference_id is always the booking id for every event that has one of
+            # these (see CURRENT_TEMPLATE_DEFS), which is exactly what "/app/bookings/{{1}}" expects.
+            button_param = None
+            reference_id = row.get("reference_id")
+            if tpl.get("has_url_param") and reference_id:
+                button_param = f"{reference_id}?review=1" if wa_event == "service_completed" else reference_id
+            # Templates can be shorter than the params a call site builds — send exactly as many as the approved
+            # template declares.
+            expected = tpl.get("param_count")
+            params = [str(p) for p in (wa_params if expected is None else wa_params[:expected])]
+            outcome = await self.whatsapp.send_event_template_outcome(
+                phone, tpl["name"], params, button_param=button_param, queue_id=queue_id, language=tpl.get("language"),
+            )
+        except Exception:  # noqa: BLE001
+            logger.exception("WhatsApp event-template send failed (event=%s, user=%s) — falling back", wa_event, row.get("user_id"))
+            return None, None
+        if outcome.ok:
+            return _Result("sent", channel="event_template", template_name=tpl["name"]), None
+        if outcome.transport_failure:
+            return _Result("retry", "transport", "Meta was unreachable (event template)", template_name=tpl["name"]), None
+        if outcome.reason == "auth":
+            # The generic would fail on the same credentials.
+            return _Result("retry", "auth", "Meta refused our WhatsApp credentials (401/403)", template_name=tpl["name"]), None
+        if outcome.reason == "business_number":
+            return _Result("failed", "business_number", "The phone is the business's own WhatsApp number"), None
+        return None, "rejected"
 
     async def _already_delivered(self, row: dict, phone: str) -> bool:
         if row.get("_volatile") or not row.get("_id"):

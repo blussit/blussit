@@ -113,7 +113,7 @@ export default function ManagerDashboardPage() {
       <div className="flex flex-wrap items-end justify-between gap-3">
         <div className="min-w-0">
           <h1 className="text-2xl font-bold text-[#0E1A33]">Dashboard</h1>
-          <p className="mt-1 text-sm text-[#5F6878]">
+          <p data-keep className="mt-1 text-sm text-[#5F6878]">
             {data?.center.name ? `${data.center.name} · ` : ""}
             {formatDay(data?.today.date || "")}
           </p>

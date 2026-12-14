@@ -183,6 +183,7 @@ async def list_for_center(
     date_to: Optional[str] = Query(None, pattern=r"^\d{4}-\d{2}-\d{2}$"),
     q: Optional[str] = Query(None, max_length=100),
     sort: Optional[Literal["scheduled_asc", "scheduled_desc", "created_desc"]] = None,
+    service_id: Optional[str] = Query(None, pattern=r"^[0-9a-fA-F]{24}$"),
     pagination: PaginationParams = Depends(),
     current_user: CurrentUser = Depends(get_current_user),
     db: AsyncIOMotorDatabase = Depends(get_db),
@@ -196,14 +197,16 @@ async def list_for_center(
     past the first page: `scope` = needs_captain | open_issues | location_warnings | attention
     (both) | active (not yet finished) | late_starts; `date_from`/`date_to`
     (YYYY-MM-DD, scheduled day, inclusive); `q` = booking number, phone or
-    customer name; `sort` = scheduled_asc | scheduled_desc | created_desc
-    (default)."""
+    customer name; `service_id` = only bookings with that wash; `sort` =
+    scheduled_asc | scheduled_desc | created_desc (default)."""
     from app.core.exceptions import BadRequestException
     from app.services.booking_service import center_queue_filters
 
     filters: dict = {}
     if status:
         filters["status"] = status.value
+    if service_id:
+        filters["service_ids"] = service_id  # the queue's "Wash Type" filter
     _apply_period_filters(filters, period, start, end, date_field)
     try:
         queue = await center_queue_filters(db, scope=scope, date_from=date_from, date_to=date_to, search=q)

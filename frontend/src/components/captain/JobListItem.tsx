@@ -44,7 +44,7 @@ export function JobListItem({ slab }: { slab: BookingSlab }) {
         </p>
       </div>
       <div className="min-w-0 flex-1">
-        <p className="truncate text-[15px] font-bold text-[#0E1A33]">{what}</p>
+        <p className="line-clamp-2 text-[15px] font-bold leading-snug text-[#0E1A33]">{what}</p>
         <p className="truncate text-[13px] text-[#5F6878]">
           {done
             ? pay.paid

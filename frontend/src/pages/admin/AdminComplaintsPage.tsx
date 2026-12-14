@@ -1,10 +1,11 @@
+import { Filters } from "../../components/shared/Filters";
 import { useEffect, useState } from "react";
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { complaintApi } from "../../api/engagement";
 import { adminServiceCenterApi } from "../../api/admin";
 import { Badge, DataTable, Select, StatusBadge } from "../../components/ui";
 import { ComplaintDetailDrawer } from "../../components/shared/ComplaintDetailDrawer";
-import { normalisePhoneSearch, Pager, SearchBox, useDebouncedValue } from "../../components/shared/ListControls";
+import { normalisePhoneSearch, Pager, useDebouncedValue } from "../../components/shared/ListControls";
 import { format } from "../../lib/date";
 import type { Complaint } from "../../types";
 import { toTitle } from "../../lib/titleCase";
@@ -58,64 +59,34 @@ export default function AdminComplaintsPage() {
         <p className="mt-1 text-sm text-[var(--color-text-secondary)]">Platform-wide complaint oversight — click a complaint for the full thread.</p>
       </div>
 
-      <div className="grid grid-cols-1 items-end gap-3 sm:flex sm:flex-wrap">
-        <SearchBox
-          className="sm:min-w-[260px] sm:max-w-md sm:flex-1"
-          value={search}
-          onChange={(v) => {
-            setSearch(v);
-            setPage(1);
-          }}
-          placeholder="Subject, booking no., customer name or phone"
-        />
-        <div className="sm:max-w-xs">
-          <Select
-            label="Filter By Status"
-            value={status}
-            onChange={(e) => {
-              setStatus(e.target.value);
-              setPage(1);
-            }}
-          >
-            <option value="">All Statuses</option>
-            <option value="open">Open</option>
-            <option value="in_progress">In Progress</option>
-            <option value="resolved">Resolved</option>
-            <option value="closed">Closed</option>
-          </Select>
-        </div>
-        <div className="sm:max-w-xs">
-          <Select
-            label="Filter By Service Center"
-            value={centerFilter}
-            onChange={(e) => {
-              setCenterFilter(e.target.value);
-              setPage(1);
-            }}
-          >
-            <option value="">All Service Centers</option>
-            {(centers?.data || []).map((c) => (
-              <option key={c.id} value={c.id}>
-                {centerLabel(c)}
-              </option>
-            ))}
-          </Select>
-        </div>
-        <div className="sm:max-w-xs">
-          <Select
-            label="Type"
-            value={category}
-            onChange={(e) => {
-              setCategory(e.target.value as "" | "society" | "booking");
-              setPage(1);
-            }}
-          >
-            <option value="">All Complaints</option>
-            <option value="booking">Booking Complaints</option>
-            <option value="society">Society Issues</option>
-          </Select>
-        </div>
-      </div>
+      <Filters
+        search={search}
+        onSearch={(v) => { setSearch(v); setPage(1); }}
+        placeholder="Subject, booking, name or phone"
+        active={[status, centerFilter, category].filter(Boolean).length}
+        onClear={() => { setStatus(""); setCenterFilter(""); setCategory(""); setPage(1); }}
+      >
+        <Select label="Status" value={status} onChange={(e) => { setStatus(e.target.value); setPage(1); }}>
+          <option value="">All Statuses</option>
+          <option value="open">Open</option>
+          <option value="in_progress">In Progress</option>
+          <option value="resolved">Resolved</option>
+          <option value="closed">Closed</option>
+        </Select>
+        <Select label="Service Center" value={centerFilter} onChange={(e) => { setCenterFilter(e.target.value); setPage(1); }}>
+          <option value="">All Centers</option>
+          {(centers?.data || []).map((c) => (
+            <option key={c.id} value={c.id}>
+              {centerLabel(c)}
+            </option>
+          ))}
+        </Select>
+        <Select label="Type" value={category} onChange={(e) => { setCategory(e.target.value as "" | "society" | "booking"); setPage(1); }}>
+          <option value="">All Complaints</option>
+          <option value="booking">Booking Complaints</option>
+          <option value="society">Society Issues</option>
+        </Select>
+      </Filters>
 
       <DataTable<Complaint>
         isLoading={isLoading}

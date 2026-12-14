@@ -141,3 +141,21 @@ async def test_city_routes_answer(rig, cleanup, db):
         pictures = await http.get("/api/v1/services/images", headers=auth)
         assert pictures.status_code == 200 and isinstance(pictures.json()["data"], list)
         assert (await http.get("/api/v1/services/images")).status_code in (401, 403)
+
+
+async def test_the_queue_can_be_narrowed_to_one_wash_type(rig, cleanup, db):
+    from app.core.security import create_access_token
+
+    customer, address_id = await _customer(rig, cleanup)
+    booked = await _book(rig, customer, address_id, [_line(rig, "plain")])
+    admin = await db.users.find_one({"role": "admin"})
+    auth = {"Authorization": "Bearer " + create_access_token(str(admin["_id"]), "admin", {"service_center_id": None, "tv": admin.get("token_version", 0)})}
+    async with _http() as http:
+        async def ids(service_id):
+            res = await http.get(f"/api/v1/bookings/center/{rig['center_id']}", params={"service_id": service_id, "page_size": 100}, headers=auth)
+            assert res.status_code == 200, res.text
+            return [str(b.get("id") or b.get("_id")) for b in res.json()["data"]]
+
+        mine = str(booked["bookings"][0].get("id") or booked["bookings"][0].get("_id"))
+        assert mine in await ids(rig["plain"])
+        assert mine not in await ids(str(ObjectId()))

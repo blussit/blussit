@@ -150,3 +150,11 @@ body.staff-v2 {
 .staff-v2 input[type="radio"] {
   accent-color: #0a66f0;
 }
+
+/* On a phone the page title says enough; the sentence under it only pushes the work down. A line that carries real
+   information (the dashboard's center and day) is marked data-keep. */
+@media (max-width: 639px) {
+  body.staff-v2 .dashboard-shell-main h1 + p:not([data-keep]) {
+    display: none;
+  }
+}

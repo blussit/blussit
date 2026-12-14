@@ -114,6 +114,7 @@ const AdminShopSettingsPage = lazy(() => import("./pages/admin/shop/AdminShopSet
 const AdminDashboardPage = lazy(() => import("./pages/admin/AdminDashboardPage"));
 const AdminBookingsPage = lazy(() => import("./pages/admin/AdminBookingsPage"));
 const AdminUsersPage = lazy(() => import("./pages/admin/AdminUsersPage"));
+const AdminCaptainsPage = lazy(() => import("./pages/admin/AdminCaptainsPage"));
 const AdminServiceCentersPage = lazy(() => import("./pages/admin/AdminServiceCentersPage"));
 const AdminServiceZonesPage = lazy(() => import("./pages/admin/AdminServiceZonesPage"));
 const AdminSlotCapacityPage = lazy(() => import("./pages/admin/AdminSlotCapacityPage"));
@@ -340,6 +341,7 @@ export default function App() {
                 <Route path="new-booking" element={<ManagerNewBookingPage />} />
                 <Route path="bookings/:id" element={<StaffBookingRedirect base="/admin/bookings" />} />
                 <Route path="users" element={<AdminUsersPage />} />
+                <Route path="captains" element={<AdminCaptainsPage />} />
                 <Route path="service-centers" element={<AdminServiceCentersPage />} />
                 <Route path="service-zones" element={<AdminServiceZonesPage />} />
                 <Route path="service-centers/:centerId/capacity" element={<AdminSlotCapacityPage />} />

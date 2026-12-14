@@ -317,7 +317,7 @@ export const bookingApi = {
     serviceCenterId: string,
     params?: {
       status?: string; page?: number; page_size?: number; period?: string; start?: string; end?: string; date_field?: "created" | "completed";
-      scope?: CenterQueueScope; date_from?: string; date_to?: string; q?: string; sort?: CenterQueueSort;
+      scope?: CenterQueueScope; date_from?: string; date_to?: string; q?: string; sort?: CenterQueueSort; service_id?: string;
     },
   ) => apiClient.get<ApiPaginated<Booking>>(`/bookings/center/${serviceCenterId}`, { params }).then((r) => r.data),
 

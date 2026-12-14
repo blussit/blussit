@@ -4,21 +4,23 @@ import { useSearchParams } from "react-router-dom";
 import { Download, Users, UserRound } from "lucide-react";
 import { adminServiceCenterApi } from "../../api/admin";
 import { payrollApi, type PayrollCaptainRow } from "../../api/payroll";
-import { Badge, Button, DataTable, EmptyState, ErrorState, Input, Panel, Select, StatCard, StatusBadge } from "../ui";
+import { Badge, Button, DataTable, EmptyState, ErrorState, Panel, Select, StatCard, StatusBadge } from "../ui";
 import { useToast } from "../../context/ToastContext";
 import { getErrorMessage } from "../../lib/api-client";
 import { cn } from "../../lib/cn";
 import { centerLabel } from "../../lib/centerLabel";
 import { rupeesText } from "../../lib/paise";
-import { CaptainPayDrawer, DRAWER_TABS, type DrawerTab } from "./CaptainPayDrawer";
+import { PAY_TABS, type PayTab } from "./PayPanel";
+import { CaptainProfileModal } from "../team/CaptainProfile";
+import { Filters } from "../shared/Filters";
 import { InvoicesSection } from "./InvoicesTab";
 import { Banner, BasisBadge, Dues, FRANCHISE_BANNER, MonthPicker, SkeletonRows, TabStrip, currentMonth, monthLabel, termsLine } from "./payrollUi";
 
-const TAB_KEYS = DRAWER_TABS.map((t) => t.key as string);
+const TAB_KEYS = PAY_TABS.map((t) => t.key as string);
 
 /**
  * The Salary page. The manager sees their own center; the admin sees every
- * center and can filter by one. Rows open the captain's pay dialog.
+ * center and can filter by one. Rows open the captain's profile on Pay.
  */
 export function SalaryPage({ scope }: { scope: "manager" | "admin" }) {
   const { push } = useToast();
@@ -28,6 +30,7 @@ export function SalaryPage({ scope }: { scope: "manager" | "admin" }) {
   const [status, setStatus] = useState("active");
   const [search, setSearch] = useState("");
   const [center, setCenter] = useState("");
+  const [allLegacy, setAllLegacy] = useState(false);
 
   // A link from another screen can open one captain straight on a tab.
   const view = params.get("view") === "invoices" ? "invoices" : "captains";
@@ -40,8 +43,8 @@ export function SalaryPage({ scope }: { scope: "manager" | "admin" }) {
   const openId = params.get("captain");
   // Old links: deposit & kit moved under Terms, invoices live on each payment.
   const tabParam = { deposit: "terms", invoices: "payments" }[params.get("tab") || ""] || params.get("tab") || "";
-  const openTab: DrawerTab = TAB_KEYS.includes(tabParam) ? (tabParam as DrawerTab) : "summary";
-  const setOpen = (id: string | null, tab?: DrawerTab) => {
+  const openPayTab: PayTab = TAB_KEYS.includes(tabParam) ? (tabParam as PayTab) : "summary";
+  const setOpen = (id: string | null, tab?: PayTab) => {
     const next = new URLSearchParams(params);
     if (id) {
       next.set("captain", id);
@@ -105,42 +108,38 @@ export function SalaryPage({ scope }: { scope: "manager" | "admin" }) {
       {view === "invoices" && <InvoicesSection admin={scope === "admin"} />}
 
       {view === "captains" && (<>
-      <div className="grid grid-cols-1 items-end gap-3 sm:flex sm:flex-wrap">
-        <div>
-          <p className="mb-1.5 text-sm font-medium text-[var(--color-text-primary)]">Month</p>
-          <MonthPicker value={month} onChange={setMonth} />
-        </div>
-        {scope === "admin" && (
-          <div className="sm:w-52">
-            <Select label="Service Center" value={center} onChange={(e) => setCenter(e.target.value)}>
-              <option value="">All Centers</option>
-              {(centersQuery.data?.data || []).map((c) => (
-                <option key={c.id} value={c.id}>
-                  {centerLabel(c)}
-                </option>
-              ))}
-            </Select>
-          </div>
-        )}
-        <div className="sm:w-44">
-          <Select label="Pay Basis" value={basis} onChange={(e) => setBasis(e.target.value)}>
-            <option value="">All</option>
-            <option value="salary">Salary</option>
-            <option value="commission">Commission</option>
-            <option value="legacy">Legacy</option>
-          </Select>
-        </div>
-        <div className="sm:w-40">
-          <Select label="Status" value={status} onChange={(e) => setStatus(e.target.value)}>
-            <option value="active">Active</option>
-            <option value="suspended">Suspended</option>
-            <option value="">All</option>
-          </Select>
-        </div>
-        <div className="sm:min-w-[220px] sm:flex-1 sm:max-w-sm">
-          <Input label="Search" type="search" placeholder="Name, phone or ID" value={search} onChange={(e) => setSearch(e.target.value)} autoComplete="off" />
-        </div>
+      <div className="flex flex-wrap items-center gap-3">
+        <MonthPicker value={month} onChange={setMonth} />
       </div>
+      <Filters
+        search={search}
+        onSearch={setSearch}
+        placeholder="Name, phone or ID"
+        active={[center, basis].filter(Boolean).length + (status !== "active" ? 1 : 0)}
+        onClear={() => { setCenter(""); setBasis(""); setStatus("active"); }}
+      >
+        {scope === "admin" && (
+          <Select label="Service Center" value={center} onChange={(e) => setCenter(e.target.value)}>
+            <option value="">All Centers</option>
+            {(centersQuery.data?.data || []).map((c) => (
+              <option key={c.id} value={c.id}>
+                {centerLabel(c)}
+              </option>
+            ))}
+          </Select>
+        )}
+        <Select label="Pay Basis" value={basis} onChange={(e) => setBasis(e.target.value)}>
+          <option value="">All</option>
+          <option value="salary">Salary</option>
+          <option value="commission">Commission</option>
+          <option value="legacy">Legacy</option>
+        </Select>
+        <Select label="Status" value={status} onChange={(e) => setStatus(e.target.value)}>
+          <option value="active">Active</option>
+          <option value="suspended">Suspended</option>
+          <option value="">All</option>
+        </Select>
+      </Filters>
 
       {scope === "admin" && centersQuery.isError && !centersQuery.data && (
         <ErrorState message="Couldn't load service centers." busy={centersQuery.isFetching} onRetry={() => void centersQuery.refetch()} className="p-4" />
@@ -170,7 +169,7 @@ export function SalaryPage({ scope }: { scope: "manager" | "admin" }) {
           {!!legacy.length && basis !== "legacy" && (
             <Panel title="Set Pay Terms" description={`${legacy.length} ${legacy.length === 1 ? "captain is" : "captains are"} still on the old per-job fee. Choose salary or commission for each.`}>
               <ul className="divide-y divide-gray-100">
-                {legacy.map((r) => (
+                {(allLegacy ? legacy : legacy.slice(0, 3)).map((r) => (
                   <li key={r.id} className="flex flex-wrap items-center justify-between gap-2 py-2.5 first:pt-0 last:pb-0">
                     <div className="min-w-0">
                       <p className="text-sm font-semibold text-[var(--color-text-primary)]">{r.full_name}</p>
@@ -182,6 +181,11 @@ export function SalaryPage({ scope }: { scope: "manager" | "admin" }) {
                   </li>
                 ))}
               </ul>
+              {legacy.length > 3 && (
+                <button type="button" onClick={() => setAllLegacy((v) => !v)} className="mt-2 text-sm font-semibold text-[#0A66F0] hover:underline">
+                  {allLegacy ? "Show Less" : `Show All ${legacy.length}`}
+                </button>
+              )}
             </Panel>
           )}
 
@@ -268,7 +272,15 @@ export function SalaryPage({ scope }: { scope: "manager" | "admin" }) {
 
       </>)}
 
-      <CaptainPayDrawer captainId={openId} month={month} onMonthChange={setMonth} onClose={() => setOpen(null)} initialTab={openTab} />
+      <CaptainProfileModal
+        captainId={openId}
+        centerId={data?.rows.find((r) => r.id === openId)?.service_center_id}
+        base={scope === "admin" ? "/admin" : "/manager"}
+        initialTab={params.get("tab") === "attendance" ? "attendance" : "pay"}
+        initialPayTab={openPayTab}
+        initialMonth={month}
+        onClose={() => setOpen(null)}
+      />
     </div>
   );
 }

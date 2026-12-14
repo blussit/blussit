@@ -1,3 +1,4 @@
+import { Filters } from "../../components/shared/Filters";
 import { useEffect, useState } from "react";
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { ShieldCheck } from "lucide-react";
@@ -65,41 +66,35 @@ export default function AdminAuditLogsPage() {
         <p className="mt-1 text-sm text-[var(--color-text-secondary)]">Every sensitive admin and manager action — who, what, where and when.</p>
       </div>
 
-      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:flex lg:flex-wrap lg:items-end">
-        <div className="lg:w-60">
-          <Select label="Service Center" compact value={centerId} onChange={(e) => setCenterId(e.target.value)}>
-            <option value="">All Centers</option>
-            {(centers?.data || []).map((c) => (
-              <option key={c.id} value={c.id}>
-                {centerLabel(c)}
-              </option>
-            ))}
-          </Select>
-        </div>
-        <div className="lg:w-48">
-          <Select label="Area" compact value={module} onChange={(e) => setModule(e.target.value)}>
-            <option value="">Everything</option>
-            {MODULES.map((m) => (
-              <option key={m.key} value={m.key}>
-                {m.label}
-              </option>
-            ))}
-          </Select>
-        </div>
-        <div className="lg:w-40">
-          <Select label="Done By" compact value={role} onChange={(e) => setRole(e.target.value)}>
-            <option value="">Anyone</option>
-            <option value="admin">Admins</option>
-            <option value="manager">Managers</option>
-            <option value="captain">Captains</option>
-            <option value="customer">Customers</option>
-          </Select>
-        </div>
-        <label className="flex h-10 cursor-pointer items-center gap-2 rounded-[12px] border border-[#E4E9F1] bg-white px-3.5 text-sm text-[var(--color-text-primary)] sm:col-span-2 lg:col-span-1">
+      <Filters active={[centerId, module, role, adminInCenter].filter(Boolean).length} onClear={() => { setCenterId(""); setModule(""); setRole(""); setAdminInCenter(false); }}>
+        <Select label="Service Center" compact value={centerId} onChange={(e) => setCenterId(e.target.value)}>
+          <option value="">All Centers</option>
+          {(centers?.data || []).map((c) => (
+            <option key={c.id} value={c.id}>
+              {centerLabel(c)}
+            </option>
+          ))}
+        </Select>
+        <Select label="Area" compact value={module} onChange={(e) => setModule(e.target.value)}>
+          <option value="">Everything</option>
+          {MODULES.map((m) => (
+            <option key={m.key} value={m.key}>
+              {m.label}
+            </option>
+          ))}
+        </Select>
+        <Select label="Done By" compact value={role} onChange={(e) => setRole(e.target.value)}>
+          <option value="">Anyone</option>
+          <option value="admin">Admins</option>
+          <option value="manager">Managers</option>
+          <option value="captain">Captains</option>
+          <option value="customer">Customers</option>
+        </Select>
+        <label className="flex h-10 cursor-pointer items-center gap-2 rounded-[12px] border border-[#E4E9F1] bg-white px-3 text-[13px] leading-tight text-[var(--color-text-primary)]">
           <input type="checkbox" checked={adminInCenter} onChange={(e) => setAdminInCenter(e.target.checked)} />
-          Admin Actions In A Center's Queue
+          Admin In A Center
         </label>
-      </div>
+      </Filters>
 
       <div className={isFetching && !isLoading ? "opacity-60 transition-opacity" : "transition-opacity"}>
         <DataTable<AuditLogRow>
@@ -110,6 +105,17 @@ export default function AdminAuditLogsPage() {
           emptyTitle="No Matching Activity"
           emptyDescription="Try a wider filter — the trail keeps every action."
           onRowClick={setOpen}
+          mobileCard={(a) => (
+            <div className="text-sm">
+              <div className="flex items-start justify-between gap-2">
+                <p className="min-w-0 font-semibold text-[var(--color-text-primary)]">{actionLabel(a.action)}</p>
+                <span className="shrink-0 text-[11px] text-gray-500">{formatDateTime(a.created_at)}</span>
+              </div>
+              <p className="truncate text-[13px] text-[var(--color-text-secondary)]">
+                {[a.actor_name || "—", a.service_center_name, a.target_label].filter(Boolean).join(" · ")}
+              </p>
+            </div>
+          )}
           columns={[
             { header: "When", accessor: (a) => <span className="whitespace-nowrap text-xs text-gray-500">{formatDateTime(a.created_at)}</span> },
             {

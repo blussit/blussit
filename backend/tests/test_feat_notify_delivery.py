@@ -377,3 +377,62 @@ async def test_marketing_generic_template_is_not_sent_to_opted_out(db, cleanup, 
     assert not [c for c in calls if c.get("to", "").endswith(opted_phone)]
     row = await db.whatsapp_queue.find_one({"user_id": opted})
     assert row["status"] == "failed" and row["failure"] == "opted_out"
+
+
+# ───────── the service code must reach the customer whatever Meta has approved ─────────
+_CONFIRM_PARAMS = ["Star Wash", "BK1", "14 Dec 2026", "8:00 AM – 11:00 AM", "Hatchback", "4821", "349"]
+_CONFIRM_TEXT = "Star Wash is confirmed. Your service code is 4821 — share it with the captain when they arrive."
+
+
+async def _confirm(db, cid: str):
+    await NotificationService(db).notify(
+        cid, "Booking confirmed", _CONFIRM_TEXT, NotificationType.BOOKING, str(ObjectId()),
+        wa_event="booking_confirmed", wa_params=_CONFIRM_PARAMS, background=False,
+    )
+
+
+def _body_text(call: dict) -> str:
+    return " ".join(p.get("text", "") for c in call["payload"]["template"]["components"] for p in c.get("parameters", []))
+
+
+async def _only_short_confirmation(db, cleanup):
+    await db.whatsapp_templates.delete_many({"name": {"$regex": "^blussit_booking_confirmed"}})
+    await _template(db, cleanup, "blussit_booking_confirmed_v5", "a {{1}} b {{2}} c {{3}} d {{4}} e {{5}} f")
+    await _template(db, cleanup, GENERIC, "*{{1}}*\n{{2}}\nCall us for any query.")
+
+
+async def test_a_template_without_the_code_line_gives_way_to_the_full_message(db, cleanup, meta):
+    cid, phone = await _customer(db, cleanup)
+    await _only_short_confirmation(db, cleanup)
+    calls = meta(_ok_respond)
+    await _confirm(db, cid)
+    mine = [c for c in calls if c.get("to", "").endswith(phone)]
+    assert [c["name"] for c in mine] == [GENERIC] and "4821" in _body_text(mine[0])
+
+
+async def test_the_approved_template_with_the_code_is_used(db, cleanup, meta):
+    cid, phone = await _customer(db, cleanup)
+    await _only_short_confirmation(db, cleanup)
+    full = EVENT_TEMPLATES["booking_confirmed"]
+    await _template(db, cleanup, full, "a {{1}} b {{2}} c {{3}} d {{4}} e {{5}} f {{6}} g {{7}} h")
+    calls = meta(_ok_respond)
+    await _confirm(db, cid)
+    mine = [c for c in calls if c.get("to", "").endswith(phone)]
+    assert [c["name"] for c in mine] == [full] and "4821" in _body_text(mine[0])
+
+
+async def test_the_short_confirmation_still_goes_when_the_full_message_is_refused(db, cleanup, meta):
+    cid, phone = await _customer(db, cleanup)
+    await _only_short_confirmation(db, cleanup)
+
+    async def respond(to, name, payload):
+        if name == GENERIC:
+            return httpx.Response(400, json={"error": {"code": 132001, "message": "Template name does not exist"}},
+                                  request=httpx.Request("POST", "https://graph.facebook.com/x"))
+        return _ok()
+
+    calls = meta(respond)
+    await _confirm(db, cid)
+    mine = [c for c in calls if c.get("to", "").endswith(phone)]
+    assert [c["name"] for c in mine] == [GENERIC, "blussit_booking_confirmed_v5"]
+    await db.whatsapp_queue.delete_many({"user_id": cid})

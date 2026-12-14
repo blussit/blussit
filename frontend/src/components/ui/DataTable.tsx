@@ -7,6 +7,8 @@ export interface Column<T> {
   header: string;
   accessor: (row: T) => ReactNode;
   className?: string;
+  /** On a phone card, give this value the full width (messages, item lists). */
+  wide?: boolean;
 }
 
 function autoCard<T>(columns: Column<T>[], row: T) {
@@ -15,20 +17,18 @@ function autoCard<T>(columns: Column<T>[], row: T) {
   const fields = rest.filter((c) => c.header !== "");
   return (
     <div className="space-y-2 text-sm">
-      <div className="flex items-start justify-between gap-2">
-        <div className="min-w-0 flex-1">{first.accessor(row)}</div>
-        {actions && <div className="shrink-0">{actions.accessor(row)}</div>}
-      </div>
+      <div className="min-w-0 break-words">{first.accessor(row)}</div>
       {fields.length > 0 && (
         <dl className="grid grid-cols-2 gap-x-4 gap-y-1.5">
           {fields.map((c) => (
-            <div key={c.header} className="min-w-0">
+            <div key={c.header} className={`min-w-0 break-words ${c.wide ? "col-span-2" : ""}`}>
               <dt className="text-xs text-[var(--ui-muted,#5F6878)]">{c.header}</dt>
               <dd>{c.accessor(row)}</dd>
             </div>
           ))}
         </dl>
       )}
+      {actions && <div className="flex flex-wrap justify-end gap-2 border-t border-[var(--ui-row-line,#EEF2F7)] pt-2">{actions.accessor(row)}</div>}
     </div>
   );
 }
@@ -42,7 +42,7 @@ export function DataTable<T extends { id: string }>({
   onRowClick,
   error,
   onRetry,
-  mobileCard,
+  mobileCard = "auto",
 }: {
   columns: Column<T>[];
   data: T[];
@@ -59,8 +59,9 @@ export function DataTable<T extends { id: string }>({
    *  an error card with "Try Again" instead of a misleading empty state. */
   error?: unknown;
   onRetry?: () => void;
-  /** Optional: below the `md` breakpoint show each row as a card (a wide table scrolls sideways on a phone and hides its last columns).
-   *  "auto" builds it from the columns: the first column is the title, a column with an empty header is the action buttons, the rest are label/value pairs. */
+  /** Below the `md` breakpoint each row is a card (a wide table scrolls sideways on a phone and hides its last columns).
+   *  "auto" (the default) builds it from the columns: the first is the title, the column with an empty header is the action
+   *  buttons, the rest are label/value pairs. */
   mobileCard?: "auto" | ((row: T) => ReactNode);
 }) {
   if (isLoading) return <PageLoader />;
@@ -100,7 +101,6 @@ export function DataTable<T extends { id: string }>({
       </table>
     </div>
   );
-  if (!mobileCard) return table;
   return (
     <>
       <ul className="space-y-2.5 md:hidden">

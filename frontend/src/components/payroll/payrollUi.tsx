@@ -90,7 +90,7 @@ export function TabStrip<T extends string>({ tabs, value, onChange }: { tabs: re
           aria-selected={value === t.key}
           onClick={() => onChange(t.key)}
           className={cn(
-            "flex shrink-0 items-center gap-1.5 border-b-2 px-3 py-2 text-sm font-medium transition-colors",
+            "flex shrink-0 items-center gap-1.5 border-b-2 px-2 py-2 text-sm font-medium transition-colors sm:px-3",
             value === t.key ? "border-[#0A66F0] text-[#0A66F0]" : "border-transparent text-[var(--color-text-secondary)] hover:text-[var(--color-text-primary)]",
           )}
         >

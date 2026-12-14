@@ -1,6 +1,7 @@
+import { Filters } from "../../components/shared/Filters";
 import { useEffect, useMemo, useState } from "react";
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
-import { Search, Star } from "lucide-react";
+import { Star } from "lucide-react";
 import { reviewApi } from "../../api/engagement";
 import { adminServiceCenterApi, adminUserApi, staffDirectoryApi } from "../../api/admin";
 import { useVehicleTypeNames } from "../../lib/vehicleTypeNames";
@@ -107,59 +108,48 @@ export default function ReviewsPage({ role }: { role: "admin" | "manager" }) {
         </p>
       </div>
 
-      <div className="flex flex-wrap gap-3">
-        <div className="relative w-full max-w-xs">
-          <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-gray-400" />
-          <input
-            className="w-full rounded-xl border border-gray-300 py-2.5 pl-9 pr-3 text-sm focus:outline-none focus:ring-2 focus:ring-[var(--color-primary)]"
-            placeholder="Booking #, customer, captain, comment…"
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-          />
-        </div>
+      <Filters
+        search={search}
+        onSearch={setSearch}
+        placeholder="Booking, customer, captain, comment"
+        active={[centerFilter, captainFilter, vehicleTypeFilter, ratingFilter].filter(Boolean).length}
+        onClear={() => { setCenterFilter(""); setCaptainFilter(""); setVehicleTypeFilter(""); setRatingFilter(""); }}
+      >
         {role === "admin" && (
-          <div className="w-52">
-            <Select value={centerFilter} onChange={(e) => setCenterFilter(e.target.value)}>
-              <option value="">All Service Centers</option>
-              {(centers?.data || []).map((c) => (
-                <option key={c.id} value={c.id}>
-                  {centerLabel(c)}
-                </option>
-              ))}
-            </Select>
-          </div>
-        )}
-        <div className="w-48">
-          <Select value={captainFilter} onChange={(e) => setCaptainFilter(e.target.value)}>
-            <option value="">All Captains</option>
-            {(captains?.data || []).map((c) => (
+          <Select label="Service Center" value={centerFilter} onChange={(e) => setCenterFilter(e.target.value)}>
+            <option value="">All Centers</option>
+            {(centers?.data || []).map((c) => (
               <option key={c.id} value={c.id}>
-                {c.full_name}
+                {centerLabel(c)}
               </option>
             ))}
           </Select>
-        </div>
-        <div className="w-44">
-          <Select value={vehicleTypeFilter} onChange={(e) => setVehicleTypeFilter(e.target.value)}>
-            <option value="">All Vehicle Types</option>
-            {(vehicleTypes || []).map((t) => (
-              <option key={t.id} value={t.id}>
-                {toTitle(t.name)}
-              </option>
-            ))}
-          </Select>
-        </div>
-        <div className="w-40">
-          <Select value={ratingFilter} onChange={(e) => setRatingFilter(e.target.value)}>
-            <option value="">Any Rating</option>
-            <option value="5">5 Stars</option>
-            <option value="4">4+ Stars</option>
-            <option value="3">3+ Stars</option>
-            <option value="2">2+ Stars</option>
-            <option value="1">1+ Stars</option>
-          </Select>
-        </div>
-      </div>
+        )}
+        <Select label="Captain" value={captainFilter} onChange={(e) => setCaptainFilter(e.target.value)}>
+          <option value="">All Captains</option>
+          {(captains?.data || []).map((c) => (
+            <option key={c.id} value={c.id}>
+              {c.full_name}
+            </option>
+          ))}
+        </Select>
+        <Select label="Vehicle Type" value={vehicleTypeFilter} onChange={(e) => setVehicleTypeFilter(e.target.value)}>
+          <option value="">All Types</option>
+          {(vehicleTypes || []).map((t) => (
+            <option key={t.id} value={t.id}>
+              {toTitle(t.name)}
+            </option>
+          ))}
+        </Select>
+        <Select label="Rating" value={ratingFilter} onChange={(e) => setRatingFilter(e.target.value)}>
+          <option value="">Any Rating</option>
+          <option value="5">5 Stars</option>
+          <option value="4">4+ Stars</option>
+          <option value="3">3+ Stars</option>
+          <option value="2">2+ Stars</option>
+          <option value="1">1+ Stars</option>
+        </Select>
+      </Filters>
 
       {/* A row whose booking failed to load would otherwise just do nothing. */}
       {selectedBookingId && selectedBookingQuery.isError && !selectedBooking && (

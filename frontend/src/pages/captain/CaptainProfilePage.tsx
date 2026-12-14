@@ -3,6 +3,7 @@
  * when there's something to submit; the CENTER MANAGER verifies it and it
  * locks once verified), today's clock in/out, language, password, log out.
  */
+import { useSocietyEnabled } from "../../hooks/useFeatures";
 import { useEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -15,7 +16,6 @@ import { kycApi, type CaptainKyc } from "../../api/staffOps";
 import { useAuth } from "../../context/AuthContext";
 import { useCaptainTranslation } from "../../context/i18n/CaptainI18nContext";
 import { getErrorMessage } from "../../lib/api-client";
-import { AttendanceCard } from "../../components/captain/Attendance";
 import { Btn, PageTitle, Panel, Pill, Sheet } from "../../components/captain/ui";
 import { Modal } from "../../components/ui";
 import { PrivateDocumentView } from "../../components/shared/PrivateDocument";
@@ -93,6 +93,7 @@ function DocUpload({ label, url, disabled, missing, onUploaded }: { label: strin
 }
 
 export default function CaptainProfilePage() {
+  const societyOn = useSocietyEnabled();
   const { t, language, setLanguage } = useCaptainTranslation();
   const { user, logout, refreshUser } = useAuth();
   const queryClient = useQueryClient();
@@ -240,13 +241,16 @@ export default function CaptainProfilePage() {
 
       <StaffPhoneVerify />
 
-      <div>
-        <h2 className="mb-2 text-[15px] font-extrabold text-[#0E1A33]">{t("captain.v2.attendance")}</h2>
-        <AttendanceCard />
-        <Link to="/captain/attendance" className="mt-1 flex min-h-[44px] items-center gap-1 px-1 text-sm font-bold text-[#0A66F0]">
-          <Clock className="h-4 w-4" /> {t("captain.v2.historyLeave")} <ChevronRight className="h-4 w-4" />
+      {/* Clock in lives on Today; here is only the way into the history and leave. */}
+      <Panel className="overflow-hidden">
+        <Link to="/captain/attendance" className={rowCls}>
+          <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-[#EEF3FA] text-[#0A66F0]">
+            <Clock className="h-5 w-5" />
+          </span>
+          <span className="flex-1 text-[15px] font-bold text-[#0E1A33]">{t("captain.v2.historyLeave")}</span>
+          <ChevronRight className="h-4 w-4 text-gray-400" />
         </Link>
-      </div>
+      </Panel>
 
       <Panel className="overflow-hidden">
         <button type="button" className={rowCls} onClick={() => setKycOpen(!showKyc)} aria-expanded={showKyc}>
@@ -319,13 +323,15 @@ export default function CaptainProfilePage() {
           <span className="flex-1 text-[15px] font-bold text-[#0E1A33]">{t("captain.v2.language")}</span>
           <span className="text-sm font-bold text-[#0A66F0]">{language === "en" ? "English → हिन्दी" : "हिन्दी → English"}</span>
         </button>
-        <Link to="/captain/societies" className={rowCls}>
-          <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-[#EEF3FA] text-[#0A66F0]">
-            <Building2 className="h-5 w-5" />
-          </span>
-          <span className="flex-1 text-[15px] font-bold text-[#0E1A33]">{t("captain.v2.societies")}</span>
-          <ChevronRight className="h-5 w-5 text-[#A3AAB6]" />
-        </Link>
+        {societyOn && (
+          <Link to="/captain/societies" className={rowCls}>
+            <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-[#EEF3FA] text-[#0A66F0]">
+              <Building2 className="h-5 w-5" />
+            </span>
+            <span className="flex-1 text-[15px] font-bold text-[#0E1A33]">{t("captain.v2.societies")}</span>
+            <ChevronRight className="h-5 w-5 text-[#A3AAB6]" />
+          </Link>
+        )}
         <button type="button" className={rowCls} onClick={() => setPwOpen(true)}>
           <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-[#EEF3FA] text-[#0A66F0]">
             <KeyRound className="h-5 w-5" />

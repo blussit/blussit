@@ -1,8 +1,9 @@
+import { Filters } from "../../../components/shared/Filters";
 import { useEffect, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Copy, Download, Eye, EyeOff, Pencil, Plus, Search, Star, Trash2 } from "lucide-react";
-import { Badge, Button, DataTable, Input, Select } from "../../../components/ui";
+import { Copy, Download, Eye, EyeOff, Pencil, Plus, Star, Trash2 } from "lucide-react";
+import { Badge, Button, DataTable, Select } from "../../../components/ui";
 import { getErrorMessage } from "../../../lib/api-client";
 import { useConfirm } from "../../../context/ConfirmContext";
 import { useToast } from "../../../context/ToastContext";
@@ -92,23 +93,25 @@ export default function AdminShopProductsPage() {
         </div>
       )}
 
-      <div className="grid gap-3 sm:grid-cols-[1fr_200px_180px]">
-        <div className="relative">
-          <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-gray-400" aria-hidden="true" />
-          <Input aria-label="Search products" placeholder="Search name or SKU" value={q} onChange={(e) => setQ(e.target.value)} className="pl-9" />
-        </div>
-        <Select aria-label="Category" compact value={category} onChange={(e) => { setCategory(e.target.value); setPage(1); }}>
+      <Filters
+        search={q}
+        onSearch={setQ}
+        placeholder="Search name or SKU"
+        active={[category, status].filter(Boolean).length}
+        onClear={() => { setCategory(""); setStatus(""); setPage(1); }}
+      >
+        <Select label="Category" compact value={category} onChange={(e) => { setCategory(e.target.value); setPage(1); }}>
           <option value="">All Categories</option>
           {cats.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
         </Select>
-        <Select aria-label="Status" compact value={status} onChange={(e) => { setStatus(e.target.value); setPage(1); }}>
+        <Select label="Status" compact value={status} onChange={(e) => { setStatus(e.target.value); setPage(1); }}>
           <option value="">Any Status</option>
           <option value="active">Visible</option>
           <option value="hidden">Hidden</option>
           <option value="low">Low Stock</option>
           <option value="out">Out Of Stock</option>
         </Select>
-      </div>
+      </Filters>
 
       <DataTable<ShopProductAdmin>
         data={list.data?.data ?? []}

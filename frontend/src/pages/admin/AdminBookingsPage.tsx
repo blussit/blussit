@@ -2,12 +2,13 @@ import { useEffect, useState } from "react";
 import RemovedTypeTag from "../../components/shared/RemovedTypeTag";
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useSearchParams } from "react-router-dom";
-import { AlertTriangle, ChevronLeft, ChevronRight, ClipboardEdit, LogOut, Pencil, RotateCcw, ShieldCheck, Star, Trash2 } from "lucide-react";
+import { AlertTriangle, ChevronLeft, ClipboardEdit, LogOut, Pencil, RotateCcw, ShieldCheck, Star, Trash2 } from "lucide-react";
 import { bookingApi } from "../../api/booking";
 import { analyticsApi, staffDirectoryApi } from "../../api/admin";
 import { centerLabel } from "../../lib/centerLabel";
 import { reviewApi } from "../../api/engagement";
 import { Badge, Button, Card, DataTable, ErrorState, Select, StatusBadge } from "../../components/ui";
+import type { Column } from "../../components/ui/DataTable";
 import { BookingFilterBar } from "../../components/shared/BookingFilterBar";
 import { BookingDetailDrawer } from "../../components/shared/BookingDetailDrawer";
 import { EditBookingModal } from "../../components/shared/EditBookingModal";
@@ -16,6 +17,7 @@ import { CustomerEditedChip } from "../../components/shared/BookingStaffExtras";
 import type { StaffBooking } from "../../api/staffBookings";
 import { normalisePhoneSearch, Pager, useDebouncedValue } from "../../components/shared/ListControls";
 import BookingQueuePage from "../manager/BookingQueuePage";
+import { WashTypeSelect } from "../../components/shared/WashTypeSelect";
 import { useBookingFilters } from "../../lib/useBookingFilters";
 import { useConfirm } from "../../context/ConfirmContext";
 import { useToast } from "../../context/ToastContext";
@@ -110,9 +112,9 @@ function ServiceCenterOverview({ onSelect, onShowRecycleBin }: { onSelect: (cent
       ) : !data?.length ? (
         <p className="rounded-xl bg-gray-50 p-4 text-sm text-[var(--color-text-secondary)]">No service centers with bookings yet.</p>
       ) : (
-        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
+        <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-3">
           {data.map((c) => (
-            <Card key={c.service_center_id} className="cursor-pointer p-5 transition-shadow hover:shadow-[var(--shadow-lifted)]" onClick={() => onSelect(c.service_center_id)}>
+            <Card key={c.service_center_id} className="cursor-pointer transition-shadow hover:shadow-[var(--shadow-lifted)] !p-3.5" onClick={() => onSelect(c.service_center_id)}>
               <div className="flex items-start justify-between gap-2">
                 <p className="font-semibold text-[var(--color-text-primary)]">{c.status && c.status !== "active" ? centerLabel(c) : c.name}</p>
                 {c.avg_rating != null && (
@@ -122,15 +124,13 @@ function ServiceCenterOverview({ onSelect, onShowRecycleBin }: { onSelect: (cent
                   </span>
                 )}
               </div>
-              <div className="mt-3 grid grid-cols-2 gap-2 text-sm">
+              <div className="mt-2 grid grid-cols-4 gap-2 text-sm">
                 <Stat label="Bookings" value={c.bookings} />
                 <Stat label="Completed" value={c.completed} tone="success" />
                 <Stat label="Pending" value={c.pending} tone="warning" />
-                <Stat label="Pending Today" value={c.pending_today} tone={c.pending_today > 0 ? "warning" : "neutral"} />
+                <Stat label="Today" value={c.pending_today} tone={c.pending_today > 0 ? "warning" : "neutral"} />
               </div>
-              <p className="mt-3 flex items-center gap-1 text-xs font-medium text-[var(--color-primary)]">
-                View Bookings <ChevronRight className="h-3.5 w-3.5" />
-              </p>
+
             </Card>
           ))}
         </div>
@@ -171,16 +171,18 @@ function CenterBookings({ centerId, onBack, onShowRecycleBin }: { centerId: stri
   const { search, setSearch, sortOrder, setSortOrder, dateFrom, setDateFrom, dateTo, setDateTo } = useBookingFilters([]);
   const [page, setPage] = useState(1);
   const debouncedSearch = useDebouncedValue(normalisePhoneSearch(search), 300);
-  const filterKey = `${status}|${debouncedSearch}|${dateFrom}|${dateTo}|${sortOrder}`;
+  const [washType, setWashType] = useState("");
+  const filterKey = `${status}|${washType}|${debouncedSearch}|${dateFrom}|${dateTo}|${sortOrder}`;
   useEffect(() => setPage(1), [filterKey]);
 
   const { data, isLoading, isFetching, error, refetch } = useQuery({
-    queryKey: ["admin-center-bookings", centerId, status, debouncedSearch, dateFrom, dateTo, sortOrder, page],
+    queryKey: ["admin-center-bookings", centerId, status, washType, debouncedSearch, dateFrom, dateTo, sortOrder, page],
     queryFn: () =>
       bookingApi.forCenter(centerId, {
         page,
         page_size: 50,
         status: status || undefined,
+        service_id: washType || undefined,
         q: debouncedSearch || undefined,
         date_from: dateFrom || undefined,
         date_to: dateTo || undefined,
@@ -290,6 +292,128 @@ function CenterBookings({ centerId, onBack, onShowRecycleBin }: { centerId: stri
     );
   }
 
+  const columns: Column<BookingSlab & { id: string }>[] = [
+    {
+      header: "Booking #",
+      accessor: (slab) => (
+        <span className="flex flex-wrap items-center gap-1.5">
+          <span className="font-mono-num">{slab.isVisit ? slab.bookings.map((b) => b.booking_number).join(" · ") : slab.primary.booking_number}</span>
+          {slab.isVisit && (
+            <span
+              title="Several vehicles wash on one visit — one trip, one slot, one payment"
+              className="rounded-full bg-gray-900 px-1.5 py-0.5 text-[9px] font-bold uppercase tracking-wide text-white"
+            >
+              {slab.vehicleCount} Vehicles
+            </span>
+          )}
+        </span>
+      ),
+    },
+    { header: "Customer", accessor: (slab) => slab.primary.customer_name || "—" },
+    {
+      header: "Vehicle & Service",
+      accessor: (slab) =>
+        slab.isVisit ? (
+          <ul className="space-y-0.5 text-xs">
+            {slab.bookings.map((b, i) => (
+              <li key={b.id}>
+                <span className="font-mono-num mr-1 text-gray-400">{i + 1}.</span>
+                {toTitle(b.vehicle_type_name) || vehicleLabel(b) || "—"}<RemovedTypeTag typeId={b.vehicle_type} /> <span className="text-[var(--color-text-secondary)]">— {toTitle(bookingServiceLabel(b, "—"))}</span>
+              </li>
+            ))}
+          </ul>
+        ) : (
+          <span>
+            {toTitle(slab.primary.vehicle_type_name) || vehicleLabel(slab.primary)}<RemovedTypeTag typeId={slab.primary.vehicle_type} />
+            <span className="block text-xs text-[var(--color-text-secondary)]">{toTitle(slab.serviceLabel)}</span>
+          </span>
+        ),
+    },
+    {
+      header: "Added On Site",
+      accessor: (slab) => {
+        const added = slab.bookings.flatMap((b) => (b as StaffBooking).added_services || []);
+        if (!added.length) return <span className="text-gray-300">—</span>;
+        const by = added[added.length - 1];
+        return (
+          <span className="text-xs" data-testid="admin-added-on-site">
+            <span className="font-medium">{added.map((a) => `${toTitle(a.name)}${a.qty > 1 ? ` ×${a.qty}` : ""}`).join(", ")}</span>
+            <span className="block text-[var(--color-text-secondary)]">
+              Added On Site By {by.by_name || toTitle(by.role)}
+              {by.role && by.by_name ? ` (${toTitle(by.role)})` : ""}
+              {by.stage === "completed" ? " · After The Wash" : ""}
+            </span>
+          </span>
+        );
+      },
+    },
+    { header: "Slot", accessor: (slab) => `${format(slab.primary.scheduled_date)} · ${formatSlot(slab.primary.scheduled_slot)}` },
+    { header: "Amount", accessor: (slab) => <span className="font-mono-num">₹{slab.totalAmount}</span> },
+    { header: "Priority", accessor: (slab) => (slab.primary.priority ? <Badge tone={slab.primary.priority === "high" ? "error" : "neutral"}>{toTitle(slab.primary.priority)}</Badge> : "—") },
+    {
+      header: "Status",
+      accessor: (slab) => (
+        <div className="flex flex-col items-start gap-1">
+          <StatusBadge status={slab.status} />
+          {slab.bookings.some((x) => x.payment_status === "partially_paid") && (
+            <span className="rounded-full bg-amber-50 px-2 py-0.5 text-[11px] font-semibold text-amber-800">Part Paid</span>
+          )}
+          {slab.bookings.filter((x) => (x as StaffBooking).customer_edited_at).slice(0, 1).map((x) => <CustomerEditedChip key={x.id} booking={x as StaffBooking} />)}
+        </div>
+      ),
+    },
+    {
+      header: "Review",
+      accessor: (slab) => {
+        // Each car is rated on its own; the row shows the visit's
+        // average when more than one has been rated.
+        const ratings = slab.bookings
+          .map((b) => reviewByBooking.get(b.id))
+          .filter(Boolean)
+          .map((r) => r!.captain_rating ?? r!.service_rating ?? r!.rating)
+          .filter((v): v is number => typeof v === "number");
+        if (!ratings.length)
+          return <span className="text-xs text-[var(--color-text-secondary)]">{reviewsFailed ? "—" : "No Review Yet"}</span>;
+        const rating = ratings.reduce((a, b) => a + b, 0) / ratings.length;
+        return (
+          <span className="flex items-center gap-1 text-xs">
+            <Star className="h-3 w-3 fill-[var(--color-secondary)] text-[var(--color-secondary)]" /> {rating.toFixed(1)}
+            {ratings.length > 1 ? <span className="text-[var(--color-text-secondary)]">· {ratings.length} cars</span> : null}
+          </span>
+        );
+      },
+    },
+    {
+      header: "",
+      accessor: (slab) => {
+        // Edit is refused server-side once a car is closed; any open car edits the whole visit.
+        const editable = slab.bookings.find((b) => !isClosed(b));
+        return (
+          <div className="flex gap-1.5 whitespace-nowrap" onClick={(e) => e.stopPropagation()}>
+            <Button
+              size="sm"
+              variant="outline"
+              disabled={!editable}
+              title={editable ? "Edit notes and alternate contact" : "A completed or cancelled booking can't be edited"}
+              onClick={() => editable && openEdit(editable)}
+            >
+              <Pencil className="h-3.5 w-3.5" /> Edit
+            </Button>
+            <Button
+              size="sm"
+              variant="ghost"
+              title="Move to the recycle bin"
+              isLoading={deleteMutation.isPending && deleteMutation.variables === slab.primary.id}
+              onClick={() => requestDelete(slab.primary)}
+            >
+              <Trash2 className="h-3.5 w-3.5 text-[var(--color-error)]" /> Delete
+            </Button>
+          </div>
+        );
+      },
+    },
+  ];
+
   return (
     <div className="space-y-6">
       <div className="flex flex-wrap items-start justify-between gap-3">
@@ -311,20 +435,35 @@ function CenterBookings({ centerId, onBack, onShowRecycleBin }: { centerId: stri
       </div>
 
       <div className="space-y-3">
-        <div className="max-w-xs">
-          <Select label="Filter By Status" value={status} onChange={(e) => setStatus(e.target.value)}>
-            <option value="">All Statuses</option>
-            <option value="awaiting_payment">Payment Pending</option>
-            <option value="pending">Pending</option>
-            <option value="assigned">Assigned</option>
-            <option value="captain_on_the_way">On The Way</option>
-            <option value="service_started">In Progress</option>
-            <option value="completed">Completed</option>
-            <option value="cancelled">Cancelled</option>
-            <option value="rescheduled">Rescheduled</option>
-          </Select>
-        </div>
-        <BookingFilterBar search={search} onSearchChange={setSearch} sortOrder={sortOrder} onSortOrderChange={setSortOrder} dateFrom={dateFrom} onDateFromChange={setDateFrom} dateTo={dateTo} onDateToChange={setDateTo} />
+        <BookingFilterBar
+          search={search}
+          onSearchChange={setSearch}
+          sortOrder={sortOrder}
+          onSortOrderChange={setSortOrder}
+          dateFrom={dateFrom}
+          onDateFromChange={setDateFrom}
+          dateTo={dateTo}
+          onDateToChange={setDateTo}
+          extraActive={[status, washType].filter(Boolean).length}
+          onExtraClear={() => {
+            setStatus("");
+            setWashType("");
+          }}
+          extra={[
+            <Select key="status" label="Status" value={status} onChange={(e) => setStatus(e.target.value)}>
+              <option value="">All Statuses</option>
+              <option value="awaiting_payment">Payment Pending</option>
+              <option value="pending">Pending</option>
+              <option value="assigned">Assigned</option>
+              <option value="captain_on_the_way">On The Way</option>
+              <option value="service_started">In Progress</option>
+              <option value="completed">Completed</option>
+              <option value="cancelled">Cancelled</option>
+              <option value="rescheduled">Rescheduled</option>
+            </Select>,
+            <WashTypeSelect key="wash" value={washType} onChange={setWashType} />,
+          ]}
+        />
       </div>
 
       {reviewsFailed && (
@@ -351,127 +490,27 @@ function CenterBookings({ centerId, onBack, onShowRecycleBin }: { centerId: stri
         onRetry={() => void refetch()}
         emptyTitle={debouncedSearch || dateFrom || dateTo || status ? "No Bookings Match" : "No Bookings"}
         onRowClick={(slab) => setSelectedBooking(slab.primary)}
-        columns={[
-          {
-            header: "Booking #",
-            accessor: (slab) => (
-              <span className="flex flex-wrap items-center gap-1.5">
-                <span className="font-mono-num">{slab.isVisit ? slab.bookings.map((b) => b.booking_number).join(" · ") : slab.primary.booking_number}</span>
-                {slab.isVisit && (
-                  <span
-                    title="Several vehicles wash on one visit — one trip, one slot, one payment"
-                    className="rounded-full bg-gray-900 px-1.5 py-0.5 text-[9px] font-bold uppercase tracking-wide text-white"
-                  >
-                    {slab.vehicleCount} Vehicles
-                  </span>
-                )}
-              </span>
-            ),
-          },
-          { header: "Customer", accessor: (slab) => slab.primary.customer_name || "—" },
-          {
-            header: "Vehicle & Service",
-            accessor: (slab) =>
-              slab.isVisit ? (
-                <ul className="space-y-0.5 text-xs">
-                  {slab.bookings.map((b, i) => (
-                    <li key={b.id}>
-                      <span className="font-mono-num mr-1 text-gray-400">{i + 1}.</span>
-                      {toTitle(b.vehicle_type_name) || vehicleLabel(b) || "—"}<RemovedTypeTag typeId={b.vehicle_type} /> <span className="text-[var(--color-text-secondary)]">— {toTitle(bookingServiceLabel(b, "—"))}</span>
-                    </li>
-                  ))}
-                </ul>
-              ) : (
-                <span>
-                  {toTitle(slab.primary.vehicle_type_name) || vehicleLabel(slab.primary)}<RemovedTypeTag typeId={slab.primary.vehicle_type} />
-                  <span className="block text-xs text-[var(--color-text-secondary)]">{toTitle(slab.serviceLabel)}</span>
-                </span>
-              ),
-          },
-          {
-            header: "Added On Site",
-            accessor: (slab) => {
-              const added = slab.bookings.flatMap((b) => (b as StaffBooking).added_services || []);
-              if (!added.length) return <span className="text-gray-300">—</span>;
-              const by = added[added.length - 1];
-              return (
-                <span className="text-xs" data-testid="admin-added-on-site">
-                  <span className="font-medium">{added.map((a) => `${toTitle(a.name)}${a.qty > 1 ? ` ×${a.qty}` : ""}`).join(", ")}</span>
-                  <span className="block text-[var(--color-text-secondary)]">
-                    Added On Site By {by.by_name || toTitle(by.role)}
-                    {by.role && by.by_name ? ` (${toTitle(by.role)})` : ""}
-                    {by.stage === "completed" ? " · After The Wash" : ""}
-                  </span>
-                </span>
-              );
-            },
-          },
-          { header: "Slot", accessor: (slab) => `${format(slab.primary.scheduled_date)} · ${formatSlot(slab.primary.scheduled_slot)}` },
-          { header: "Amount", accessor: (slab) => <span className="font-mono-num">₹{slab.totalAmount}</span> },
-          { header: "Priority", accessor: (slab) => <Badge tone={slab.primary.priority === "high" ? "error" : "neutral"}>{toTitle(slab.primary.priority)}</Badge> },
-          {
-            header: "Status",
-            accessor: (slab) => (
-              <div className="flex flex-col items-start gap-1">
-                <StatusBadge status={slab.status} />
-                {slab.bookings.some((x) => x.payment_status === "partially_paid") && (
-                  <span className="rounded-full bg-amber-50 px-2 py-0.5 text-[11px] font-semibold text-amber-800">Part Paid</span>
-                )}
-                {slab.bookings.filter((x) => (x as StaffBooking).customer_edited_at).slice(0, 1).map((x) => <CustomerEditedChip key={x.id} booking={x as StaffBooking} />)}
+        columns={columns}
+        mobileCard={(slab) => {
+          // The same cells as the table, without the labels and blanks a phone has no room for.
+          const cell = (header: string) => columns.find((c) => c.header === header)!.accessor(slab);
+          return (
+            <div className="space-y-1.5 text-sm">
+              <div className="flex items-start justify-between gap-2">
+                <p className="min-w-0 font-semibold text-[var(--color-text-primary)]">{slab.primary.customer_name || "—"}</p>
+                <span className="shrink-0 font-mono-num font-semibold">₹{slab.totalAmount}</span>
               </div>
-            ),
-          },
-          {
-            header: "Review",
-            accessor: (slab) => {
-              // Each car is rated on its own; the row shows the visit's
-              // average when more than one has been rated.
-              const ratings = slab.bookings
-                .map((b) => reviewByBooking.get(b.id))
-                .filter(Boolean)
-                .map((r) => r!.captain_rating ?? r!.service_rating ?? r!.rating)
-                .filter((v): v is number => typeof v === "number");
-              if (!ratings.length)
-                return <span className="text-xs text-[var(--color-text-secondary)]">{reviewsFailed ? "—" : "No Review Yet"}</span>;
-              const rating = ratings.reduce((a, b) => a + b, 0) / ratings.length;
-              return (
-                <span className="flex items-center gap-1 text-xs">
-                  <Star className="h-3 w-3 fill-[var(--color-secondary)] text-[var(--color-secondary)]" /> {rating.toFixed(1)}
-                  {ratings.length > 1 ? <span className="text-[var(--color-text-secondary)]">· {ratings.length} cars</span> : null}
-                </span>
-              );
-            },
-          },
-          {
-            header: "",
-            accessor: (slab) => {
-              // Edit is refused server-side once a car is closed; any open car edits the whole visit.
-              const editable = slab.bookings.find((b) => !isClosed(b));
-              return (
-                <div className="flex gap-1.5 whitespace-nowrap" onClick={(e) => e.stopPropagation()}>
-                  <Button
-                    size="sm"
-                    variant="outline"
-                    disabled={!editable}
-                    title={editable ? "Edit notes and alternate contact" : "A completed or cancelled booking can't be edited"}
-                    onClick={() => editable && openEdit(editable)}
-                  >
-                    <Pencil className="h-3.5 w-3.5" /> Edit
-                  </Button>
-                  <Button
-                    size="sm"
-                    variant="ghost"
-                    title="Move to the recycle bin"
-                    isLoading={deleteMutation.isPending && deleteMutation.variables === slab.primary.id}
-                    onClick={() => requestDelete(slab.primary)}
-                  >
-                    <Trash2 className="h-3.5 w-3.5 text-[var(--color-error)]" /> Delete
-                  </Button>
-                </div>
-              );
-            },
-          },
-        ]}
+              {cell("Vehicle & Service")}
+              <p className="text-[13px]">{cell("Slot")}</p>
+              {slab.bookings.some((b) => (b as StaffBooking).added_services?.length) && cell("Added On Site")}
+              <div className="flex flex-wrap items-center gap-2 text-xs text-[var(--color-text-secondary)]">
+                {cell("Status")}
+                {cell("Booking #")}
+              </div>
+              <div className="flex justify-end pt-1">{cell("")}</div>
+            </div>
+          );
+        }}
       />
 
       {data?.meta && <Pager page={page} totalPages={data.meta.total_pages} total={data.meta.total} onPage={setPage} busy={isFetching} />}

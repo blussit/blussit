@@ -1,8 +1,8 @@
-import { UnblockCaptainButton } from "../../components/shared/CaptainUnblockDialog";
+import { Filters } from "../../components/shared/Filters";
 import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Banknote, KeyRound, Pencil, Plus, RotateCcw, Trash2, UserX } from "lucide-react";
+import { KeyRound, Pencil, Plus, RotateCcw, Trash2, UserX, UserRound } from "lucide-react";
 import { adminUserApi, adminServiceCenterApi } from "../../api/admin";
 import { payrollApi } from "../../api/payroll";
 import { PayFields, emptyPayDraft, payDraftError, payDraftToPayload, type PayDraft } from "../../components/payroll/PayFields";
@@ -189,6 +189,83 @@ export default function AdminUsersPage() {
     setEditUser(u);
   };
 
+  // Icons in the wide table, icon and word on a phone card. A captain's pay, password and suspension live on their
+  // profile (Captains), so here they get one link to it.
+  const word = (text: string) => <span className="md:hidden">{text}</span>;
+  const userActions = (u: User) => (
+    <div className="flex flex-wrap justify-end gap-2 md:flex-nowrap" onClick={(e) => e.stopPropagation()}>
+      <Button size="sm" variant="outline" aria-label={`Edit ${u.full_name}`} title="Edit" onClick={() => openEdit(u)}>
+        <Pencil className="h-3.5 w-3.5" /> {word("Edit")}
+      </Button>
+      {u.role === "captain" ? (
+        <Link
+          to={`/admin/captains?captain=${u.id}`}
+          aria-label={`Open ${u.full_name}'s captain profile`}
+          title="Captain Profile"
+          className="inline-flex items-center justify-center gap-1.5 rounded-full border border-gray-300 bg-white px-3 py-1.5 text-sm font-medium text-[var(--color-text-primary)] hover:border-[var(--color-primary)] hover:text-[var(--color-primary)]"
+        >
+          <UserRound className="h-3.5 w-3.5" /> {word("Profile")}
+        </Link>
+      ) : (
+        <>
+          {u.role !== "customer" && u.id !== me?.id && (
+            <Button size="sm" variant="outline" aria-label={`Reset ${u.full_name}'s password`} title="Reset Password" onClick={() => setResetFor(u)}>
+              <KeyRound className="h-3.5 w-3.5" /> {word("Password")}
+            </Button>
+          )}
+          {u.id === me?.id ? null : u.status !== "suspended" ? (
+            <Button
+              size="sm"
+              variant="outline"
+              aria-label={`Suspend ${u.full_name}`}
+              title="Suspend"
+              isLoading={suspendMutation.isPending && suspendMutation.variables === u.id}
+              onClick={async () => {
+                if (
+                  await confirm({
+                    title: `Suspend ${u.full_name}?`,
+                    message: "They're signed out on every device and can't log in until reactivated.",
+                    tone: "danger",
+                    confirmLabel: "Suspend",
+                  })
+                )
+                  suspendMutation.mutate(u.id);
+              }}
+            >
+              <UserX className="h-3.5 w-3.5" /> {word("Suspend")}
+            </Button>
+          ) : (
+            <Button
+              size="sm"
+              variant="outline"
+              aria-label={`Reactivate ${u.full_name}`}
+              title="Reactivate"
+              isLoading={reactivateMutation.isPending && reactivateMutation.variables === u.id}
+              onClick={() => reactivateMutation.mutate(u.id)}
+            >
+              <RotateCcw className="h-3.5 w-3.5" /> {word("Reactivate")}
+            </Button>
+          )}
+        </>
+      )}
+      {u.id !== me?.id && (
+        <Button
+          size="sm"
+          variant="ghost"
+          aria-label={`Delete ${u.full_name}`}
+          title="Delete Account"
+          isLoading={deleteMutation.isPending && deleteMutation.variables === u.id}
+          onClick={async () => {
+            if (await confirm({ title: `Delete ${u.full_name}?`, message: "This cannot be undone.", tone: "danger", confirmLabel: "Delete" }))
+              deleteMutation.mutate(u.id);
+          }}
+        >
+          <Trash2 className="h-3.5 w-3.5 text-[var(--color-error)]" />
+        </Button>
+      )}
+    </div>
+  );
+
   return (
     <div className="space-y-6">
       <div className="flex items-center justify-between">
@@ -209,61 +286,64 @@ export default function AdminUsersPage() {
         </Button>
       </div>
 
-      <div className="grid grid-cols-1 items-end gap-3 sm:flex sm:flex-wrap">
-        <div className="sm:min-w-[260px] sm:max-w-md sm:flex-1">
-          <Input
-            label="Search"
-            type="search"
-            placeholder="Name, phone or email"
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-            autoComplete="off"
-          />
-        </div>
-        <div className="sm:w-56">
-          <Select label="Filter By Role" value={role} onChange={(e) => { setRole(e.target.value); setPage(1); }}>
-            <option value="">All Roles</option>
-            <option value="customer">Customer</option>
-            <option value="captain">Captain</option>
-            <option value="manager">Manager</option>
-            <option value="admin">Admin</option>
-          </Select>
-        </div>
-        <div className="sm:w-48">
-          <Select label="Center" value={centerFilter} onChange={(e) => { setCenterFilter(e.target.value); setPage(1); }}>
-            <option value="">All Centers</option>
-            {(historyCenters?.data || []).map((c) => <option key={c.id} value={c.id}>{centerLabel(c)}</option>)}
-          </Select>
-        </div>
-        <div className="sm:w-40">
-          <Select label="City" value={cityFilter} onChange={(e) => { setCityFilter(e.target.value); setPage(1); }}>
-            <option value="">All Cities</option>
-            {(facetsQuery.data?.cities || []).map((c) => <option key={c} value={c}>{c}</option>)}
-          </Select>
-        </div>
-        <div className="sm:w-32">
-          <Input label="Pincode" inputMode="numeric" maxLength={6} placeholder="452001" value={pincodeFilter} onChange={(e) => { setPincodeFilter(e.target.value.replace(/\D/g, "")); setPage(1); }} />
-        </div>
-        <div className="sm:w-44">
-          <Select label="Sort By" value={sortKey} onChange={(e) => { setSortKey(e.target.value); setPage(1); }}>
-            <option value="created_at">Newest</option>
-            <option value="full_name">Name</option>
-            <option value="center">Center</option>
-            <option value="city">City</option>
-            <option value="pincode">Pincode</option>
-            <option value="bookings_count">Most Bookings</option>
-            <option value="last_booking_at">Last Booking</option>
-          </Select>
-        </div>
+      <Filters
+        search={search}
+        onSearch={setSearch}
+        placeholder="Name, phone or email"
+        active={[role, centerFilter, cityFilter, pincodeFilter].filter(Boolean).length + (sortKey !== "created_at" ? 1 : 0)}
+        onClear={() => { setRole(""); setCenterFilter(""); setCityFilter(""); setPincodeFilter(""); setSortKey("created_at"); setPage(1); }}
+      >
+        <Select label="Role" value={role} onChange={(e) => { setRole(e.target.value); setPage(1); }}>
+          <option value="">All Roles</option>
+          <option value="customer">Customer</option>
+          <option value="captain">Captain</option>
+          <option value="manager">Manager</option>
+          <option value="admin">Admin</option>
+        </Select>
+        <Select label="Center" value={centerFilter} onChange={(e) => { setCenterFilter(e.target.value); setPage(1); }}>
+          <option value="">All Centers</option>
+          {(historyCenters?.data || []).map((c) => <option key={c.id} value={c.id}>{centerLabel(c)}</option>)}
+        </Select>
+        <Select label="City" value={cityFilter} onChange={(e) => { setCityFilter(e.target.value); setPage(1); }}>
+          <option value="">All Cities</option>
+          {(facetsQuery.data?.cities || []).map((c) => <option key={c} value={c}>{c}</option>)}
+        </Select>
+        <Input label="Pincode" inputMode="numeric" maxLength={6} placeholder="452001" value={pincodeFilter} onChange={(e) => { setPincodeFilter(e.target.value.replace(/\D/g, "")); setPage(1); }} />
+        <Select label="Sort By" value={sortKey} onChange={(e) => { setSortKey(e.target.value); setPage(1); }}>
+          <option value="created_at">Newest</option>
+          <option value="full_name">Name</option>
+          <option value="center">Center</option>
+          <option value="city">City</option>
+          <option value="pincode">Pincode</option>
+          <option value="bookings_count">Most Bookings</option>
+          <option value="last_booking_at">Last Booking</option>
+        </Select>
+      </Filters>
         {data && (
-          <p className={`pb-2.5 text-sm text-[var(--color-text-secondary)] transition-opacity ${isFetching ? "opacity-50" : ""}`}>
+          <p className={`-mt-3 text-sm text-[var(--color-text-secondary)] transition-opacity ${isFetching ? "opacity-50" : ""}`}>
             {data.meta.total} {data.meta.total === 1 ? "User" : "Users"}
             {debounced ? ` Matching “${search.trim()}”` : ""}
           </p>
         )}
-      </div>
 
       <DataTable<User>
+        mobileCard={(u) => (
+          <div className="space-y-2 text-sm">
+            <div className="flex items-start justify-between gap-2">
+              <p className="min-w-0 break-words font-semibold text-black">{u.full_name}</p>
+              <StatusBadge status={u.status} />
+            </div>
+            <p className="break-all text-[13px] text-[var(--color-text-secondary)]">
+              {[u.role.charAt(0).toUpperCase() + u.role.slice(1), u.phone || u.email, u.role === "customer" ? u.home_center_name : null, u.role === "customer" ? u.home_city : null].filter(Boolean).join(" · ")}
+            </p>
+            {u.role === "manager" && (
+              <div className="flex items-center gap-2 text-[13px]" onClick={(e) => e.stopPropagation()}>
+                WhatsApp Alerts <ManagerAlertsToggle userId={u.id} enabled={u.whatsapp_new_booking_alerts !== false} name={u.full_name} />
+              </div>
+            )}
+            {userActions(u)}
+          </div>
+        )}
         isLoading={isLoading}
         data={data?.data || []}
         error={usersError}
@@ -286,7 +366,7 @@ export default function AdminUsersPage() {
           ...(role === "" || role === "manager"
             ? [
                 {
-                  header: "WhatsApp Alerts",
+                  header: "Alerts",
                   accessor: (u: User) =>
                     u.role === "manager" ? (
                       <ManagerAlertsToggle userId={u.id} enabled={u.whatsapp_new_booking_alerts !== false} name={u.full_name} />
@@ -296,74 +376,7 @@ export default function AdminUsersPage() {
                 },
               ]
             : []),
-          {
-            header: "",
-            accessor: (u) => (
-              <div className="flex justify-end gap-2 whitespace-nowrap" onClick={(e) => e.stopPropagation()}>
-                <Button size="sm" variant="outline" onClick={() => openEdit(u)}>
-                  <Pencil className="h-3.5 w-3.5" /> Edit
-                </Button>
-                {u.role === "captain" && (
-                  <Link
-                    to={`/admin/captain-salary?captain=${u.id}&tab=terms`}
-                    className="inline-flex items-center justify-center gap-1.5 rounded-full border border-gray-300 bg-white px-3 py-1.5 text-sm font-medium text-[var(--color-text-primary)] transition-all hover:border-[var(--color-primary)] hover:text-[var(--color-primary)]"
-                  >
-                    <Banknote className="h-3.5 w-3.5" /> Pay Terms
-                  </Link>
-                )}
-                {u.role === "captain" && <UnblockCaptainButton captainId={u.id} captainName={u.full_name} />}
-                {u.role !== "customer" && u.id !== me?.id && (
-                  <Button size="sm" variant="outline" onClick={() => setResetFor(u)}>
-                    <KeyRound className="h-3.5 w-3.5" /> Reset Password
-                  </Button>
-                )}
-                {u.id === me?.id ? null : u.status !== "suspended" ? (
-                  <Button
-                    size="sm"
-                    variant="outline"
-                    isLoading={suspendMutation.isPending && suspendMutation.variables === u.id}
-                    onClick={async () => {
-                      if (
-                        await confirm({
-                          title: `Suspend ${u.full_name}?`,
-                          message: "They're signed out on every device and can't log in until reactivated.",
-                          tone: "danger",
-                          confirmLabel: "Suspend",
-                        })
-                      )
-                        suspendMutation.mutate(u.id);
-                    }}
-                  >
-                    <UserX className="h-3.5 w-3.5" /> Suspend
-                  </Button>
-                ) : (
-                  <Button
-                    size="sm"
-                    variant="outline"
-                    isLoading={reactivateMutation.isPending && reactivateMutation.variables === u.id}
-                    onClick={() => reactivateMutation.mutate(u.id)}
-                  >
-                    <RotateCcw className="h-3.5 w-3.5" /> Reactivate
-                  </Button>
-                )}
-                {u.id !== me?.id && (
-                  <Button
-                    size="sm"
-                    variant="ghost"
-                    aria-label={`Delete ${u.full_name}`}
-                    title="Delete account"
-                    isLoading={deleteMutation.isPending && deleteMutation.variables === u.id}
-                    onClick={async () => {
-                      if (await confirm({ title: `Delete ${u.full_name}?`, message: "This cannot be undone.", tone: "danger", confirmLabel: "Delete" }))
-                        deleteMutation.mutate(u.id);
-                    }}
-                  >
-                    <Trash2 className="h-3.5 w-3.5 text-[var(--color-error)]" />
-                  </Button>
-                )}
-              </div>
-            ),
-          },
+          { header: "", accessor: (u) => userActions(u) },
         ]}
       />
 
