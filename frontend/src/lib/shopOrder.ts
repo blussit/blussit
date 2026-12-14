@@ -10,6 +10,14 @@ export const whenIst = (iso: string) => parse(iso).toLocaleString("en-IN", { day
 /** "Sat, 20 Dec" for a date-only value (expected delivery) or a timestamp. */
 export const dayIst = (iso: string) => (iso.length === 10 ? new Date(`${iso}T12:00:00+05:30`) : parse(iso)).toLocaleDateString("en-IN", { weekday: "short", day: "numeric", month: "short", timeZone: IST });
 
+/** The delivery promise shown at checkout: 4 to 5 days from today, as dates ("18 - 19 Dec"). The order page shows the courier's own date once it is booked. */
+export const DELIVERY_DAYS = [4, 5] as const;
+export const deliveryWindow = (now = Date.now()) => {
+  const [from, to] = DELIVERY_DAYS.map((d) => new Date(now + d * 86_400_000).toLocaleDateString("en-IN", { day: "numeric", month: "short", timeZone: IST }));
+  const [fromDay, fromMonth] = from.split(" ");
+  return fromMonth === to.split(" ")[1] ? `${fromDay} – ${to}` : `${from} – ${to}`;
+};
+
 export const PAYMENT_LABEL: Record<string, string> = { pending: "Waiting For Payment", paid: "Paid", cod_pending: "Pay When It Arrives", cod_collected: "Paid", refunded: "Refunded" };
 
 /** The plain-words headline and sentence at the top of an order. */

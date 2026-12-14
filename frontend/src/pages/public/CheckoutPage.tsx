@@ -2,7 +2,8 @@ import { lazy, Suspense, useEffect, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { Helmet } from "react-helmet-async";
-import { ArrowLeft, BadgePercent, Banknote, CreditCard, ShieldCheck } from "lucide-react";
+import { ArrowLeft, BadgePercent, Banknote, CreditCard, ShieldCheck, Truck } from "lucide-react";
+import { deliveryWindow } from "../../lib/shopOrder";
 import { CheckoutLogin } from "../../components/shop/checkout/CheckoutLogin";
 import { ProductPanel, ProductStrip } from "../../components/shop/checkout/AddMoreProducts";
 import { CouponStrip } from "../../components/shop/checkout/CouponStrip";
@@ -205,18 +206,24 @@ export default function CheckoutPage() {
   );
 
   const payment = (
-    <section aria-label="Payment" className="rounded-[20px] border bg-white p-4" style={{ borderColor: RULE }}>
-      <h2 className="text-[15px] font-bold">Payment Method</h2>
-      <div className="mt-3 grid gap-3 sm:grid-cols-2" role="radiogroup" aria-label="Payment method">
+    <section aria-label="Payment" className="rounded-[20px] border bg-white p-3.5" style={{ borderColor: RULE }}>
+      <h2 className="text-[14px] font-bold">Payment Method</h2>
+      <div className="mt-2 grid gap-2 sm:grid-cols-2" role="radiogroup" aria-label="Payment method">
         {([["online", "Pay Online", "UPI, cards and netbanking", CreditCard], ...(codOffered ? [["cod", "Cash On Delivery", settings!.cod_fee ? `Pay when it arrives (+${INR(settings!.cod_fee)})` : "Pay when it arrives", Banknote]] : [])] as [Method, string, string, typeof CreditCard][]).map(([m, name, sub, Icon]) => (
-          <label key={m} className="flex cursor-pointer items-center gap-3 rounded-2xl border-2 p-3.5" style={{ borderColor: method === m ? NAVY : RULE, backgroundColor: method === m ? IVORY : "#fff" }}>
-            <input type="radio" name="pay" checked={method === m} onChange={() => setMethod(m)} className="h-4 w-4 shrink-0 accent-[#0F1A3A]" />
-            <Icon className="h-5 w-5 shrink-0" aria-hidden="true" />
-            <span className="min-w-0"><b className="block text-[14.5px]">{name}</b><span className="text-[12.5px]" style={{ color: MUTED }}>{sub}</span></span>
+          <label key={m} className="flex min-h-[48px] cursor-pointer items-center gap-2.5 rounded-xl border px-3 py-2" style={{ borderColor: method === m ? NAVY : RULE, backgroundColor: method === m ? IVORY : "#fff" }}>
+            <input type="radio" name="pay" checked={method === m} onChange={() => setMethod(m)} className="h-3.5 w-3.5 shrink-0 accent-[#0F1A3A]" />
+            <Icon className="h-4 w-4 shrink-0" aria-hidden="true" />
+            <span className="min-w-0 leading-tight"><b className="block text-[13px]">{name}</b><span className="text-[11.5px]" style={{ color: MUTED }}>{sub}</span></span>
           </label>
         ))}
       </div>
-      {settings?.cod_enabled && q?.cod_available === false && <p className="mt-2 text-[12.5px]" style={{ color: MUTED }}>Cash on delivery isn't available at {d.active?.pincode}.</p>}
+      {settings?.cod_enabled && q?.cod_available === false && <p className="mt-2 text-[12px]" style={{ color: MUTED }}>Cash on delivery isn't available at {d.active?.pincode}.</p>}
+      {!q?.delivery_error && (
+        <p className="mt-2.5 flex items-center gap-2 text-[12.5px]" data-testid="expected-delivery">
+          <Truck className="h-4 w-4 shrink-0 text-[#15803D]" aria-hidden="true" />
+          <span>Expected Delivery: <b>{deliveryWindow()}</b> <span style={{ color: MUTED }}>(4–5 Days)</span></span>
+        </p>
+      )}
     </section>
   );
 
