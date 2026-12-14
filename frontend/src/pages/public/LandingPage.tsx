@@ -19,8 +19,8 @@ import { useAuth } from "../../context/AuthContext";
 import { scrollToSection } from "../../lib/sections";
 
 /**
- * The home page: hero → services → products (with how it works) → plans (two banners, each
- * its own page) → video reviews → written reviews → FAQ. The navbar jumps to these sections
+ * The home page: hero → services → the car-care shelf → plans (two photo cards, each
+ * opening its own page) → video reviews → written reviews → FAQ. The navbar jumps to these sections
  * (lib/sections.ts); /services, /plans and the other search-landing pages
  * (pages/public/seo) cover the same ground in depth.
  */

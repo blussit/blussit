@@ -74,6 +74,15 @@ function Defs({ u }: { u: string }) {
 type Cap = "screw" | "trigger" | "pump" | "flip";
 type Label = { name: string; size: string; accent?: string; dark?: boolean };
 
+/** A product name as at most two label lines, split where the longer line is shortest. A trailing pack size is dropped (the label states it). */
+function labelLines(name: string): string[] {
+  const words = name.replace(/\s*\d+(\.\d+)?\s*(ml|l|g|kg)$/i, "").split(" ");
+  if (words.length < 2) return words;
+  const splits = words.slice(1).map((_, i) => [words.slice(0, i + 1).join(" "), words.slice(i + 1).join(" ")]);
+  const longest = (l: string[]) => Math.max(...l.map((x) => x.length));
+  return splits.reduce((best, l) => (longest(l) < longest(best) ? l : best));
+}
+
 /** One bottle standing with its base centred on (cx, base). */
 function Bottle({ u, cx, base, w, h, pal, cap, label, capPal = "black" }: { u: string; cx: number; base: number; w: number; h: number; pal: Pal; cap: Cap; label: Label; capPal?: Pal }) {
   const x = cx - w / 2;
@@ -95,6 +104,8 @@ function Bottle({ u, cx, base, w, h, pal, cap, label, capPal = "black" }: { u: s
   const ink = label.dark ? "#fff" : "#0E1A33";
   const labelFill = label.dark ? "#10192F" : "#F6F8FC";
   const fs = Math.max(6, w * 0.14);
+  const lines = labelLines(label.name);
+  const nameSize = Math.min(fs * 0.95, (w * 0.82) / (Math.max(...lines.map((l) => l.length)) * 0.56));
   return (
     <g>
       <ellipse cx={cx + 3} cy={base + 1} rx={w * 0.72} ry={Math.max(4, w * 0.13)} fill={`url(#${u}-contact)`} />
@@ -145,14 +156,11 @@ function Bottle({ u, cx, base, w, h, pal, cap, label, capPal = "black" }: { u: s
       <text x={cx} y={ly + lh * 0.3} textAnchor="middle" fontSize={fs * 0.82} fontWeight={800} letterSpacing={fs * 0.06} fill={ink} fontFamily="Sora, Inter, sans-serif">
         BLUSSIT
       </text>
-      <text x={cx} y={ly + lh * 0.52} textAnchor="middle" fontSize={fs * 0.95} fontWeight={700} fill={ink} fontFamily="Inter, sans-serif">
-        {label.name.split(" ")[0]}
-      </text>
-      {label.name.split(" ").length > 1 && (
-        <text x={cx} y={ly + lh * 0.7} textAnchor="middle" fontSize={fs * 0.95} fontWeight={700} fill={ink} fontFamily="Inter, sans-serif">
-          {label.name.split(" ").slice(1).join(" ")}
+      {lines.map((line, i) => (
+        <text key={i} x={cx} y={ly + lh * (0.52 + i * 0.18)} textAnchor="middle" fontSize={nameSize} fontWeight={700} fill={ink} fontFamily="Inter, sans-serif">
+          {line}
         </text>
-      )}
+      ))}
       <text x={cx} y={ly + lh * 0.88} textAnchor="middle" fontSize={fs * 0.55} fontWeight={600} fill={ink} fillOpacity="0.7" fontFamily="Inter, sans-serif">
         {label.size}
       </text>

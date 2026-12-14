@@ -82,6 +82,12 @@ export function useMonthlyFromPrice(): number | null {
   return prices.length ? Math.min(...prices) : null;
 }
 
+/** The society plan's starting price per car, from the server. */
+export function useSocietyFromPrice(): number {
+  const info = useQuery({ queryKey: ["society-pitch"], queryFn: societyLeadApi.info, staleTime: 10 * 60 * 1000, retry: false });
+  return info.data?.from_price ?? FALLBACK_SOCIETY_FROM;
+}
+
 /** Car-type chips, then one card per monthly plan priced for that car. */
 export function MonthlyPlanPicker({ id = "monthly-plans" }: { id?: string }) {
   const navigate = useNavigate();
@@ -320,8 +326,7 @@ export function CustomPlanStrip({ other }: { other?: { to: string; label: string
 /** Society Plans: one card with the from-price, three lines and the request form. */
 export function SocietyPlanCard() {
   const [open, setOpen] = useState(false);
-  const info = useQuery({ queryKey: ["society-pitch"], queryFn: societyLeadApi.info, staleTime: 10 * 60 * 1000, retry: false });
-  const from = info.data?.from_price ?? FALLBACK_SOCIETY_FROM;
+  const from = useSocietyFromPrice();
   return (
     <div id="society" className={`${CARD} max-w-xl scroll-mt-24 p-5 sm:p-7`} data-testid="society-plan-card">
       <span className="inline-flex items-center gap-1.5 rounded-full bg-[#EEF4FF] px-3 py-1 text-[12px] font-bold uppercase tracking-[0.06em]" style={{ color: BLUE }}>
@@ -358,8 +363,7 @@ export function SocietyPlanCard() {
 /** The /plans overview: three plain options, each with its own button. */
 export function PlanOptions() {
   const from = useMonthlyFromPrice();
-  const societyInfo = useQuery({ queryKey: ["society-pitch"], queryFn: societyLeadApi.info, staleTime: 10 * 60 * 1000, retry: false });
-  const societyFrom = societyInfo.data?.from_price ?? FALLBACK_SOCIETY_FROM;
+  const societyFrom = useSocietyFromPrice();
   const [enquiry, setEnquiry] = useState(false);
   const { user } = useAuth();
   const cards: { title: string; price: ReactNode; text: string; Icon: typeof CarFront; action: ReactNode }[] = [
