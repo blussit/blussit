@@ -87,7 +87,7 @@ class PayTermsUpdate(PayTermsIn):
 
 
 class PaymentCreate(_Strip):
-    kind: Literal["salary", "commission", "petrol", "advance", "other"] = "salary"
+    kind: Literal["salary", "commission", "petrol", "advance", "other", "allowance"] = "salary"
     method: Literal["cash", "upi", "bank", "other"] = "cash"
     amount_paise: int = Field(gt=0, le=MAX_PAYMENT_PAISE)
     paid_on: Optional[str] = Field(default=None, pattern=DAY_PATTERN, validation_alias=AliasChoices("paid_on", "date"))

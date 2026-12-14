@@ -325,7 +325,7 @@ export interface PayrollMe {
   invoices?: PayrollInvoice[];
 }
 
-export type PaymentKind = "salary" | "commission" | "petrol" | "advance" | "other";
+export type PaymentKind = "salary" | "commission" | "petrol" | "advance" | "other" | "allowance";
 export type PaymentMethod = "cash" | "upi" | "bank" | "other";
 
 export interface PaymentInput {
@@ -400,7 +400,7 @@ export interface NewCaptainPay {
   kit?: { provided: boolean; items: KitItem[] };
 }
 
-export type InvoiceKind = "salary" | "commission" | "petrol" | "advance" | "other";
+export type InvoiceKind = "salary" | "commission" | "petrol" | "advance" | "other" | "allowance";
 export type InvoiceStatus = "paid" | "void";
 
 export interface InvoiceLine {
@@ -444,6 +444,7 @@ export interface PayrollInvoice {
   period_to?: string | null;
   gross_paise: number;
   previously_paid_paise: number;
+  recovered_paise?: number;
   due_paise: number;
   paid_paise: number;
   adjustment_paise: number;
@@ -520,6 +521,10 @@ export interface PayPreview {
   lines: InvoiceLine[];
   gross_paise: number;
   due_paise: number;
+  /** Already paid ahead or deducted: comes off this payment. */
+  recovered_paise?: number;
+  /** commission: everything owed to the captain right now. */
+  owed_paise?: number;
   can_pay: boolean;
   default_amount_paise: number;
   warnings: string[];

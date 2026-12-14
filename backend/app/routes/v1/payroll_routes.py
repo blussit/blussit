@@ -58,7 +58,7 @@ async def my_invoices(
 @router.get("/invoices")
 async def list_invoices(
     center_id: str | None = Query(None, max_length=40), captain_id: str | None = Query(None, max_length=40),
-    kind: str | None = Query(None, pattern=r"^(salary|commission|petrol|advance|other)$"),
+    kind: str | None = Query(None, pattern=r"^(salary|commission|petrol|advance|other|allowance)$"),
     status: str | None = Query(None, pattern=r"^(paid|void)$"),
     date_from: str | None = Query(None, alias="from", pattern=r"^\d{4}-\d{2}-\d{2}$"),
     date_to: str | None = Query(None, alias="to", pattern=r"^\d{4}-\d{2}-\d{2}$"),

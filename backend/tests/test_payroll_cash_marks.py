@@ -40,9 +40,9 @@ async def test_a_booking_paid_by_a_plain_payment_can_be_marked_paid_without_payi
         assert r.status_code == 200, r.text
         assert await dues(db, s["cap"]["id"]) == 0
         assert {r["payment_state"] for r in (await commissions(c, s)).values()} == {"unpaid"}
-        # The pay screen warns instead of quietly offering to pay twice.
+        # The pay screen nets it off instead of offering to pay twice.
         pv = (await preview(c, s, kind="commission", from_date=today(), to_date=today())).json()["data"]
-        assert any("nothing due" in w for w in pv["warnings"])
+        assert pv["due_paise"] == 0 and pv["recovered_paise"] == total and any("not handed over again" in w for w in pv["warnings"])
 
         ledger_before = len(await ledger(db, s["cap"]["id"]))
         r = await c.post(f"{API}/captains/{s['cap']['id']}/commissions/mark-paid", json={"booking_ids": [str(b1["_id"]), str(b2["_id"])], "reason": "Paid by advance"}, headers=s["mgr"]["h"])

@@ -1,14 +1,14 @@
 import { useState } from "react";
 import { useMutation, useQuery } from "@tanstack/react-query";
-import { CalendarCheck, FileText, HandCoins, PackageCheck, Plus, Wallet } from "lucide-react";
+import { CalendarCheck, Coins, Fuel, HandCoins, Minus, PackageCheck, Wallet } from "lucide-react";
 import { Button, ErrorState, Input, Modal } from "../ui";
 import { payrollApi, type PayrollCaptainDetail, type PayrollStatement } from "../../api/payroll";
 import { getErrorMessage } from "../../lib/api-client";
 import { cleanAmountInput, rupeesText, toPaise } from "../../lib/paise";
 import { CommissionsTab } from "./CommissionsTab";
 import { DepositKitTab } from "./DepositKitTab";
-import { AdjustmentModal, RecordPaymentModal } from "./PaymentModals";
-import { CashFromCaptainCard } from "./CashFromCaptain";
+import { AllowanceModal, DeductModal } from "./PaymentModals";
+import { CashFromCaptainCard, ReceiveCashModal } from "./CashFromCaptain";
 import { OwedBreakdownCard } from "./OwedBreakdown";
 import { PayWizard } from "./PayWizard";
 import { PaymentsTab } from "./PaymentsTab";
@@ -51,7 +51,9 @@ export function PayPanel({ captainId, month, onMonthChange, tab, onTab }: { capt
         </Banner>
       )}
 
-      <TabStrip tabs={PAY_TABS.map((t) => ({ ...t, badge: t.key === "commissions" && detail.pending_commissions > 0 }))} value={tab} onChange={onTab} />
+      <div className="[&_[role=tab]]:flex-1 [&_[role=tab]]:justify-center [&_[role=tab]]:px-0.5 [&_[role=tab]]:text-[13px] sm:[&_[role=tab]]:flex-none sm:[&_[role=tab]]:px-3 sm:[&_[role=tab]]:text-sm">
+        <TabStrip tabs={PAY_TABS.map((t) => ({ ...t, badge: t.key === "commissions" && detail.pending_commissions > 0 }))} value={tab} onChange={onTab} />
+      </div>
 
       {tab === "summary" && <SummaryTab detail={detail} month={month} statement={statementQuery} onGo={onTab} />}
       {tab === "commissions" && <CommissionsTab detail={detail} month={month} />}
@@ -73,39 +75,39 @@ type StatementQuery = ReturnType<typeof useQuery<PayrollStatement>>;
 
 function SummaryTab({ detail, month, statement, onGo }: { detail: PayrollCaptainDetail; month: string; statement: StatementQuery; onGo: (t: PayTab) => void }) {
   const [paying, setPaying] = useState(false);
-  const [other, setOther] = useState(false);
-  const [adjusting, setAdjusting] = useState(false);
+  const [taking, setTaking] = useState(false);
+  const [allowing, setAllowing] = useState(false);
+  const [deducting, setDeducting] = useState(false);
   const [finalizing, setFinalizing] = useState(false);
   const s = statement.data;
+  const cash = useQuery({ queryKey: ["payroll-cash", detail.id], queryFn: () => payrollApi.cash(detail.id) }).data;
+  const held = cash?.held_paise || 0;
+  const basis = detail.pay.basis;
+  // Salary is added to what is owed when the month is paid, so say it is waiting.
+  const salaryWaiting = basis === "salary" && s?.salary && !s.salary.finalized ? s.salary.computed_paise : 0;
+  const salaryStale = !!s?.salary?.finalized && s.salary.finalized_paise != null && s.salary.finalized_paise !== s.salary.computed_paise;
 
   return (
     <div className="space-y-4">
       <div className="rounded-2xl border border-gray-100 p-4" data-testid="pay-hero">
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div>
-            <p className="text-xs font-semibold uppercase tracking-wide text-[var(--color-text-secondary)]">{detail.dues_paise < 0 ? "Paid Ahead" : "To Pay The Captain Now"}</p>
-            <Dues paise={Math.abs(detail.dues_paise)} className="text-2xl" />
-            <p className="mt-0.5 text-xs text-[var(--color-text-secondary)]">
-              {detail.dues_paise > 0 ? "Everything earned so far, minus what has been paid." : detail.dues_paise < 0 ? "Recovered from the next payment." : "Nothing is due right now."}
-            </p>
-          </div>
-          <Button onClick={() => setPaying(true)}>
-            <HandCoins className="h-4 w-4" /> {detail.dues_paise > 0 ? `Pay ${rupeesText(detail.dues_paise)}` : "Pay"}
-          </Button>
-        </div>
-        <div className="mt-3 flex flex-wrap gap-2 border-t border-gray-100 pt-3">
-          <Button size="sm" variant="outline" onClick={() => setAdjusting(true)}>
-            <Plus className="h-4 w-4" /> Add Or Take Money
-          </Button>
-          <Button size="sm" variant="outline" onClick={() => setOther(true)}>
-            Give Advance Or Other
-          </Button>
+        <p className="text-[13px] font-semibold text-[var(--color-text-secondary)]">{detail.dues_paise < 0 ? "Paid Ahead" : "Owed To Captain"}</p>
+        <Dues paise={Math.abs(detail.dues_paise)} className="text-2xl" />
+        <p className="mt-0.5 text-xs text-[var(--color-text-secondary)]">
+          {detail.dues_paise < 0 ? "Comes off the next payment." : salaryWaiting > 0 ? `Plus ${rupeesText(salaryWaiting)} salary for ${monthLabel(month)}, added when you pay it.` : detail.dues_paise ? "After deductions and money already paid." : "Nothing is owed right now."}
+        </p>
+        <Button className="mt-3 w-full" onClick={() => (basis === "legacy" ? onGo("terms") : setPaying(true))}>
+          <HandCoins className="h-4 w-4" /> {basis === "legacy" ? "Set Pay Terms" : basis === "commission" ? "Pay Commission" : "Pay Salary"}
+        </Button>
+        <div className="mt-2 grid grid-cols-3 gap-2">
+          <ActionButton icon={Coins} label="Take Cash" note={held > 0 ? rupeesText(held) : "None"} disabled={held <= 0} onClick={() => setTaking(true)} />
+          <ActionButton icon={Fuel} label="Pay Allowance" note="Expense" onClick={() => setAllowing(true)} />
+          <ActionButton icon={Minus} label="Deduct Amount" note="From Pay" onClick={() => setDeducting(true)} />
         </div>
       </div>
 
-      <OwedBreakdownCard captainId={detail.id} />
-
       <CashFromCaptainCard captainId={detail.id} />
+
+      <OwedBreakdownCard captainId={detail.id} />
 
       {statement.isLoading ? (
         <SkeletonRows rows={2} />
@@ -121,13 +123,6 @@ function SummaryTab({ detail, month, statement, onGo }: { detail: PayrollCaptain
               <span className="font-mono-num">{rupeesText(s.paid_paise)}</span>
             </Fact>
           </div>
-          {detail.dues_paise < 0 && (
-            <Banner tone="warning">
-              {detail.pay.basis === "commission"
-                ? "A booking was reduced or reversed after this captain was paid, or an advance was given. The amount is recovered from the next payment."
-                : "This captain has been paid more than earned (an advance or a reversal). It is recovered from the next payment."}
-            </Banner>
-          )}
 
           <div className="rounded-2xl border border-gray-100 p-4">
             <p className="mb-2 text-sm font-semibold text-[var(--color-text-primary)]">How {monthLabel(month)} Adds Up</p>
@@ -154,10 +149,11 @@ function SummaryTab({ detail, month, statement, onGo }: { detail: PayrollCaptain
                 <Row label="Worked Out From Attendance" value={rupeesText(s.salary.computed_paise)} />
                 {s.salary.finalized && s.salary.finalized_paise != null && <Row label="Finalized Amount" value={rupeesText(s.salary.finalized_paise)} strong />}
               </dl>
-              {!s.salary.finalized && <p className="mt-2 text-xs text-[var(--color-text-secondary)]">Not added to what the captain is owed yet — paying the month does it for you, or add it now.</p>}
-              <Button size="sm" variant="outline" className="mt-2" onClick={() => setFinalizing(true)}>
-                <FileText className="h-4 w-4" /> {s.salary.finalized ? "Change This Month's Salary" : "Add This Month's Salary"}
-              </Button>
+              {salaryStale && (
+                <button type="button" className="mt-2 text-sm font-semibold text-[#0A66F0] hover:underline" onClick={() => setFinalizing(true)}>
+                  Attendance Changed — Update This Month's Salary
+                </button>
+              )}
             </div>
           )}
 
@@ -194,11 +190,27 @@ function SummaryTab({ detail, month, statement, onGo }: { detail: PayrollCaptain
         </span>
       </div>
 
-      <PayWizard captain={detail} open={paying} onClose={() => setPaying(false)} onOther={() => { setPaying(false); setOther(true); }} />
-      <RecordPaymentModal captain={detail} open={other} onClose={() => setOther(false)} />
-      <AdjustmentModal captain={detail} open={adjusting} onClose={() => setAdjusting(false)} />
+      <PayWizard captain={detail} open={paying} onClose={() => setPaying(false)} />
+      <ReceiveCashModal captainId={detail.id} captainName={detail.full_name} heldPaise={held} open={taking} onClose={() => setTaking(false)} />
+      <AllowanceModal captain={detail} open={allowing} onClose={() => setAllowing(false)} />
+      <DeductModal captain={detail} open={deducting} onClose={() => setDeducting(false)} />
       <FinalizeModal captainId={detail.id} month={month} computed={statement.data?.salary?.computed_paise} open={finalizing} onClose={() => setFinalizing(false)} />
     </div>
+  );
+}
+
+function ActionButton({ icon: Icon, label, note, disabled, onClick }: { icon: typeof Coins; label: string; note: string; disabled?: boolean; onClick: () => void }) {
+  return (
+    <button
+      type="button"
+      disabled={disabled}
+      onClick={onClick}
+      className="flex min-h-[72px] flex-col items-center justify-center gap-1 rounded-xl border border-[#E4E9F1] bg-white px-1 py-2 text-center hover:border-[#0A66F0] disabled:opacity-50 disabled:hover:border-[#E4E9F1]"
+    >
+      <Icon className="h-4 w-4 text-[#0A66F0]" aria-hidden="true" />
+      <span className="text-[12.5px] font-semibold leading-tight text-[var(--color-text-primary)]">{label}</span>
+      <span className="text-[11px] text-[var(--color-text-secondary)]">{note}</span>
+    </button>
   );
 }
 

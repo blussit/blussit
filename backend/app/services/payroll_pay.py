@@ -191,6 +191,7 @@ class PayMixin(InvoiceCore):
             return {
                 "lines": [{"type": "payment", "label": (payload.note or label)[:120], "amount_paise": amount}],
                 "gross_paise": amount, "due_paise": amount, "settle": [], "adjust": "none",
+                "earn_paise": amount if payload.kind == "allowance" else 0,
             }
 
         invoice, row, duplicate = await self.create_payment_invoice(
@@ -233,6 +234,14 @@ class PayMixin(InvoiceCore):
                     await self.undo_receipt_in(s, receipt, reason, who, post_wallet=False)
             if orig.get("invoice_id"):
                 await self.void_invoice_in(s, orig, reason, who)
+            if orig.get("payment_kind") == "allowance":
+                # The allowance was earned by this very payment: cancelling it takes both back.
+                await self.post({
+                    "captain_id": orig["captain_id"], "service_center_id": center_id, "kind": "allowance", "amount_paise": int(orig["amount_paise"]),
+                    "source": "allowance_payment", "key": f"earnvoid:{ledger_id}", "invoice_id": orig.get("invoice_id"),
+                    "invoice_number": orig.get("invoice_number"), "note": f"Payment voided: {reason}"[:300],
+                    "actor_id": who["id"], "actor_name": who["name"], "actor_role": who["role"],
+                }, session=s)
             return await self.post({
                 "captain_id": orig["captain_id"], "service_center_id": center_id, "kind": "payout_void", "payment_kind": orig.get("payment_kind"),
                 "amount_paise": -int(orig["amount_paise"]), "voids": ledger_id, "note": reason, "key": key, "finance_impact": orig.get("finance_impact", False),

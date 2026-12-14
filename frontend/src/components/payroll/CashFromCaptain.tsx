@@ -10,18 +10,19 @@ import { SkeletonRows } from "./payrollUi";
 import { usePayrollWrite } from "./usePayrollWrite";
 
 /**
- * "Cash With Captain": what he took from customers at the door and has not
- * handed in yet, with one button to record that he did. Used on the captain's
- * Summary; the same dialog is used from a single booking.
+ * "Cash With Captain": what was taken from customers at the door and not handed
+ * in yet, and the recent handovers (with Undo). "Take Cash" on the Summary opens
+ * ReceiveCashModal; the same dialog is used from a single booking.
  */
 export function CashFromCaptainCard({ captainId }: { captainId: string }) {
-  const [receiving, setReceiving] = useState(false);
   const [undoing, setUndoing] = useState<CashReceipt | null>(null);
   const query = useQuery({ queryKey: ["payroll-cash", captainId], queryFn: () => payrollApi.cash(captainId) });
   if (query.isLoading) return <SkeletonRows rows={2} />;
   if (query.isError || !query.data) return <ErrorState message="Couldn't load the cash this captain holds." busy={query.isFetching} onRetry={() => void query.refetch()} />;
   const cash = query.data;
   const receipts = cash.receipts.filter((r) => r.kind === "received").slice(0, 4);
+  // Nothing held and nothing to undo: the card has nothing to say (Take Cash above is already greyed out).
+  if (!cash.held_paise && !receipts.length) return null;
 
   return (
     <div className="rounded-2xl border border-gray-100 p-4" data-testid="cash-with-captain">
@@ -32,12 +33,9 @@ export function CashFromCaptainCard({ captainId }: { captainId: string }) {
           </p>
           <p className="mt-0.5 font-mono-num text-xl font-bold text-[var(--color-text-primary)]">{rupeesText(cash.held_paise)}</p>
           <p className="text-xs text-[var(--color-text-secondary)]">
-            {cash.held_paise > 0 ? `Taken from customers across ${cash.bookings.length} ${cash.bookings.length === 1 ? "booking" : "bookings"}, not handed in yet.` : "He has handed in all the cash he took."}
+            {cash.held_paise > 0 ? `Taken from customers across ${cash.bookings.length} ${cash.bookings.length === 1 ? "booking" : "bookings"}, not handed in yet.` : "All the cash taken has been handed in."}
           </p>
         </div>
-        <Button size="sm" disabled={cash.held_paise <= 0} onClick={() => setReceiving(true)}>
-          <Coins className="h-4 w-4" /> Cash Received From Captain
-        </Button>
       </div>
       {receipts.length > 0 && (
         <ul className="mt-3 divide-y divide-gray-100 rounded-xl border border-gray-100 text-sm">
@@ -59,7 +57,6 @@ export function CashFromCaptainCard({ captainId }: { captainId: string }) {
           ))}
         </ul>
       )}
-      <ReceiveCashModal captainId={captainId} captainName={cash.captain_name || "The captain"} heldPaise={cash.held_paise} open={receiving} onClose={() => setReceiving(false)} />
       <UndoReceiptModal receipt={undoing} onClose={() => setUndoing(null)} />
     </div>
   );
@@ -72,7 +69,7 @@ export function ReceiveCashModal({
   captainId: string; captainName: string; heldPaise: number; bookingId?: string; bookingNumber?: string; open: boolean; onClose: () => void;
 }) {
   return (
-    <Modal open={open} onClose={onClose} title={bookingNumber ? `Cash Received — ${bookingNumber}` : `Cash Received From ${captainName}`}>
+    <Modal open={open} onClose={onClose} title={bookingNumber ? `Take Cash — ${bookingNumber}` : `Take Cash — ${captainName}`}>
       <ReceiveForm captainId={captainId} heldPaise={heldPaise} bookingId={bookingId} onClose={onClose} />
     </Modal>
   );
@@ -102,13 +99,13 @@ function ReceiveForm({ captainId, heldPaise, bookingId, onClose }: { captainId: 
         e.preventDefault();
         setError("");
         if (paise <= 0) return setError("Enter the amount in whole rupees.");
-        if (paise > heldPaise) return setError(`He holds only ${rupeesText(heldPaise)}${bookingId ? " for this booking" : ""}.`);
+        if (paise > heldPaise) return setError(`Only ${rupeesText(heldPaise)} is held${bookingId ? " for this booking" : ""}.`);
         if (!mutation.isPending) mutation.mutate();
       }}
     >
       <p className="text-sm text-[var(--color-text-secondary)]">
-        He holds <span className="font-mono-num font-semibold text-[var(--color-text-primary)]">{rupeesText(heldPaise)}</span>
-        {bookingId ? " from this booking" : ""}. Record what he actually handed over{bookingId ? "" : " — the oldest bookings are marked as handed in first"}. You can undo it.
+        Held: <span className="font-mono-num font-semibold text-[var(--color-text-primary)]">{rupeesText(heldPaise)}</span>
+        {bookingId ? " from this booking" : ""}. Record what was actually handed over{bookingId ? "" : " — the oldest bookings are marked as handed in first"}. You can undo it.
       </p>
       <Input label="Amount Received (₹)" inputMode="numeric" value={amount} onChange={(e) => setAmount(cleanAmountInput(e.target.value))} autoFocus />
       <Input label="Note (Optional)" maxLength={200} value={note} onChange={(e) => setNote(e.target.value)} placeholder="Evening handover" />

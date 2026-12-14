@@ -1918,6 +1918,17 @@ Existing routes extended: `POST /auth/staff` (captain pay terms, deposit, kit), 
 
 ### 7.14 Invoices and settlements for captain pay (design 2026-11-23)
 
+**Current rules (2026-12-14) — these override anything below that differs.** A captain's Pay tab has exactly four actions:
+
+| Action | What it does |
+|---|---|
+| Pay Salary / Pay Commission | The invoice flow. **Never hands over more than is owed overall**: money already paid ahead, an advance or a deduction comes off it (`_already_had` in `payroll_invoices.py`: `due = min(items, max(0, owed))`, `owed` includes the month's salary not yet posted). Stored as `recovered_paise` on the invoice; a salary month counts `paid + recovered` as settled; a commission booking is settled in full. |
+| Take Cash | `cash-received`, as before. |
+| Pay Allowance | `payments` with `kind: "allowance"`: the payout **and** an `allowance` earning (`source: allowance_payment`) in one transaction, so it changes nothing else owed; left out of the salary month; voiding it reverses both. |
+| Deduct Amount | `adjustments` with `kind: "deduction"`; comes off the next payment. |
+
+The UI no longer offers advance / petrol / other payments, bonuses, "Mark Paid" (except the banner when bookings read unpaid but nothing is owed) or "Already Paid"; the API still accepts them and old rows display as before.
+
 **Status:** designed here first (founder request 2026-11-23), then built (backend `payroll_invoices.py`, `payroll_service` reads, routes under `/payroll`; frontend Pay wizard, Invoices tab/section, invoice document page, My Pay). Amounts are **gross** (no tax), integer **paise**, days IST. Extends §7.13; where the two disagree, this section wins.
 
 #### A. Founder decisions built here
@@ -2464,6 +2475,7 @@ system and is updated with every change.** When you change the project:
 
 | Date | Change |
 |---|---|
+| 2026-12-14 | **Captain pay: four actions, one balance** (see §7.14): Pay Salary/Commission, Take Cash, Pay Allowance, Deduct Amount. Payments now net off advances and deductions (they did not come off commission payments, or later salary months). The booking's captain money box uses the same words. |
 | 2026-12-14 | **One captain screen for manager and admin.** `components/team/`: `CaptainsPage` (list; `/manager/captains` and new `/admin/captains`), `AddCaptainModal`, `CaptainProfileModal` with tabs Overview (stats, live location, reset password, suspend, unblock), Pay (`payroll/PayPanel`: Summary, Commissions, Payments, Terms), Attendance (leave requests, month calendar, check-ins), Jobs, KYC. The Salary page opens the same profile on Pay (old `?captain=&tab=` links still work). Admin → Users links a captain to the profile instead of repeating the actions. |
 | 2026-12-14 | **Phone layout of the staff panels.** `shared/Filters`: on a phone a search box and a Filters button (count badge), fields open on demand; inline from `sm` up (bookings, users, captains, salary, audit logs, complaints, reviews, shop products). `DataTable` shows cards below `md` by default. Page description lines are hidden on phones (`staffTheme.css`; `data-keep` keeps one). Booking queue: three views in one row, priority as one small picker, secondary actions behind More on a phone. **Wash Type** filter (`GET /bookings/center/{id}?service_id=`) on the manager queue and the admin's center bookings. |
 | 2026-12-14 | **Service code on every booking confirmation** (see §7.16). |

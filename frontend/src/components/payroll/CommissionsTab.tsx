@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { useMutation, useQuery } from "@tanstack/react-query";
-import { CheckCircle2, Pencil, Undo2 } from "lucide-react";
+import { Pencil, Undo2 } from "lucide-react";
 import { Badge, Button, EmptyState, ErrorState, Input, Modal } from "../ui";
 import { payrollApi, type CommissionRow, type PayrollCaptainDetail } from "../../api/payroll";
 import { getErrorMessage } from "../../lib/api-client";
@@ -67,11 +67,6 @@ export function CommissionsTab({ detail, month }: { detail: PayrollCaptainDetail
       <p className="text-sm text-[var(--color-text-secondary)]">
         {monthLabel(month)}: <span className="font-mono-num font-semibold text-[var(--color-text-primary)]">{rupeesText(total)}</span> from {rows.length} {rows.length === 1 ? "booking" : "bookings"}
       </p>
-      {unpaid.length > 0 && (
-        <Button size="sm" variant="outline" isLoading={mark.isPending} onClick={() => void markAllPaid()}>
-          <CheckCircle2 className="h-3.5 w-3.5" /> Mark All As Paid
-        </Button>
-      )}
       </div>
 
       {!rows.length ? (
@@ -95,11 +90,6 @@ export function CommissionsTab({ detail, month }: { detail: PayrollCaptainDetail
                   {r.reason && <p className="mt-0.5 text-xs text-[var(--color-text-secondary)]">Reason: {r.reason}</p>}
                 </div>
                 <div className="flex flex-wrap gap-2">
-                  {(r.payment_state === "unpaid" || r.payment_state === "part_paid") && !r.not_set && (
-                    <Button size="sm" variant="ghost" aria-label={`Mark ${r.booking_number} as paid`} isLoading={mark.isPending} onClick={() => mark.mutate({ paid: true, ids: [r.booking_id] })}>
-                      <CheckCircle2 className="h-3.5 w-3.5" /> Mark Paid
-                    </Button>
-                  )}
                   {(r.marked_paise ?? 0) > 0 && (
                     <Button size="sm" variant="ghost" aria-label={`Mark ${r.booking_number} as unpaid`} isLoading={mark.isPending} onClick={() => mark.mutate({ paid: false, ids: [r.booking_id] })}>
                       <Undo2 className="h-3.5 w-3.5" /> Mark Unpaid

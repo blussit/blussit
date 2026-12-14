@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { useMutation, useQuery } from "@tanstack/react-query";
-import { CheckCircle2, Coins, MinusCircle, Pencil, PlusCircle, Undo2 } from "lucide-react";
+import { Coins, MinusCircle, Pencil, Undo2 } from "lucide-react";
 import { Badge, Button, ErrorState, Input, Modal } from "../ui";
 import { newIdempotencyKey, payrollApi, type BookingCaptainMoney, type CommissionRow } from "../../api/payroll";
 import { getErrorMessage } from "../../lib/api-client";
@@ -13,9 +13,8 @@ import { usePayrollWrite } from "../payroll/usePayrollWrite";
 
 /**
  * Everything about the captain's money on ONE booking, in one place and in
- * plain words: his commission (set it, mark it paid), the cash he took at the
- * door (record that he handed it in), and money added to or taken from him for
- * this job. Each action saves straight away, with its own reason.
+ * plain words: the commission (set it), the cash taken at the door (Take Cash),
+ * and a deduction for this job. Each action saves straight away, with its own reason.
  */
 export function CaptainMoneyPanel({ bookingId }: { bookingId: string }) {
   const query = useQuery({ queryKey: ["payroll-booking-money", bookingId], queryFn: () => payrollApi.bookingCaptainMoney(bookingId) });
@@ -45,9 +44,9 @@ function Body({ data }: { data: BookingCaptainMoney }) {
   const write = usePayrollWrite();
   const [editing, setEditing] = useState<CommissionRow | null>(null);
   const [receiving, setReceiving] = useState(false);
-  const [entry, setEntry] = useState<"bonus" | "deduction" | null>(null);
+  const [entry, setEntry] = useState(false);
 
-  // A salary captain earns no commission, even on a job a manager logged for him.
+  // A salary captain earns no commission, even on a job a manager logged for them.
   const c = data.basis === "salary" && !data.commission?.mode ? null : data.commission;
   const mark = useMutation({
     mutationFn: (paid: boolean) =>
@@ -60,7 +59,6 @@ function Body({ data }: { data: BookingCaptainMoney }) {
 
   if (!data.captain_id) return <p className="text-sm text-[var(--color-text-secondary)]">No captain is on this booking yet.</p>;
 
-  const unpaid = c && (c.payment_state === "unpaid" || c.payment_state === "part_paid") && !c.not_set;
   return (
     <div className="space-y-3" data-testid="captain-money">
       <p className="flex flex-wrap items-center gap-2 text-sm text-[var(--color-text-secondary)]">
@@ -88,11 +86,6 @@ function Body({ data }: { data: BookingCaptainMoney }) {
               <Button size="sm" variant="outline" onClick={() => setEditing(c)} data-testid="cm-set-commission">
                 <Pencil className="h-3.5 w-3.5" /> {c.not_set ? "Set Commission" : "Change Commission"}
               </Button>
-              {unpaid && (
-                <Button size="sm" variant="outline" isLoading={mark.isPending} onClick={() => mark.mutate(true)} data-testid="cm-mark-paid">
-                  <CheckCircle2 className="h-3.5 w-3.5" /> Mark As Paid
-                </Button>
-              )}
               {(c.marked_paise ?? 0) > 0 && (
                 <Button size="sm" variant="outline" isLoading={mark.isPending} onClick={() => mark.mutate(false)} data-testid="cm-mark-unpaid">
                   <Undo2 className="h-3.5 w-3.5" /> Mark Unpaid
@@ -111,13 +104,13 @@ function Body({ data }: { data: BookingCaptainMoney }) {
         {data.cash ? (
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div>
-              <p className="font-mono-num text-lg font-bold text-[var(--color-text-primary)]">{rupeesText(data.cash.held_paise)} <span className="text-xs font-normal text-[var(--color-text-secondary)]">with him</span></p>
+              <p className="font-mono-num text-lg font-bold text-[var(--color-text-primary)]">{rupeesText(data.cash.held_paise)} <span className="text-xs font-normal text-[var(--color-text-secondary)]">still held</span></p>
               <p className="text-xs text-[var(--color-text-secondary)]">
                 Took {rupeesText(data.cash.collected_paise)} from the customer · handed in {rupeesText(data.cash.returned_paise)}
               </p>
             </div>
             <Button size="sm" disabled={data.cash.held_paise <= 0} onClick={() => setReceiving(true)} data-testid="cm-cash-received">
-              <Coins className="h-3.5 w-3.5" /> {data.cash.held_paise > 0 ? "Cash Received From Captain" : "All Cash Handed In"}
+              <Coins className="h-3.5 w-3.5" /> {data.cash.held_paise > 0 ? "Take Cash" : "All Cash Handed In"}
             </Button>
           </div>
         ) : (
@@ -125,16 +118,11 @@ function Body({ data }: { data: BookingCaptainMoney }) {
         )}
       </Card>
 
-      <Card title="Add Or Take Money">
-        <div className="flex flex-wrap gap-2">
-          <Button size="sm" variant="outline" onClick={() => setEntry("bonus")} data-testid="cm-add-money">
-            <PlusCircle className="h-3.5 w-3.5" /> Add Money To Captain
-          </Button>
-          <Button size="sm" variant="outline" onClick={() => setEntry("deduction")} data-testid="cm-take-money">
-            <MinusCircle className="h-3.5 w-3.5" /> Take Money From Captain
-          </Button>
-        </div>
-        <p className="mt-2 text-xs text-[var(--color-text-secondary)]">Added money is owed to him with his next pay; taken money is cut from it. Both are recorded against this booking.</p>
+      <Card title="Deduction On This Booking">
+        <Button size="sm" variant="outline" onClick={() => setEntry(true)} data-testid="cm-take-money">
+          <MinusCircle className="h-3.5 w-3.5" /> Deduct Amount
+        </Button>
+        <p className="mt-2 text-xs text-[var(--color-text-secondary)]">Comes off the captain's next pay. To pay more for this job, change the commission above.</p>
         {data.adjustments.length > 0 && (
           <ul className="mt-2 divide-y divide-gray-100 rounded-lg border border-gray-100 text-sm">
             {data.adjustments.map((a) => (
@@ -159,14 +147,14 @@ function Body({ data }: { data: BookingCaptainMoney }) {
           bookingId={data.booking_id} bookingNumber={data.booking_number} open={receiving} onClose={() => setReceiving(false)}
         />
       )}
-      <Modal open={!!entry} onClose={() => setEntry(null)} title={entry === "bonus" ? "Add Money To Captain" : "Take Money From Captain"}>
-        {entry && <EntryForm data={data} kind={entry} onClose={() => setEntry(null)} />}
+      <Modal open={entry} onClose={() => setEntry(false)} title="Deduct Amount">
+        {entry && <DeductForm data={data} onClose={() => setEntry(false)} />}
       </Modal>
     </div>
   );
 }
 
-function EntryForm({ data, kind, onClose }: { data: BookingCaptainMoney; kind: "bonus" | "deduction"; onClose: () => void }) {
+function DeductForm({ data, onClose }: { data: BookingCaptainMoney; onClose: () => void }) {
   const write = usePayrollWrite();
   const [key] = useState(newIdempotencyKey);
   const [amount, setAmount] = useState("");
@@ -174,9 +162,9 @@ function EntryForm({ data, kind, onClose }: { data: BookingCaptainMoney; kind: "
   const [error, setError] = useState("");
   const paise = toPaise(amount) || 0;
   const mutation = useMutation({
-    mutationFn: () => payrollApi.adjust(data.captain_id!, { kind, amount_paise: paise, note: note.trim(), booking_id: data.booking_id, idempotency_key: key }),
+    mutationFn: () => payrollApi.adjust(data.captain_id!, { kind: "deduction", amount_paise: paise, note: note.trim(), booking_id: data.booking_id, idempotency_key: key }),
     onSuccess: (res) => {
-      write.ok(kind === "bonus" ? "Money Added" : "Money Taken", res.message);
+      write.ok("Amount Deducted", res.message);
       onClose();
     },
     onError: (err) => setError(getErrorMessage(err)),
@@ -193,12 +181,10 @@ function EntryForm({ data, kind, onClose }: { data: BookingCaptainMoney; kind: "
       }}
     >
       <p className="text-sm text-[var(--color-text-secondary)]">
-        {kind === "bonus"
-          ? `Adds to what ${data.captain_name || "the captain"} is owed, for ${data.booking_number}.`
-          : `Cuts from what ${data.captain_name || "the captain"} is owed, for ${data.booking_number}.`}
+        Comes off what {data.captain_name || "the captain"} is owed, for {data.booking_number}.
       </p>
       <Input label="Amount (₹)" inputMode="numeric" value={amount} onChange={(e) => setAmount(cleanAmountInput(e.target.value))} autoFocus />
-      <Input label="Reason" maxLength={200} value={note} onChange={(e) => setNote(e.target.value)} placeholder={kind === "bonus" ? "Extra heavy cleaning" : "Damaged a mirror"} />
+      <Input label="Reason" maxLength={200} value={note} onChange={(e) => setNote(e.target.value)} placeholder="Damaged a mirror" />
       {error && (
         <p role="alert" className="text-sm text-[var(--color-error)]">
           {error}
@@ -209,7 +195,7 @@ function EntryForm({ data, kind, onClose }: { data: BookingCaptainMoney; kind: "
           Cancel
         </Button>
         <Button type="submit" className="flex-1" isLoading={mutation.isPending}>
-          {kind === "bonus" ? "Add Money" : "Take Money"}
+          Deduct
         </Button>
       </div>
     </form>

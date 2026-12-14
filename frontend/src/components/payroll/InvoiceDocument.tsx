@@ -9,6 +9,7 @@ export const INVOICE_KIND_LABEL: Record<string, string> = {
   petrol: "Petrol & Expenses",
   advance: "Advance",
   other: "Other Payment",
+  allowance: "Allowance",
 };
 const METHOD_LABEL: Record<string, string> = { cash: "Cash", upi: "UPI", bank: "Bank Transfer", other: "Other" };
 
@@ -100,7 +101,8 @@ export function InvoiceDocument({ invoice }: { invoice: PayrollInvoice }) {
         <dl className="ml-auto mt-4 w-full max-w-xs space-y-1.5 text-sm">
           <Total label={invoice.kind === "salary" ? "Month Total" : "Total"} value={rupeesText(invoice.gross_paise)} />
           {invoice.previously_paid_paise > 0 && <Total label="Already Paid This Month" value={`− ${rupeesText(invoice.previously_paid_paise)}`} />}
-          {invoice.kind === "salary" && <Total label="Balance Before This Payment" value={rupeesText(invoice.due_paise)} />}
+          {(invoice.recovered_paise || 0) > 0 && <Total label="Already Paid Or Deducted" value={`− ${rupeesText(invoice.recovered_paise || 0)}`} />}
+          {(invoice.kind === "salary" || (invoice.recovered_paise || 0) > 0) && <Total label="Balance Before This Payment" value={rupeesText(invoice.due_paise)} />}
           {invoice.adjustment_paise !== 0 && (
             <Total label={invoice.adjustment_paise > 0 ? "Added By Manager" : "Less By Manager"} value={`${invoice.adjustment_paise > 0 ? "+" : "−"} ${rupeesText(Math.abs(invoice.adjustment_paise))}`} />
           )}

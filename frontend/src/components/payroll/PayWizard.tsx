@@ -55,19 +55,19 @@ type CaptainLite = Pick<PayrollCaptainDetail, "id" | "full_name" | "dues_paise" 
 
 /**
  * Pay a captain: choose a salary month or a commission period, see exactly
- * what goes on the invoice, adjust the amount (a reason is needed when it
- * differs), then pay — and the invoice opens. Advance / other payments use the
- * simpler Record Payment form.
+ * what goes on the invoice (deductions and money already paid come off it),
+ * adjust the amount (a reason is needed when it differs), then pay.
  */
-export function PayWizard({ captain, open, onClose, onOther }: { captain: CaptainLite; open: boolean; onClose: () => void; onOther?: () => void }) {
+export function PayWizard({ captain, open, onClose }: { captain: CaptainLite; open: boolean; onClose: () => void }) {
+  const title = `${captain.pay.basis === "commission" ? "Pay Commission" : "Pay Salary"} — ${captain.full_name}`;
   return (
-    <Modal open={open} onClose={onClose} title={`Pay — ${captain.full_name}`} maxWidth="max-w-3xl">
-      <WizardBody captain={captain} onClose={onClose} onOther={onOther} />
+    <Modal open={open} onClose={onClose} title={title} maxWidth="max-w-3xl">
+      <WizardBody captain={captain} onClose={onClose} />
     </Modal>
   );
 }
 
-function WizardBody({ captain, onClose, onOther }: { captain: CaptainLite; onClose: () => void; onOther?: () => void }) {
+function WizardBody({ captain, onClose }: { captain: CaptainLite; onClose: () => void }) {
   const { user } = useAuth();
   const confirm = useConfirm();
   const write = usePayrollWrite();
@@ -89,6 +89,11 @@ function WizardBody({ captain, onClose, onOther }: { captain: CaptainLite; onClo
 
   const monthsQuery = useQuery({ queryKey: ["payroll-salary-months", captain.id], queryFn: () => payrollApi.salaryMonths(captain.id), enabled: kind === "salary" });
   const chosenMonth = month || monthsQuery.data?.default_month || "";
+  // Someone who moved between salary and commission can still have the other kind waiting: only then is there a choice.
+  const usual = captain.pay.basis === "commission" ? "commission" : "salary";
+  const owed = useQuery({ queryKey: ["payroll-owed", captain.id], queryFn: () => payrollApi.owed(captain.id), enabled: usual === "salary" }).data;
+  const otherMonths = useQuery({ queryKey: ["payroll-salary-months", captain.id], queryFn: () => payrollApi.salaryMonths(captain.id), enabled: usual === "commission" }).data;
+  const choose = usual === "salary" ? !!owed?.bookings.some((b) => b.unsettled_paise > 0) : !!otherMonths?.months.some((m) => m.balance_paise > 0);
   const range = preset === "custom" ? custom : presetRange(preset);
   const rangeOk = !!range.from && !!range.to && range.from <= range.to && range.to <= todayIST();
 
@@ -103,8 +108,10 @@ function WizardBody({ captain, onClose, onOther }: { captain: CaptainLite; onClo
 
   const candidates: CommissionCandidate[] = preview?.candidates || [];
   const selected = candidates.filter((c) => c.selectable && !unticked.has(c.booking_id));
-  const dueOf = (p: PayPreview | undefined) => (!p ? 0 : kind === "commission" ? selected.reduce((s, c) => s + c.amount_paise, 0) : p.due_paise);
-  const due = dueOf(preview);
+  // Never more than is owed overall: what was paid ahead or deducted comes off the ticked bookings.
+  const ticked = selected.reduce((s, c) => s + c.amount_paise, 0);
+  const due = !preview ? 0 : kind === "commission" ? Math.max(0, Math.min(ticked, preview.owed_paise ?? ticked)) : Math.max(0, preview.due_paise);
+  const recovered = !preview ? 0 : kind === "commission" ? Math.max(0, ticked - due) : preview.recovered_paise || 0;
   const amountPaise = amount === null ? due : toPaise(amount);
   const differs = amountPaise !== null && amountPaise !== due;
   const cashHeld = Math.max(0, captain.cash_held_paise || 0);
@@ -144,6 +151,7 @@ function WizardBody({ captain, onClose, onOther }: { captain: CaptainLite; onClo
     setError("");
     if (!preview?.can_pay && kind === "salary") return setError("There is nothing left to pay for this month.");
     if (kind === "commission" && !selected.length) return setError("Tick at least one booking.");
+    if (recovered > 0 && due <= 0) return setError("Nothing to hand over — what the captain already had covers it.");
     if (kind === "commission" && amount === null && due <= 0) return setError("These changes add up to nothing to pay now. Untick the lines that reduce it, or leave them — they come off the next invoice.");
     if (amountPaise === null || amountPaise <= 0) return setError("Enter an amount in whole rupees, more than ₹0.");
     if (differs && reason.trim().length < 3) return setError(`The invoice comes to ${rupeesExact(due)} — say why you are paying ${rupeesExact(amountPaise)} instead.`);
@@ -201,20 +209,22 @@ function WizardBody({ captain, onClose, onOther }: { captain: CaptainLite; onClo
 
       {step === 1 && (
         <div className="space-y-4">
-          <div role="radiogroup" aria-label="What to pay" className="flex gap-2">
-            {(["salary", "commission"] as const).map((k) => (
-              <button
-                key={k}
-                type="button"
-                role="radio"
-                aria-checked={kind === k}
-                onClick={() => setKind(k)}
-                className={cn("flex min-h-11 flex-1 items-center justify-center rounded-xl border-2 px-3 text-sm font-semibold", kind === k ? "border-[#0A66F0] bg-[#E8F0FE] text-[#0E1A33]" : "border-gray-200 text-[#5F6878] hover:border-gray-400")}
-              >
-                {k === "salary" ? "Salary Month" : "Commission Period"}
-              </button>
-            ))}
-          </div>
+          {choose && (
+            <div role="radiogroup" aria-label="What to pay" className="flex gap-2">
+              {(["salary", "commission"] as const).map((k) => (
+                <button
+                  key={k}
+                  type="button"
+                  role="radio"
+                  aria-checked={kind === k}
+                  onClick={() => setKind(k)}
+                  className={cn("flex min-h-11 flex-1 items-center justify-center rounded-xl border-2 px-3 text-sm font-semibold", kind === k ? "border-[#0A66F0] bg-[#E8F0FE] text-[#0E1A33]" : "border-gray-200 text-[#5F6878] hover:border-gray-400")}
+                >
+                  {k === "salary" ? "Salary Month" : "Commission Period"}
+                </button>
+              ))}
+            </div>
+          )}
 
           {kind === "salary" ? (
             monthsQuery.isLoading ? (
@@ -222,7 +232,7 @@ function WizardBody({ captain, onClose, onOther }: { captain: CaptainLite; onClo
             ) : monthsQuery.isError ? (
               <ErrorState message="Couldn't load the months." busy={monthsQuery.isFetching} onRetry={() => void monthsQuery.refetch()} />
             ) : !monthsQuery.data?.applicable ? (
-              <Banner tone="warning">This captain isn't on a salary, so there are no salary months to pay. Use Commission Period, or Advance / Other.</Banner>
+              <Banner tone="warning">This captain isn't on a salary, so there are no salary months to pay.</Banner>
             ) : (
               <ul className="divide-y divide-gray-100 rounded-xl border border-gray-100">
                 {monthsQuery.data.months.map((m) => (
@@ -238,7 +248,7 @@ function WizardBody({ captain, onClose, onOther }: { captain: CaptainLite; onClo
                         {m.month_open && <span className="ml-1.5 text-xs font-normal text-[var(--color-text-secondary)]">still running</span>}
                       </span>
                       <span className="flex items-center gap-2">
-                        <span className="font-mono-num text-xs text-[var(--color-text-secondary)]">{m.payable_paise ? rupeesExact(m.balance_paise) + " due" : "Nothing yet"}</span>
+                        <span className="font-mono-num text-xs text-[var(--color-text-secondary)]">{!m.payable_paise ? "Nothing yet" : m.balance_paise > 0 ? rupeesExact(m.balance_paise) + " due" : ""}</span>
                         <Badge tone={m.status === "paid" ? "success" : m.status === "part_paid" ? "warning" : "neutral"}>
                           {m.status === "paid" ? "Paid" : m.status === "part_paid" ? "Part Paid" : m.status === "unpaid" ? "Unpaid" : "No Salary"}
                         </Badge>
@@ -283,14 +293,7 @@ function WizardBody({ captain, onClose, onOther }: { captain: CaptainLite; onClo
               {error}
             </p>
           )}
-          <div className="flex flex-col gap-2 sm:flex-row sm:justify-between">
-            {onOther ? (
-              <Button variant="ghost" onClick={onOther}>
-                Advance Or Other Payment
-              </Button>
-            ) : (
-              <span />
-            )}
+          <div className="flex justify-end">
             <Button onClick={nextFromStep1} disabled={kind === "salary" && !monthsQuery.data?.applicable}>
               Review
             </Button>
@@ -316,31 +319,43 @@ function WizardBody({ captain, onClose, onOther }: { captain: CaptainLite; onClo
               ))}
               {kind === "salary" ? <SalaryLines preview={preview} /> : <CommissionLines preview={preview} unticked={unticked} setUnticked={(next) => { setUnticked(next); setAmount(null); }} />}
 
-              <div className="rounded-xl bg-[var(--color-surface)] p-3 text-sm">
+              <div className="space-y-1 rounded-xl bg-[var(--color-surface)] p-3 text-sm">
+                {recovered > 0 && (
+                  <div className="flex justify-between text-[var(--color-text-secondary)]">
+                    <span>Already Paid Or Deducted</span>
+                    <span className="font-mono-num">− {rupeesExact(recovered)}</span>
+                  </div>
+                )}
                 <div className="flex justify-between">
-                  <span className="text-[var(--color-text-secondary)]">{kind === "salary" ? "Balance For This Month" : "Invoice Total"}</span>
+                  <span className="text-[var(--color-text-secondary)]">To Pay Now</span>
                   <span className="font-mono-num font-semibold">{rupeesExact(due)}</span>
                 </div>
               </div>
-              <Input
-                label="Amount To Pay (₹)"
-                inputMode="numeric"
-                value={amount ?? rupeesInput(due)}
-                onChange={(e) => setAmount(cleanAmountInput(e.target.value))}
-                hint={due % 100 !== 0 && amount === null ? `Exactly ${rupeesExact(due)} (with paise) is paid unless you change this.` : undefined}
-              />
-              {amountPaise !== null && amountPaise > 0 && <p className="-mt-2 text-xs text-[var(--color-text-secondary)]">{rupeesInWords(amountPaise / 100)}</p>}
-              {differs && (
+              {due > 0 ? (
                 <>
-                  <Banner tone="warning">
-                    {amountPaise !== null && amountPaise < due
-                      ? kind === "salary"
-                        ? "Paying less than the balance is a part payment — the rest stays due for this month."
-                        : "Paying less than the invoice total deducts the difference. To pay only some bookings, untick them instead."
-                      : "Paying more than the invoice total adds the extra as a bonus."}
-                  </Banner>
-                  <Input label="Reason For The Difference" maxLength={200} value={reason} onChange={(e) => setReason(e.target.value)} placeholder="Part payment now, rest on Friday" />
+                  <Input
+                    label="Amount To Pay (₹)"
+                    inputMode="numeric"
+                    value={amount ?? rupeesInput(due)}
+                    onChange={(e) => setAmount(cleanAmountInput(e.target.value))}
+                    hint={due % 100 !== 0 && amount === null ? `Exactly ${rupeesExact(due)} (with paise) is paid unless you change this.` : undefined}
+                  />
+                  {amountPaise !== null && amountPaise > 0 && <p className="-mt-2 text-xs text-[var(--color-text-secondary)]">{rupeesInWords(amountPaise / 100)}</p>}
+                  {differs && (
+                    <>
+                      <Banner tone="warning">
+                        {amountPaise !== null && amountPaise < due
+                          ? kind === "salary"
+                            ? "Paying less than the balance is a part payment — the rest stays due for this month."
+                            : "Paying less than the invoice total deducts the difference. To pay only some bookings, untick them instead."
+                          : "Paying more than the invoice total adds the extra as a bonus."}
+                      </Banner>
+                      <Input label="Reason For The Difference" maxLength={200} value={reason} onChange={(e) => setReason(e.target.value)} placeholder="Part payment now, rest on Friday" />
+                    </>
+                  )}
                 </>
+              ) : (
+                <p className="text-sm text-[var(--color-text-secondary)]">Nothing to hand over for this. Anything paid ahead or deducted comes off the next payment.</p>
               )}
             </>
           )}
@@ -353,7 +368,7 @@ function WizardBody({ captain, onClose, onOther }: { captain: CaptainLite; onClo
             <Button variant="outline" className="flex-1" onClick={() => setStep(1)}>
               Back
             </Button>
-            <Button className="flex-1" onClick={nextFromStep2} disabled={!preview || (kind === "salary" && !preview.can_pay)}>
+            <Button className="flex-1" onClick={nextFromStep2} disabled={!preview || due <= 0 || (kind === "salary" && !preview.can_pay)}>
               Continue
             </Button>
           </div>

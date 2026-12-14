@@ -43,7 +43,15 @@ class InvoiceMixin(MonthsMixin):
         ).to_list(length=1)
         return (int(rows[0]["p"]), int(rows[0]["n"])) if rows else (0, 0)
 
-    async def _salary_plan(self, captain: dict, month: str, *, session=None, accrue_who: dict | None = None) -> dict:
+    async def _already_had(self, captain_id: str, items_due: int, not_yet_posted: int = 0, *, session=None) -> int:
+        """How much of `items_due` the captain already has: paid ahead, an advance, or a deduction. A payment never hands
+        over more than is owed overall, so this much comes off it. `not_yet_posted` = earnings these items add when paid."""
+        if items_due <= 0:
+            return 0
+        owed = (await self.repo.dues(captain_id, session=session))["dues_paise"] + not_yet_posted
+        return items_due - max(0, min(items_due, owed))
+
+    async def _salary_plan(self, captain: dict, month: str, *, session=None, accrue_who: dict | None = None, net: bool = False) -> dict:
         """The salary invoice of one month as the database stands. With
         `accrue_who` (inside the pay transaction) an un-finalized month is
         finalized to its computed amount first, so dues = accrued − paid holds."""
@@ -74,7 +82,7 @@ class InvoiceMixin(MonthsMixin):
             lines.append({"type": "petrol", "label": f"Petrol — {month_label(month)}", "amount_paise": int(petrol_amt)})
         others = await self.ledger.find({
             "captain_id": cid, "kind": {"$in": ["bonus", "deduction", "allowance"]}, "entry_date": {"$gte": first, "$lte": last},
-            "source": {"$ne": "invoice_adjustment"}, "component": {"$ne": "petrol"},
+            "source": {"$nin": ["invoice_adjustment", "allowance_payment"]}, "component": {"$ne": "petrol"},
         }, session=session).sort([("created_at", 1), ("_id", 1)]).to_list(length=200)
         for row in others:
             lines.append({
@@ -83,12 +91,15 @@ class InvoiceMixin(MonthsMixin):
             })
         gross = sum(int(l["amount_paise"]) for l in lines)
         prev_rows = await self.db.payroll_invoices.find(
-            {"captain_id": cid, "kind": "salary", "month": month, "status": "paid"}, {"paid_paise": 1, "number": 1}, session=session,
+            {"captain_id": cid, "kind": "salary", "month": month, "status": "paid"}, {"paid_paise": 1, "recovered_paise": 1, "number": 1}, session=session,
         ).to_list(length=100)
-        previously_paid = sum(int(r.get("paid_paise") or 0) for r in prev_rows)
+        previously_paid = sum(int(r.get("paid_paise") or 0) + int(r.get("recovered_paise") or 0) for r in prev_rows)
         today = today_ist()
+        balance = gross - previously_paid
+        recovered = await self._already_had(cid, balance, 0 if finalized else int(salary_amt) + int(petrol_amt), session=session) if net else 0
         return {
-            "lines": lines, "gross_paise": gross, "previously_paid_paise": previously_paid, "due_paise": gross - previously_paid,
+            "lines": lines, "gross_paise": gross, "previously_paid_paise": previously_paid, "due_paise": balance - recovered,
+            "recovered_paise": recovered,
             "month": month, "period_from": first, "period_to": last, "settle": [], "adjust": "bonus_only",
             "meta": {
                 "finalized": finalized, "computed_paise": int(sm["computed_paise"]), "computed_petrol_paise": int(sm["petrol_paise"]),
@@ -136,6 +147,7 @@ class InvoiceMixin(MonthsMixin):
 
     async def _commission_plan(
         self, captain: dict, first: str, last: str, booking_ids: list[str] | None = None, *, session=None, with_candidates: bool = False,
+        net: bool = False,
     ) -> dict:
         cid = str(captain["_id"])
         totals = {
@@ -191,9 +203,10 @@ class InvoiceMixin(MonthsMixin):
             if selected:
                 lines.append(row)
         gross = sum(l["amount_paise"] for l in lines)
+        recovered = await self._already_had(cid, gross, session=session) if net else 0
         plan = {
             "lines": [{k: v for k, v in l.items() if k not in ("total_paise", "settled_paise")} for l in lines],
-            "gross_paise": gross, "due_paise": gross, "period_from": first, "period_to": last, "month": None,
+            "gross_paise": gross, "due_paise": gross - recovered, "recovered_paise": recovered, "period_from": first, "period_to": last, "month": None,
             "settle": [
                 {"booking_id": l["booking_id"], "booking_number": l["booking_number"], "total_paise": l["total_paise"], "amount_paise": l["amount_paise"]}
                 for l in lines
@@ -226,30 +239,28 @@ class InvoiceMixin(MonthsMixin):
         if kind == "salary":
             month = check_month(month)
             self._salary_guard(captain, month)
-            plan = await self._salary_plan(captain, month)
+            plan = await self._salary_plan(captain, month, net=True)
             return {
                 **base, "month": month, "month_label": month_label(month), "lines": plan["lines"], "gross_paise": plan["gross_paise"],
-                "previously_paid_paise": plan["previously_paid_paise"], "due_paise": plan["due_paise"], "can_pay": plan["due_paise"] > 0,
+                "previously_paid_paise": plan["previously_paid_paise"], "recovered_paise": plan["recovered_paise"], "due_paise": plan["due_paise"], "can_pay": plan["due_paise"] > 0,
                 "default_amount_paise": max(0, plan["due_paise"]), **plan["meta"],
                 "warnings": self._salary_warnings(plan),
             }
         if kind == "commission":
             first, last = self._commission_period(from_date, to_date)
-            plan = await self._commission_plan(captain, first, last, None, with_candidates=True)
+            plan = await self._commission_plan(captain, first, last, None, with_candidates=True, net=True)
             warnings = []
             if plan["not_set"]:
                 warnings.append(f"{len(plan['not_set'])} booking(s) have no commission amount yet — set it in the Commissions tab to include them.")
             if any(c["kind"] == "revised" for c in plan["candidates"]):
                 warnings.append("Some bookings were paid before and their commission has changed since — the difference is on this invoice.")
-            if plan["gross_paise"] > 0 and (await self.repo.dues(captain_id))["dues_paise"] <= 0:
-                warnings.append(
-                    "This captain has nothing due right now — these bookings may already have been paid by an earlier payment. "
-                    "If so, cancel here and use Mark As Paid in the Commissions tab, so nothing is paid twice."
-                )
+            if plan["recovered_paise"]:
+                warnings.append(f"{rupees_text(plan['recovered_paise'])} of this was already paid ahead or deducted, so it is not handed over again.")
             if plan["truncated"]:
                 warnings.append(f"Only the first {MAX_COMMISSION_LINES} bookings of this period are shown — pick a shorter period.")
             return {
                 **base, "period_from": first, "period_to": last, "lines": plan["lines"], "candidates": plan["candidates"], "not_set": plan["not_set"],
+                "recovered_paise": plan["recovered_paise"], "owed_paise": (await self.repo.dues(captain_id))["dues_paise"],
                 "gross_paise": plan["gross_paise"], "due_paise": plan["due_paise"], "can_pay": plan["gross_paise"] > 0,
                 "default_amount_paise": max(0, plan["gross_paise"]), "warnings": warnings,
             }
@@ -262,7 +273,9 @@ class InvoiceMixin(MonthsMixin):
             out.append("This month is still running — only the days so far are counted. A later invoice picks up the rest.")
         if meta["stale"]:
             out.append("The finalized amount differs from today's attendance maths — run Finalize Month first if the attendance was edited.")
-        if plan["due_paise"] <= 0 and plan["gross_paise"] > 0:
+        if plan.get("recovered_paise"):
+            out.append(f"{rupees_text(plan['recovered_paise'])} was already paid ahead or deducted, so it comes off this payment.")
+        elif plan["due_paise"] <= 0 and plan["gross_paise"] > 0:
             out.append("This month is already paid in full.")
         return out
 
@@ -280,7 +293,9 @@ class InvoiceMixin(MonthsMixin):
             self._salary_guard(captain, month)
 
             async def prepare(s):
-                plan = await self._salary_plan(captain, month, session=s, accrue_who=who)
+                plan = await self._salary_plan(captain, month, session=s, accrue_who=who, net=True)
+                if plan["due_paise"] <= 0 and plan["recovered_paise"]:
+                    raise BadRequestException("Nothing to hand over — what this captain already had covers it.")
                 if plan["due_paise"] <= 0:
                     raise BadRequestException(
                         f"{month_label(month)} is already paid in full." if plan["gross_paise"] > 0 else f"There is no salary to pay for {month_label(month)}."
@@ -292,12 +307,14 @@ class InvoiceMixin(MonthsMixin):
             first, last = self._commission_period(payload.from_date, payload.to_date)
 
             async def prepare(s):
-                plan = await self._commission_plan(captain, first, last, payload.booking_ids, session=s)
+                plan = await self._commission_plan(captain, first, last, payload.booking_ids, session=s, net=True)
                 if not plan["lines"]:
                     raise BadRequestException("There is no unpaid commission in this period (or those bookings were just paid).")
                 if plan["gross_paise"] <= 0:
                     raise BadRequestException("Recoveries on these bookings come to more than their commission — add more bookings, or leave it for the next invoice.")
-                if payload.expected_gross_paise is not None and int(payload.expected_gross_paise) != plan["gross_paise"]:
+                if plan["due_paise"] <= 0:
+                    raise BadRequestException("Nothing to hand over — what this captain already had covers it.")
+                if payload.expected_gross_paise is not None and int(payload.expected_gross_paise) != plan["due_paise"]:
                     raise ConflictException("These commissions changed while you were paying — open the invoice again.")
                 return plan
         else:

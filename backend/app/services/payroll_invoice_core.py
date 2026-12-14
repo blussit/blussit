@@ -33,6 +33,8 @@ PAYMENT_KINDS = {
     "petrol": ("payout", "Petrol & Expenses", "Petrol & expenses"),
     "advance": ("advance", "Advance", "Advance"),
     "other": ("payout", "Other", "Payment"),
+    # Money handed over for an expense: the plan also books it as earned (`earn_paise`), so it is never "recovered".
+    "allowance": ("payout", "Petrol & Expenses", "Allowance"),
 }
 METHOD_LABEL = {"cash": "Cash", "upi": "UPI", "bank": "Bank transfer", "other": "Other"}
 MAX_BACKDATE_DAYS = 400
@@ -75,7 +77,7 @@ class InvoiceCore(CommissionMixin):
             "id": str(doc["_id"]), "number": doc.get("number"), "captain_id": doc.get("captain_id"), "captain_name": doc.get("captain_name"),
             "captain_employee_id": doc.get("captain_employee_id"), "service_center_id": doc.get("service_center_id"),
             "service_center_name": doc.get("service_center_name"), "kind": doc.get("kind"), "month": doc.get("month"),
-            "period_from": doc.get("period_from"), "period_to": doc.get("period_to"), "gross_paise": int(doc.get("gross_paise") or 0),
+            "period_from": doc.get("period_from"), "period_to": doc.get("period_to"), "gross_paise": int(doc.get("gross_paise") or 0), "recovered_paise": int(doc.get("recovered_paise") or 0),
             "previously_paid_paise": int(doc.get("previously_paid_paise") or 0), "due_paise": int(doc.get("due_paise") or 0),
             "paid_paise": int(doc.get("paid_paise") or 0), "adjustment_paise": int(doc.get("adjustment_paise") or 0),
             "adjustment_reason": doc.get("adjustment_reason"), "cash_offset_paise": int(doc.get("cash_offset_paise") or 0),
@@ -100,7 +102,7 @@ class InvoiceCore(CommissionMixin):
         cash_offset_paise: int, amount_paise: int | None, reason: str | None, who: dict, prepare,
     ) -> tuple[dict, dict, bool]:
         """(invoice doc, ledger row, duplicate). `prepare(session)` returns the
-        plan: {lines, gross_paise, due_paise, previously_paid_paise?, month?,
+        plan: {lines, gross_paise, due_paise, previously_paid_paise?, recovered_paise?, earn_paise?, month?,
         period_from?, period_to?, settle: [{booking_id, total_paise, amount_paise}],
         adjust: "none" | "signed" | "bonus_only"}."""
         captain_id = str(captain["_id"])
@@ -158,6 +160,12 @@ class InvoiceCore(CommissionMixin):
                 "invoice_id": str(invoice_oid), "invoice_number": number,
                 "actor_id": who["id"], "actor_name": who["name"], "actor_role": who["role"],
             }, session=s)
+            if plan.get("earn_paise"):
+                await self.post({
+                    "captain_id": captain_id, "service_center_id": center_id, "kind": "allowance", "amount_paise": int(plan["earn_paise"]),
+                    "source": "allowance_payment", "key": f"earn:{key}", "entry_date": paid_on, "invoice_id": str(invoice_oid),
+                    "invoice_number": number, "note": note, "actor_id": who["id"], "actor_name": who["name"], "actor_role": who["role"],
+                }, session=s)
             adjust = plan.get("adjust") or "none"
             if diff != 0 and (adjust == "signed" or (adjust == "bonus_only" and diff > 0)):
                 await self.post({
@@ -177,6 +185,7 @@ class InvoiceCore(CommissionMixin):
                 "month": plan.get("month"), "period_from": plan.get("period_from"), "period_to": plan.get("period_to"),
                 "lines": plan["lines"], "line_count": len(plan["lines"]), "gross_paise": int(plan["gross_paise"]),
                 "previously_paid_paise": int(plan.get("previously_paid_paise") or 0), "due_paise": int(plan["due_paise"]),
+                "recovered_paise": int(plan.get("recovered_paise") or 0),
                 "paid_paise": paid, "adjustment_paise": diff, "adjustment_reason": (reason or "").strip() or None,
                 "cash_offset_paise": cash_offset_paise, "net_paise": net, "method": method, "paid_on": paid_on, "paid_at": now,
                 "note": note, "status": "paid", "ledger_id": str(oid), "key": key, "idempotency_key": idempotency_key,

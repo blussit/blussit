@@ -7,19 +7,16 @@ import { format, formatDateTime } from "../../lib/date";
 import { rupeesText } from "../../lib/paise";
 import { cn } from "../../lib/cn";
 import { Banner, FRANCHISE_BANNER, LEDGER_LABEL, SkeletonRows } from "./payrollUi";
-import { RecordPaymentModal, VoidPaymentModal } from "./PaymentModals";
+import { VoidPaymentModal } from "./PaymentModals";
 import { InvoiceLink } from "./InvoiceLink";
-import { PayWizard } from "./PayWizard";
 import { EntryActions } from "./EntryActions";
 import { useAuth } from "../../context/AuthContext";
 
 const PAYMENT_KINDS: LedgerKind[] = ["payout", "advance", "payout_void"];
-const PAYMENT_FOR: Record<string, string> = { salary: "Salary", commission: "Commission", petrol: "Petrol", advance: "Advance", other: "Other" };
+const PAYMENT_FOR: Record<string, string> = { salary: "Salary", commission: "Commission", petrol: "Petrol", allowance: "Allowance", advance: "Advance", other: "Other" };
 
 /** The captain's ledger: payments by default, everything on request. Newest first. */
 export function PaymentsTab({ detail }: { detail: PayrollCaptainDetail }) {
-  const [paying, setPaying] = useState(false);
-  const [other, setOther] = useState(false);
   const [voiding, setVoiding] = useState<LedgerEntry | null>(null);
   const [onlyPayments, setOnlyPayments] = useState(true);
   const isAdmin = useAuth().user?.role === "admin";
@@ -55,9 +52,6 @@ export function PaymentsTab({ detail }: { detail: PayrollCaptainDetail }) {
             </button>
           ))}
         </div>
-        <Button size="sm" onClick={() => setPaying(true)}>
-          <HandCoins className="h-4 w-4" /> Pay
-        </Button>
       </div>
       {!detail.finance_impact && <Banner>{FRANCHISE_BANNER}</Banner>}
 
@@ -121,8 +115,6 @@ export function PaymentsTab({ detail }: { detail: PayrollCaptainDetail }) {
         </div>
       )}
 
-      <PayWizard captain={detail} open={paying} onClose={() => setPaying(false)} onOther={() => { setPaying(false); setOther(true); }} />
-      <RecordPaymentModal captain={detail} open={other} onClose={() => setOther(false)} />
       <VoidPaymentModal ledgerId={voiding?.id || null} label={voiding ? `This payment of ${rupeesText(Math.abs(voiding.amount_paise))}` : "This payment"} onClose={() => setVoiding(null)} />
     </div>
   );
