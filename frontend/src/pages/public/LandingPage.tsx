@@ -7,6 +7,7 @@ import { PublicNavbar } from "../../components/layout/PublicNavbar";
 import { PublicFooter } from "../../components/layout/PublicFooter";
 import { LandingHero } from "../../components/public/LandingHeroNew";
 import { ServicesShowcase } from "../../components/public/landing/ServicesShowcase";
+import { TrustedBrands } from "../../components/public/landing/TrustedBrands";
 import { ProductsBand } from "../../components/public/landing/ProductsBand";
 import { PlansBanners } from "../../components/public/landing/PlansBanners";
 import { VideoReviews } from "../../components/public/landing/VideoReviews";
@@ -19,7 +20,7 @@ import { useAuth } from "../../context/AuthContext";
 import { scrollToSection } from "../../lib/sections";
 
 /**
- * The home page: hero → services → the car-care shelf → plans (two photo tiles, each
+ * The home page: hero → services → the car makes we serve → the car-care shelf → plans (two photo tiles, each
  * opening its own page) → video reviews → written reviews → FAQ. The navbar jumps to these sections
  * (lib/sections.ts); /services, /plans and the other search-landing pages
  * (pages/public/seo) cover the same ground in depth.
@@ -74,6 +75,7 @@ export default function LandingPage() {
       <main>
       <LandingHero onBook={bookService} offer={<OfferBar offers={offers} onBook={bookService} />} />
       <ServicesShowcase row />
+      <TrustedBrands />
       <ProductsBand />
       <PlansBanners />
       <VideoReviews id="reviews" />
