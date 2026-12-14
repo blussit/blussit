@@ -253,7 +253,7 @@ export default function CheckoutPage() {
             {isCustomer && <button type="button" onClick={act} disabled={disabled} className="shop-gold hidden min-h-[52px] w-full items-center justify-center rounded-xl text-[16px] font-bold disabled:opacity-60 md:flex" style={{ color: NAVY }}>{label}</button>}
             {isCustomer && blocked && <p className="hidden text-[13px] text-[#B42318] md:block">{blocked}</p>}
             {settings?.returns_note && <p className="text-[12.5px]" style={{ color: MUTED }}>{settings.returns_note}</p>}
-            <p className="flex items-center justify-center gap-1.5 text-center text-[12.5px]" style={{ color: MUTED }}><ShieldCheck className="h-4 w-4" aria-hidden="true" />Your bill is in My Orders once delivered.</p>
+            <p className="text-center text-[13px] font-semibold" style={{ color: MUTED }}>We Deliver Love With Care ❤️</p>
           </div>
         </div>,
       )}

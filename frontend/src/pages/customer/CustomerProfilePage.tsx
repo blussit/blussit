@@ -1,25 +1,36 @@
 /**
- * Customer Profile — who you are, then one list to everything else: garage,
- * bookings, plans, offers, notifications, help, settings, log out. The
+ * Customer Profile — who you are, then everything that isn't one of the five
+ * tabs, in three short groups: account, shopping, help and settings. The
  * editable bits (name, WhatsApp reminders switch, addresses, password) live
  * on /app/settings. No "payment methods": we never store cards.
  */
+import type { ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "react-router-dom";
-import { Bell, CalendarDays, CarFront, Check, Gift, Heart, LifeBuoy, LogOut, Package, Pencil, Settings, Store, Tag, Wallet, Truck } from "lucide-react";
+import { Bell, Building2, CarFront, Check, Heart, LifeBuoy, LogOut, Package, Pencil, Settings, Tag, Wallet, Truck } from "lucide-react";
 import { customerWalletMeApi, MY_WALLET_QUERY_KEY } from "../../api/customerWalletMe";
 import { notificationApi, subscriptionApi } from "../../api/engagement";
+import { useSocietyEnabled } from "../../hooks/useFeatures";
 import { vehicleApi } from "../../api/profile";
 import { card, MenuRow, PageHeader } from "../../components/customer/ui";
 import { useAuth } from "../../context/AuthContext";
 import { useConfirm } from "../../context/ConfirmContext";
-import { isLivePass, passState } from "../../lib/passState";
+import { isSocietyPass, societyPassPath } from "../../lib/passState";
 
 /** "9876543210" → "+91 98765 43210". */
 function prettyPhone(phone?: string | null): string {
   const digits = String(phone || "").replace(/\D/g, "");
   const local = digits.length === 12 && digits.startsWith("91") ? digits.slice(2) : digits;
   return local.length === 10 ? `+91 ${local.slice(0, 5)} ${local.slice(5)}` : phone || "";
+}
+
+function Group({ title, children }: { title: string; children: ReactNode }) {
+  return (
+    <section aria-label={title}>
+      <h2 className="mb-2 px-1 text-[13px] font-semibold text-[#5F6878]">{title}</h2>
+      <div className={`${card} divide-y divide-[#EEF2F7] overflow-hidden`}>{children}</div>
+    </section>
+  );
 }
 
 export default function CustomerProfilePage() {
@@ -39,9 +50,13 @@ export default function CustomerProfilePage() {
   // Same cache entry the shell polls — no extra request.
   const { data: notifications } = useQuery({ queryKey: ["notifications", "unread"], queryFn: () => notificationApi.list({ page: 1, page_size: 20 }) });
 
-  const live = (subs || []).filter(isLivePass);
-  const active = live.filter((s) => passState(s) === "active");
-  const plansMeta = !live.length ? "No Active Plan" : active.length === 1 ? `${active[0].remaining_service_count ?? 0} Washes Left` : `${live.length} Plans`;
+  // Society features off: no society row, whatever passes the customer holds. With more
+  // than one, the newest opens here and the others stay reachable from Plans.
+  const societyOn = useSocietyEnabled();
+  const societySub = (societyOn ? subs || [] : [])
+    .filter((s) => isSocietyPass(s) && societyPassPath(s))
+    .sort((a, b) => new Date(b.end_date || 0).getTime() - new Date(a.end_date || 0).getTime())[0];
+  const societyPath = societySub ? societyPassPath(societySub) : null;
   const initial = (user?.full_name || "?").trim().charAt(0).toUpperCase();
 
   return (
@@ -71,20 +86,22 @@ export default function CustomerProfilePage() {
         </span>
       </Link>
 
-      <div className={`${card} divide-y divide-[#EEF2F7] overflow-hidden`}>
+      <Group title="My Account">
         <MenuRow icon={CarFront} label="My Garage" meta={vehicles?.length ? `${vehicles.length} Saved` : undefined} to="/app/garage" />
-        <MenuRow icon={CalendarDays} label="My Bookings" to="/app/bookings" />
-        <MenuRow icon={Gift} label="My Plans" meta={subs ? plansMeta : undefined} to="/app/subscriptions" />
         <MenuRow icon={Wallet} label="My Wallet" meta={walletMeta} to="/app/wallet" />
-        <MenuRow icon={Store} label="Shop Products" to="/products" />
+        <MenuRow icon={Tag} label="Offers" to="/app/offers" />
+        {societyPath && <MenuRow icon={Building2} label="My Society" to={societyPath} />}
+      </Group>
+      <Group title="Shopping">
         <MenuRow icon={Package} label="Shop Orders" to="/app/shop/orders" />
         <MenuRow icon={Heart} label="Wishlist" to="/app/shop/wishlist" />
         <MenuRow icon={Truck} label="Delivery Addresses" to="/app/shop/addresses" />
-        <MenuRow icon={Tag} label="Offers" to="/app/offers" />
+      </Group>
+      <Group title="Help And Settings">
         <MenuRow icon={Bell} label="Notifications" badge={notifications?.unread_count || 0} to="/app/notifications" />
         <MenuRow icon={LifeBuoy} label="Help & Support" to="/app/support" />
         <MenuRow icon={Settings} label="Settings" to="/app/settings" />
-      </div>
+      </Group>
 
       <div className={`${card} overflow-hidden`}>
         <MenuRow

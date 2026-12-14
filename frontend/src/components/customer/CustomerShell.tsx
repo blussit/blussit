@@ -13,13 +13,11 @@ import { type ReactNode, useEffect, useRef } from "react";
 import { Link, NavLink, useLocation, useNavigate } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { Helmet } from "react-helmet-async";
-import { Bell, Building2, CalendarDays, CarFront, Gift, Heart, Home, LifeBuoy, LogOut, Package, Plus, Store, Tag, User as UserIcon, Wallet, type LucideIcon, Truck } from "lucide-react";
+import { Bell, CalendarDays, Gift, Home, LogOut, Plus, Store, User as UserIcon, type LucideIcon } from "lucide-react";
 import { MandatoryGates } from "../shared/MandatoryGates";
 import { CityButton } from "./city/CityButton";
 import { BrandLogo } from "./BrandLogo";
-import { notificationApi, subscriptionApi } from "../../api/engagement";
-import { isSocietyPass, societyPassPath } from "../../lib/passState";
-import { useSocietyEnabled } from "../../hooks/useFeatures";
+import { notificationApi } from "../../api/engagement";
 import { useAuth } from "../../context/AuthContext";
 import { useLiveRefresh } from "../../hooks/useLiveRefresh";
 import { useConfirm } from "../../context/ConfirmContext";
@@ -32,43 +30,37 @@ import { useCustomerTheme } from "./useCustomerTheme";
 
 interface Tab {
   label: string;
+  /** The longer name the desktop sidebar uses. */
+  wide?: string;
   to: string;
   icon: LucideIcon;
   /** Extra path prefixes that light this tab up. */
   also?: string[];
 }
 
+/** The five places, on phones and desktops alike. Everything else is a row on the Profile page. */
 const TABS: Tab[] = [
   { label: "Home", to: "/app", icon: Home },
-  { label: "Bookings", to: "/app/bookings", icon: CalendarDays },
-  { label: "Products", to: "/products", icon: Store, also: ["/checkout", "/app/shop"] },
-  { label: "Plans", to: "/app/subscriptions", icon: Gift },
-  { label: "Profile", to: "/app/profile", icon: UserIcon, also: ["/app/garage", "/app/settings", "/app/addresses", "/app/support", "/app/notifications", "/app/offers", "/app/wallet"] },
-];
-
-const SIDEBAR: Tab[] = [
-  { label: "Home", to: "/app", icon: Home },
-  { label: "My Bookings", to: "/app/bookings", icon: CalendarDays },
-  { label: "My Plans", to: "/app/subscriptions", icon: Gift },
+  { label: "Bookings", wide: "My Bookings", to: "/app/bookings", icon: CalendarDays },
   { label: "Products", to: "/products", icon: Store, also: ["/checkout"] },
-  { label: "My Wallet", to: "/app/wallet", icon: Wallet },
-  { label: "Shop Orders", to: "/app/shop/orders", icon: Package },
-  { label: "Wishlist", to: "/app/shop/wishlist", icon: Heart },
-  { label: "Delivery Addresses", to: "/app/shop/addresses", icon: Truck },
-  { label: "My Garage", to: "/app/garage", icon: CarFront },
-  { label: "Offers", to: "/app/offers", icon: Tag },
-  { label: "Help & Support", to: "/app/support", icon: LifeBuoy },
-  { label: "Profile", to: "/app/profile", icon: UserIcon, also: ["/app/settings", "/app/addresses", "/app/notifications"] },
+  { label: "Plans", wide: "My Plans", to: "/app/subscriptions", icon: Gift },
+  { label: "Profile", to: "/app/profile", icon: UserIcon, also: ["/app/garage", "/app/settings", "/app/addresses", "/app/support", "/app/notifications", "/app/offers", "/app/wallet", "/app/shop", "/app/society"] },
 ];
 
-/** Society residents get a "Society" tab (their society's hub, in-app),
- *  placed right after Plans. One society per resident is the norm; with
- *  more, it opens the newest one and the others stay reachable from Plans. */
-function withSociety(tabs: Tab[], societyPath: string | null, label: string): Tab[] {
-  if (!societyPath) return tabs;
-  const at = tabs.findIndex((t) => t.to === "/app/subscriptions") + 1;
-  return [...tabs.slice(0, at), { label, to: societyPath, icon: Building2, also: ["/app/society"] }, ...tabs.slice(at)];
-}
+/** Browser titles for the pages that sit under Profile. */
+const SUB_TITLES: [string, string][] = [
+  ["/app/garage", "My Garage"],
+  ["/app/wallet", "My Wallet"],
+  ["/app/offers", "Offers"],
+  ["/app/society", "My Society"],
+  ["/app/shop/orders", "Shop Orders"],
+  ["/app/shop/wishlist", "Wishlist"],
+  ["/app/shop/addresses", "Delivery Addresses"],
+  ["/app/notifications", "Notifications"],
+  ["/app/support", "Help & Support"],
+  ["/app/settings", "Settings"],
+  ["/app/addresses", "Addresses"],
+];
 
 function isActive(tab: Tab, pathname: string): boolean {
   if (tab.to === "/app") return pathname === "/app" || pathname === "/app/";
@@ -153,19 +145,9 @@ export function CustomerShell({ children }: { children: ReactNode }) {
   // server says they changed (cancel/reschedule on web or WhatsApp, a
   // manager's edit or discount, a payment settling, a plan bought or used).
   useLiveRefresh();
-  const { data: subs } = useQuery({ queryKey: ["my-subscriptions"], queryFn: subscriptionApi.mySubscriptions, staleTime: 60_000 });
-  // Society features off: no Society tab, whatever passes the customer holds.
-  const societyOn = useSocietyEnabled();
-  const societySub = (societyOn ? subs || [] : [])
-    .filter((s) => isSocietyPass(s) && societyPassPath(s))
-    .sort((a, b) => new Date(b.end_date || 0).getTime() - new Date(a.end_date || 0).getTime())[0];
-  const societyPath = societySub ? societyPassPath(societySub) : null;
-  const tabs = withSociety(TABS, societyPath, "Society");
-  const sidebar = withSociety(SIDEBAR, societyPath, "My Society");
-  const here = sidebar.find((item) => isActive(item, pathname));
-  // Pages that light up the Profile tab still get their own title.
-  const SUB_TITLES: Record<string, string> = { "/app/settings": "Settings", "/app/addresses": "Addresses", "/app/notifications": "Notifications" };
-  const pageTitle = `${SUB_TITLES[pathname.replace(/\/$/, "")] || here?.label || "My Account"} | Blussit`;
+  const here = TABS.find((item) => isActive(item, pathname));
+  const sub = SUB_TITLES.find(([path]) => pathname.startsWith(path))?.[1];
+  const pageTitle = `${sub || here?.wide || here?.label || "My Account"} | Blussit`;
   // The booking flow is shared with the public /book page and styles itself;
   // it renders here exactly as it does there (no v2 re-pointing, no vars).
   const inBookingFlow = /^\/app\/book\/?$/.test(pathname);
@@ -195,7 +177,7 @@ export function CustomerShell({ children }: { children: ReactNode }) {
           </Link>
         </div>
         <nav className="flex min-h-0 flex-1 flex-col gap-0.5 overflow-y-auto px-3 py-3">
-          {sidebar.map((item) => {
+          {TABS.map((item) => {
             const active = isActive(item, pathname);
             return (
               <NavLink
@@ -208,7 +190,7 @@ export function CustomerShell({ children }: { children: ReactNode }) {
                 )}
               >
                 <item.icon className="h-[18px] w-[18px]" />
-                {item.label}
+                {item.wide ?? item.label}
               </NavLink>
             );
           })}
@@ -254,9 +236,9 @@ export function CustomerShell({ children }: { children: ReactNode }) {
         className={cn(
           "fixed inset-x-0 bottom-0 z-40 grid border-t border-[#E4E9F1] bg-white/95 px-1 pb-[max(0.5rem,env(safe-area-inset-bottom))] pt-1.5 backdrop-blur lg:hidden"
         )}
-        style={{ gridTemplateColumns: `repeat(${tabs.length}, minmax(0, 1fr))` }}
+        style={{ gridTemplateColumns: `repeat(${TABS.length}, minmax(0, 1fr))` }}
       >
-        {tabs.map((tab) => {
+        {TABS.map((tab) => {
           const active = isActive(tab, pathname);
           // Products sits in the middle, larger than its neighbours. The pull-up keeps every label on one line.
           const big = tab.to === "/products";
