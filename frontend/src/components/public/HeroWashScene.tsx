@@ -13,17 +13,24 @@ import type { CSSProperties } from "react";
  */
 
 /* ------------------------------ the car (local space) ------------------------------ */
-/* A compact SUV: short overhangs, tall body, floating roof, big wheels. */
+/* A boxy, open-road 4x4 in the Thar's shape: upright windscreen, flat hard top and bonnet,
+   squared flares, the spare on the tailgate. No maker's badge. */
 const BODY =
-  "M54 212 C44 212 40 204 40 194 L38 152 C38 130 42 116 50 104 L90 48 C96 39 104 34 116 31 " +
-  "C160 21 230 17 296 18 C340 19 366 25 390 39 L463 97 C508 100 548 107 572 120 C586 128 593 141 593 156 " +
-  "L593 188 C593 204 586 212 572 212 Z";
-const WIN_REAR = "M92 102 L128 54 C134 46 143 43 154 42 L254 38 L254 104 L150 107 C128 107 108 105 92 102 Z";
-const WIN_FRONT = "M268 38 L322 39 C352 40 374 48 392 61 L444 101 C447 104 445 106 440 106 L268 104 Z";
-const ROOF =
-  "M92 46 C98 38 106 34 116 31 C160 21 230 17 296 18 C340 19 366 25 390 39 L428 69 L412 70 " +
-  "C390 50 364 36 326 34 L152 36 C130 37 116 45 96 68 L84 56 Z";
-const WHEELS: [number, number][] = [[156, 191], [466, 191]];
+  "M66 196 L66 26 C66 16 73 10 84 10 L338 10 C350 10 357 15 361 25 L389 103 L538 108 " +
+  "C551 109 558 115 558 126 L558 190 C558 194 554 196 548 196 Z";
+const WIN_REAR = "M86 31 C86 27 89 24 94 24 L196 24 L196 94 L94 94 C89 94 86 91 86 87 Z";
+const WIN_FRONT = "M214 24 L334 24 C341 24 345 27 347 32 L370 94 L214 94 Z";
+/** Flat-topped flares, wider than the wheel: rear, then front (which runs on to the nose). */
+const FLARES = [
+  "M96 194 L108 142 C110 132 118 126 128 126 L204 126 C214 126 221 132 224 142 L236 194 L220 194 L210 148 C208 141 204 138 197 138 L136 138 C129 138 125 141 123 148 L112 194 Z",
+  "M410 194 L424 140 C427 129 436 122 448 122 L544 122 C560 122 570 130 572 144 L572 154 L540 154 L534 146 C531 141 527 138 520 138 L450 138 C443 138 439 141 437 148 L426 194 Z",
+];
+const WELLS = [
+  "M112 194 L123 148 C125 141 129 138 136 138 L197 138 C204 138 208 141 210 148 L220 194 Z",
+  "M426 194 L437 148 C439 141 443 138 450 138 L520 138 C527 138 531 141 534 146 L540 194 Z",
+];
+const SPARE = "M44 66 C44 60 49 56 55 56 L66 56 L66 168 L55 168 C49 168 44 164 44 158 Z";
+const WHEELS: [number, number][] = [[166, 188], [482, 188]];
 /** Repeatable 0..1 sequence: server and browser draw identical mud and foam. */
 const seq = (i: number, salt: number) => {
   const v = Math.sin((i + 1) * 12.9898 + salt * 78.233) * 43758.5453;
@@ -43,10 +50,10 @@ const STREAKS = Array.from({ length: 13 }, (_, i) => {
 });
 const FOAM = Array.from({ length: 150 }, (_, i) => {
   const cx = 20 + seq(i, 11) * 590;
-  const cy = 28 + Math.pow(seq(i, 12), 0.8) * 184;
+  const cy = 10 + Math.pow(seq(i, 12), 0.8) * 188;
   return { cx, cy, r: 5 + seq(i, 13) * 9, d: ((1 - cx / 620) * 0.8 + seq(i, 14) * 0.08).toFixed(2) };
 });
-const TYRE = 49;
+const TYRE = 52;
 const TYRE_FOAM = WHEELS.flatMap(([x, y], w) =>
   Array.from({ length: 34 }, (_, i) => {
     const k = w * 34 + i;
@@ -57,7 +64,7 @@ const TYRE_FOAM = WHEELS.flatMap(([x, y], w) =>
   }),
 );
 const SPARKS: [number, number, number][] = [
-  [120, 60, 0.0], [236, 40, 0.14], [330, 66, 0.26], [452, 104, 0.4], [560, 144, 0.52], [380, 150, 0.34], [190, 150, 0.1],
+  [128, 42, 0.0], [252, 18, 0.14], [334, 58, 0.26], [446, 114, 0.4], [540, 134, 0.52], [330, 150, 0.34], [96, 140, 0.1],
 ];
 const STAR = "M0 -11 C1.2 -3.6 3.6 -1.2 11 0 C3.6 1.2 1.2 3.6 0 11 C-1.2 3.6 -3.6 1.2 -11 0 C-3.6 -1.2 -1.2 -3.6 0 -11Z";
 const DROPS = Array.from({ length: 16 }, (_, i) => ({
@@ -67,28 +74,26 @@ const RUN = Array.from({ length: 8 }, (_, i) => ({ x: 130 + seq(i, 19) * 280, d:
 
 function Wheel({ x, y, p }: { x: number; y: number; p: string }) {
   return (
-    <g transform={`translate(${x} ${y}) scale(1.11)`}>
-      <circle r="44" fill="#12161F" />
-      <circle r="42" fill="none" stroke="#05070C" strokeWidth="4" />
-      <circle r="37.5" fill="none" stroke="#2A3244" strokeWidth="1.4" />
-      <circle r="33" fill={`url(#${p}-rim)`} />
-      <circle r="29.5" fill="#1A2130" />
-      <circle r="23" fill="#2C3446" />
-      <path d="M12 -23 A26 26 0 0 1 25 -8 L19 -5 A20 20 0 0 0 10 -17Z" fill="#E5484D" />
-      {[0, 72, 144, 216, 288].map((a) => (
+    <g transform={`translate(${x} ${y}) scale(1.18)`}>
+      <circle r="44" fill="#1A1D24" />
+      {/* tread blocks and sidewall */}
+      <circle r="41.5" fill="none" stroke="#05060A" strokeWidth="5" strokeDasharray="7 4.6" />
+      <circle r="36" fill="none" stroke="#333946" strokeWidth="1.6" />
+      <circle r="28" fill={`url(#${p}-rim)`} />
+      <circle r="25" fill="#20252F" />
+      {[0, 60, 120, 180, 240, 300].map((a) => (
         <g key={a} transform={`rotate(${a})`}>
-          <path d="M-5.5 -8 L-11 -29 L-5.5 -30 L-1.2 -9Z" fill={`url(#${p}-spoke)`} />
-          <path d="M5.5 -8 L11 -29 L5.5 -30 L1.2 -9Z" fill={`url(#${p}-spoke)`} />
-          <path d="M-5.5 -8 L-11 -29" stroke="#fff" strokeOpacity="0.7" strokeWidth="0.9" />
+          <path d="M-3.6 -7 L-5.4 -24 L5.4 -24 L3.6 -7Z" fill={`url(#${p}-spoke)`} />
+          <path d="M-3.6 -7 L-5.4 -24" stroke="#fff" strokeOpacity="0.6" strokeWidth="0.9" />
+          <circle cy="-12.5" r="1.3" fill="#12151C" />
         </g>
       ))}
-      <circle r="31" fill="none" stroke="#fff" strokeOpacity="0.35" strokeWidth="1" />
-      <circle r="9.5" fill="#1A2130" />
-      <circle r="6.5" fill="#DDE4EE" />
-      <circle r="2.4" fill="#0A66F0" />
+      <circle r="26" fill="none" stroke="#fff" strokeOpacity="0.3" strokeWidth="1" />
+      <circle r="8.5" fill="#12151C" />
+      <circle r="5" fill="#AEB8C8" />
       {/* brake dust, gone after the wash */}
       <g className="ws-dirt">
-        <circle r="33" fill="#7A5E43" opacity="0.5" />
+        <circle r="28" fill="#7A5E43" opacity="0.5" />
         <path d="M-42 13 A44 44 0 0 0 42 13 Q28 32 0 34 Q-28 32 -42 13Z" fill="#5A4430" opacity="0.8" />
       </g>
     </g>
@@ -103,21 +108,21 @@ function Defs({ p }: { p: string }) {
           <stop offset="1" stopColor="#FFF1B8" stopOpacity="0" />
         </radialGradient>
         <linearGradient id={`${p}-paint`} x1="0" x2="0" y1="0" y2="1">
-          <stop offset="0" stopColor="#5C9BFF" />
-          <stop offset="0.45" stopColor="#1F62D6" />
-          <stop offset="0.6" stopColor="#2F74E6" />
-          <stop offset="0.78" stopColor="#124199" />
-          <stop offset="1" stopColor="#0A2760" />
+          <stop offset="0" stopColor="#3B4150" />
+          <stop offset="0.4" stopColor="#141821" />
+          <stop offset="0.56" stopColor="#272D3A" />
+          <stop offset="0.74" stopColor="#0E1117" />
+          <stop offset="1" stopColor="#05070B" />
         </linearGradient>
         <linearGradient id={`${p}-mudpaint`} x1="0" x2="0" y1="0" y2="1">
-          <stop offset="0" stopColor="#6F85AB" />
-          <stop offset="0.55" stopColor="#6C6A66" />
-          <stop offset="1" stopColor="#6A5338" />
+          <stop offset="0" stopColor="#56524B" />
+          <stop offset="0.55" stopColor="#4F473B" />
+          <stop offset="1" stopColor="#5E4A30" />
         </linearGradient>
         <linearGradient id={`${p}-roof`} x1="0" x2="0" y1="0" y2="1">
-          <stop offset="0" stopColor="#3C475E" />
-          <stop offset="0.4" stopColor="#141A28" />
-          <stop offset="1" stopColor="#0A0E17" />
+          <stop offset="0" stopColor="#414857" />
+          <stop offset="0.35" stopColor="#1A1E27" />
+          <stop offset="1" stopColor="#0B0D12" />
         </linearGradient>
         <linearGradient id={`${p}-mud`} x1="0" x2="0" y1="0" y2="1">
           <stop offset="0" stopColor="#7A5A3B" />
@@ -161,6 +166,7 @@ function Defs({ p }: { p: string }) {
           <path d={BODY} />
         </clipPath>
         <clipPath id={`${p}-tyres`}>
+          <path d={SPARE} />
           {WHEELS.map(([x, y]) => (
             <circle key={x} cx={x} cy={y} r={TYRE} />
           ))}
@@ -274,124 +280,109 @@ function GroundWide({ p }: { p: string }) {
 function Unit({ p }: { p: string }) {
   return (
     <>
-      <ellipse cx="258" cy="222" rx="164" ry="11" fill={`url(#${p}-shadow)`} />
-      <ellipse cx="178" cy="222.5" rx="28" ry="3.4" fill="#0E1A33" opacity="0.35" />
-      <ellipse cx="333" cy="222.5" rx="28" ry="3.4" fill="#0E1A33" opacity="0.35" />
+      <ellipse cx="260" cy="222" rx="170" ry="11" fill={`url(#${p}-shadow)`} />
+      <ellipse cx="183" cy="222.5" rx="30" ry="3.4" fill="#0E1A33" opacity="0.35" />
+      <ellipse cx="341" cy="222.5" rx="30" ry="3.4" fill="#0E1A33" opacity="0.35" />
       {/* run-off collecting on the drive after the rinse */}
       <ellipse className="ws-el ws-puddle" cx="250" cy="231" rx="140" ry="8" fill="#BFDDFB" opacity="0.8" />
       <ellipse className="ws-el ws-puddle" cx="250" cy="231" rx="90" ry="4" fill="#fff" opacity="0.6" />
 
-      {/* ---------------- the SUV ---------------- */}
+      {/* ---------------- the 4x4 ---------------- */}
       <g transform="translate(100 102) scale(0.5)">
+        {/* spare wheel on the tailgate, seen edge on */}
+        <path d={SPARE} fill="#15181F" />
+        <path d="M46 74 L62 74 M45 90 L62 90 M45 106 L62 106 M45 122 L62 122 M45 138 L62 138 M46 154 L62 154" stroke="#353C4A" strokeWidth="5" strokeLinecap="round" />
+
         {/* two coats of paint: muddy underneath, clean fading in over it while the foam hides it */}
         <path d={BODY} fill={`url(#${p}-mudpaint)`} />
-        <path d={BODY} fill="none" stroke="#4A3A25" strokeWidth="1.6" strokeLinejoin="round" />
+        <path d={BODY} fill="none" stroke="#3A2E1E" strokeWidth="1.6" strokeLinejoin="round" />
         <g className="ws-clean">
           <path d={BODY} fill={`url(#${p}-paint)`} />
-          <path d={BODY} fill="none" stroke="#082150" strokeWidth="1.8" strokeLinejoin="round" />
+          <path d={BODY} fill="none" stroke="#04060A" strokeWidth="2" strokeLinejoin="round" />
           <g clipPath={`url(#${p}-body)`}>
-            {/* sky caught on the shoulder, the drive caught low on the doors */}
-            <path d="M40 126 C160 108 380 108 592 134 L592 142 C380 120 170 120 40 140Z" fill="#fff" opacity="0.55" />
-            <path d="M110 150 C220 140 400 140 540 152 L530 166 C400 152 230 152 120 164Z" fill="#9DC8FF" opacity="0.28" />
-            <path d="M466 100 C510 103 548 110 572 122 L568 126 C540 115 505 109 468 107Z" fill="#fff" opacity="0.5" />
+            {/* the flat panels catch the sky in straight bands */}
+            <path d="M66 112 L558 118 L558 125 L66 121Z" fill="#fff" opacity="0.22" />
+            <path d="M232 146 L404 146 L396 162 L240 162Z" fill="#8FB4E8" opacity="0.14" />
+            <path d="M392 106 L540 111 L552 116 L394 113Z" fill="#fff" opacity="0.28" />
           </g>
         </g>
 
-        {/* creases */}
-        <path d="M44 124 C160 107 380 107 590 134" fill="none" stroke="#fff" strokeOpacity="0.4" strokeWidth="1.4" />
-        <path d="M112 182 C220 170 400 170 520 180" fill="none" stroke="#04122E" strokeOpacity="0.45" strokeWidth="2.2" />
+        {/* hard top: flat, with its seam and rain gutter */}
+        <path d="M66 26 C66 16 73 10 84 10 L338 10 C350 10 357 15 361 25 L362 28 L66 28Z" fill={`url(#${p}-roof)`} />
+        <path d="M78 16 L344 16" stroke="#fff" strokeOpacity="0.35" strokeWidth="1.6" strokeLinecap="round" />
+        <path d="M70 103 L386 103" stroke="#05070B" strokeWidth="3" />
+        <path d="M70 106 L386 106" stroke="#fff" strokeOpacity="0.22" strokeWidth="1.2" />
 
-        {/* black cladding, silver sill strip and skid plates */}
-        <g clipPath={`url(#${p}-body)`}>
-          <path d="M38 188 L104 188 L104 214 L38 214Z" fill="#161C29" />
-          <path d="M208 192 L414 192 L414 214 L208 214Z" fill="#161C29" />
-          <path d="M518 188 L594 188 L594 214 L518 214Z" fill="#161C29" />
-          <path d="M210 197 L412 197" stroke="#C3CDDC" strokeWidth="3" strokeLinecap="round" />
-          <path d="M548 204 L592 204 L584 213 L552 213Z" fill="#C3CDDC" />
-          <path d="M40 204 L70 204 L66 213 L44 213Z" fill="#C3CDDC" />
+        {/* squared glass */}
+        <path d={WIN_REAR} fill={`url(#${p}-glass)`} stroke="#05070B" strokeWidth="5" strokeLinejoin="round" />
+        <path d={WIN_FRONT} fill={`url(#${p}-glass)`} stroke="#05070B" strokeWidth="5" strokeLinejoin="round" />
+        <g clipPath={`url(#${p}-greenhouse)`} opacity="0.34">
+          <path d="M100 96 L150 22 L174 22 L124 96Z" fill="#fff" />
+          <path d="M228 96 L278 22 L298 22 L248 96Z" fill="#fff" />
+          <path d="M300 96 L340 36 L350 36 L314 96Z" fill="#fff" />
         </g>
 
-        {/* floating black roof and spoiler */}
-        <path d={ROOF} fill={`url(#${p}-roof)`} />
-        <path d="M122 30 C180 20 290 17 356 27" fill="none" stroke="#fff" strokeOpacity="0.4" strokeWidth="1.2" />
-        <path d="M84 56 L110 34 L128 30 L100 52Z" fill="#0C111C" />
+        {/* door, its outside hinges and handle */}
+        <path d="M208 20 L343 20 C350 20 354 24 356 30 L380 101 L380 186 L208 186 Z" fill="none" stroke="#fff" strokeOpacity="0.2" strokeWidth="1.6" strokeLinejoin="round" />
+        <rect x="370" y="114" width="16" height="9" rx="2" fill="#3A4150" />
+        <rect x="370" y="160" width="16" height="9" rx="2" fill="#3A4150" />
+        <rect x="222" y="116" width="34" height="9" rx="3" fill="#8D97A8" />
+        <rect x="222" y="121" width="34" height="4" rx="2" fill="#0A0D13" />
 
-        {/* wheel arches: squared-off SUV cladding */}
-        {WHEELS.map(([x]) => (
-          <g key={x}>
-            <path d={`M${x - 58} 214 L${x - 56} 184 C${x - 50} 148 ${x - 30} 134 ${x} 134 C${x + 30} 134 ${x + 50} 148 ${x + 56} 184 L${x + 58} 214 Z`} fill="#07090F" />
-            <path d={`M${x - 64} 213 L${x - 61} 180 C${x - 54} 142 ${x - 32} 127 ${x} 127 C${x + 32} 127 ${x + 54} 142 ${x + 61} 180 L${x + 64} 213`} fill="none" stroke="#1B2231" strokeWidth="13" strokeLinejoin="round" />
-            <path d={`M${x - 66} 180 C${x - 58} 138 ${x - 34} 121 ${x} 121 C${x + 34} 121 ${x + 58} 138 ${x + 66} 180`} fill="none" stroke="#fff" strokeOpacity="0.3" strokeWidth="1.2" />
-          </g>
+        {/* mirror on its arm */}
+        <path d="M378 92 L392 100" stroke="#0A0D13" strokeWidth="6" strokeLinecap="round" />
+        <path d="M386 66 C386 61 390 59 396 59 L406 60 C411 61 412 65 412 70 L411 96 C411 101 408 103 403 103 L392 102 C387 101 386 98 386 93 Z" fill="#161A22" stroke="#4A5263" strokeWidth="1.4" />
+
+        {/* upright nose: lamp, slotted grille, indicator */}
+        <path d="M546 116 L558 118 L558 160 L546 158Z" fill="#05070B" />
+        {[122, 130, 138, 146, 154].map((y) => (
+          <line key={y} x1="548" y1={y} x2="557" y2={y + 1} stroke="#7E899C" strokeWidth="2.4" />
         ))}
+        <ellipse cx="549" cy="111" rx="9" ry="7" fill={`url(#${p}-lamp)`} stroke="#8D97A8" strokeWidth="1.4" />
+        {/* bonnet latch and tail lamp */}
+        <rect x="500" y="104" width="14" height="8" rx="3" fill="#0A0D13" />
+        <rect x="68" y="112" width="12" height="42" rx="3" fill={`url(#${p}-tail)`} stroke="#4A0810" strokeWidth="1" />
+        <rect x="71" y="138" width="6" height="12" rx="2" fill="#FFD7A0" opacity="0.8" />
 
-        {/* glass, pillar, chrome belt line */}
-        <path d={WIN_REAR} fill={`url(#${p}-glass)`} stroke="#0C111C" strokeWidth="3" strokeLinejoin="round" />
-        <path d={WIN_FRONT} fill={`url(#${p}-glass)`} stroke="#0C111C" strokeWidth="3" strokeLinejoin="round" />
-        <path d="M254 37 L268 37 L268 105 L254 105Z" fill="#0C111C" />
-        <g clipPath={`url(#${p}-greenhouse)`} opacity="0.38">
-          <path d="M112 108 L170 38 L198 38 L140 108Z" fill="#fff" />
-          <path d="M276 108 L330 38 L350 38 L296 108Z" fill="#fff" />
-          <path d="M360 108 L398 62 L410 66 L378 108Z" fill="#fff" />
-        </g>
-        <path d="M92 105 C130 110 180 108 254 107 L440 109" fill="none" stroke="#D5DEEB" strokeWidth="2.6" strokeLinecap="round" />
+        {/* bumpers, side step */}
+        <path d="M50 174 L106 174 L110 198 L56 198 C52 198 50 195 50 191 Z" fill="#20242E" stroke="#3B4252" strokeWidth="1.4" />
+        <path d="M540 164 L584 164 C590 164 592 168 592 174 L590 190 C589 195 585 198 578 198 L540 198 Z" fill="#20242E" stroke="#3B4252" strokeWidth="1.4" />
+        <path d="M548 188 L586 188 L580 198 L548 198Z" fill="#B8C2D2" />
+        <rect x="574" y="170" width="11" height="6" rx="2" fill="#FFF1BF" />
+        <rect x="232" y="190" width="180" height="12" rx="5" fill="#20242E" stroke="#444C5D" strokeWidth="1.4" />
+        <path d="M242 193 L402 193" stroke="#8D97A8" strokeWidth="1.6" strokeDasharray="10 6" />
 
-        {/* door lines, flush handles, mirror */}
-        <g stroke="#06183A" strokeOpacity="0.6" strokeWidth="1.6" fill="none" strokeLinecap="round">
-          <path d="M150 110 C146 128 152 140 170 148" />
-          <path d="M261 110 L259 192" />
-          <path d="M402 110 C412 132 414 166 408 192" />
-        </g>
-        <g>
-          <rect x="198" y="125" width="38" height="6" rx="3" fill="#C9D4E5" />
-          <rect x="198" y="128" width="38" height="3" rx="1.5" fill="#0B1F45" opacity="0.5" />
-          <rect x="340" y="126" width="38" height="6" rx="3" fill="#C9D4E5" />
-          <rect x="340" y="129" width="38" height="3" rx="1.5" fill="#0B1F45" opacity="0.5" />
-        </g>
-        <path d="M414 96 C424 89 442 88 452 91 C460 94 459 104 450 107 L424 111 C416 111 412 104 414 96 Z" fill="#161C29" />
-        <path d="M416 95 C426 89 442 88 451 91 C456 93 457 98 454 100 L417 103 C414 101 414 97 416 95 Z" fill="#2F74E6" />
-        <path d="M420 93 L448 91" stroke="#fff" strokeOpacity="0.6" strokeWidth="1.2" strokeLinecap="round" />
-
-        {/* slim LED lamps, air intake */}
-        <path d="M39 116 L92 110 L86 122 L40 132 Z" fill={`url(#${p}-tail)`} stroke="#4A0810" strokeWidth="1" />
-        <path d="M42 120 L82 115" stroke="#FFB4B8" strokeWidth="1.8" strokeLinecap="round" />
-        <path d="M534 113 C558 116 578 125 589 138 L564 139 C551 134 540 125 534 113 Z" fill="#0C111C" />
-        <path d="M542 118 C560 121 574 128 583 136" stroke="#E9F4FF" strokeWidth="3.4" fill="none" strokeLinecap="round" />
-        <circle cx="566" cy="131" r="3" fill="#9CCBFF" />
-        <path d="M572 150 L593 154 L593 180 L578 184 C570 172 568 160 572 150Z" fill="#0C111C" />
-        {[158, 165, 172].map((y) => (
-          <line key={y} x1="575" y1={y} x2="592" y2={y + 2} stroke="#5D6B86" strokeWidth="1.2" />
+        {/* wheel wells, then the flat flares over them */}
+        {WELLS.map((d) => (
+          <path key={d} d={d} fill="#04060A" />
         ))}
-        <rect x="570" y="194" width="18" height="5" rx="2.5" fill="#FFF1BF" />
+        {FLARES.map((d) => (
+          <path key={d} d={d} fill="#272C37" stroke="#4A5263" strokeWidth="1.6" strokeLinejoin="round" />
+        ))}
+        <path d="M526 127 L548 127 C553 127 556 130 556 134 L528 134 Z" fill="#FFAE2B" />
 
         {/* ---- mud, dust, grime: visible and heavy, and gone after the rinse ---- */}
         <g className="ws-dirt">
           <path d={BODY} fill="#9C8A6D" opacity="0.3" />
           <g clipPath={`url(#${p}-body)`}>
             <path
-              d="M16 214 L16 186 C34 176 52 192 76 182 C98 173 112 190 140 184 C160 180 176 168 198 178 C222 188 240 172 266 180 C290 188 308 170 334 176 C360 182 380 168 404 178 C428 188 446 172 470 180 C494 188 512 172 538 178 C562 184 584 170 604 176 L604 214 Z"
+              d="M60 200 L60 160 C78 150 96 168 120 158 C142 150 158 166 186 160 C206 156 222 146 244 156 C268 166 286 150 312 158 C336 166 354 148 380 156 C406 164 424 150 448 160 C470 170 488 152 514 158 C538 164 550 150 562 156 L562 200 Z"
               fill={`url(#${p}-mud)`}
               opacity="0.92"
             />
-            <path
-              d="M16 190 C40 178 60 196 90 186 C120 178 150 196 180 186 C214 176 240 192 274 184 C310 176 340 192 378 184 C410 178 440 192 480 184 C520 176 560 190 604 182"
-              fill="none" stroke="#9A7A57" strokeWidth="3" opacity="0.7"
-            />
-            {STREAKS.map((s, i) => (
-              <path key={i} d={s.d} fill="none" stroke="#5E4730" strokeWidth={s.w} strokeLinecap="round" opacity="0.4" />
+            {STREAKS.map((t, i) => (
+              <path key={i} d={t.d} fill="none" stroke="#7A5E43" strokeWidth={t.w} strokeLinecap="round" opacity="0.45" />
             ))}
-            {SPLATTER.map((p, i) => (
-              <circle key={i} cx={p.x} cy={p.y} r={p.r} fill="#4A3624" opacity="0.72" />
+            {SPLATTER.map((m, i) => (
+              <circle key={i} cx={m.x} cy={m.y - 14} r={m.r} fill="#7A5A3B" opacity="0.75" />
             ))}
-            <path d="M280 118 q-6 12 -2 26" stroke="#4A3624" strokeWidth="2.4" fill="none" opacity="0.5" strokeLinecap="round" />
           </g>
           <path d={WIN_REAR} fill="#B9A987" opacity="0.62" />
           <path d={WIN_FRONT} fill="#B9A987" opacity="0.62" />
-          <g clipPath={`url(#${p}-greenhouse)`} opacity="0.7">
-            <path d="M270 112 q10 -30 40 -50" stroke="#EFE6D2" strokeWidth="9" strokeLinecap="round" fill="none" opacity="0.6" />
-            <path d="M150 112 q8 -24 26 -44" stroke="#EFE6D2" strokeWidth="8" strokeLinecap="round" fill="none" opacity="0.5" />
-          </g>
-          <path d="M572 150 L593 154 L593 180 L578 184Z" fill="#6A5238" opacity="0.5" />
+          {FLARES.map((d) => (
+            <path key={d} d={d} fill="#8A7050" opacity="0.55" />
+          ))}
+          <path d={SPARE} fill="#8A7050" opacity="0.45" />
         </g>
 
         {/* wheels */}
@@ -409,9 +400,10 @@ function Unit({ p }: { p: string }) {
           ))}
         </g>
 
-        {/* and over both tyres */}
+        {/* and over the tyres and the spare */}
         <g clipPath={`url(#${p}-tyres)`}>
           <g className="ws-blanket">
+            <path d={SPARE} fill="#fff" fillOpacity="0.55" />
             {WHEELS.map(([x, y]) => (
               <circle key={x} cx={x} cy={y} r={TYRE} fill="#fff" fillOpacity="0.5" />
             ))}
@@ -423,7 +415,7 @@ function Unit({ p }: { p: string }) {
 
         {/* the glint that runs along clean paint, then a few stars */}
         <g clipPath={`url(#${p}-body)`}>
-          <rect className="ws-gloss" x="-90" y="20" width="110" height="220" fill={`url(#${p}-gloss)`} transform="skewX(-22)" />
+          <rect className="ws-gloss" x="-90" y="0" width="110" height="240" fill={`url(#${p}-gloss)`} transform="skewX(-22)" />
         </g>
         {SPARKS.map(([x, y, d], i) => (
           <g key={i} transform={`translate(${x} ${y})`}>
@@ -434,7 +426,7 @@ function Unit({ p }: { p: string }) {
 
       {/* water running off the sills while it rinses */}
       {RUN.map((r, i) => (
-        <circle key={i} className="ws-el ws-run" cx={100 + r.x * 0.5} cy="208" r={r.r} fill="#9CCBFF" style={vars({ animationDelay: `${r.d}s` })} />
+        <circle key={i} className="ws-el ws-run" cx={100 + r.x * 0.5} cy="203" r={r.r} fill="#9CCBFF" style={vars({ animationDelay: `${r.d}s` })} />
       ))}
 
       {/* ---------------- the pressure washer, with the logo ---------------- */}
@@ -489,13 +481,13 @@ function Unit({ p }: { p: string }) {
       </g>
 
       {/* ---------------- the spray ---------------- */}
-      <path className="ws-jet ws-jet-foam-soft" d="M369 132 Q352 130 338 146" fill="none" stroke="#DCEBFB" strokeWidth="11" strokeLinecap="round" opacity="0.55" />
-      <path className="ws-jet ws-jet-foam" d="M369 132 Q352 130 338 146" fill="none" stroke="#fff" strokeWidth="5.4" strokeLinecap="round" strokeDasharray="9 7" />
-      <path className="ws-jet ws-jet-water-soft" d="M369 132 Q350 128 330 140" fill="none" stroke="#BCD9FF" strokeWidth="9" strokeLinecap="round" opacity="0.5" />
-      <path className="ws-jet ws-jet-water" d="M369 132 Q350 128 330 140" fill="none" stroke="#6FB1FF" strokeWidth="3.2" strokeLinecap="round" strokeDasharray="8 6" />
+      <path className="ws-jet ws-jet-foam-soft" d="M369 132 Q348 132 330 156" fill="none" stroke="#DCEBFB" strokeWidth="11" strokeLinecap="round" opacity="0.55" />
+      <path className="ws-jet ws-jet-foam" d="M369 132 Q348 132 330 156" fill="none" stroke="#fff" strokeWidth="5.4" strokeLinecap="round" strokeDasharray="9 7" />
+      <path className="ws-jet ws-jet-water-soft" d="M369 132 Q346 130 322 154" fill="none" stroke="#BCD9FF" strokeWidth="9" strokeLinecap="round" opacity="0.5" />
+      <path className="ws-jet ws-jet-water" d="M369 132 Q346 130 322 154" fill="none" stroke="#6FB1FF" strokeWidth="3.2" strokeLinecap="round" strokeDasharray="8 6" />
       <g className="ws-mist" fill="#fff">
-        <ellipse className="ws-el ws-mist-a" cx="336" cy="146" rx="15" ry="9" opacity="0.55" />
-        <ellipse className="ws-el ws-mist-b" cx="326" cy="142" rx="10" ry="6" opacity="0.5" />
+        <ellipse className="ws-el ws-mist-a" cx="329" cy="155" rx="15" ry="9" opacity="0.55" />
+        <ellipse className="ws-el ws-mist-b" cx="320" cy="150" rx="10" ry="6" opacity="0.5" />
       </g>
       <g className="ws-drops">
         {DROPS.map((d, i) => (
@@ -546,7 +538,7 @@ function Scene({ layout, className }: { layout: "wide" | "tall"; className: stri
       viewBox={tall ? "0 0 400 372" : "-50 0 570 280"}
       className={`ws-scene ${className}`}
       role="img"
-      aria-label="A Blussit captain washing a muddy compact SUV outside a home: foam, then rinse, then gleaming clean"
+      aria-label="A Blussit captain washing a muddy black 4x4 outside a home: foam, then rinse, then gleaming clean"
       preserveAspectRatio={tall ? "xMidYMax meet" : "xMaxYMax meet"}
     >
       <Defs p={p} />
