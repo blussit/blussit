@@ -13,14 +13,17 @@ import type { CSSProperties } from "react";
  */
 
 /* ------------------------------ the car (local space) ------------------------------ */
+/* A compact SUV: short overhangs, tall body, floating roof, big wheels. */
 const BODY =
-  "M24 212 C18 212 16 204 16 196 L20 150 C22 128 30 112 44 98 C60 82 72 66 92 52 C104 44 120 40 140 38 " +
-  "C190 34 290 30 350 34 C378 36 394 44 410 58 C430 76 452 98 476 110 C520 116 556 122 582 134 " +
-  "C596 142 604 156 604 172 L604 202 C604 210 598 214 590 214 Z";
-const WIN_REAR = "M108 112 L120 82 C126 66 134 58 152 56 L236 54 L236 112 Z";
-const WIN_FRONT = "M250 54 L338 54 C364 55 384 66 404 82 L438 112 L250 112 Z";
-const WHEELS: [number, number][] = [[152, 196], [472, 196]];
-
+  "M54 212 C44 212 40 204 40 194 L38 152 C38 130 42 116 50 104 L90 48 C96 39 104 34 116 31 " +
+  "C160 21 230 17 296 18 C340 19 366 25 390 39 L463 97 C508 100 548 107 572 120 C586 128 593 141 593 156 " +
+  "L593 188 C593 204 586 212 572 212 Z";
+const WIN_REAR = "M92 102 L128 54 C134 46 143 43 154 42 L254 38 L254 104 L150 107 C128 107 108 105 92 102 Z";
+const WIN_FRONT = "M268 38 L322 39 C352 40 374 48 392 61 L444 101 C447 104 445 106 440 106 L268 104 Z";
+const ROOF =
+  "M92 46 C98 38 106 34 116 31 C160 21 230 17 296 18 C340 19 366 25 390 39 L428 69 L412 70 " +
+  "C390 50 364 36 326 34 L152 36 C130 37 116 45 96 68 L84 56 Z";
+const WHEELS: [number, number][] = [[156, 191], [466, 191]];
 /** Repeatable 0..1 sequence: server and browser draw identical mud and foam. */
 const seq = (i: number, salt: number) => {
   const v = Math.sin((i + 1) * 12.9898 + salt * 78.233) * 43758.5453;
@@ -40,7 +43,7 @@ const STREAKS = Array.from({ length: 13 }, (_, i) => {
 });
 const FOAM = Array.from({ length: 150 }, (_, i) => {
   const cx = 20 + seq(i, 11) * 590;
-  const cy = 40 + Math.pow(seq(i, 12), 0.8) * 172;
+  const cy = 28 + Math.pow(seq(i, 12), 0.8) * 184;
   return { cx, cy, r: 5 + seq(i, 13) * 9, d: ((1 - cx / 620) * 0.8 + seq(i, 14) * 0.08).toFixed(2) };
 });
 const SPARKS: [number, number, number][] = [
@@ -54,27 +57,29 @@ const RUN = Array.from({ length: 8 }, (_, i) => ({ x: 130 + seq(i, 19) * 280, d:
 
 function Wheel({ x, y, p }: { x: number; y: number; p: string }) {
   return (
-    <g transform={`translate(${x} ${y})`}>
-      <circle r="44" fill="#141925" />
-      <circle r="44" fill="none" stroke="#0A0D15" strokeWidth="5" />
-      <circle r="37" fill="none" stroke="#222A3A" strokeWidth="1.5" />
-      <circle r="31" fill={`url(#${p}-rim)`} />
-      <circle r="26" fill="#C9D2DF" />
-      <circle r="23" fill="#4B5568" />
-      <path d="M13 -25 A28 28 0 0 1 27 -9 L21 -6 A22 22 0 0 0 11 -19Z" fill="#E5484D" />
-      {[0, 60, 120, 180, 240, 300].map((a) => (
+    <g transform={`translate(${x} ${y}) scale(1.11)`}>
+      <circle r="44" fill="#12161F" />
+      <circle r="42" fill="none" stroke="#05070C" strokeWidth="4" />
+      <circle r="37.5" fill="none" stroke="#2A3244" strokeWidth="1.4" />
+      <circle r="33" fill={`url(#${p}-rim)`} />
+      <circle r="29.5" fill="#1A2130" />
+      <circle r="23" fill="#2C3446" />
+      <path d="M12 -23 A26 26 0 0 1 25 -8 L19 -5 A20 20 0 0 0 10 -17Z" fill="#E5484D" />
+      {[0, 72, 144, 216, 288].map((a) => (
         <g key={a} transform={`rotate(${a})`}>
-          <path d="M-3.4 -9 L3.4 -9 L5.6 -27 Q0 -29 -5.6 -27 Z" fill={`url(#${p}-spoke)`} />
-          <path d="M-3.4 -9 L-5.6 -27" stroke="#fff" strokeOpacity="0.55" strokeWidth="1" />
+          <path d="M-5.5 -8 L-11 -29 L-5.5 -30 L-1.2 -9Z" fill={`url(#${p}-spoke)`} />
+          <path d="M5.5 -8 L11 -29 L5.5 -30 L1.2 -9Z" fill={`url(#${p}-spoke)`} />
+          <path d="M-5.5 -8 L-11 -29" stroke="#fff" strokeOpacity="0.7" strokeWidth="0.9" />
         </g>
       ))}
-      <circle r="9" fill="#6B778C" />
-      <circle r="5.5" fill="#E8EDF4" />
-      <circle r="2" fill="#FFC800" />
+      <circle r="31" fill="none" stroke="#fff" strokeOpacity="0.35" strokeWidth="1" />
+      <circle r="9.5" fill="#1A2130" />
+      <circle r="6.5" fill="#DDE4EE" />
+      <circle r="2.4" fill="#0A66F0" />
       {/* brake dust, gone after the wash */}
       <g className="ws-dirt">
-        <circle r="31" fill="#7A5E43" opacity="0.5" />
-        <path d="M-44 8 A44 44 0 0 0 44 8 Q30 30 0 34 Q-30 30 -44 8Z" fill="#5A4430" opacity="0.8" />
+        <circle r="33" fill="#7A5E43" opacity="0.5" />
+        <path d="M-42 13 A44 44 0 0 0 42 13 Q28 32 0 34 Q-28 32 -42 13Z" fill="#5A4430" opacity="0.8" />
       </g>
     </g>
   );
@@ -88,24 +93,30 @@ function Defs({ p }: { p: string }) {
           <stop offset="1" stopColor="#FFF1B8" stopOpacity="0" />
         </radialGradient>
         <linearGradient id={`${p}-paint`} x1="0" x2="0" y1="0" y2="1">
-          <stop offset="0" stopColor="#FFFFFF" />
-          <stop offset="0.38" stopColor="#F5F8FC" />
-          <stop offset="0.72" stopColor="#E1E9F3" />
-          <stop offset="1" stopColor="#B9C7D9" />
+          <stop offset="0" stopColor="#5C9BFF" />
+          <stop offset="0.45" stopColor="#1F62D6" />
+          <stop offset="0.6" stopColor="#2F74E6" />
+          <stop offset="0.78" stopColor="#124199" />
+          <stop offset="1" stopColor="#0A2760" />
         </linearGradient>
         <linearGradient id={`${p}-mudpaint`} x1="0" x2="0" y1="0" y2="1">
-          <stop offset="0" stopColor="#D6C9B0" />
-          <stop offset="0.55" stopColor="#B9A887" />
-          <stop offset="1" stopColor="#8A7556" />
+          <stop offset="0" stopColor="#6F85AB" />
+          <stop offset="0.55" stopColor="#6C6A66" />
+          <stop offset="1" stopColor="#6A5338" />
+        </linearGradient>
+        <linearGradient id={`${p}-roof`} x1="0" x2="0" y1="0" y2="1">
+          <stop offset="0" stopColor="#3C475E" />
+          <stop offset="0.4" stopColor="#141A28" />
+          <stop offset="1" stopColor="#0A0E17" />
         </linearGradient>
         <linearGradient id={`${p}-mud`} x1="0" x2="0" y1="0" y2="1">
           <stop offset="0" stopColor="#7A5A3B" />
           <stop offset="1" stopColor="#3F2E1E" />
         </linearGradient>
         <linearGradient id={`${p}-glass`} x1="0" x2="1" y1="0" y2="1">
-          <stop offset="0" stopColor="#7FA9D6" />
-          <stop offset="0.55" stopColor="#BFD8F0" />
-          <stop offset="1" stopColor="#E7F1FC" />
+          <stop offset="0" stopColor="#16233F" />
+          <stop offset="0.55" stopColor="#355A8C" />
+          <stop offset="1" stopColor="#9DC3EE" />
         </linearGradient>
         <linearGradient id={`${p}-rim`} x1="0" x2="1" y1="0" y2="1">
           <stop offset="0" stopColor="#F2F5FA" />
@@ -248,9 +259,9 @@ function GroundWide({ p }: { p: string }) {
 function Unit({ p }: { p: string }) {
   return (
     <>
-      <ellipse cx="255" cy="222" rx="170" ry="11" fill={`url(#${p}-shadow)`} />
-      <ellipse cx="177" cy="222.5" rx="25" ry="3.2" fill="#0E1A33" opacity="0.35" />
-      <ellipse cx="337" cy="222.5" rx="25" ry="3.2" fill="#0E1A33" opacity="0.35" />
+      <ellipse cx="258" cy="222" rx="164" ry="11" fill={`url(#${p}-shadow)`} />
+      <ellipse cx="178" cy="222.5" rx="28" ry="3.4" fill="#0E1A33" opacity="0.35" />
+      <ellipse cx="333" cy="222.5" rx="28" ry="3.4" fill="#0E1A33" opacity="0.35" />
       {/* run-off collecting on the drive after the rinse */}
       <ellipse className="ws-el ws-puddle" cx="250" cy="231" rx="140" ry="8" fill="#BFDDFB" opacity="0.8" />
       <ellipse className="ws-el ws-puddle" cx="250" cy="231" rx="90" ry="4" fill="#fff" opacity="0.6" />
@@ -259,83 +270,87 @@ function Unit({ p }: { p: string }) {
       <g transform="translate(100 102) scale(0.5)">
         {/* two coats of paint: muddy underneath, clean fading in over it while the foam hides it */}
         <path d={BODY} fill={`url(#${p}-mudpaint)`} />
-        <path d={BODY} fill="none" stroke="#6F5C42" strokeWidth="1.6" strokeLinejoin="round" />
+        <path d={BODY} fill="none" stroke="#4A3A25" strokeWidth="1.6" strokeLinejoin="round" />
         <g className="ws-clean">
           <path d={BODY} fill={`url(#${p}-paint)`} />
-          <path d={BODY} fill="none" stroke="#8C9DB6" strokeWidth="1.6" strokeLinejoin="round" />
+          <path d={BODY} fill="none" stroke="#082150" strokeWidth="1.8" strokeLinejoin="round" />
           <g clipPath={`url(#${p}-body)`}>
-            <path d="M22 156 C160 124 360 118 580 142 L580 154 C360 132 160 138 22 168Z" fill="#fff" opacity="0.85" />
-            <path d="M150 190 L520 192 L520 210 L150 210Z" fill="#8FA3BF" opacity="0.22" />
-            <path d="M40 214 C200 205 420 205 600 214" stroke="#fff" strokeOpacity="0.5" strokeWidth="2" fill="none" />
+            {/* sky caught on the shoulder, the drive caught low on the doors */}
+            <path d="M40 126 C160 108 380 108 592 134 L592 142 C380 120 170 120 40 140Z" fill="#fff" opacity="0.55" />
+            <path d="M110 150 C220 140 400 140 540 152 L530 166 C400 152 230 152 120 164Z" fill="#9DC8FF" opacity="0.28" />
+            <path d="M466 100 C510 103 548 110 572 122 L568 126 C540 115 505 109 468 107Z" fill="#fff" opacity="0.5" />
           </g>
         </g>
 
-        {/* the dark plastic that frames a real car */}
-        <g clipPath={`url(#${p}-body)`}>
-          <path d="M206 192 L418 192 L418 216 L206 216Z" fill="#202837" />
-          <path d="M206 192 L418 192" stroke="#8793A8" strokeWidth="1.5" />
-          <path d="M540 196 L604 196 L604 216 L540 216Z" fill="#202837" />
-          <path d="M16 192 L98 192 L98 216 L16 216Z" fill="#202837" />
-        </g>
-        <path d="M44 100 C60 84 72 68 92 54" fill="none" stroke="#C9D2DF" strokeWidth="1.2" />
-        {/* roof rails, antenna fin, spoiler */}
-        <path d="M134 26 C194 22 292 20 352 24" stroke="#2A3347" strokeWidth="5" strokeLinecap="round" fill="none" />
-        <rect x="150" y="20" width="6" height="8" rx="2" fill="#2A3347" />
-        <rect x="334" y="22" width="6" height="8" rx="2" fill="#2A3347" />
-        <path d="M118 36 L154 33 L154 41 L120 44Z" fill="#232B3C" />
-        <path d="M232 26 L246 26 L241 34 L229 34Z" fill="#232B3C" />
+        {/* creases */}
+        <path d="M44 124 C160 107 380 107 590 134" fill="none" stroke="#fff" strokeOpacity="0.4" strokeWidth="1.4" />
+        <path d="M112 182 C220 170 400 170 520 180" fill="none" stroke="#04122E" strokeOpacity="0.45" strokeWidth="2.2" />
 
-        {/* wheel arches */}
-        {WHEELS.map(([x, y]) => (
+        {/* black cladding, silver sill strip and skid plates */}
+        <g clipPath={`url(#${p}-body)`}>
+          <path d="M38 188 L104 188 L104 214 L38 214Z" fill="#161C29" />
+          <path d="M208 192 L414 192 L414 214 L208 214Z" fill="#161C29" />
+          <path d="M518 188 L594 188 L594 214 L518 214Z" fill="#161C29" />
+          <path d="M210 197 L412 197" stroke="#C3CDDC" strokeWidth="3" strokeLinecap="round" />
+          <path d="M548 204 L592 204 L584 213 L552 213Z" fill="#C3CDDC" />
+          <path d="M40 204 L70 204 L66 213 L44 213Z" fill="#C3CDDC" />
+        </g>
+
+        {/* floating black roof, rails, spoiler, antenna */}
+        <path d={ROOF} fill={`url(#${p}-roof)`} />
+        <path d="M122 30 C180 20 290 17 356 27" fill="none" stroke="#fff" strokeOpacity="0.4" strokeWidth="1.2" />
+        <path d="M146 17 C220 11 300 11 352 17" fill="none" stroke="#AEB9CA" strokeWidth="3.4" strokeLinecap="round" />
+        <path d="M156 17 L152 24 M340 16 L346 24" stroke="#1B2233" strokeWidth="4" strokeLinecap="round" />
+        <path d="M84 56 L110 34 L128 30 L100 52Z" fill="#0C111C" />
+        <path d="M122 28 L134 12 Q139 9 141 14 L142 25Z" fill="#141A28" />
+
+        {/* wheel arches: squared-off SUV cladding */}
+        {WHEELS.map(([x]) => (
           <g key={x}>
-            <path d={`M${x - 54} 216 L${x - 54} ${y} A54 54 0 0 1 ${x + 54} ${y} L${x + 54} 216 Z`} fill="#0D111B" />
-            <path d={`M${x - 58} 216 L${x - 58} ${y} A58 58 0 0 1 ${x + 58} ${y} L${x + 58} 216`} fill="none" stroke="#232B3C" strokeWidth="8" />
-            <path d={`M${x - 62} 200 A62 62 0 0 1 ${x - 20} ${y - 58}`} fill="none" stroke="#fff" strokeOpacity="0.35" strokeWidth="1.4" />
+            <path d={`M${x - 58} 214 L${x - 56} 184 C${x - 50} 148 ${x - 30} 134 ${x} 134 C${x + 30} 134 ${x + 50} 148 ${x + 56} 184 L${x + 58} 214 Z`} fill="#07090F" />
+            <path d={`M${x - 64} 213 L${x - 61} 180 C${x - 54} 142 ${x - 32} 127 ${x} 127 C${x + 32} 127 ${x + 54} 142 ${x + 61} 180 L${x + 64} 213`} fill="none" stroke="#1B2231" strokeWidth="13" strokeLinejoin="round" />
+            <path d={`M${x - 66} 180 C${x - 58} 138 ${x - 34} 121 ${x} 121 C${x + 34} 121 ${x + 58} 138 ${x + 66} 180`} fill="none" stroke="#fff" strokeOpacity="0.3" strokeWidth="1.2" />
           </g>
         ))}
 
-        {/* glass */}
-        <path d={WIN_REAR} fill={`url(#${p}-glass)`} />
-        <path d={WIN_FRONT} fill={`url(#${p}-glass)`} />
-        <g clipPath={`url(#${p}-greenhouse)`} opacity="0.4">
-          <path d="M120 112 L168 54 L196 54 L148 112Z" fill="#fff" />
-          <path d="M262 112 L312 54 L330 54 L280 112Z" fill="#fff" />
-          <path d="M340 112 L380 66 L392 70 L360 112Z" fill="#fff" />
+        {/* glass, pillar, chrome belt line */}
+        <path d={WIN_REAR} fill={`url(#${p}-glass)`} stroke="#0C111C" strokeWidth="3" strokeLinejoin="round" />
+        <path d={WIN_FRONT} fill={`url(#${p}-glass)`} stroke="#0C111C" strokeWidth="3" strokeLinejoin="round" />
+        <path d="M254 37 L268 37 L268 105 L254 105Z" fill="#0C111C" />
+        <g clipPath={`url(#${p}-greenhouse)`} opacity="0.38">
+          <path d="M112 108 L170 38 L198 38 L140 108Z" fill="#fff" />
+          <path d="M276 108 L330 38 L350 38 L296 108Z" fill="#fff" />
+          <path d="M360 108 L398 62 L410 66 L378 108Z" fill="#fff" />
         </g>
-        <path d="M104 116 L440 118" stroke="#C4CEDC" strokeWidth="2.4" />
-        <path d="M106 112 L120 82 C126 66 134 58 152 56" fill="none" stroke="#1B2336" strokeWidth="2" />
-        <path d="M252 54 L336 54 C362 55 382 66 402 82" fill="none" stroke="#1B2336" strokeWidth="2" />
+        <path d="M92 105 C130 110 180 108 254 107 L440 109" fill="none" stroke="#D5DEEB" strokeWidth="2.6" strokeLinecap="round" />
 
-        {/* door lines, handles, mirror */}
-        <g stroke="#7B889E" strokeWidth="1.5" fill="none" strokeLinecap="round">
-          <path d="M114 116 L110 152" />
-          <path d="M243 112 L241 208" />
-          <path d="M394 116 L402 206" />
-          <path d="M40 152 C170 132 350 128 560 150" strokeOpacity="0.5" />
+        {/* door lines, flush handles, mirror */}
+        <g stroke="#06183A" strokeOpacity="0.6" strokeWidth="1.6" fill="none" strokeLinecap="round">
+          <path d="M150 110 C146 128 152 140 170 148" />
+          <path d="M261 110 L259 192" />
+          <path d="M402 110 C412 132 414 166 408 192" />
         </g>
         <g>
-          <rect x="188" y="126" width="34" height="7" rx="3.5" fill="#6E7A90" />
-          <rect x="188" y="126" width="34" height="2.4" rx="1.2" fill="#D9E1EC" />
-          <rect x="332" y="128" width="34" height="7" rx="3.5" fill="#6E7A90" />
-          <rect x="332" y="128" width="34" height="2.4" rx="1.2" fill="#D9E1EC" />
+          <rect x="198" y="125" width="38" height="6" rx="3" fill="#C9D4E5" />
+          <rect x="198" y="128" width="38" height="3" rx="1.5" fill="#0B1F45" opacity="0.5" />
+          <rect x="340" y="126" width="38" height="6" rx="3" fill="#C9D4E5" />
+          <rect x="340" y="129" width="38" height="3" rx="1.5" fill="#0B1F45" opacity="0.5" />
         </g>
-        <path d="M404 106 L434 101 Q446 103 443 115 L412 122 Q403 120 404 106 Z" fill="#F4F7FB" stroke="#9AA6BA" strokeWidth="1.2" />
-        <path d="M412 108 L434 104 Q440 106 438 112 L414 117Z" fill={`url(#${p}-glass)`} />
+        <path d="M414 96 C424 89 442 88 452 91 C460 94 459 104 450 107 L424 111 C416 111 412 104 414 96 Z" fill="#161C29" />
+        <path d="M416 95 C426 89 442 88 451 91 C456 93 457 98 454 100 L417 103 C414 101 414 97 416 95 Z" fill="#2F74E6" />
+        <path d="M420 93 L448 91" stroke="#fff" strokeOpacity="0.6" strokeWidth="1.2" strokeLinecap="round" />
 
-        {/* lamps and grille */}
-        <path d="M18 124 L32 122 L34 154 L20 156 Z" fill={`url(#${p}-tail)`} stroke="#6E0C14" strokeWidth="1" />
-        <path d="M22 130 L28 129 L29 148 L23 149Z" fill="#fff" opacity="0.35" />
-        <rect x="19" y="184" width="22" height="6" rx="2" fill="#C8202A" />
-        <path d="M546 126 C570 130 594 140 603 152 C605 158 603 164 597 166 L556 154 C547 150 544 138 546 126 Z" fill={`url(#${p}-lamp)`} stroke="#9AA6BA" strokeWidth="1.2" />
-        <path d="M556 134 C574 138 590 146 598 154" stroke="#7DB7FF" strokeWidth="2.4" fill="none" strokeLinecap="round" />
-        <circle cx="574" cy="148" r="4.5" fill="#1B2336" />
-        <circle cx="574" cy="148" r="2" fill="#6EA8E8" />
-        <path d="M588 168 L604 172 L604 198 L586 198 Z" fill="#161C2A" />
-        {[174, 181, 188, 194].map((y) => (
-          <line key={y} x1="588" y1={y} x2="603" y2={y + 2} stroke="#8E9BB0" strokeWidth="1.2" />
+        {/* slim LED lamps, air intake */}
+        <path d="M39 116 L92 110 L86 122 L40 132 Z" fill={`url(#${p}-tail)`} stroke="#4A0810" strokeWidth="1" />
+        <path d="M42 120 L82 115" stroke="#FFB4B8" strokeWidth="1.8" strokeLinecap="round" />
+        <path d="M534 113 C558 116 578 125 589 138 L564 139 C551 134 540 125 534 113 Z" fill="#0C111C" />
+        <path d="M542 118 C560 121 574 128 583 136" stroke="#E9F4FF" strokeWidth="3.4" fill="none" strokeLinecap="round" />
+        <circle cx="566" cy="131" r="3" fill="#9CCBFF" />
+        <path d="M572 150 L593 154 L593 180 L578 184 C570 172 568 160 572 150Z" fill="#0C111C" />
+        {[158, 165, 172].map((y) => (
+          <line key={y} x1="575" y1={y} x2="592" y2={y + 2} stroke="#5D6B86" strokeWidth="1.2" />
         ))}
-        <rect x="556" y="200" width="44" height="10" rx="4" fill="#0F1420" />
-        <circle cx="574" cy="205" r="3" fill="#FFE9A6" />
+        <rect x="570" y="194" width="18" height="5" rx="2.5" fill="#FFF1BF" />
 
         {/* ---- mud, dust, grime: visible and heavy, and gone after the rinse ---- */}
         <g className="ws-dirt">
@@ -356,7 +371,7 @@ function Unit({ p }: { p: string }) {
             {SPLATTER.map((p, i) => (
               <circle key={i} cx={p.x} cy={p.y} r={p.r} fill="#4A3624" opacity="0.72" />
             ))}
-            <path d="M268 118 q-6 12 -2 26" stroke="#4A3624" strokeWidth="2.4" fill="none" opacity="0.5" strokeLinecap="round" />
+            <path d="M280 118 q-6 12 -2 26" stroke="#4A3624" strokeWidth="2.4" fill="none" opacity="0.5" strokeLinecap="round" />
           </g>
           <path d={WIN_REAR} fill="#B9A987" opacity="0.62" />
           <path d={WIN_FRONT} fill="#B9A987" opacity="0.62" />
@@ -364,7 +379,7 @@ function Unit({ p }: { p: string }) {
             <path d="M270 112 q10 -30 40 -50" stroke="#EFE6D2" strokeWidth="9" strokeLinecap="round" fill="none" opacity="0.6" />
             <path d="M150 112 q8 -24 26 -44" stroke="#EFE6D2" strokeWidth="8" strokeLinecap="round" fill="none" opacity="0.5" />
           </g>
-          <path d="M586 168 L604 172 L604 198 L586 198 Z" fill="#6A5238" opacity="0.5" />
+          <path d="M572 150 L593 154 L593 180 L578 184Z" fill="#6A5238" opacity="0.5" />
         </g>
 
         {/* wheels */}
@@ -374,7 +389,7 @@ function Unit({ p }: { p: string }) {
 
         {/* foam, clipped to the car, popping up front-to-back and washing away the same way */}
         <g clipPath={`url(#${p}-body)`}>
-          <path className="ws-blanket" d={BODY} fill="#fff" />
+          <path className="ws-blanket" d={BODY} fill="#fff" fillOpacity="0.5" />
           {FOAM.map((f, i) => (
             <g key={i}>
               <circle className="ws-el ws-pop" cx={f.cx} cy={f.cy} r={f.r} fill="#fff" stroke="#CFE0F3" strokeWidth="1.1" style={vars({ animationDelay: `${f.d}s` })} />
@@ -507,7 +522,7 @@ function Scene({ layout, className }: { layout: "wide" | "tall"; className: stri
       viewBox={tall ? "0 0 400 372" : "-50 0 570 280"}
       className={`ws-scene ${className}`}
       role="img"
-      aria-label="A Blussit captain washing a muddy SUV outside a home: foam, then rinse, then gleaming clean"
+      aria-label="A Blussit captain washing a muddy compact SUV outside a home: foam, then rinse, then gleaming clean"
       preserveAspectRatio={tall ? "xMidYMax meet" : "xMaxYMax meet"}
     >
       <Defs p={p} />
