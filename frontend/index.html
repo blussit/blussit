@@ -236,7 +236,7 @@
     <!-- Welcome animation gate: only on the home page, once per session, never for crawlers or reduced motion. -->
     <style>
       #splash{position:fixed;inset:0;z-index:2147483000;display:none;align-items:center;justify-content:center}
-      #splash::before{content:"";position:absolute;inset:0;background:radial-gradient(110% 80% at 50% 36%,#FFFFFF 0%,#F4F6FA 52%,#E2E7EF 100%);transition:opacity .55s ease .1s}
+      #splash::before{content:"";position:absolute;inset:0;background:radial-gradient(110% 80% at 50% 38%,#1A3868 0%,#0A1A34 52%,#050D1C 100%);transition:opacity .55s ease .1s}
       #splash.out::before{opacity:0}
       html.splash-on #splash{display:flex}
       html.splash-on,html.splash-on body{overflow:hidden}
@@ -249,7 +249,7 @@
           var ok = location.pathname === "/" && !location.hash && !sessionStorage.getItem("blussit:splash") &&
             !matchMedia("(prefers-reduced-motion: reduce)").matches && !/bot|crawl|spider|lighthouse|prerender/i.test(navigator.userAgent);
           if (location.search.indexOf("splash=1") !== -1) ok = true;
-          if (ok) { document.documentElement.className += " splash-on"; sessionStorage.setItem("blussit:splash", "1"); var l = document.createElement("link"); l.rel = "preload"; l.as = "image"; l.href = "/img/welcome-clean.webp"; document.head.appendChild(l); var l2 = document.createElement("link"); l2.rel = "preload"; l2.as = "image"; l2.href = "/img/welcome-cones.webp"; document.head.appendChild(l2); }
+          if (ok) { document.documentElement.className += " splash-on"; sessionStorage.setItem("blussit:splash", "1"); var l = document.createElement("link"); l.rel = "preload"; l.as = "image"; l.href = "/img/splash-car.webp"; document.head.appendChild(l); var l2 = document.createElement("link"); l2.rel = "preload"; l2.as = "image"; l2.href = "/img/splash-foam.webp"; document.head.appendChild(l2); }
         } catch (e) {}
       })();
     </script>
@@ -298,7 +298,7 @@
           }
           var pending = 2;
           function one() { if (--pending === 0) go(); }
-          ["/img/welcome-dirty.webp", "/img/welcome-clean.webp"].forEach(function (u) {
+          ["/img/splash-car.webp", "/img/splash-foam.webp"].forEach(function (u) {
             var im = new Image();
             im.onload = one;
             im.onerror = one;
