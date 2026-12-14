@@ -401,3 +401,8 @@ a[class*="bg-[#E8A900]"]:hover {
   .inc-root--right.inc-open .inc-sheet { transform: none; }
   .inc-root--right:not(.inc-open) .inc-sheet { transition-duration: 0.26s; }
 }
+
+/* Footer car: parked until it scrolls into view, then drives in once. */
+.footer-car { transition: transform 1.2s cubic-bezier(0.22, 0.7, 0.2, 1), opacity 0.8s ease; }
+.footer-car[data-wait] { transform: translate3d(9%, 0, 0); opacity: 0; transition: none; }
+@media (prefers-reduced-motion: reduce) { .footer-car { transition: none; } }

@@ -1,4 +1,5 @@
-import { Building2, Mail, MapPin, Phone, MessageCircle } from "lucide-react";
+import { useEffect, useRef } from "react";
+import { Mail, MapPin, Phone, MessageCircle, Store } from "lucide-react";
 import { BUSINESS } from "../../seo/content";
 
 // Brand marks aren't in lucide (they were removed upstream) — two tiny
@@ -70,55 +71,95 @@ const CONTACT = [
   { icon: MapPin, label: BUSINESS.address, href: BUSINESS.mapsHref, external: true },
 ];
 
+/** The car drives in the first time the footer scrolls into view (transform and opacity only). */
+function useDriveIn() {
+  const ref = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const el = ref.current;
+    if (!el || typeof IntersectionObserver === "undefined" || window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+    // Already on screen: leave it parked rather than making it blink.
+    if (el.getBoundingClientRect().top < window.innerHeight) return;
+    el.dataset.wait = "";
+    const seen = new IntersectionObserver(
+      ([entry]) => {
+        if (!entry.isIntersecting) return;
+        delete el.dataset.wait;
+        seen.disconnect();
+      },
+      { threshold: 0.25 },
+    );
+    seen.observe(el);
+    return () => {
+      seen.disconnect();
+      delete el.dataset.wait;
+    };
+  }, []);
+  return ref;
+}
+
 export function PublicFooter() {
+  const car = useDriveIn();
   return (
-    <footer className="border-t border-[#E4EBF5] bg-[#F7F9FC] text-[#0E1A33]">
-      <div className="container-page">
-        {/* Phones get a 2×2 table of link columns under the brand block
-            instead of five stacked sections. */}
-        <div className="grid grid-cols-2 gap-x-6 gap-y-9 py-10 sm:py-14 lg:grid-cols-[1.6fr_1fr_1fr_1fr_1fr] lg:gap-8">
-          {/* Brand */}
-          <div className="col-span-2 lg:col-span-1 lg:pr-10">
-            <a href="/" className="-my-2.5 inline-flex min-h-11 items-center" aria-label="BLUSSIT Home">
-              <img src="/img/blussit-logo-480.webp" width={480} height={63} alt="Blussit" className="h-[24px] w-auto object-contain" />
-            </a>
-
-            <p className="mt-4 max-w-[320px] text-[14px] leading-[1.6] text-[#5F6878]">
-              Doorstep car and bike wash in every colony of Indore.
-              <span className="block whitespace-nowrap">Open {BUSINESS.hours}.</span>
-            </p>
-
-            <a
-              href="/plans#society"
-              className="mt-5 inline-flex h-11 items-center gap-2 rounded-full bg-[#0A66F0] px-5 text-[14px] font-bold text-white shadow-[0_8px_20px_-6px_rgba(10,102,240,0.45)] transition-colors hover:bg-[#0857CF]"
-            >
-              <Building2 className="h-4 w-4" aria-hidden="true" /> Society Plans
-            </a>
-
-            <div className="mt-5 flex items-center gap-2.5">
-              {SOCIALS.map((social) => (
-                <a
-                  key={social.label}
-                  href={social.href}
-                  target="_blank"
-                  rel="noreferrer"
-                  aria-label={social.label}
-                  className="flex h-10 w-10 items-center justify-center rounded-full border border-[#D6DEEA] bg-white text-[#0E1A33] transition-colors hover:border-[#0A66F0] hover:bg-[#0A66F0] hover:text-white"
-                >
-                  <social.icon className="h-4 w-4" />
-                </a>
-              ))}
-            </div>
+    <footer className="overflow-hidden bg-[#0A1A34] text-white">
+      {/* The brand beside our car. Wide screens lay the words over the empty left of the picture; phones stack them. */}
+      <div className="relative mx-auto max-w-[1440px]">
+        <div className="relative z-10 px-5 pt-10 sm:px-8 lg:absolute lg:left-0 lg:top-0 lg:w-[31%] lg:min-w-[300px] lg:px-10 lg:pt-12 xl:pt-16">
+          <a href="/" className="-my-2.5 inline-flex min-h-11 items-center" aria-label="BLUSSIT Home">
+            <img src="/img/logo-white.png" width={936} height={122} alt="Blussit" className="h-[28px] w-auto object-contain xl:h-[34px]" />
+          </a>
+          <p className="mt-4 max-w-[320px] text-[15px] leading-[1.6] text-[#B9C4D9]">
+            Doorstep car and bike wash in every colony of Indore.
+            <span className="block whitespace-nowrap">Open {BUSINESS.hours}.</span>
+          </p>
+          <a href="/products" className="btn-gold mt-5 inline-flex h-12 items-center gap-2 rounded-full px-6 text-[15px] font-bold text-[#0E1A33]">
+            <Store className="h-[18px] w-[18px]" aria-hidden="true" /> Shop Products
+          </a>
+          <div className="mt-5 flex items-center gap-2.5">
+            {SOCIALS.map((social) => (
+              <a
+                key={social.label}
+                href={social.href}
+                target="_blank"
+                rel="noreferrer"
+                aria-label={social.label}
+                className="flex h-11 w-11 items-center justify-center rounded-full border border-white/20 text-white transition-colors hover:border-white hover:bg-white hover:text-[#0A1A34] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white"
+              >
+                <social.icon className="h-[18px] w-[18px]" />
+              </a>
+            ))}
           </div>
+        </div>
 
-          {/* Columns */}
+        <div className="relative mt-2 lg:mt-0">
+          <div ref={car} className="footer-car">
+            <picture>
+              <source media="(min-width: 1024px)" srcSet="/img/footer-car-1792.webp" />
+              <img
+                src="/img/footer-car-m-1000.webp"
+                width={1000}
+                height={438}
+                alt="A freshly washed car with the Blussit logo on its door"
+                loading="lazy"
+                decoding="async"
+                className="block aspect-[1000/438] w-full object-cover lg:aspect-[5/2] lg:object-bottom xl:[mask-image:linear-gradient(to_right,transparent,#000_6%,#000_94%,transparent)]"
+              />
+            </picture>
+          </div>
+          {/* the wet floor melts into the footer */}
+          <div className="pointer-events-none absolute inset-x-0 bottom-0 h-1/4 bg-gradient-to-t from-[#0A1A34] to-transparent" aria-hidden="true" />
+        </div>
+      </div>
+
+      <div className="container-page">
+        {/* Phones get a 2×2 table of link columns. */}
+        <div className="grid grid-cols-2 gap-x-6 gap-y-9 border-t border-white/10 py-9 sm:py-12 lg:grid-cols-4 lg:gap-8">
           {COLUMNS.map((column) => (
             <div key={column.title}>
-              <h3 className="mb-3 font-display text-[14px] font-bold sm:mb-4">{column.title}</h3>
+              <h3 className="mb-3 font-display text-[15px] font-bold sm:mb-4">{column.title}</h3>
               <ul className="space-y-2.5">
                 {column.links.map((link) => (
                   <li key={link.label}>
-                    <a href={link.href} className="text-[14px] leading-5 text-[#5F6878] transition-colors hover:text-[#0A66F0]">
+                    <a href={link.href} className="text-[14px] leading-5 text-[#AEBBD4] transition-colors hover:text-white">
                       {link.label}
                     </a>
                   </li>
@@ -129,16 +170,16 @@ export function PublicFooter() {
         </div>
 
         {/* Bottom */}
-        <div className="flex flex-col gap-4 border-t border-[#E4EBF5] py-6 md:flex-row md:items-center md:justify-between">
+        <div className="flex flex-col gap-4 border-t border-white/10 py-6 md:flex-row md:items-center md:justify-between">
           <ul className="flex flex-col sm:flex-row sm:flex-wrap sm:items-center sm:gap-x-7">
             {CONTACT.map(({ icon: Icon, label, href, external }) => (
               <li key={label}>
                 <a
                   href={href}
                   {...(external ? { target: "_blank", rel: "noopener noreferrer" } : {})}
-                  className="flex min-h-10 items-center gap-2 text-[13.5px] font-medium transition-colors hover:text-[#0A66F0]"
+                  className="flex min-h-10 items-center gap-2 text-[13.5px] font-medium text-[#E5EAF5] transition-colors hover:text-white"
                 >
-                  <Icon className="h-4 w-4 shrink-0 text-[#0A66F0]" aria-hidden="true" />
+                  <Icon className="h-4 w-4 shrink-0 text-[#FFDA05]" aria-hidden="true" />
                   {label}
                 </a>
               </li>
@@ -146,16 +187,11 @@ export function PublicFooter() {
           </ul>
 
           {/* rel="noopener noreferrer" because the credit opens in a new tab. */}
-          <p className="text-[12.5px] text-[#8A94A6]">
+          <p className="text-[12.5px] text-[#8290AD]">
             © {new Date().getFullYear()} BLUSSIT. All rights reserved.{" "}
             <span className="whitespace-nowrap">
               Developed by{" "}
-              <a
-                href="https://kalakartechcrew.online"
-                target="_blank"
-                rel="noopener noreferrer"
-                className="underline underline-offset-2 transition-colors hover:text-[#0E1A33]"
-              >
+              <a href="https://kalakartechcrew.online" target="_blank" rel="noopener noreferrer" className="underline underline-offset-2 transition-colors hover:text-white">
                 Kalakartechcrew
               </a>
             </span>

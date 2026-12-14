@@ -1,32 +1,46 @@
 import { Link } from "react-router-dom";
-import { ArrowRight } from "lucide-react";
+import { ArrowRight, Building2, CalendarDays, type LucideIcon } from "lucide-react";
 
-const PLANS = [
-  { to: "/plans/monthly", title: "Monthly Plans", image: "/img/home-plan-monthly-800.webp", focus: "object-[center_20%]", testId: "plan-banner-monthly" },
-  { to: "/plans/society", title: "Society Plans", image: "/img/home-plan-society-960.webp", focus: "object-[center_30%]", testId: "plan-banner-society" },
+type Banner = { to: string; title: string; Icon: LucideIcon; image: string; dark: boolean; testId: string };
+
+const BANNERS: Banner[] = [
+  { to: "/plans/monthly", title: "Monthly Plans", Icon: CalendarDays, image: "/img/plans-card1-800.webp", dark: true, testId: "plan-banner-monthly" },
+  { to: "/plans/society", title: "Society Plans", Icon: Building2, image: "/img/plans-card3-800.webp", dark: false, testId: "plan-banner-society" },
 ];
 
-/** The landing's plans: one photo tile each, opening its own page. The explaining is done there. */
+/** The landing's plans: two banners, each opening its own detailed page. */
 export function PlansBanners({ id = "plans" }: { id?: string }) {
   return (
-    <section id={id} className="bg-white py-8 md:py-12">
+    <section id={id} className="bg-white py-10 md:py-14">
       <div className="container-page">
         <h2 className="sr-only">Plans</h2>
-        <div className="grid gap-4 md:grid-cols-2 md:gap-6">
-          {PLANS.map((p) => (
+        <div className="grid gap-4 md:grid-cols-2 md:gap-5">
+          {BANNERS.map(({ to, title, Icon, image, dark, testId }) => (
             <Link
-              key={p.to}
-              to={p.to}
-              data-testid={p.testId}
-              className="group relative block aspect-[21/10] overflow-hidden rounded-[22px] bg-[#0E1A33] text-white focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0A66F0] md:aspect-[5/2]"
+              key={to}
+              to={to}
+              data-testid={testId}
+              className={`group relative flex min-h-[100px] items-center overflow-hidden rounded-[22px] p-5 transition-transform duration-300 hover:-translate-y-0.5 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0A66F0] md:min-h-[116px] md:p-6 ${
+                dark ? "bg-gradient-to-r from-[#08226B] via-[#0A3FA8] to-[#0B56D8] text-white shadow-[0_14px_34px_rgba(8,34,107,0.28)]" : "bg-gradient-to-r from-[#DCEBFF] to-[#EEF5FF] text-[#0E1A33] shadow-[0_10px_28px_rgba(10,102,240,0.14)]"
+              }`}
             >
-              <img src={p.image} alt="" loading="lazy" decoding="async" className={`absolute inset-0 h-full w-full object-cover transition-transform duration-500 group-hover:scale-[1.03] ${p.focus}`} />
-              <span className="absolute inset-0 bg-gradient-to-t from-[#0E1A33]/90 via-[#0E1A33]/25 to-transparent" aria-hidden="true" />
-              <span className="absolute inset-x-0 bottom-0 flex items-center justify-between gap-3 p-4 md:p-5">
-                <span className="font-display text-[21px] font-extrabold leading-tight md:text-[24px]">{p.title}</span>
-                <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-white text-[#0E1A33] transition-transform group-hover:translate-x-0.5" aria-hidden="true">
-                  <ArrowRight className="h-[18px] w-[18px]" strokeWidth={2.5} />
+              <img
+                src={image}
+                alt=""
+                loading="lazy"
+                decoding="async"
+                className={`pointer-events-none absolute inset-y-0 right-0 h-full w-[58%] object-cover [mask-image:linear-gradient(to_right,transparent,#000_55%)] transition-transform duration-700 group-hover:scale-105 ${dark ? "opacity-45 mix-blend-luminosity" : "opacity-80"}`}
+              />
+              <span className="relative z-10 flex min-w-0 items-center gap-4 max-[359px]:gap-3">
+                <span className={`flex h-14 w-14 max-[359px]:h-12 max-[359px]:w-12 shrink-0 items-center justify-center rounded-2xl ${dark ? "bg-white/15 ring-1 ring-white/25" : "bg-white shadow-[0_4px_14px_rgba(10,102,240,0.16)]"}`}>
+                  <Icon className={`h-7 w-7 ${dark ? "text-white" : "text-[#0A66F0]"}`} strokeWidth={1.9} aria-hidden="true" />
                 </span>
+                <span className="min-w-0">
+                  <span className="block font-display text-[21px] max-[359px]:text-[19px] font-extrabold leading-tight md:text-[24px]">{title}</span>
+                </span>
+              </span>
+              <span className={`relative z-10 ml-auto flex h-10 w-10 shrink-0 items-center justify-center rounded-full transition-transform group-hover:translate-x-0.5 ${dark ? "bg-white text-[#0A3FA8]" : "bg-[#0A66F0] text-white"}`} aria-hidden="true">
+                <ArrowRight className="h-[18px] w-[18px]" strokeWidth={2.5} />
               </span>
             </Link>
           ))}

@@ -14,7 +14,8 @@ const BRANDS = [
  */
 export function TrustedBrands() {
   return (
-    <section aria-labelledby="trusted-brands" className="bg-white pt-2">
+    // Pulled up into the services row's spare space, so the gap matches the ones below.
+    <section aria-labelledby="trusted-brands" className="relative -mt-2 md:-mt-3">
       <div className="container-page">
         <h2 id="trusted-brands" className="text-center text-[13px] font-semibold text-[#7C879B] md:text-[14px]">
           Trusted By Owners Of
