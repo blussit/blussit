@@ -46,6 +46,16 @@ const FOAM = Array.from({ length: 150 }, (_, i) => {
   const cy = 28 + Math.pow(seq(i, 12), 0.8) * 184;
   return { cx, cy, r: 5 + seq(i, 13) * 9, d: ((1 - cx / 620) * 0.8 + seq(i, 14) * 0.08).toFixed(2) };
 });
+const TYRE = 49;
+const TYRE_FOAM = WHEELS.flatMap(([x, y], w) =>
+  Array.from({ length: 34 }, (_, i) => {
+    const k = w * 34 + i;
+    const at = seq(k, 22) * Math.PI * 2;
+    const out = Math.sqrt(seq(k, 23)) * (TYRE - 6);
+    const cx = x + Math.cos(at) * out;
+    return { cx, cy: y + Math.sin(at) * out, r: 6 + seq(k, 24) * 8, d: ((1 - cx / 620) * 0.8 + seq(k, 25) * 0.08).toFixed(2) };
+  }),
+);
 const SPARKS: [number, number, number][] = [
   [120, 60, 0.0], [236, 40, 0.14], [330, 66, 0.26], [452, 104, 0.4], [560, 144, 0.52], [380, 150, 0.34], [190, 150, 0.1],
 ];
@@ -149,6 +159,11 @@ function Defs({ p }: { p: string }) {
         </radialGradient>
         <clipPath id={`${p}-body`}>
           <path d={BODY} />
+        </clipPath>
+        <clipPath id={`${p}-tyres`}>
+          {WHEELS.map(([x, y]) => (
+            <circle key={x} cx={x} cy={y} r={TYRE} />
+          ))}
         </clipPath>
         <clipPath id={`${p}-greenhouse`}>
           <path d={WIN_REAR} />
@@ -296,13 +311,10 @@ function Unit({ p }: { p: string }) {
           <path d="M40 204 L70 204 L66 213 L44 213Z" fill="#C3CDDC" />
         </g>
 
-        {/* floating black roof, rails, spoiler, antenna */}
+        {/* floating black roof and spoiler */}
         <path d={ROOF} fill={`url(#${p}-roof)`} />
         <path d="M122 30 C180 20 290 17 356 27" fill="none" stroke="#fff" strokeOpacity="0.4" strokeWidth="1.2" />
-        <path d="M146 17 C220 11 300 11 352 17" fill="none" stroke="#AEB9CA" strokeWidth="3.4" strokeLinecap="round" />
-        <path d="M156 17 L152 24 M340 16 L346 24" stroke="#1B2233" strokeWidth="4" strokeLinecap="round" />
         <path d="M84 56 L110 34 L128 30 L100 52Z" fill="#0C111C" />
-        <path d="M122 28 L134 12 Q139 9 141 14 L142 25Z" fill="#141A28" />
 
         {/* wheel arches: squared-off SUV cladding */}
         {WHEELS.map(([x]) => (
@@ -394,6 +406,18 @@ function Unit({ p }: { p: string }) {
             <g key={i}>
               <circle className="ws-el ws-pop" cx={f.cx} cy={f.cy} r={f.r} fill="#fff" stroke="#CFE0F3" strokeWidth="1.1" style={vars({ animationDelay: `${f.d}s` })} />
             </g>
+          ))}
+        </g>
+
+        {/* and over both tyres */}
+        <g clipPath={`url(#${p}-tyres)`}>
+          <g className="ws-blanket">
+            {WHEELS.map(([x, y]) => (
+              <circle key={x} cx={x} cy={y} r={TYRE} fill="#fff" fillOpacity="0.5" />
+            ))}
+          </g>
+          {TYRE_FOAM.map((f, i) => (
+            <circle key={i} className="ws-el ws-pop" cx={f.cx} cy={f.cy} r={f.r} fill="#fff" stroke="#CFE0F3" strokeWidth="1.1" style={vars({ animationDelay: `${f.d}s` })} />
           ))}
         </g>
 
