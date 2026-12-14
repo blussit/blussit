@@ -26,7 +26,7 @@
 .sp-shine{position:absolute;inset:0;overflow:hidden;-webkit-mask:url(/img/logo-black.png) center/100% 100% no-repeat;mask:url(/img/logo-black.png) center/100% 100% no-repeat}
 .sp-shine::after{content:"";position:absolute;top:-10%;bottom:-10%;left:0;width:34%;background:linear-gradient(100deg,transparent 0,rgba(150,195,255,.95) 50%,transparent 100%);transform:skewX(-18deg) translateX(-130%);animation:spsh 1s cubic-bezier(.45,.05,.3,1) .85s both}
 .sp-rule{display:block;width:52px;height:1px;margin-top:12px;background:linear-gradient(90deg,transparent,#FFDA05,transparent);animation:spl .6s ease .6s both}
-.sp-tag{margin:8px 0 0;white-space:nowrap;font:600 calc(min(52vw,220px)*.0555)/1.2 Inter,ui-sans-serif,system-ui,sans-serif;letter-spacing:.01em;color:#B9C4D9;animation:spl .6s cubic-bezier(.2,.7,.2,1) .7s both;transition:opacity .3s ease}
+.sp-tag{margin:8px 0 0;white-space:nowrap;font:600 max(10px,calc(min(52vw,220px)*.0555))/1.2 Inter,ui-sans-serif,system-ui,sans-serif;letter-spacing:.2em;text-indent:.2em;color:#B9C4D9;animation:spl .6s cubic-bezier(.2,.7,.2,1) .7s both;transition:opacity .3s ease}
 /* leaving: the scene fades, and the white logo turns to the header's black as it flies there */
 #splash.out .sp-tag,#splash.out .sp-rule,#splash.out .sp-scene{animation:none;opacity:0;transition:opacity .3s ease}
 #splash.out .sp-ink{opacity:1;transition:opacity .3s ease .22s}
