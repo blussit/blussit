@@ -15,9 +15,9 @@ import { type LandingSection, scrollToSection, sectionHref, sectionInView } from
 const navLinks: { label: string; section?: LandingSection; to?: string }[] = [
   { label: "Home", section: "top" },
   { label: "Services", section: "services" },
+  { label: "Products", to: "/products" },
   { label: "Plans", section: "plans" },
   { label: "Reviews", section: "reviews" },
-  { label: "Products", to: "/products" },
   { label: "Contact Us" },
 ];
 
