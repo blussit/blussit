@@ -3,6 +3,7 @@ import { useQuery } from "@tanstack/react-query";
 import { ArrowRight } from "lucide-react";
 import { shopApi, unitPrice, type ShopProduct } from "../../../api/shop";
 import { ShopProductArt } from "../../shop/ShopProductArt";
+import { badgeOf } from "../../shop/ProductCard";
 import { ProductScene } from "../ProductArt";
 import { INR } from "./shared";
 
@@ -18,19 +19,24 @@ const rank = (p: ShopProduct) => (p.is_featured ? 2 : 0) + (p.images.length ? 1 
 function ProductCard({ p }: { p: ShopProduct }) {
   const now = unitPrice(p);
   const was = p.offer_price != null ? p.price : p.mrp;
+  const onOffer = was != null && was > now;
+  // Same figure as the shop's own cards (badgeOf rounds off the actual saving, never an
+  // admin-typed label that could drift from the price line next to it).
+  const badge = onOffer ? badgeOf(p) : null;
   return (
     <Link
       to={`/products/${p.slug}`}
       className="group flex h-full flex-col rounded-2xl bg-white p-2 text-[#0E1A33] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white"
     >
-      <span className="flex h-[140px] items-end justify-center overflow-hidden rounded-xl bg-[#F1F4F9] p-3 md:h-[128px]">
+      <span className="relative flex h-[140px] items-end justify-center overflow-hidden rounded-xl bg-[#F1F4F9] p-3 md:h-[128px]">
+        {badge && <span className="absolute left-1.5 top-1.5 rounded-md bg-[#0E1A33] px-1.5 py-0.5 text-[10px] font-bold text-white">{badge}</span>}
         <ShopProductArt p={p} className="h-full w-full object-contain transition-transform duration-300 group-hover:-translate-y-1" />
       </span>
       <span className="flex flex-1 flex-col px-1.5 pb-1 pt-2.5">
         <span className="line-clamp-2 min-h-[2.6em] text-[13.5px] font-semibold leading-[1.3]">{p.name}</span>
         <span className="mt-1.5 flex flex-wrap items-baseline gap-x-1.5">
           <b className="font-display text-[17px]">{INR(now)}</b>
-          {was != null && was > now && <span className="text-[12px] text-[#7C879B] line-through">{INR(was)}</span>}
+          {onOffer && <span className="text-[12px] text-[#7C879B] line-through">{INR(was)}</span>}
         </span>
       </span>
     </Link>
@@ -42,7 +48,7 @@ function ProductCard({ p }: { p: ShopProduct }) {
  * their prices. Products without a photo show the drawn bottle until the admin uploads one.
  */
 export function ProductsBand() {
-  const { data, isPending } = useQuery({ queryKey: ["shop-home-products"], queryFn: () => shopApi.products({ page_size: 10 }), staleTime: 300_000 });
+  const { data, isPending, isError, refetch } = useQuery({ queryKey: ["shop-home-products"], queryFn: () => shopApi.products({ page_size: 10 }), staleTime: 300_000 });
   const items = (data ?? []).filter((p) => p.in_stock).sort((a, b) => rank(b) - rank(a)).slice(0, SHOWN);
   // A wide screen keeps to one full row; a phone can swipe through all of them.
   const hideOnDesktop = (i: number) => (i >= 6 ? "md:hidden" : i >= 4 ? "md:hidden lg:block" : "");
@@ -68,6 +74,16 @@ export function ProductsBand() {
                 {[0, 1, 2, 3, 4, 5].map((i) => (
                   <div key={i} className={`${CELL} ${hideOnDesktop(i)} h-[226px] animate-pulse rounded-2xl bg-white/10`} />
                 ))}
+              </div>
+            ) : isError ? (
+              // Distinct from "the shop genuinely has nothing in stock" below — a failed
+              // fetch used to fall through to that same empty-shelf picture, which read as
+              // a broken homepage rather than what it actually was (the API unreachable).
+              <div className="rounded-2xl bg-white px-4 py-8 text-center">
+                <p className="text-[14px] font-semibold text-[#0E1A33]">Couldn't load products right now.</p>
+                <button type="button" onClick={() => refetch()} className="mt-3 text-[13.5px] font-semibold text-[#0A66F0] underline underline-offset-4">
+                  Try Again
+                </button>
               </div>
             ) : items.length ? (
               <ul className={ROW}>

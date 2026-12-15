@@ -14,11 +14,16 @@ const BRANDS = [
  * On a phone it's a 3-over-2 pyramid: a 6-column grid with each mark explicitly placed (not
  * flex-wrap, whose second row centres itself independently of the first and drifts out of
  * register with it — the bug this replaced). From a tablet up it is one row.
+ *
+ * The header here is `fixed`, not `sticky` (it floats over the hero) — it overlaps whatever
+ * scrolls to the top of the screen at every scroll position, not only past some threshold. A
+ * one-line heading sitting right at the edge of the section above it could come to rest
+ * half behind that bar mid-scroll; this keeps real clearance above it instead of pulling it
+ * up tight against the services row, so that never happens.
  */
 export function TrustedBrands() {
   return (
-    // Pulled up into the services row's spare space, so the gap matches the ones below.
-    <section aria-labelledby="trusted-brands" className="relative -mt-2 md:-mt-3">
+    <section aria-labelledby="trusted-brands" className="relative pt-7 md:pt-8">
       <div className="container-page">
         <h2 id="trusted-brands" className="text-center text-[13px] font-semibold text-[#7C879B] md:text-[14px]">
           Trusted By Owners Of
