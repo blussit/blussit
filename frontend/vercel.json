@@ -17,15 +17,21 @@
       "source": "/doorstep-car-wash-indore",
       "destination": "/",
       "permanent": true
+    },
+    {
+      "source": "/services",
+      "destination": "/#services",
+      "permanent": true
+    },
+    {
+      "source": "/services/:slug",
+      "destination": "/#services",
+      "permanent": true
     }
   ],
   "rewrites": [
     {
-      "source": "/services/:slug",
-      "destination": "/_pages/services/:slug.html"
-    },
-    {
-      "source": "/:page(services|plans|book|service-policy|cancellation-policy|privacy-policy|terms)",
+      "source": "/:page(plans|book|service-policy|cancellation-policy|privacy-policy|terms)",
       "destination": "/_pages/:page.html"
     },
     {

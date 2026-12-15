@@ -21,7 +21,7 @@ export default function MonthlyPlansPage() {
         <FaqList faqs={PLANS_FAQS} />
         <p className="mt-5 text-[15px]" style={{ color: MUTED }}>
           Want a single wash instead?{" "}
-          <Link to="/services" className="font-semibold underline" style={{ color: BLUE }}>
+          <Link to="/#services" className="font-semibold underline" style={{ color: BLUE }}>
             See All Services And Prices
           </Link>
           .

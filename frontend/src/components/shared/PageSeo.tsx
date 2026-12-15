@@ -4,14 +4,12 @@ import seoConfig from "../../seo/pages.json";
 // Google picks sitelinks (the extra links shown under the main search result) itself, from site
 // structure and real click data — nothing here can force an exact set, but a clear
 // SiteNavigationElement list is the documented signal for which internal pages it should treat as
-// the site's main sections, and it costs nothing to include. Kept short and high-level on purpose:
-// Google already demotes a SiteNavigationElement list past a handful of entries.
+// the site's main sections. Deliberately just the two pillars: every wash service now lives in
+// the home page's own Services section (no separate page per service to list), and Products is
+// the one other thing this business sells.
 const HOME_NAV = [
-  { name: "Services", path: "/services" },
-  { name: "Deep Cleaning", path: "/services/car-deep-cleaning" },
-  { name: "Polish & Add-Ons", path: "/services/add-ons" },
-  { name: "Car Care Products", path: "/products" },
-  { name: "Monthly Plans", path: "/plans" },
+  { name: "Services", path: "/#services" },
+  { name: "Products", path: "/products" },
 ];
 
 /** Home page only: ties the brand name to the domain (Organization) and offers the handful of

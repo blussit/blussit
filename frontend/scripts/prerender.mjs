@@ -38,7 +38,7 @@ const memoryStorage = () => {
 globalThis.localStorage ??= memoryStorage();
 globalThis.sessionStorage ??= memoryStorage();
 
-const { render, SERVICE_PATHS } = await import(pathToFileURL(entry).href);
+const { render } = await import(pathToFileURL(entry).href);
 
 const shell = await fs.readFile(path.join(dist, "index.html"), "utf8");
 // The shell serves only private app routes (/app, /login…) and unknown
@@ -47,15 +47,6 @@ const shell = await fs.readFile(path.join(dist, "index.html"), "utf8");
 const privateShell = shell.replace("<head>", '<head>\n    <meta name="robots" content="noindex" />');
 await fs.writeFile(path.join(dist, "spa.html"), privateShell);
 await fs.writeFile(path.join(dist, "404.html"), privateShell);
-
-// Every service page needs a title/description in pages.json, or it would
-// fall back to the homepage's and compete with it.
-const listed = new Set(pages.map((p) => p.path));
-const unlisted = SERVICE_PATHS.filter((p) => !listed.has(p));
-if (unlisted.length) {
-  console.error(`prerender: add these to src/seo/pages.json: ${unlisted.join(", ")}`);
-  process.exit(1);
-}
 
 // The shell's own per-page tags (homepage title/og) — replaced by each
 // page's PageSeo output. Site-wide tags (og:image, JSON-LD…) stay.

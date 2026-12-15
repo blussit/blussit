@@ -29,7 +29,7 @@ export default function NotFoundPage() {
           <Link to="/book" className="inline-flex h-12 items-center rounded-full btn-gold px-7 text-[15px] font-bold" style={{ color: NAVY }}>
             Book A Wash
           </Link>
-          <Link to="/services" className="inline-flex h-12 items-center rounded-full border border-[#D6DEEA] px-6 text-[15px] font-semibold">
+          <Link to="/#services" className="inline-flex h-12 items-center rounded-full border border-[#D6DEEA] px-6 text-[15px] font-semibold">
             Our Services
           </Link>
           <Link to="/" className="inline-flex h-12 items-center rounded-full border border-[#D6DEEA] px-6 text-[15px] font-semibold">

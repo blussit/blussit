@@ -23,9 +23,6 @@ import LandingPage from "./pages/public/LandingPage";
 // The search-landing pages are pre-rendered to HTML at build time, so they
 // load with the entry bundle: a lazy chunk would swap that HTML for a
 // spinner before showing the very same page.
-import ServicesPage from "./pages/public/seo/ServicesPage";
-import ServiceDetailPage from "./pages/public/seo/ServiceDetailPage";
-import AddOnsPage from "./pages/public/seo/AddOnsPage";
 import PlansPage from "./pages/public/seo/PlansPage";
 import ProductsPage from "./pages/public/ProductsPage";
 const ShopOrdersPage = lazy(() => import("./pages/customer/ShopOrdersPage"));
@@ -216,9 +213,12 @@ export default function App() {
           <Routes>
             <Route path="/" element={<LandingPage />} />
             {/* Search-landing pages — keep in step with src/prerender/entry.tsx and src/seo/pages.json. */}
-            <Route path="/services" element={<ServicesPage />} />
-            <Route path="/services/add-ons" element={<AddOnsPage />} />
-            <Route path="/services/:slug" element={<ServiceDetailPage />} />
+            {/* Retired — every wash service now lives on the home page's own Services section
+                instead of its own page, so there is one search result for any wash-related query
+                rather than several pages splitting it. vercel.json 301s both of these permanently;
+                these are only the local-dev/defence-in-depth fallback. */}
+            <Route path="/services" element={<Navigate to="/#services" replace />} />
+            <Route path="/services/:slug" element={<Navigate to="/#services" replace />} />
             <Route path="/plans" element={<PlansPage />} />
             <Route path="/products" element={<ProductsPage />} />
             <Route path="/products/:slug" element={<ProductDetailPage />} />

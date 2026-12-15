@@ -23,19 +23,14 @@ const SOCIALS = [
   { label: "BLUSSIT on Facebook", href: "https://www.facebook.com/people/Blussit/61593594339671/", icon: FacebookIcon },
 ];
 
-// Real pages, not /#section anchors: search engines ignore the part after
-// "#", so these links are how they find (and rank) each service page.
+// Every wash service now lives on the home page itself (ServicesShowcase) rather than its own
+// page — one search result for any wash-related query, not one split across several pages — so
+// there is only one link here; it just scrolls to that section instead of loading a separate page.
 const COLUMNS = [
   {
     title: "Services",
     links: [
-      { label: "All Services", href: "/services" },
-      { label: "Jet Wash", href: "/services/jet-wash" },
-      { label: "Star Wash", href: "/services/star-wash" },
-      { label: "Waterless Car Wash", href: "/services/waterless-car-wash" },
-      { label: "Car Deep Cleaning", href: "/services/car-deep-cleaning" },
-      { label: "Bike Wash", href: "/services/bike-wash" },
-      { label: "Add-Ons", href: "/services/add-ons" },
+      { label: "All Services", href: "/#services" },
     ],
   },
   {
@@ -186,8 +181,14 @@ export function PublicFooter() {
             ))}
           </ul>
 
-          {/* rel="noopener noreferrer" because the credit opens in a new tab. */}
+          {/* On every page now that the dedicated Indore page (the one place this used to be
+              said) is retired — common misspellings/variants are a real, if small, on-page
+              signal for the many ways people actually type the name. */}
           <p className="text-[12.5px] text-[#8290AD]">
+            Blussit is spelled B-L-U-S-S-I-T. If you searched for {BUSINESS.spellings.join(", ")} — you're in the right place.
+          </p>
+          {/* rel="noopener noreferrer" because the credit opens in a new tab. */}
+          <p className="mt-2 text-[12.5px] text-[#8290AD]">
             © {new Date().getFullYear()} BLUSSIT. All rights reserved.{" "}
             <span className="whitespace-nowrap">
               Developed by{" "}

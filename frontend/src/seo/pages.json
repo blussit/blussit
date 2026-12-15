@@ -11,55 +11,6 @@
       "priority": "1.0"
     },
     {
-      "path": "/services",
-      "title": "Car Wash Services & Prices in Indore | Blussit",
-      "description": "Home car services in Indore: exterior wash, foam wash with interior cleaning, waterless wash, deep cleaning, bike wash, car polish. See what's included and prices.",
-      "changefreq": "weekly",
-      "priority": "0.9"
-    },
-    {
-      "path": "/services/jet-wash",
-      "title": "Jet Wash Price & Booking in Indore | Blussit",
-      "description": "Quick exterior car wash at your doorstep in Indore — foam wash and tyre polish in about 30 minutes. Book a Blussit Jet Wash online in a minute.",
-      "changefreq": "weekly",
-      "priority": "0.8"
-    },
-    {
-      "path": "/services/star-wash",
-      "title": "Star Wash: Foam Car Wash at Home in Indore | Blussit",
-      "description": "Foam car wash at home in Indore with interior vacuum and dashboard polish. Blussit Star Wash is done at your doorstep in about 45 minutes.",
-      "changefreq": "weekly",
-      "priority": "0.8"
-    },
-    {
-      "path": "/services/waterless-car-wash",
-      "title": "Waterless Car Wash in Indore | Blussit",
-      "description": "Waterless car wash at your doorstep in Indore — no water connection needed. Exterior clean, interior vacuum and dashboard polish in about 45 minutes.",
-      "changefreq": "weekly",
-      "priority": "0.8"
-    },
-    {
-      "path": "/services/car-deep-cleaning",
-      "title": "Car Deep Cleaning at Home in Indore | Blussit",
-      "description": "Car interior deep cleaning at your doorstep in Indore — seats, floor, mats, pedals and door gates plus a full foam wash, in about 90 minutes.",
-      "changefreq": "weekly",
-      "priority": "0.8"
-    },
-    {
-      "path": "/services/bike-wash",
-      "title": "Bike & Scooty Wash at Home in Indore | Blussit",
-      "description": "Bike and scooty foam wash at your doorstep in Indore. Book one or two bikes, or add a bike wash to your car wash — Blussit comes to you.",
-      "changefreq": "weekly",
-      "priority": "0.8"
-    },
-    {
-      "path": "/services/add-ons",
-      "title": "Car Polish & Bike Polish at Home in Indore | Add-Ons | Blussit",
-      "description": "Add car polish, bike polish, windshield cleaner refill, engine wash or rat spray to your Blussit doorstep wash in Indore. See add-on prices.",
-      "changefreq": "weekly",
-      "priority": "0.7"
-    },
-    {
       "path": "/plans",
       "title": "Monthly Car Wash Plans in Indore | Blussit",
       "description": "Monthly car wash plans in Indore: a Monthly Pass for regular doorstep washes, Society Plans with daily car cleaning, and custom plans for fleets.",
@@ -103,10 +54,10 @@
     },
     {
       "path": "/products",
-      "title": "Car Care Products | Blussit Indore",
-      "description": "Car shampoo, quick detailer, tyre shine, interior cleaner and microfibre towels from Blussit. Enquire on WhatsApp.",
+      "title": "Car Care Products Online, Pan India | Blussit",
+      "description": "Car shampoo, quick detailer, tyre shine, interior cleaner and microfibre towels from Blussit — delivered anywhere in India, not just Indore.",
       "changefreq": "monthly",
-      "priority": "0.6"
+      "priority": "0.8"
     },
     {
       "path": "/plans/monthly",

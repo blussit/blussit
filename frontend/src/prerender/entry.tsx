@@ -10,9 +10,6 @@ import { bookingPolicyApi, catalogApi, contentApi, vehicleTypeApi } from "../api
 import { subscriptionApi } from "../api/engagement";
 import { societyLeadApi } from "../api/society";
 import LandingPage from "../pages/public/LandingPage";
-import ServicesPage from "../pages/public/seo/ServicesPage";
-import ServiceDetailPage from "../pages/public/seo/ServiceDetailPage";
-import AddOnsPage from "../pages/public/seo/AddOnsPage";
 import PlansPage from "../pages/public/seo/PlansPage";
 import ProductsPage from "../pages/public/ProductsPage";
 import MonthlyPlansPage from "../pages/public/seo/MonthlyPlansPage";
@@ -21,7 +18,6 @@ import ServicePolicyPage from "../pages/public/ServicePolicyPage";
 import CancellationPolicyPage from "../pages/public/CancellationPolicyPage";
 import PrivacyPolicyPage from "../pages/public/PrivacyPolicyPage";
 import TermsPage from "../pages/public/TermsPage";
-import { SERVICES } from "../seo/content";
 
 /**
  * Build-time renderer (`vite build --ssr`, driven by scripts/prerender.mjs).
@@ -53,8 +49,6 @@ const SERVICES_DATA: QueryName[] = ["services"];
 /** Keep in step with the public routes in App.tsx. */
 const FULL_ROUTES: { pattern: RegExp; data: QueryName[] }[] = [
   { pattern: /^\/$/, data: LANDING_DATA },
-  { pattern: /^\/services$/, data: SERVICES_DATA },
-  { pattern: /^\/services\/[a-z0-9-]+$/, data: SERVICES_DATA },
   { pattern: /^\/plans$/, data: ["plans", "services", "vehicleTypes", "societyPitch"] },
   { pattern: /^\/plans\/monthly$/, data: ["plans", "services", "vehicleTypes"] },
   { pattern: /^\/plans\/society$/, data: ["societyPitch"] },
@@ -68,9 +62,6 @@ function PublicPages() {
   return (
     <Routes>
       <Route path="/" element={<LandingPage />} />
-      <Route path="/services" element={<ServicesPage />} />
-      <Route path="/services/add-ons" element={<AddOnsPage />} />
-      <Route path="/services/:slug" element={<ServiceDetailPage />} />
       <Route path="/plans" element={<PlansPage />} />
       <Route path="/products" element={<ProductsPage />} />
       <Route path="/plans/monthly" element={<MonthlyPlansPage />} />
@@ -82,9 +73,6 @@ function PublicPages() {
     </Routes>
   );
 }
-
-/** Every /services/:slug page — each must have its own pages.json entry. */
-export const SERVICE_PATHS = SERVICES.map((s) => `/services/${s.slug}`);
 
 // One fetch per query for the whole build, however many pages use it.
 const fetched = new Map<QueryName, Promise<unknown>>();
