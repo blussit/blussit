@@ -236,7 +236,7 @@
     <!-- Welcome animation gate: only on the home page, once per session, never for crawlers or reduced motion. -->
     <style>
       #splash{position:fixed;inset:0;z-index:2147483000;display:none;align-items:center;justify-content:center}
-      #splash::before{content:"";position:absolute;inset:0;background:radial-gradient(110% 80% at 50% 38%,#1A3868 0%,#0A1A34 52%,#050D1C 100%);transition:opacity .55s ease .1s}
+      #splash::before{content:"";position:absolute;inset:0;background:radial-gradient(110% 80% at 50% 38%,#FFFFFF 0%,#F7F8FA 60%,#EEF1F6 100%);transition:opacity .55s ease .1s}
       #splash.out::before{opacity:0}
       html.splash-on #splash{display:flex}
       html.splash-on,html.splash-on body{overflow:hidden}
@@ -296,7 +296,7 @@
             if (started) return;
             started = true;
             box.className = (box.className ? box.className + " " : "") + "go";
-            setTimeout(fly, 2600);
+            setTimeout(fly, 2950);
           }
           // The mark is drawn live (an SVG, not a picture) — it only needs its own
           // bold weight of the brand font in place first, or the boundary draws in
