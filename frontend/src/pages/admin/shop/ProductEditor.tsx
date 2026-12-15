@@ -40,19 +40,42 @@ interface Form {
   is_active: boolean;
   is_featured: boolean;
   cod_allowed: boolean;
+  shares_content_from: string;
   related_ids: string[];
   display_order: string;
 }
 
-const blank: Form = { name: "", category_id: "", brand: "Blussit", sku: "", size_label: "", short_description: "", description: "", highlights: "", tags: "", media: [], how_to_use: "", specs: [], option_group: "", price: "", mrp: "", stock_qty: "0", track_stock: true, low_stock_threshold: "5", weight_grams: "", length_cm: "", width_cm: "", height_cm: "", weight_unit: "g", size_unit: "cm", hsn_code: "", return_days: "", replace_days: "", gst_rate: "0", is_active: true, is_featured: false, cod_allowed: true, related_ids: [], display_order: "0" };
+const blank: Form = { name: "", category_id: "", brand: "Blussit", sku: "", size_label: "", short_description: "", description: "", highlights: "", tags: "", media: [], how_to_use: "", specs: [], option_group: "", price: "", mrp: "", stock_qty: "0", track_stock: true, low_stock_threshold: "5", weight_grams: "", length_cm: "", width_cm: "", height_cm: "", weight_unit: "g", size_unit: "cm", hsn_code: "", return_days: "", replace_days: "", gst_rate: "0", is_active: true, is_featured: false, cod_allowed: true, shares_content_from: "", related_ids: [], display_order: "0" };
 
 const fromProduct = (p: ShopProductAdmin): Form => ({
   name: p.name, category_id: p.category_id ?? "", brand: p.brand, sku: p.sku, size_label: p.size_label, short_description: p.short_description, description: p.description,
   highlights: p.highlights.join("\n"), tags: p.tags.join(", "), media: p.media ?? p.images.map((url) => ({ type: "image" as const, url })), how_to_use: p.how_to_use ?? "", specs: (p.specs ?? []).map((r) => ({ ...r })), option_group: p.option_group ?? "", price: String(p.price), mrp: p.mrp ? String(p.mrp) : "", stock_qty: String(p.stock_qty),
   track_stock: p.track_stock, low_stock_threshold: String(p.low_stock_threshold), weight_grams: String(p.weight_grams), length_cm: p.length_cm ? String(p.length_cm) : "",
   width_cm: p.width_cm ? String(p.width_cm) : "", height_cm: p.height_cm ? String(p.height_cm) : "", weight_unit: "g", size_unit: "cm", hsn_code: p.hsn_code ?? "", return_days: p.return_days != null ? String(p.return_days) : "", replace_days: p.replace_days != null ? String(p.replace_days) : "", gst_rate: String(p.gst_rate),
-  is_active: p.is_active, is_featured: p.is_featured, cod_allowed: p.cod_allowed, related_ids: p.related_ids, display_order: String(p.display_order),
+  is_active: p.is_active, is_featured: p.is_featured, cod_allowed: p.cod_allowed, shares_content_from: p.shares_content_from ?? "", related_ids: p.related_ids, display_order: String(p.display_order),
 });
+
+/** A new size of `source`: its own identity, price and stock start blank, but everything that's
+ *  usually the same across sizes (category, brand, group, tax, COD) is carried over, and content
+ *  (photos, description, highlights, specs, how-to-use) is left empty so it shares live from
+ *  `source` instead of being retyped — see `shares_content_from`. */
+export function newSizeOf(source: ShopProductAdmin): ShopProductAdmin {
+  // `source` might itself already share from a root (clicking "+ Add Another Size" works the same
+  // from any sibling, not just the root) — always point the new size at the true root, with its
+  // already-resolved content, never at an in-between sharer (the backend only allows one hop).
+  const rootId = source.shares_content_from || source.id;
+  const rootName = source.shares_content_from ? (source.shares_content_from_name ?? source.name) : source.name;
+  const content = source.shares_content_from && source.shared_content
+    ? source.shared_content
+    : { description: source.description, highlights: source.highlights, specs: source.specs ?? [], how_to_use: source.how_to_use ?? "", media: source.media ?? source.images.map((url) => ({ type: "image" as const, url })), images: source.images };
+  return {
+    ...source, id: "", slug: "", sku: "", name: "", size_label: "", price: 0, mrp: null, stock_qty: 0,
+    description: "", short_description: "", highlights: [], specs: [], how_to_use: "", media: [], images: [],
+    is_active: false, is_featured: false, rating_avg: 0, rating_count: 0,
+    shares_content_from: rootId, shares_content_from_name: rootName, shared_content: content,
+    thumbnail: source.thumbnail ?? source.images[0] ?? null, siblings: [],
+  };
+}
 
 const num = (v: string) => (v.trim() === "" ? undefined : Number(v));
 const round = (n: number, places: number) => Math.round(n * 10 ** places) / 10 ** places;
@@ -72,6 +95,19 @@ function Units<T extends string>({ label, value, options, onChange }: { label: s
   );
 }
 
+/** Shown in place of a content field that's currently empty and sharing from another size: a
+ *  read-only look at what will actually display, and one button to stop sharing just this field
+ *  and set something different for this size (prefilled from the shared value, not from scratch). */
+function SharedBanner({ sourceName, onOverride, children }: { sourceName: string | null; onOverride: () => void; children: React.ReactNode }) {
+  return (
+    <div className="rounded-xl border border-dashed border-[#C9D3E3] bg-[#F7FAFF] p-3">
+      <p className="mb-2 text-xs font-semibold text-[#5F6878]">Shared from "{sourceName ?? "another size"}"</p>
+      <div className="text-sm text-[#3A4456]">{children}</div>
+      <Button type="button" variant="outline" size="sm" className="mt-2.5" onClick={onOverride}>Use Different Content For This Size</Button>
+    </div>
+  );
+}
+
 function Section({ title, hint, children }: { title: string; hint?: string; children: React.ReactNode }) {
   return (
     <section className="space-y-3 border-t border-[#E4E9F1] pt-5 first:border-t-0 first:pt-0">
@@ -86,13 +122,20 @@ function Section({ title, hint, children }: { title: string; hint?: string; chil
 
 /** Add or edit one product: everything the shop shows, plus pricing, stock, courier size, tax and suggestions. */
 export function ProductEditor({ product, onClose }: { product: ShopProductAdmin | "new"; onClose: () => void }) {
-  const isNew = product === "new";
+  const isNew = product === "new" ? true : product.id === "";
   const qc = useQueryClient();
-  const [f, setF] = useState<Form>(isNew ? blank : fromProduct(product));
+  const [f, setF] = useState<Form>(product === "new" ? blank : fromProduct(product));
   const [err, setErr] = useState("");
   const { data: cats = [] } = useQuery({ queryKey: ["shop-categories"], queryFn: shopAdminApi.categories });
   const { data: others } = useQuery({ queryKey: ["shop-products-pick"], queryFn: () => shopAdminApi.products({ page_size: 100 }) });
   const set = <K extends keyof Form>(k: K, v: Form[K]) => setF((cur) => ({ ...cur, [k]: v }));
+
+  // The preview follows whatever "Share Content From" is set to right now, not just what the
+  // product opened with — picking a different size in that dropdown updates it immediately.
+  const liveSource = f.shares_content_from ? (others?.data ?? []).find((p) => p.id === f.shares_content_from) : undefined;
+  const contentOf = (p: ShopProductAdmin) => (p.shares_content_from ? p.shared_content ?? null : { description: p.description, highlights: p.highlights, specs: p.specs ?? [], how_to_use: p.how_to_use ?? "", media: p.media ?? p.images.map((url) => ({ type: "image" as const, url })), images: p.images });
+  const sharedContent = liveSource ? contentOf(liveSource) : product === "new" ? null : product.shared_content ?? null;
+  const sharedFromName = liveSource ? liveSource.name : product === "new" ? null : product.shares_content_from_name ?? null;
 
   const save = useMutation({
     mutationFn: () => {
@@ -110,6 +153,7 @@ export function ProductEditor({ product, onClose }: { product: ShopProductAdmin 
         how_to_use: f.how_to_use.trim(),
         specs: f.specs.map((r) => ({ label: r.label.trim(), value: r.value.trim() })).filter((r) => r.label || r.value),
         option_group: f.option_group.trim(),
+        shares_content_from: f.shares_content_from || null,
         price: Number(f.price),
         mrp: num(f.mrp) ?? null,
         track_stock: f.track_stock,
@@ -128,7 +172,7 @@ export function ProductEditor({ product, onClose }: { product: ShopProductAdmin 
         related_ids: f.related_ids,
         display_order: Number(f.display_order) || 0,
       };
-      return isNew ? shopAdminApi.createProduct({ ...body, stock_qty: Number(f.stock_qty) || 0 } as never) : shopAdminApi.updateProduct(product.id, body as never);
+      return isNew ? shopAdminApi.createProduct({ ...body, stock_qty: Number(f.stock_qty) || 0 } as never) : shopAdminApi.updateProduct((product as ShopProductAdmin).id, body as never);
     },
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ["shop-products"] });
@@ -147,13 +191,27 @@ export function ProductEditor({ product, onClose }: { product: ShopProductAdmin 
   const setWeightUnit = (unit: Form["weight_unit"]) => setF((c) => ({ ...c, weight_unit: unit, weight_grams: c.weight_grams.trim() === "" || unit === c.weight_unit ? c.weight_grams : String(round(unit === "kg" ? Number(c.weight_grams) / 1000 : Number(c.weight_grams) * 1000, 3)) }));
   const setSizeUnit = (unit: Form["size_unit"]) => setF((c) => (unit === c.size_unit ? c : { ...c, size_unit: unit, ...Object.fromEntries(SIZES.map((k) => [k, c[k].trim() === "" ? "" : String(round(unit === "in" ? Number(c[k]) / 2.54 : Number(c[k]) * 2.54, 2))])) }));
   const groups = Array.from(new Set((others?.data ?? []).map((p) => (p.option_group ?? "").trim()).filter(Boolean))).sort();
-  const pickable = (others?.data ?? []).filter((p) => isNew || p.id !== product.id);
+  const selfId = product === "new" ? "" : product.id;
+  const pickable = (others?.data ?? []).filter((p) => p.id !== selfId);
+  // A size can only share content from a ROOT of its own group (one hop, no chains) — see the
+  // backend's _check_content_source. The group must be named first so the list stays short and relevant.
+  const groupKey = f.option_group.trim().toLowerCase();
+  const shareCandidates = groupKey ? pickable.filter((p) => !p.shares_content_from && (p.option_group ?? "").trim().toLowerCase() === groupKey) : [];
 
   return (
     <Modal open onClose={onClose} title={isNew ? "Add Product" : "Edit Product"} maxWidth="max-w-3xl" dismissible={false}>
       <div className="space-y-5">
         <Section title="Photos And Videos" hint="Customers see them in this order. The first one is the cover, so start with a clear picture of the product.">
-          <ProductMediaManager value={f.media} onChange={(items) => set("media", items)} uploadImage={shopAdminApi.uploadImage} uploadVideo={shopAdminApi.uploadVideo} />
+          {sharedContent && f.media.length === 0 ? (
+            <SharedBanner sourceName={sharedFromName} onOverride={() => set("media", sharedContent.media.map((m) => ({ ...m })))}>
+              <div className="flex flex-wrap gap-2">
+                {sharedContent.media.length ? sharedContent.media.filter((m) => m.type === "image").map((m) => <img key={m.url} src={m.url} alt="" className="h-16 w-16 rounded-lg border border-[#E4E9F1] object-cover" />) : <span>No photos yet.</span>}
+                {sharedContent.media.some((m) => m.type !== "image") && <span className="flex items-center text-xs">+ {sharedContent.media.filter((m) => m.type !== "image").length} video(s)</span>}
+              </div>
+            </SharedBanner>
+          ) : (
+            <ProductMediaManager value={f.media} onChange={(items) => set("media", items)} uploadImage={shopAdminApi.uploadImage} uploadVideo={shopAdminApi.uploadVideo} />
+          )}
         </Section>
 
         <Section title="Basics">
@@ -170,34 +228,68 @@ export function ProductEditor({ product, onClose }: { product: ShopProductAdmin 
           <Input label="Short Line" value={f.short_description} onChange={(e) => set("short_description", e.target.value)} maxLength={200} hint="One line shown on the product card." />
           <div>
             <label className="mb-1.5 block text-sm font-medium" htmlFor="pe-desc">Description</label>
-            <textarea id="pe-desc" rows={8} value={f.description} onChange={(e) => set("description", e.target.value)} maxLength={4000} aria-describedby="pe-desc-hint" className="w-full rounded-xl border border-[#D5DDEA] px-3 py-2.5 text-sm outline-none focus:border-[var(--color-primary)]" />
-            <p id="pe-desc-hint" className="mt-1 flex justify-between gap-3 text-xs text-[var(--color-text-secondary)]"><span>Leave a blank line between paragraphs. Start a line with “- ” for a bullet.</span><span className="shrink-0 tabular-nums">{f.description.length} / 4000</span></p>
+            {sharedContent && !f.description.trim() ? (
+              <SharedBanner sourceName={sharedFromName} onOverride={() => set("description", sharedContent.description)}>
+                <p className="whitespace-pre-line">{sharedContent.description || "No description yet."}</p>
+              </SharedBanner>
+            ) : (
+              <>
+                <textarea id="pe-desc" rows={8} value={f.description} onChange={(e) => set("description", e.target.value)} maxLength={4000} aria-describedby="pe-desc-hint" className="w-full rounded-xl border border-[#D5DDEA] px-3 py-2.5 text-sm outline-none focus:border-[var(--color-primary)]" />
+                <p id="pe-desc-hint" className="mt-1 flex justify-between gap-3 text-xs text-[var(--color-text-secondary)]"><span>Leave a blank line between paragraphs. Start a line with “- ” for a bullet.</span><span className="shrink-0 tabular-nums">{f.description.length} / 4000</span></p>
+              </>
+            )}
           </div>
           <div>
             <label className="mb-1.5 block text-sm font-medium" htmlFor="pe-hl">Highlights</label>
-            <textarea id="pe-hl" rows={3} value={f.highlights} onChange={(e) => set("highlights", e.target.value)} placeholder={"One per line, up to 8\nSafe on all paint"} className="w-full rounded-xl border border-[#D5DDEA] px-3 py-2.5 text-sm outline-none focus:border-[var(--color-primary)]" />
+            {sharedContent && !f.highlights.trim() ? (
+              <SharedBanner sourceName={sharedFromName} onOverride={() => set("highlights", sharedContent.highlights.join("\n"))}>
+                {sharedContent.highlights.length ? <ul className="list-disc space-y-0.5 pl-5">{sharedContent.highlights.map((hl) => <li key={hl}>{hl}</li>)}</ul> : <span>No highlights yet.</span>}
+              </SharedBanner>
+            ) : (
+              <textarea id="pe-hl" rows={3} value={f.highlights} onChange={(e) => set("highlights", e.target.value)} placeholder={"One per line, up to 8\nSafe on all paint"} className="w-full rounded-xl border border-[#D5DDEA] px-3 py-2.5 text-sm outline-none focus:border-[var(--color-primary)]" />
+            )}
           </div>
           <div>
             <label className="mb-1.5 block text-sm font-medium" htmlFor="pe-how">How To Use</label>
-            <textarea id="pe-how" rows={5} value={f.how_to_use} onChange={(e) => set("how_to_use", e.target.value)} maxLength={2000} placeholder={"Shake well\nSpray on a wet panel\nWipe with a clean microfibre cloth"} className="w-full rounded-xl border border-[#D5DDEA] px-3 py-2.5 text-sm outline-none focus:border-[var(--color-primary)]" />
-            <p className="mt-1 flex justify-between gap-3 text-xs text-[var(--color-text-secondary)]"><span>One step per line. Customers see them numbered.</span><span className="shrink-0 tabular-nums">{f.how_to_use.length} / 2000</span></p>
+            {sharedContent && !f.how_to_use.trim() ? (
+              <SharedBanner sourceName={sharedFromName} onOverride={() => set("how_to_use", sharedContent.how_to_use)}>
+                <p className="whitespace-pre-line">{sharedContent.how_to_use || "No steps yet."}</p>
+              </SharedBanner>
+            ) : (
+              <>
+                <textarea id="pe-how" rows={5} value={f.how_to_use} onChange={(e) => set("how_to_use", e.target.value)} maxLength={2000} placeholder={"Shake well\nSpray on a wet panel\nWipe with a clean microfibre cloth"} className="w-full rounded-xl border border-[#D5DDEA] px-3 py-2.5 text-sm outline-none focus:border-[var(--color-primary)]" />
+                <p className="mt-1 flex justify-between gap-3 text-xs text-[var(--color-text-secondary)]"><span>One step per line. Customers see them numbered.</span><span className="shrink-0 tabular-nums">{f.how_to_use.length} / 2000</span></p>
+              </>
+            )}
           </div>
           <Input label="Tags" value={f.tags} onChange={(e) => set("tags", e.target.value)} hint="Comma separated. They help the shop search find this product." />
         </Section>
 
         <Section title="Details Table" hint="Short facts shown as a table, for example “Finish — Gloss” or “Shelf Life — 24 months”. Up to 14 rows.">
-          <div className="space-y-2">
-            {f.specs.map((r, i) => (
-              <div key={i} className="flex items-center gap-2 sm:items-start">
-                <div className="grid min-w-0 flex-1 gap-2 sm:grid-cols-[1fr_2fr]">
-                  <Input aria-label={`Label, row ${i + 1}`} placeholder="Label" value={r.label} maxLength={40} onChange={(e) => set("specs", f.specs.map((x, j) => (j === i ? { ...x, label: e.target.value } : x)))} />
-                  <Input aria-label={`Value, row ${i + 1}`} placeholder="Value" value={r.value} maxLength={160} onChange={(e) => set("specs", f.specs.map((x, j) => (j === i ? { ...x, value: e.target.value } : x)))} />
-                </div>
-                <button type="button" aria-label={`Remove Row ${i + 1}`} onClick={() => set("specs", f.specs.filter((_, j) => j !== i))} className="flex h-11 w-11 shrink-0 items-center justify-center rounded-lg text-[#B42318] hover:bg-red-50"><Trash2 className="h-4 w-4" /></button>
+          {sharedContent && f.specs.length === 0 ? (
+            <SharedBanner sourceName={sharedFromName} onOverride={() => set("specs", sharedContent.specs.map((r) => ({ ...r })))}>
+              {sharedContent.specs.length ? (
+                <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1">
+                  {sharedContent.specs.map((r) => <div key={r.label} className="contents"><dt className="font-medium">{r.label}</dt><dd>{r.value}</dd></div>)}
+                </dl>
+              ) : <span>No rows yet.</span>}
+            </SharedBanner>
+          ) : (
+            <>
+              <div className="space-y-2">
+                {f.specs.map((r, i) => (
+                  <div key={i} className="flex items-center gap-2 sm:items-start">
+                    <div className="grid min-w-0 flex-1 gap-2 sm:grid-cols-[1fr_2fr]">
+                      <Input aria-label={`Label, row ${i + 1}`} placeholder="Label" value={r.label} maxLength={40} onChange={(e) => set("specs", f.specs.map((x, j) => (j === i ? { ...x, label: e.target.value } : x)))} />
+                      <Input aria-label={`Value, row ${i + 1}`} placeholder="Value" value={r.value} maxLength={160} onChange={(e) => set("specs", f.specs.map((x, j) => (j === i ? { ...x, value: e.target.value } : x)))} />
+                    </div>
+                    <button type="button" aria-label={`Remove Row ${i + 1}`} onClick={() => set("specs", f.specs.filter((_, j) => j !== i))} className="flex h-11 w-11 shrink-0 items-center justify-center rounded-lg text-[#B42318] hover:bg-red-50"><Trash2 className="h-4 w-4" /></button>
+                  </div>
+                ))}
               </div>
-            ))}
-          </div>
-          <Button type="button" variant="outline" size="sm" disabled={f.specs.length >= 14} onClick={() => set("specs", [...f.specs, { label: "", value: "" }])}><Plus className="mr-1.5 h-3.5 w-3.5" />Add Row</Button>
+              <Button type="button" variant="outline" size="sm" disabled={f.specs.length >= 14} onClick={() => set("specs", [...f.specs, { label: "", value: "" }])}><Plus className="mr-1.5 h-3.5 w-3.5" />Add Row</Button>
+            </>
+          )}
         </Section>
 
         <Section title="Pack Size Options">
@@ -205,6 +297,15 @@ export function ProductEditor({ product, onClose }: { product: ShopProductAdmin 
             <Input label="Product Group Name" list="pe-groups" value={f.option_group} onChange={(e) => set("option_group", e.target.value)} maxLength={60} placeholder="Car Shampoo" hint="Give the same name to each pack size of one product (for example “Car Shampoo” on the 250 ml, 500 ml and 1 L products). Customers then see them as size choices on each other's page. Leave empty if the product has one size." />
             <datalist id="pe-groups">{groups.map((g) => <option key={g} value={g} />)}</datalist>
           </div>
+          {!!groupKey && (
+            <div>
+              <Select label="Share Content From" value={f.shares_content_from} onChange={(e) => set("shares_content_from", e.target.value)}>
+                <option value="">Don't Share — Keep Independent</option>
+                {shareCandidates.map((p) => <option key={p.id} value={p.id}>{p.name}{p.size_label ? ` (${p.size_label})` : ""}</option>)}
+              </Select>
+              <p className="mt-1 text-xs text-[var(--color-text-secondary)]">Description, highlights, specs, how-to-use and photos/videos are reused from that size wherever this one's own are left empty. Each can still be set differently just for this size, below.</p>
+            </div>
+          )}
         </Section>
 
         <Section title="Pricing">

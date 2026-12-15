@@ -2,7 +2,7 @@ import { Filters } from "../../../components/shared/Filters";
 import { useEffect, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Copy, Download, Eye, EyeOff, Pencil, Plus, Star, Trash2 } from "lucide-react";
+import { Copy, Download, Eye, EyeOff, Layers, Pencil, Plus, Star, Trash2 } from "lucide-react";
 import { Badge, Button, DataTable, Select } from "../../../components/ui";
 import { getErrorMessage } from "../../../lib/api-client";
 import { useConfirm } from "../../../context/ConfirmContext";
@@ -10,7 +10,7 @@ import { useToast } from "../../../context/ToastContext";
 import { Thumb } from "../../../components/admin/shop/Thumb";
 import { shopAdminApi, type ShopProductAdmin } from "../../../api/shopAdmin";
 import { saveBlob } from "../../../api/shop";
-import { ProductEditor } from "./ProductEditor";
+import { newSizeOf, ProductEditor } from "./ProductEditor";
 
 const INR = (n: number) => `₹${Math.round(n).toLocaleString("en-IN")}`;
 
@@ -125,10 +125,11 @@ export default function AdminShopProductsPage() {
         mobileCard={(p) => (
           <div className="flex items-start gap-3 text-sm">
             <input type="checkbox" aria-label={`Select ${p.name}`} checked={picked.includes(p.id)} onClick={(e) => e.stopPropagation()} onChange={() => tick(p.id)} className="mt-3.5 h-4 w-4" />
-            <Thumb src={p.images[0]} className="h-12 w-12" />
+            <Thumb src={p.thumbnail ?? p.images[0]} className="h-12 w-12" />
             <div className="min-w-0 flex-1">
               <p className="flex items-center gap-1 font-semibold">{p.name}{p.is_featured && <Star className="h-3.5 w-3.5 fill-amber-400 text-amber-400" aria-label="Featured" />}</p>
               <p className="text-xs text-gray-500">{p.sku}{p.size_label ? ` · ${p.size_label}` : ""} · {catName(p.category_id)}</p>
+              {!!p.siblings?.length && <p className="text-xs text-gray-500">Also: {p.siblings.map((s) => s.size_label || s.name).join(", ")}</p>}
               <p className="mt-1 font-mono-num font-semibold">{INR(p.price)}{p.mrp ? <span className="ml-1.5 text-xs font-normal text-gray-400 line-through">{INR(p.mrp)}</span> : null}</p>
               <div className="mt-1.5 flex flex-wrap items-center gap-1.5"><StockBadge p={p} /><Badge tone={p.is_active ? "success" : "neutral"}>{p.is_active ? "Visible" : "Hidden"}</Badge></div>
             </div>
@@ -138,10 +139,21 @@ export default function AdminShopProductsPage() {
           { header: "Select", className: "w-10", accessor: (p) => <input type="checkbox" aria-label={`Select ${p.name}`} checked={picked.includes(p.id)} onClick={(e) => e.stopPropagation()} onChange={() => tick(p.id)} className="h-4 w-4" /> },
           { header: "Product", accessor: (p) => (
             <div className="flex items-center gap-3">
-              <Thumb src={p.images[0]} className="h-11 w-11" />
+              <Thumb src={p.thumbnail ?? p.images[0]} className="h-11 w-11" />
               <div className="min-w-0">
                 <p className="flex items-center gap-1 truncate font-medium">{p.name}{p.is_featured && <Star className="h-3.5 w-3.5 fill-amber-400 text-amber-400" aria-label="Featured" />}</p>
                 <p className="text-xs text-[var(--color-text-secondary)]">{p.sku}{p.size_label ? ` · ${p.size_label}` : ""}</p>
+                {!!p.siblings?.length && (
+                  <p className="truncate text-xs text-[var(--color-text-secondary)]">
+                    Also comes in:{" "}
+                    {p.siblings.map((s, i) => (
+                      <span key={s.id}>
+                        {i > 0 && ", "}
+                        <button type="button" onClick={(e) => { e.stopPropagation(); setQ(s.name); }} className="underline underline-offset-2 hover:text-[var(--color-primary)]">{s.size_label || s.name}</button>
+                      </span>
+                    ))}
+                  </p>
+                )}
               </div>
             </div>
           ) },
@@ -152,6 +164,7 @@ export default function AdminShopProductsPage() {
           { header: "", className: "text-right", accessor: (p) => (
             <div className="flex justify-end gap-1" onClick={(e) => e.stopPropagation()}>
               <Button variant="ghost" size="sm" aria-label="Edit" onClick={() => setEditing(p)}><Pencil className="h-3.5 w-3.5" /></Button>
+              <Button variant="ghost" size="sm" aria-label="Add another size of this product" title="Add Another Size" onClick={() => setEditing(newSizeOf(p))}><Layers className="h-3.5 w-3.5" /></Button>
               <Button variant="ghost" size="sm" aria-label="Duplicate" onClick={() => duplicate.mutate(p.id)}><Copy className="h-3.5 w-3.5" /></Button>
               <Button variant="ghost" size="sm" aria-label={p.is_active ? "Hide from shop" : "Show in shop"} onClick={() => toggle.mutate(p)}>{p.is_active ? <Eye className="h-3.5 w-3.5" /> : <EyeOff className="h-3.5 w-3.5 opacity-50" />}</Button>
               <Button variant="ghost" size="sm" aria-label="Delete" onClick={async () => (await confirm({ title: `Delete "${p.name}"?`, message: "It disappears from the shop. Past orders keep their copy.", tone: "danger" })) && remove.mutate(p.id)}><Trash2 className="h-3.5 w-3.5 text-[var(--color-error)]" /></Button>

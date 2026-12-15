@@ -210,6 +210,78 @@ async def test_cod_default_backfills_only_products_missing_it(db):
     assert await backfill_cod_allowed(db) == 0  # idempotent
 
 
+async def test_a_size_can_share_its_content_from_another(db):
+    h = await _admin(db)
+    async with _client() as c:
+        src = await _product(c, h, name="ZT Shampoo 500ml", size_label="500 ml", price=349, option_group="ZT Shampoo",
+                              description="Deep-cleans without stripping wax.", highlights=["pH neutral", "Hyper foam"],
+                              specs=[{"label": "Fragrance", "value": "Citrus"}], how_to_use="Dilute 1:20.", images=["https://example.com/a.jpg"])
+        variant = await _product(c, h, name="ZT Shampoo 1L", size_label="1 L", price=599, mrp=699, option_group="ZT Shampoo", shares_content_from=src["id"])
+
+        # Storefront: the variant reads the source's content, but keeps its own price/size.
+        page = (await c.get(f"/api/v1/shop/products/{variant['slug']}")).json()["data"]
+        assert page["description"] == "Deep-cleans without stripping wax." and page["highlights"] == ["pH neutral", "Hyper foam"]
+        assert page["specs"] == [{"label": "Fragrance", "value": "Citrus"}] and page["how_to_use"] == "Dilute 1:20."
+        assert page["images"] == ["https://example.com/a.jpg"]
+        assert page["price"] == 599 and page["size_label"] == "1 L"  # never shared
+        assert "shares_content_from" not in page  # internal linkage, not a customer's concern
+
+        # The source itself is unaffected and shows its own content as normal.
+        src_page = (await c.get(f"/api/v1/shop/products/{src['slug']}")).json()["data"]
+        assert src_page["description"] == "Deep-cleans without stripping wax." and src_page["price"] == 349
+
+        # Admin: the variant's OWN fields stay empty (so the editor can tell it's inherited, not owned)...
+        admin_rows = (await c.get("/api/v1/admin/shop/products?page_size=50", headers=h)).json()["data"]
+        v_row = next(r for r in admin_rows if r["id"] == variant["id"])
+        assert v_row["description"] == "" and v_row["highlights"] == []
+        # ...while a ready preview of what it would show is attached, plus a thumbnail and the sibling link.
+        assert v_row["shared_content"]["description"] == "Deep-cleans without stripping wax."
+        assert v_row["shares_content_from_name"] == "ZT Shampoo 500ml"
+        assert v_row["thumbnail"] == "https://example.com/a.jpg"
+        assert {s["name"] for s in v_row["siblings"]} == {"ZT Shampoo 500ml"}
+
+        # A variant can still override just one field for itself.
+        own_desc = await c.put(f"/api/v1/admin/shop/products/{variant['id']}", json={"description": "The bulk refill size."}, headers=h)
+        assert own_desc.status_code == 200, own_desc.text
+        overridden = (await c.get(f"/api/v1/shop/products/{variant['slug']}")).json()["data"]
+        assert overridden["description"] == "The bulk refill size." and overridden["highlights"] == ["pH neutral", "Hyper foam"]  # highlights still shared
+
+
+async def test_content_source_is_validated_and_cant_chain(db):
+    h = await _admin(db)
+    async with _client() as c:
+        src = await _product(c, h, name="ZT Root")
+        leaf = await _product(c, h, name="ZT Leaf", shares_content_from=src["id"])
+        ghost = await c.post("/api/v1/admin/shop/products", json={"name": "ZT Ghost", "price": 10, "weight_grams": 500, "shares_content_from": "64b000000000000000000000"}, headers=h)
+        assert ghost.status_code == 400
+        chained = await c.post("/api/v1/admin/shop/products", json={"name": "ZT Chained", "price": 10, "weight_grams": 500, "shares_content_from": leaf["id"]}, headers=h)
+        assert chained.status_code == 400 and "already shares" in chained.json()["message"]
+        self_ref = await c.put(f"/api/v1/admin/shop/products/{src['id']}", json={"shares_content_from": src["id"]}, headers=h)
+        assert self_ref.status_code == 400
+
+
+async def test_a_shared_from_product_cannot_be_deleted_out_from_under_its_sizes(db):
+    h = await _admin(db)
+    async with _client() as c:
+        src = await _product(c, h, name="ZT Base")
+        leaf = await _product(c, h, name="ZT Dependent", shares_content_from=src["id"])
+        assert (await c.delete(f"/api/v1/admin/shop/products/{src['id']}", headers=h)).status_code == 409
+        # Bulk delete: the source survives on its own (still needed), the dependent alone is removed.
+        only_leaf = await c.post("/api/v1/admin/shop/products/bulk", json={"ids": [leaf["id"]], "action": "delete"}, headers=h)
+        assert only_leaf.status_code == 200 and only_leaf.json()["data"]["changed"] == 1
+        assert (await db.shop_products.find_one({"_id": ObjectId(src["id"]), "is_deleted": {"$ne": True}})) is not None
+        # Detach, then deleting the old source works fine.
+        detach = await c.put(f"/api/v1/admin/shop/products/{src['id']}", json={}, headers=h)
+        assert detach.status_code == 200
+        assert (await c.delete(f"/api/v1/admin/shop/products/{src['id']}", headers=h)).status_code == 200
+
+        # Both a source and its dependent in the SAME batch: nothing is left dangling.
+        src2 = await _product(c, h, name="ZT Base 2")
+        leaf2 = await _product(c, h, name="ZT Dependent 2", shares_content_from=src2["id"])
+        both = await c.post("/api/v1/admin/shop/products/bulk", json={"ids": [src2["id"], leaf2["id"]], "action": "delete"}, headers=h)
+        assert both.status_code == 200 and both.json()["data"]["changed"] == 2
+
+
 async def test_summary_and_category_delete_guard(db):
     h = await _admin(db)
     async with _client() as c:

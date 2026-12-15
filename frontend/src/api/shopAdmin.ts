@@ -27,6 +27,18 @@ export interface ShopProductAdmin {
   how_to_use?: string;
   specs?: { label: string; value: string }[];
   option_group?: string | null;
+  /** Another product's id: this one's description, highlights, specs, how-to-use and photos/videos
+   *  fall back to that product's wherever its own are empty — typically another pack size of the
+   *  same item, so the admin doesn't retype the same content for every size. */
+  shares_content_from?: string | null;
+  /** Read-only, sent alongside when `shares_content_from` is set: what this product would show for
+   *  each shareable field right now — the editor's "shared from X" preview, never itself editable. */
+  shared_content?: { description: string; highlights: string[]; specs: { label: string; value: string }[]; how_to_use: string; media: MediaItem[]; images: string[] } | null;
+  shares_content_from_name?: string | null;
+  /** Read-only: own cover photo, or the shared one if this product has none of its own. */
+  thumbnail?: string | null;
+  /** Read-only: other products in the same pack-size group ("Product Group Name"), for the admin list. */
+  siblings?: { id: string; name: string; size_label: string }[];
   price: number;
   mrp?: number | null;
   weight_grams: number;
@@ -58,7 +70,7 @@ export interface ShipmentInput {
   expected_delivery?: string | null;
 }
 
-export type ProductInput = Omit<ShopProductAdmin, "id" | "slug" | "rating_avg" | "rating_count" | "sku"> & { sku?: string };
+export type ProductInput = Omit<ShopProductAdmin, "id" | "slug" | "rating_avg" | "rating_count" | "sku" | "shared_content" | "shares_content_from_name" | "thumbnail" | "siblings"> & { sku?: string };
 
 export interface ShopSummary {
   products: number;

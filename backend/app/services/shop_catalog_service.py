@@ -47,6 +47,11 @@ DEFAULT_SETTINGS: dict[str, Any] = {
 }
 LOW_STOCK_HINT = 5  # "Only N left" shows on the storefront at or below this many
 
+# Fields another pack size of the same product can share (`shares_content_from`): wherever the
+# variant's own copy is empty, the source's is used instead. Price, stock, size, weight and
+# visibility are never part of this — those are exactly what's supposed to differ between sizes.
+SHARED_CONTENT_FIELDS = ("description", "highlights", "specs", "how_to_use", "media", "images")
+
 
 def _num(x: Any) -> Any:
     return int(x) if isinstance(x, float) and x.is_integer() else x
@@ -122,7 +127,12 @@ def _sync_media(data: dict, current: Optional[dict] = None) -> None:
         data["option_group"] = (data["option_group"] or "").strip() or None
 
 
-def public_product(p: dict, offers: list[dict], category: Optional[dict] = None) -> dict:
+def public_product(p: dict, offers: list[dict], category: Optional[dict] = None, source: Optional[dict] = None) -> dict:
+    """`source` is the product this one shares content from (`shares_content_from`), when any —
+    its own empty fields are filled in from there so a customer always sees complete content,
+    never a blank description just because this size didn't repeat it."""
+    if source:
+        p = {**p, **{f: source[f] for f in SHARED_CONTENT_FIELDS if not p.get(f) and source.get(f)}}
     doc = serialize_doc(p)
     offer, final = best_offer(p, offers)
     qty = int(p.get("stock_qty") or 0)
@@ -138,7 +148,7 @@ def public_product(p: dict, offers: list[dict], category: Optional[dict] = None)
     doc["images"] = [m["url"] for m in doc["media"] if m["type"] == "image"]
     doc["how_to_use"] = (p.get("how_to_use") or "").strip()
     doc["specs"] = p.get("specs") or []
-    for private in ("stock_qty", "low_stock_threshold", "track_stock", "hsn_code", "gst_rate", "sku", "is_deleted", "length_cm", "width_cm", "height_cm", "option_group"):
+    for private in ("stock_qty", "low_stock_threshold", "track_stock", "hsn_code", "gst_rate", "sku", "is_deleted", "length_cm", "width_cm", "height_cm", "option_group", "shares_content_from"):
         doc.pop(private, None)
     return doc
 
@@ -243,6 +253,18 @@ class ShopCatalogService:
             if any(not ObjectId.is_valid(i) for i in ids) or await self.db.shop_products.count_documents({"_id": {"$in": [ObjectId(i) for i in ids]}, "is_deleted": {"$ne": True}}) != len(set(ids)):
                 raise BadRequestException("One of the suggested products no longer exists")
 
+    async def _check_content_source(self, source_id: Optional[str], self_id: Optional[str] = None) -> None:
+        """`shares_content_from` must point directly at a size that is itself a root — not another
+        size that's sharing too — so every lookup is one hop, with no chains or cycles to resolve."""
+        if not source_id:
+            return
+        if source_id == self_id:
+            raise BadRequestException("A product can't share content from itself")
+        if not ObjectId.is_valid(source_id) or not (src := await self.db.shop_products.find_one({"_id": ObjectId(source_id), "is_deleted": {"$ne": True}})):
+            raise BadRequestException("That product no longer exists")
+        if src.get("shares_content_from"):
+            raise BadRequestException(f"\"{src['name']}\" already shares its own content from another size — point to that one instead")
+
     async def _unique_slug(self, name: str, exclude_id: Optional[str] = None) -> str:
         base = slugify(name) or "product"
         slug, n = base, 1
@@ -257,6 +279,7 @@ class ShopCatalogService:
         if p.mrp is not None and p.mrp < p.price:
             raise BadRequestException("The struck-through price (MRP) cannot be lower than the selling price")
         await self._check_refs(p.category_id, p.related_ids)
+        await self._check_content_source(p.shares_content_from)
         doc = p.model_dump()
         _sync_media(doc)
         doc["name"] = p.name.strip()
@@ -294,8 +317,10 @@ class ShopCatalogService:
         if "mrp" in data and not data["mrp"]:
             data["mrp"] = None
         await self._check_refs(data.get("category_id"), data.get("related_ids"), pid)
+        if "shares_content_from" in data:
+            await self._check_content_source(data["shares_content_from"], pid)
         _sync_media(data, cur)
-        data = {k: v for k, v in data.items() if v is not None or k in {"mrp", "length_cm", "width_cm", "height_cm", "hsn_code", "category_id", "option_group", "return_days", "replace_days"}}
+        data = {k: v for k, v in data.items() if v is not None or k in {"mrp", "length_cm", "width_cm", "height_cm", "hsn_code", "category_id", "option_group", "return_days", "replace_days", "shares_content_from"}}
         data["updated_at"] = now()
         row = await self.db.shop_products.find_one_and_update({"_id": cur["_id"]}, {"$set": data}, return_document=ReturnDocument.AFTER)
         return serialize_doc(row)
@@ -305,7 +330,7 @@ class ShopCatalogService:
         src = await self.db.shop_products.find_one({"_id": _oid(pid, "Product"), "is_deleted": {"$ne": True}})
         if not src:
             raise NotFoundException("Product not found")
-        keep = {k: v for k, v in src.items() if k not in {"_id", "slug", "sku", "stock_qty", "rating_avg", "rating_count", "created_at", "updated_at", "is_active", "is_featured", "name"}}
+        keep = {k: v for k, v in src.items() if k not in {"_id", "slug", "sku", "stock_qty", "rating_avg", "rating_count", "created_at", "updated_at", "is_active", "is_featured", "name", "shares_content_from"}}
         name = f"{src['name']} (Copy)"[:120]
         doc = {**keep, "name": name, "slug": await self._unique_slug(name), "sku": f"BLS-{secrets.token_hex(3).upper()}", "stock_qty": 0, "is_active": False, "is_featured": False,
                "rating_avg": 0, "rating_count": 0, "is_deleted": False, "created_at": now(), "updated_at": now()}
@@ -314,7 +339,15 @@ class ShopCatalogService:
 
     async def bulk_products(self, ids: list[str], action: str) -> int:
         """Show, hide or delete several products at once. Returns how many changed."""
-        oids = [_oid(i, "Product") for i in dict.fromkeys(ids)]
+        id_strs = list(dict.fromkeys(ids))
+        oids = [_oid(i, "Product") for i in id_strs]
+        if action == "delete":
+            # A size still shared-from by a product OUTSIDE this batch would be left pointing at
+            # nothing — leave that one alone (it survives); one sharing from one another in the
+            # same batch both leave together, which is fine, nothing is left dangling.
+            refs = await self.db.shop_products.find({"shares_content_from": {"$in": id_strs}, "is_deleted": {"$ne": True}}, {"shares_content_from": 1}).to_list(1000)
+            still_needed = {r["shares_content_from"] for r in refs if str(r["_id"]) not in id_strs}
+            oids = [o for o in oids if str(o) not in still_needed]
         flt = {"_id": {"$in": oids}, "is_deleted": {"$ne": True}}
         patch = {"is_active": True} if action == "show" else {"is_active": False} if action == "hide" else {"is_deleted": True, "is_active": False}
         res = await self.db.shop_products.update_many(flt, {"$set": {**patch, "updated_at": now()}})
@@ -327,6 +360,8 @@ class ShopCatalogService:
                  "Low Stock Alert": r.get("low_stock_threshold", 0), "Visible": "Yes" if r.get("is_active") else "No", "GST %": r.get("gst_rate", 0), "HSN": r.get("hsn_code") or "", "Weight (g)": r.get("weight_grams", ""), "Rating": r.get("rating_avg", 0), "Reviews": r.get("rating_count", 0)} for r in rows]
 
     async def delete_product(self, pid: str) -> None:
+        if await self.db.shop_products.find_one({"shares_content_from": pid, "is_deleted": {"$ne": True}}, {"_id": 1}):
+            raise ConflictException("Other sizes still share their content from this product — point them elsewhere first")
         res = await self.db.shop_products.update_one({"_id": _oid(pid, "Product"), "is_deleted": {"$ne": True}}, {"$set": {"is_deleted": True, "is_active": False, "updated_at": now()}})
         if not res.matched_count:
             raise NotFoundException("Product not found")
@@ -348,13 +383,47 @@ class ShopCatalogService:
             f["$expr"] = {"$and": [{"$ne": ["$track_stock", False]}, {"$gt": ["$stock_qty", 0]}, {"$lte": ["$stock_qty", "$low_stock_threshold"]}]}
         total = await self.db.shop_products.count_documents(f)
         rows = await self.db.shop_products.find(f).sort([("display_order", 1), ("created_at", -1)]).skip((page - 1) * page_size).limit(page_size).to_list(page_size)
-        return serialize_list(rows), total
+        sources = await self._content_sources(rows)
+        siblings = await self._siblings_by_group(rows)
+        out = serialize_list(rows)
+        for doc, row in zip(out, rows):
+            self._attach_content_preview(doc, row, sources)
+            group = (row.get("option_group") or "").strip().lower()
+            doc["siblings"] = [s for s in siblings.get(group, []) if s["id"] != str(row["_id"])] if group else []
+        return out, total
+
+    def _attach_content_preview(self, doc: dict, row: dict, sources: dict[str, dict]) -> None:
+        """What this product would show if it shared content (the admin editor's greyed preview)
+        and a ready-to-use thumbnail — resolved for display, without touching the row's own
+        (possibly empty) fields, which the editor must still see as they really are."""
+        src = sources.get(row.get("shares_content_from")) if row.get("shares_content_from") else None
+        doc["shared_content"] = {f: src.get(f) for f in SHARED_CONTENT_FIELDS} if src else None
+        doc["shares_content_from_name"] = src.get("name") if src else None
+        own_images = row.get("images") or []
+        doc["thumbnail"] = own_images[0] if own_images else ((src.get("images") or [None])[0] if src else None)
+
+    async def _siblings_by_group(self, rows: list[dict]) -> dict[str, list[dict]]:
+        """Other products sharing a pack-size group with any of these rows — for the admin list's
+        "Also comes in" links, so sizes of the same product don't scatter through the list unlinked."""
+        groups = {(r.get("option_group") or "").strip().lower() for r in rows if (r.get("option_group") or "").strip()}
+        if not groups:
+            return {}
+        all_grouped = await self.db.shop_products.find({"option_group": {"$ne": None}, "is_deleted": {"$ne": True}}, {"name": 1, "size_label": 1, "option_group": 1}).to_list(2000)
+        by_group: dict[str, list[dict]] = {}
+        for p in all_grouped:
+            g = (p.get("option_group") or "").strip().lower()
+            if g in groups:
+                by_group.setdefault(g, []).append({"id": str(p["_id"]), "name": p["name"], "size_label": p.get("size_label", "")})
+        return by_group
 
     async def admin_get_product(self, pid: str) -> dict:
         row = await self.db.shop_products.find_one({"_id": _oid(pid, "Product"), "is_deleted": {"$ne": True}})
         if not row:
             raise NotFoundException("Product not found")
-        return serialize_doc(row)
+        doc = serialize_doc(row)
+        sources = await self._content_sources([row])
+        self._attach_content_preview(doc, row, sources)
+        return doc
 
     # ── stock
     async def _move(self, product_id: ObjectId, delta: int, reason: str, note: str, actor_id: Optional[str], qty_after: int, ref: Optional[str] = None) -> None:
@@ -412,7 +481,16 @@ class ShopCatalogService:
         rows = await self.db.shop_products.find(f).sort(order).skip((page - 1) * page_size).limit(page_size).to_list(page_size)
         offers = await self._live_offers()
         cats = {str(c["_id"]): c for c in await self.db.shop_categories.find({"is_deleted": {"$ne": True}}).to_list(200)}
-        return [public_product(r, offers, cats.get(str(r.get("category_id")))) for r in rows], total
+        sources = await self._content_sources(rows)
+        return [public_product(r, offers, cats.get(str(r.get("category_id"))), sources.get(r.get("shares_content_from"))) for r in rows], total
+
+    async def _content_sources(self, rows: list[dict]) -> dict[str, dict]:
+        """Batch-fetch the products named in these rows' `shares_content_from`, keyed by id string."""
+        ids = {r["shares_content_from"] for r in rows if r.get("shares_content_from") and ObjectId.is_valid(r["shares_content_from"])}
+        if not ids:
+            return {}
+        srcs = await self.db.shop_products.find({"_id": {"$in": [ObjectId(i) for i in ids]}}).to_list(len(ids))
+        return {str(s["_id"]): s for s in srcs}
 
     async def storefront_get(self, slug: str) -> dict:
         row = await self.db.shop_products.find_one({"slug": slug, "is_deleted": {"$ne": True}, "is_active": True})
@@ -420,7 +498,8 @@ class ShopCatalogService:
             raise NotFoundException("Product not found")
         offers = await self._live_offers()
         cat = await self.db.shop_categories.find_one({"_id": ObjectId(row["category_id"])}) if row.get("category_id") and ObjectId.is_valid(row["category_id"]) else None
-        doc = public_product(row, offers, cat)
+        sources = await self._content_sources([row])
+        doc = public_product(row, offers, cat, sources.get(row.get("shares_content_from")))
         # Suggestions: the ones the admin picked, then more from the same category.
         picked = [ObjectId(i) for i in row.get("related_ids") or [] if ObjectId.is_valid(i)]
         rel = await self.db.shop_products.find({"_id": {"$in": picked}, "is_deleted": {"$ne": True}, "is_active": True}).to_list(8) if picked else []
@@ -428,7 +507,8 @@ class ShopCatalogService:
             have = {r["_id"] for r in rel} | {row["_id"]}
             more = await self.db.shop_products.find({"category_id": row["category_id"], "_id": {"$nin": list(have)}, "is_deleted": {"$ne": True}, "is_active": True}).limit(4 - len(rel)).to_list(4)
             rel += more
-        doc["related"] = [public_product(r, offers, cat) for r in rel]
+        rel_sources = await self._content_sources(rel)
+        doc["related"] = [public_product(r, offers, cat, rel_sources.get(r.get("shares_content_from"))) for r in rel]
         doc["options"] = await self._options(row, offers)
         cfg = await self.get_settings()
         for k in ("return_days", "replace_days"):  # the product's own window, else the shop's
