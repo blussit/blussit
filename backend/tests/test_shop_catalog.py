@@ -195,6 +195,21 @@ async def test_settings_gstin_validation_and_public_subset(db):
         assert pub == {"shipping_fee": 60, "free_shipping_above": 499, "cod_enabled": True, "cod_fee": 30, "returns_note": "", "return_days": None, "replace_days": None, "delivery_states": STATES}  # no limit set: all of India
 
 
+async def test_cod_default_backfills_only_products_missing_it(db):
+    from app.services.shop_catalog_service import backfill_cod_allowed
+
+    h = await _admin(db)
+    async with _client() as c:
+        a = await _product(c, h, name="ZT Legacy")
+        b = await _product(c, h, name="ZT Already Off", cod_allowed=False)
+    await db.shop_products.update_one({"_id": ObjectId(a["id"])}, {"$unset": {"cod_allowed": ""}})  # as if it predates the field
+    filled = await backfill_cod_allowed(db)
+    assert filled == 1
+    assert (await db.shop_products.find_one({"_id": ObjectId(a["id"])}))["cod_allowed"] is True
+    assert (await db.shop_products.find_one({"_id": ObjectId(b["id"])}))["cod_allowed"] is False  # an explicit off is never touched
+    assert await backfill_cod_allowed(db) == 0  # idempotent
+
+
 async def test_summary_and_category_delete_guard(db):
     h = await _admin(db)
     async with _client() as c:

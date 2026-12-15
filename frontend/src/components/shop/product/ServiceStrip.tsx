@@ -9,7 +9,7 @@ export function ServiceStrip({ p, s }: { p: ShopProduct; s?: ShopPublicSettings 
   const items = [
     ...(p.return_days != null ? [{ icon: RotateCcw, text: p.return_days > 0 ? days(p.return_days, "Return") : "Not Returnable" }] : []),
     ...(p.replace_days ? [{ icon: Repeat, text: days(p.replace_days, "Replacement") }] : []),
-    ...(s?.cod_enabled ? [{ icon: Banknote, text: "Cash On Delivery" }] : []),
+    ...(s?.cod_enabled && p.cod_allowed ? [{ icon: Banknote, text: "Cash On Delivery" }] : []),
     { icon: ShieldCheck, text: "Secure Payment" },
   ];
   return (

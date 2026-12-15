@@ -43,6 +43,8 @@ export interface ShopProduct {
   in_stock: boolean;
   low_stock: number | null;
   is_featured: boolean;
+  /** Off for products the shop doesn't trust with cash on delivery yet; a mixed cart with one such item pays online only. */
+  cod_allowed: boolean;
   tags: string[];
   category: { id: string; name: string; slug: string } | null;
   rating_avg: number;

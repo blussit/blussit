@@ -569,3 +569,11 @@ class ShopCatalogService:
         out = {k: s[k] for k in ("shipping_fee", "free_shipping_above", "cod_enabled", "cod_fee", "returns_note", "return_days", "replace_days")}
         out["delivery_states"] = effective_states(s.get("delivery_states"))
         return out
+
+
+async def backfill_cod_allowed(db) -> int:
+    """Boot task (2026-12-15): every product predating the per-product COD toggle defaults to
+    allowed — customers could already pay COD for it (subject to the shop-wide setting), so nothing
+    changes for anyone until the admin turns it off for a specific product. Idempotent."""
+    res = await db.shop_products.update_many({"cod_allowed": {"$exists": False}}, {"$set": {"cod_allowed": True}})
+    return res.modified_count

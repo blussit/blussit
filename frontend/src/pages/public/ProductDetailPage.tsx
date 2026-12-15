@@ -137,7 +137,7 @@ function DeliveryInfo({ s, p }: { s?: ShopPublicSettings; p: ShopProduct }) {
   ].filter(Boolean).join(" ");
   const rows = [
     { icon: Truck, title: "Delivery", text: [where, fee].filter(Boolean).join(" ") || "Delivery charges are shown at checkout." },
-    { icon: Wallet, title: "Payment", text: s?.cod_enabled ? `Pay online with UPI, cards or netbanking, or pay cash on delivery${s.cod_fee ? ` (${INR(s.cod_fee)} extra)` : ""}.` : "Pay online with UPI, cards or netbanking." },
+    { icon: Wallet, title: "Payment", text: s?.cod_enabled && p.cod_allowed ? `Pay online with UPI, cards or netbanking, or pay cash on delivery${s.cod_fee ? ` (${INR(s.cod_fee)} extra)` : ""}.` : s?.cod_enabled ? "Pay online with UPI, cards or netbanking — cash on delivery isn't available for this product." : "Pay online with UPI, cards or netbanking." },
     ...(returns ? [{ icon: RotateCcw, title: "Returns And Replacement", text: returns }] : []),
   ];
   return (

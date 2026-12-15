@@ -1454,6 +1454,12 @@ _OPTIONAL_BOOT_TASKS: tuple[tuple[str, tuple[tuple[str, str], ...]], ...] = (
         "lower-case account emails",
         (("app.repositories.user_repository", "lowercase_user_emails"),),
     ),
+    (
+        # SHOP: every product predating the per-product COD toggle (2026-12-15) defaults to
+        # allowed, so nothing changes for anyone until the admin turns it off for a specific one.
+        "shop product COD default",
+        (("app.services.shop_catalog_service", "backfill_cod_allowed"),),
+    ),
 )
 
 
