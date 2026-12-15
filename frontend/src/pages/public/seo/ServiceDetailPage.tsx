@@ -123,7 +123,7 @@ export default function ServiceDetailPage() {
         <p className="mt-6 flex items-center gap-2 text-[14.5px]" style={{ color: MUTED }}>
           <MapPin className="h-4 w-4 shrink-0" style={{ color: BLUE }} aria-hidden="true" />
           Available across Indore, {BUSINESS.hours}.{" "}
-          <Link to="/doorstep-car-wash-indore" className="font-semibold underline" style={{ color: BLUE }}>
+          <Link to="/" className="font-semibold underline" style={{ color: BLUE }}>
             See Areas We Cover
           </Link>
         </p>

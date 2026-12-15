@@ -132,7 +132,7 @@ export default function ServicesPage() {
             monthly car wash plans
           </Link>
           . Not sure we reach your area?{" "}
-          <Link to="/doorstep-car-wash-indore" className="font-semibold underline" style={{ color: BLUE }}>
+          <Link to="/" className="font-semibold underline" style={{ color: BLUE }}>
             See where we wash cars in Indore
           </Link>
           .

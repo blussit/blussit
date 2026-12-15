@@ -13,7 +13,6 @@ import LandingPage from "../pages/public/LandingPage";
 import ServicesPage from "../pages/public/seo/ServicesPage";
 import ServiceDetailPage from "../pages/public/seo/ServiceDetailPage";
 import AddOnsPage from "../pages/public/seo/AddOnsPage";
-import IndoreCarWashPage from "../pages/public/seo/IndoreCarWashPage";
 import PlansPage from "../pages/public/seo/PlansPage";
 import ProductsPage from "../pages/public/ProductsPage";
 import MonthlyPlansPage from "../pages/public/seo/MonthlyPlansPage";
@@ -56,7 +55,6 @@ const FULL_ROUTES: { pattern: RegExp; data: QueryName[] }[] = [
   { pattern: /^\/$/, data: LANDING_DATA },
   { pattern: /^\/services$/, data: SERVICES_DATA },
   { pattern: /^\/services\/[a-z0-9-]+$/, data: SERVICES_DATA },
-  { pattern: /^\/doorstep-car-wash-indore$/, data: SERVICES_DATA },
   { pattern: /^\/plans$/, data: ["plans", "services", "vehicleTypes", "societyPitch"] },
   { pattern: /^\/plans\/monthly$/, data: ["plans", "services", "vehicleTypes"] },
   { pattern: /^\/plans\/society$/, data: ["societyPitch"] },
@@ -77,7 +75,6 @@ function PublicPages() {
       <Route path="/products" element={<ProductsPage />} />
       <Route path="/plans/monthly" element={<MonthlyPlansPage />} />
       <Route path="/plans/society" element={<SocietyPlansPage />} />
-      <Route path="/doorstep-car-wash-indore" element={<IndoreCarWashPage />} />
       <Route path="/service-policy" element={<ServicePolicyPage />} />
       <Route path="/cancellation-policy" element={<CancellationPolicyPage />} />
       <Route path="/privacy-policy" element={<PrivacyPolicyPage />} />

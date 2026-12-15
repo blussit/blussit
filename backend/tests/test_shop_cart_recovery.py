@@ -30,6 +30,9 @@ async def test_syncing_an_empty_cart_removes_the_row(db):
         assert listed[0]["customer_name"] == cust["full_name"] and listed[0]["phone"] == cust["phone"]
         assert listed[0]["items"][0]["name"] == "ZT Shampoo" and listed[0]["items"][0]["qty"] == 2
         assert listed[0]["cart_value"] == 349 * 2
+        # IST, never a naive/UTC-looking string the frontend could misread as its own local time
+        # (the exact bug class docs/KNOWN_ISSUES.md's "self-inflicted" entry is named for).
+        assert listed[0]["updated_at"].endswith("+05:30")
 
         assert (await c.put("/api/v1/shop/cart", json={"items": []}, headers=ch)).status_code == 200
         assert (await c.get("/api/v1/admin/shop/carts", headers=h)).json()["data"] == []

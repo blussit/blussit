@@ -26,7 +26,6 @@ import LandingPage from "./pages/public/LandingPage";
 import ServicesPage from "./pages/public/seo/ServicesPage";
 import ServiceDetailPage from "./pages/public/seo/ServiceDetailPage";
 import AddOnsPage from "./pages/public/seo/AddOnsPage";
-import IndoreCarWashPage from "./pages/public/seo/IndoreCarWashPage";
 import PlansPage from "./pages/public/seo/PlansPage";
 import ProductsPage from "./pages/public/ProductsPage";
 const ShopOrdersPage = lazy(() => import("./pages/customer/ShopOrdersPage"));
@@ -227,7 +226,8 @@ export default function App() {
             <Route path="/checkout" element={<CheckoutPage />} />
             <Route path="/plans/monthly" element={<MonthlyPlansPage />} />
             <Route path="/plans/society" element={<SocietyPlansPage />} />
-            <Route path="/doorstep-car-wash-indore" element={<IndoreCarWashPage />} />
+            {/* Retired — it was duplicating the home page's own "doorstep car wash in Indore" targeting and splitting search relevance between the two. vercel.json 301s this permanently; this is only the local-dev/defence-in-depth fallback. */}
+            <Route path="/doorstep-car-wash-indore" element={<Navigate to="/" replace />} />
             <Route path="/cancellation-policy" element={<CancellationPolicyPage />} />
             <Route path="/service-policy" element={<ServicePolicyPage />} />
             <Route path="/privacy-policy" element={<PrivacyPolicyPage />} />
@@ -326,6 +326,7 @@ export default function App() {
               {/* The Shop workspace: separate layout and pages from the Bookings admin below. */}
               <Route path="/admin/shop" element={<AdminShopLayout />}>
                 <Route index element={<AdminShopDashboardPage />} />
+                <Route path="notifications" element={<NotificationsPage />} />
                 <Route path="banners" element={<AdminShopHomeBannersPage />} />
                 <Route path="orders" element={<AdminShopOrdersPage />} />
                 <Route path="carts" element={<AdminShopCartsPage />} />

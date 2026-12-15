@@ -11,13 +11,6 @@
       "priority": "1.0"
     },
     {
-      "path": "/doorstep-car-wash-indore",
-      "title": "Doorstep Car Wash in Indore | Car Wash Near Me | Blussit",
-      "description": "Car wash near you in Indore — Blussit washes your car at home, at the office or in your society parking, in any colony of Indore. Book a slot in a minute.",
-      "changefreq": "weekly",
-      "priority": "0.9"
-    },
-    {
       "path": "/services",
       "title": "Car Wash Services & Prices in Indore | Blussit",
       "description": "Home car services in Indore: exterior wash, foam wash with interior cleaning, waterless wash, deep cleaning, bike wash, car polish. See what's included and prices.",
@@ -26,7 +19,7 @@
     },
     {
       "path": "/services/jet-wash",
-      "title": "Jet Wash at Home in Indore | Doorstep Car Wash | Blussit",
+      "title": "Jet Wash Price & Booking in Indore | Blussit",
       "description": "Quick exterior car wash at your doorstep in Indore — foam wash and tyre polish in about 30 minutes. Book a Blussit Jet Wash online in a minute.",
       "changefreq": "weekly",
       "priority": "0.8"

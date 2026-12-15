@@ -1,6 +1,6 @@
 /**
- * Copy for the search-landing pages (/services, /services/:slug,
- * /doorstep-car-wash-indore, /plans). Titles and meta descriptions
+ * Copy for the search-landing pages (/services, /services/:slug, /plans).
+ * Titles and meta descriptions
  * live in pages.json next to every other route's; this file is the page
  * BODY. Prices are never written here as facts — the pages show the live
  * catalogue price (useLiveServices) and these numbers are only the fallback
@@ -185,16 +185,6 @@ export const HOW_IT_WORKS = [
   { title: "Book In A Minute", text: "Pick your car type and wash, then a date and time slot — online or on WhatsApp. No account needed, just your phone number." },
   { title: "A Captain Comes To You", text: "An ID-verified Blussit captain arrives at your home, office or society parking with everything needed." },
   { title: "Wash Done, Photos Saved", text: "The car is washed where it is parked. Before and after photos are saved on your booking. Pay in cash or online." },
-];
-
-export const INDORE_FAQS: Faq[] = [
-  { q: "Do You Wash Cars At Home Anywhere In Indore?", a: "Yes. We come to any colony in Indore — your home, office or society parking. Drop a pin while booking; if a distance charge applies to your address, you see it before you confirm." },
-  { q: "Is There A Car Wash Near Me That Comes To My Home?", a: "Yes — that is exactly what Blussit does. Instead of finding a car washing service centre near you, book a slot and a captain comes to your doorstep." },
-  { q: "What Home Car Services Do You Offer?", a: "Blussit is a car washing service that comes to you: an exterior Jet Wash, a foam Star Wash with interior vacuum, a waterless wash, interior deep cleaning, bike and scooty wash, and add-ons such as car polish, bike polish and windshield cleaner refill." },
-  { q: "Do You Do Interior And Exterior Car Cleaning At Home?", a: "Yes. Star Wash is an exterior foam wash with an interior vacuum and dashboard polish. Deep Cleaning cleans the seats, floor, mats, pedals and door gates along with a foam wash. Jet Wash covers the outside only." },
-  { q: "What Time Can I Book A Car Wash?", a: "Slots run from 7:00 AM to 7:00 PM, all 7 days. Pick any open slot while booking." },
-  { q: "How Do I Pay?", a: "Pay in cash to the captain after the wash, or online by UPI, card or net banking. A few offer prices must be paid online when you book — the booking page tells you when." },
-  { q: "Are Your Captains Verified?", a: "Every captain is ID-verified by our team before their first job, and takes before and after photos of every wash." },
 ];
 
 export const PLANS_FAQS: Faq[] = [

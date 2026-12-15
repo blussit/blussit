@@ -13,6 +13,7 @@ from app.core.exceptions import BadRequestException, ConflictException, NotFound
 from app.schemas.shop_schema import CartLine
 from app.services.notification_service import NotificationService
 from app.services.whatsapp_intent import SITE_URL
+from app.utils.timezone import from_stored
 
 REMINDER_COOLDOWN_HOURS = 6
 
@@ -90,7 +91,10 @@ class ShopCartService:
             out.append({
                 "id": r["_id"], "customer_id": r["_id"], "customer_name": cust.get("full_name"), "phone": cust.get("phone"),
                 "items": lines, "item_count": sum(l["qty"] for l in lines), "cart_value": sum(l["price"] * l["qty"] for l in lines),
-                "updated_at": r["updated_at"], "last_reminded_at": r.get("last_reminded_at"),
+                # Written as an aware UTC instant (now()); Mongo hands it back naive on read, which
+                # from_stored() must convert (to IST, not left as UTC) before it's serialised, or the
+                # frontend reads the naive digits as its own local time — the 5.5-hour bug.
+                "updated_at": from_stored(r["updated_at"]), "last_reminded_at": from_stored(r["last_reminded_at"]) if r.get("last_reminded_at") else None,
                 "marketing_opt_out": bool(cust.get("marketing_opt_out")),
             })
         return out, total

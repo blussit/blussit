@@ -12,6 +12,11 @@
       "source": "/about",
       "destination": "/",
       "permanent": true
+    },
+    {
+      "source": "/doorstep-car-wash-indore",
+      "destination": "/",
+      "permanent": true
     }
   ],
   "rewrites": [
@@ -20,7 +25,7 @@
       "destination": "/_pages/services/:slug.html"
     },
     {
-      "source": "/:page(services|plans|book|doorstep-car-wash-indore|service-policy|cancellation-policy|privacy-policy|terms)",
+      "source": "/:page(services|plans|book|service-policy|cancellation-policy|privacy-policy|terms)",
       "destination": "/_pages/:page.html"
     },
     {
