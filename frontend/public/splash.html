@@ -1,46 +1,86 @@
 <style>
-.sp-stage{position:relative;z-index:1;display:flex;flex-direction:column;align-items:center;width:min(94vw,660px);opacity:0}
+.sp-stage{position:relative;z-index:1;display:flex;flex-direction:column;align-items:center;width:min(92vw,560px);opacity:0}
 #splash.go .sp-stage{opacity:1;transition:opacity .25s ease}
-.sp-stage *,.sp-stage *::after{animation-play-state:paused}
-#splash.go .sp-stage *,#splash.go .sp-stage *::after{animation-play-state:running}
-.sp-scene{--w:min(76vw,340px);position:relative;width:var(--w);padding-top:calc(var(--w)*.3)}
-@media(min-width:900px){.sp-scene{--w:min(32vw,430px,66vh)}}
-.sp-car{position:relative;aspect-ratio:1000/493;animation:spdrive .8s cubic-bezier(.18,.75,.22,1) both;will-change:transform,opacity}
-.sp-body{display:block;width:100%;height:100%}
-.sp-car::before{content:"";position:absolute;left:2%;right:4%;bottom:-4%;height:20%;border-radius:50%;background:radial-gradient(closest-side,rgba(0,0,0,.75),rgba(0,0,0,0));z-index:-1}
-.sp-foam{position:absolute;inset:0;background:url(/img/splash-foam.webp) 0 0/100% 100% no-repeat;-webkit-mask:linear-gradient(180deg,transparent 0 45%,#000 57%) 0 100%/100% 300% no-repeat;mask:linear-gradient(180deg,transparent 0 45%,#000 57%) 0 100%/100% 300% no-repeat;animation:spwash 1.15s cubic-bezier(.45,.05,.45,1) .35s both;opacity:.86}
-.sp-gloss{position:absolute;inset:0;overflow:hidden;-webkit-mask:url(/img/splash-car.webp) 0 0/100% 100% no-repeat;mask:url(/img/splash-car.webp) 0 0/100% 100% no-repeat;pointer-events:none}
-.sp-gloss::after{content:"";position:absolute;inset:0;background:linear-gradient(105deg,transparent 42%,rgba(200,225,255,.55) 50%,transparent 58%);transform:translateX(-110%);animation:spgl .55s ease-in-out 1.55s both;will-change:transform}
-.sp-star{position:absolute;width:22px;height:22px;margin:-11px 0 0 -11px;opacity:0;background:#fff;clip-path:polygon(50% 0,58% 42%,100% 50%,58% 58%,50% 100%,42% 58%,0 50%,42% 42%);animation:spstar .6s ease-out var(--dl) both}
-.sp-shower{position:absolute;left:0;right:0;top:0;height:0;animation:spshow 1.75s linear both;pointer-events:none}
-.sp-head{position:absolute;left:50%;top:0;width:52px;height:13px;margin-left:-26px;border-radius:6px 6px 14px 14px;background:linear-gradient(180deg,#E8F1FF,#7E9CCB 55%,#3C5B8C);box-shadow:0 2px 16px rgba(130,185,255,.6)}
-.sp-head::before{content:"";position:absolute;left:50%;bottom:100%;width:6px;height:26px;margin-left:-3px;background:linear-gradient(180deg,rgba(62,91,140,0),#5A7BB0)}
-.sp-jet{position:absolute;left:0;right:0;top:10px;height:calc(var(--w)*.66);background:url(/img/splash-water.webp) 50% 0/100% 100% no-repeat;transform-origin:50% 0;animation:spjet .19s linear infinite alternate;will-change:transform,opacity}
-.sp-jet2{animation-name:spjet2;animation-duration:.23s}
-.sp-r{position:absolute;width:1.6px;height:var(--h);border-radius:2px;background:linear-gradient(180deg,rgba(220,236,255,0),rgba(225,240,255,.95));opacity:0;animation:spr var(--t) linear var(--dl) infinite;will-change:transform,opacity}
-.sp-p{position:absolute;bottom:-1%;width:14%;height:3.6%;margin-left:-7%;border:1px solid rgba(170,205,255,.7);border-radius:50%;opacity:0;animation:spp .9s ease-out var(--dl) infinite;will-change:transform,opacity}
-.sp-fly{display:block;width:min(52vw,220px);margin-top:clamp(20px,4.5vh,36px);will-change:transform}
-.sp-logo{position:relative;width:100%;animation:spl .6s cubic-bezier(.2,.7,.2,1) .3s both}
-#splash-img{display:block;width:100%;height:auto}
-.sp-ink{position:absolute;inset:0;width:100%;height:100%;opacity:0}
-.sp-shine{position:absolute;inset:0;overflow:hidden;-webkit-mask:url(/img/logo-black.png) center/100% 100% no-repeat;mask:url(/img/logo-black.png) center/100% 100% no-repeat}
-.sp-shine::after{content:"";position:absolute;top:-10%;bottom:-10%;left:0;width:34%;background:linear-gradient(100deg,transparent 0,rgba(150,195,255,.95) 50%,transparent 100%);transform:skewX(-18deg) translateX(-130%);animation:spsh 1s cubic-bezier(.45,.05,.3,1) .85s both}
-.sp-rule{display:block;width:52px;height:1px;margin-top:12px;background:linear-gradient(90deg,transparent,#FFDA05,transparent);animation:spl .6s ease .6s both}
-.sp-tag{margin:8px 0 0;white-space:nowrap;font:600 max(10px,calc(min(52vw,220px)*.0555))/1.2 Inter,ui-sans-serif,system-ui,sans-serif;letter-spacing:.2em;text-indent:.2em;color:#B9C4D9;animation:spl .6s cubic-bezier(.2,.7,.2,1) .7s both;transition:opacity .3s ease}
-/* leaving: the scene fades, and the white logo turns to the header's black as it flies there */
-#splash.out .sp-tag,#splash.out .sp-rule,#splash.out .sp-scene{animation:none;opacity:0;transition:opacity .3s ease}
-#splash.out .sp-ink{opacity:1;transition:opacity .3s ease .22s}
-#splash.out #splash-img{opacity:0;transition:opacity .3s ease .22s}
-@keyframes spdrive{from{opacity:0;transform:translateX(22%) scale(.94)}35%{opacity:1}to{opacity:1;transform:none}}
-@keyframes spwash{from{-webkit-mask-position:0 100%;mask-position:0 100%}to{-webkit-mask-position:0 0;mask-position:0 0}}
-@keyframes spgl{from{transform:translateX(-110%)}to{transform:translateX(110%)}}
-@keyframes spshow{0%{opacity:0}9%{opacity:1}80%{opacity:1}100%{opacity:0}}
-@keyframes spjet{from{opacity:.85;transform:none}to{opacity:.45;transform:scale(1.04,1.03)}}
-@keyframes spjet2{from{opacity:.35;transform:scaleX(-1)}to{opacity:.75;transform:scaleX(-1.05) scaleY(1.04)}}
-@keyframes spr{0%{opacity:0;transform:translateY(0)}20%{opacity:.9}100%{opacity:0;transform:translateY(calc(var(--w)*var(--f)))}}
-@keyframes spp{0%{opacity:0;transform:scale(.3)}30%{opacity:.8}100%{opacity:0;transform:scale(1.3)}}
-@keyframes spstar{0%{opacity:0;transform:scale(0)}45%{opacity:1;transform:scale(1) rotate(35deg)}100%{opacity:0;transform:scale(0) rotate(80deg)}}
-@keyframes spl{from{opacity:0;transform:translateY(12px)}to{opacity:1;transform:none}}
-@keyframes spsh{to{transform:skewX(-18deg) translateX(440%)}}
+.sp-stage *{animation-play-state:paused}
+#splash.go .sp-stage *{animation-play-state:running}
+
+/* ---------------------------------------------------------------- the mark:
+   a left-to-right stroke draws the letters' outline (the "boundary"), a
+   bottom-to-top reveal then fills them solid white (the fill "rising up"
+   into the drawn lines), a one-pass diagonal shine follows, and the whole
+   mark then flies into the header (index.html's fly(), unchanged) — the
+   same ending every earlier splash has used. All motion is transform/
+   opacity only: the SVG's own geometry never changes shape mid-animation,
+   only clip layers scale in from a fixed edge. */
+.lg-wrap{width:min(78vw,420px)}
+.lg-svg{display:block;width:100%;height:auto;overflow:visible}
+
+.lg-sweep-outline,.lg-sweep-fill{transform:scale(0);animation-fill-mode:both}
+.lg-sweep-outline{transform-box:fill-box;transform-origin:left center;animation:lg-wipe-x .64s cubic-bezier(.45,.05,.55,1) .05s both}
+.lg-sweep-fill{transform-box:fill-box;transform-origin:center bottom;animation:lg-wipe-y .62s cubic-bezier(.45,.05,.55,1) .58s both}
+@keyframes lg-wipe-x{from{transform:scaleX(0)}to{transform:scaleX(1)}}
+@keyframes lg-wipe-y{from{transform:scaleY(0)}to{transform:scaleY(1)}}
+
+.lg-accent{opacity:0;transform-box:fill-box;transform-origin:center;animation:lg-pop .46s cubic-bezier(.2,.6,.25,1) 1.14s both}
+@keyframes lg-pop{0%{opacity:0;transform:scale(.55) rotate(-16deg)}100%{opacity:1;transform:scale(1) rotate(-12deg)}}
+.lg-accent-b{animation-delay:1.06s}
+
+.lg-shine{transform:translateX(-120%);animation:lg-shine 1s cubic-bezier(.4,.05,.25,1) 1.5s both}
+@keyframes lg-shine{to{transform:translateX(120%)}}
+
+.sp-rule{display:block;width:52px;height:1px;margin-top:16px;background:linear-gradient(90deg,transparent,#FFDA05,transparent);opacity:0;animation:spl .6s ease 1.76s both}
+.sp-tag{margin:8px 0 0;white-space:nowrap;font:600 max(10px,calc(min(52vw,220px)*.0555))/1.2 Inter,ui-sans-serif,system-ui,sans-serif;letter-spacing:.2em;text-indent:.2em;color:#B9C4D9;opacity:0;animation:spl .6s cubic-bezier(.2,.7,.2,1) 1.84s both;transition:opacity .3s ease}
+
+#splash.out .sp-tag,#splash.out .sp-rule,#splash.out .lg-wrap{animation:none;opacity:0;transition:opacity .25s ease}
+#splash.out .lg-fly-mark{opacity:1}
+
+@keyframes spl{from{opacity:0;transform:translateY(10px)}to{opacity:1;transform:none}}
+
+@media (prefers-reduced-motion:reduce){
+  .sp-stage *{animation:none!important}
+  .lg-sweep-outline,.lg-sweep-fill{transform:scale(1)}
+  .lg-accent{opacity:1;transform:none}
+  .lg-shine{display:none}
+  .sp-rule,.sp-tag{opacity:1;transform:none}
+}
 </style>
-<div class="sp-stage"><div class="sp-scene" role="presentation"><div class="sp-car"><img class="sp-body" src="/img/splash-car.webp" width="920" height="454" alt=""><div class="sp-foam"></div><div class="sp-gloss"></div><i class="sp-star" style="left:21%;top:52%;--dl:1.62s"></i><i class="sp-star" style="left:56%;top:8%;--dl:1.76s"></i><i class="sp-star" style="left:92%;top:44%;--dl:1.9s"></i></div><div class="sp-shower"><i class="sp-jet"></i><i class="sp-jet sp-jet2"></i><i class="sp-head"></i></div><div class="sp-shower" style="height:100%"><i class="sp-r" style="left:47.5%;top:20.3%;--h:16px;--t:0.59s;--dl:-0.36s;--f:0.31"></i><i class="sp-r" style="left:33.6%;top:19.3%;--h:14px;--t:0.69s;--dl:-0.07s;--f:0.25"></i><i class="sp-r" style="left:28.7%;top:25.8%;--h:15px;--t:0.46s;--dl:-0.69s;--f:0.37"></i><i class="sp-r" style="left:58.0%;top:21.5%;--h:10px;--t:0.45s;--dl:-0.37s;--f:0.21"></i><i class="sp-r" style="left:33.9%;top:13.3%;--h:9px;--t:0.59s;--dl:-0.31s;--f:0.35"></i><i class="sp-r" style="left:51.0%;top:22.1%;--h:13px;--t:0.65s;--dl:-0.32s;--f:0.25"></i><i class="sp-r" style="left:75.9%;top:29.9%;--h:16px;--t:0.66s;--dl:-0.22s;--f:0.24"></i><i class="sp-r" style="left:39.0%;top:9.5%;--h:15px;--t:0.57s;--dl:-0.59s;--f:0.27"></i><i class="sp-r" style="left:73.8%;top:26.6%;--h:9px;--t:0.51s;--dl:-0.64s;--f:0.28"></i><i class="sp-r" style="left:75.0%;top:16.7%;--h:10px;--t:0.64s;--dl:-0.54s;--f:0.25"></i><i class="sp-r" style="left:28.5%;top:15.3%;--h:17px;--t:0.68s;--dl:-0.08s;--f:0.24"></i><i class="sp-r" style="left:29.3%;top:9.3%;--h:15px;--t:0.50s;--dl:-0.39s;--f:0.28"></i><i class="sp-r" style="left:33.9%;top:24.1%;--h:10px;--t:0.64s;--dl:-0.08s;--f:0.28"></i><i class="sp-r" style="left:35.1%;top:13.9%;--h:17px;--t:0.69s;--dl:-0.21s;--f:0.36"></i><i class="sp-r" style="left:35.0%;top:16.7%;--h:16px;--t:0.64s;--dl:-0.07s;--f:0.38"></i><i class="sp-r" style="left:35.1%;top:13.7%;--h:15px;--t:0.55s;--dl:-0.21s;--f:0.21"></i><i class="sp-r" style="left:28.7%;top:20.8%;--h:11px;--t:0.63s;--dl:-0.26s;--f:0.28"></i><i class="sp-r" style="left:73.9%;top:18.6%;--h:14px;--t:0.71s;--dl:-0.13s;--f:0.23"></i><i class="sp-r" style="left:71.2%;top:26.0%;--h:11px;--t:0.51s;--dl:-0.52s;--f:0.37"></i><i class="sp-r" style="left:34.2%;top:28.9%;--h:16px;--t:0.63s;--dl:-0.30s;--f:0.22"></i><i class="sp-r" style="left:26.0%;top:29.2%;--h:11px;--t:0.66s;--dl:-0.18s;--f:0.35"></i><i class="sp-r" style="left:55.0%;top:14.5%;--h:10px;--t:0.67s;--dl:-0.05s;--f:0.24"></i><i class="sp-r" style="left:53.1%;top:26.8%;--h:14px;--t:0.53s;--dl:-0.64s;--f:0.24"></i><i class="sp-r" style="left:24.9%;top:13.9%;--h:13px;--t:0.47s;--dl:-0.12s;--f:0.27"></i><i class="sp-r" style="left:53.8%;top:10.9%;--h:12px;--t:0.72s;--dl:-0.69s;--f:0.32"></i><i class="sp-r" style="left:59.9%;top:20.9%;--h:10px;--t:0.46s;--dl:-0.01s;--f:0.36"></i><i class="sp-r" style="left:60.5%;top:29.2%;--h:9px;--t:0.64s;--dl:-0.34s;--f:0.33"></i><i class="sp-r" style="left:40.6%;top:30.0%;--h:10px;--t:0.61s;--dl:-0.52s;--f:0.36"></i><i class="sp-r" style="left:62.3%;top:23.5%;--h:15px;--t:0.72s;--dl:-0.25s;--f:0.32"></i><i class="sp-r" style="left:70.8%;top:27.2%;--h:12px;--t:0.69s;--dl:-0.60s;--f:0.30"></i><i class="sp-p" style="left:20%;--dl:-0s"></i><i class="sp-p" style="left:34%;--dl:-0.35s"></i><i class="sp-p" style="left:50%;--dl:-0.15s"></i><i class="sp-p" style="left:66%;--dl:-0.5s"></i><i class="sp-p" style="left:80%;--dl:-0.25s"></i></div></div><div class="sp-fly" id="splash-fly"><div class="sp-logo" id="splash-logo"><img id="splash-img" src="/img/logo-white.png" width="936" height="122" alt=""><img class="sp-ink" src="/img/logo-black.png" width="936" height="122" alt=""><span class="sp-shine"></span></div></div><span class="sp-rule"></span><p class="sp-tag">Premium Car Wash At Your Doorstep</p></div>
+<div class="sp-stage">
+  <div class="lg-wrap" id="splash-fly">
+    <svg class="lg-svg" id="splash-logo" viewBox="0 26 466 114" role="img" aria-label="Blussit">
+      <defs>
+        <clipPath id="lg-clip-outline"><rect class="lg-sweep-outline" x="0" y="26" width="466" height="114"/></clipPath>
+        <clipPath id="lg-clip-fill"><rect class="lg-sweep-fill" x="0" y="34" width="466" height="92"/></clipPath>
+        <mask id="lg-glyph-mask" maskUnits="userSpaceOnUse" x="0" y="26" width="466" height="114">
+          <text x="10" y="120" font-family="Outfit, Sora, sans-serif" font-weight="800" font-size="110" fill="#fff">BLUSS&#305;T</text>
+          <path class="lg-accent-b-shape" d="M4,47 L34,29 L34,55 Z" fill="#fff"/>
+          <rect class="lg-accent-i-shape" x="347" y="44" width="30" height="15" rx="4" fill="#fff" transform="rotate(-12 362 51)"/>
+        </mask>
+        <linearGradient id="lg-shine-grad" x1="0" x2="1" y1="0" y2="0.6">
+          <stop offset="0" stop-color="#fff" stop-opacity="0"/>
+          <stop offset="0.5" stop-color="#fff" stop-opacity="0.95"/>
+          <stop offset="1" stop-color="#fff" stop-opacity="0"/>
+        </linearGradient>
+      </defs>
+
+      <!-- the boundary: a thin white outline, drawn on left to right -->
+      <g clip-path="url(#lg-clip-outline)">
+        <text x="10" y="120" font-family="Outfit, Sora, sans-serif" font-weight="800" font-size="110" fill="none" stroke="#fff" stroke-width="2.75" stroke-linejoin="round">BLUSS&#305;T</text>
+      </g>
+
+      <!-- the fill: solid white, rising up from the baseline into the drawn lines -->
+      <g clip-path="url(#lg-clip-fill)">
+        <text x="10" y="120" font-family="Outfit, Sora, sans-serif" font-weight="800" font-size="110" fill="#fff">BLUSS&#305;T</text>
+      </g>
+      <!-- the two gold flourishes: the B's flag, the i's dash — settle in once the fill arrives -->
+      <path class="lg-accent lg-accent-b" d="M4,47 L34,29 L34,55 Z" fill="#FFDA05"/>
+      <rect class="lg-accent" x="347" y="44" width="30" height="15" rx="4" fill="#FFDA05" transform="rotate(-12 362 51)"/>
+
+      <!-- the shine: one diagonal pass, masked so it only lights the letters themselves -->
+      <g mask="url(#lg-glyph-mask)">
+        <rect class="lg-shine" x="-120" y="0" width="200" height="160" fill="url(#lg-shine-grad)" transform="skewX(-20)"/>
+      </g>
+    </svg>
+  </div>
+  <span class="sp-rule"></span>
+  <p class="sp-tag">Premium Car Wash At Your Doorstep</p>
+</div>
