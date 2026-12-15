@@ -1,6 +1,32 @@
 import { apiClient, type ApiPaginated, type ApiSuccess } from "../lib/api-client";
 import type { MediaItem, OrderHelp, Shipment } from "./shop";
 
+/** One line of a signed-in customer's cart, mirrored for the admin's cart-recovery list — a
+ *  display copy, never priced here. Dropped from the list entirely once it's gone (deleted/hidden). */
+export interface AbandonedCartItem {
+  kind: "product" | "combo";
+  id: string;
+  name: string;
+  url: string;
+  image: string | null;
+  price: number;
+  qty: number;
+}
+
+export interface AbandonedCart {
+  /** Same as `customer_id` — DataTable's row-key requirement. */
+  id: string;
+  customer_id: string;
+  customer_name: string;
+  phone: string;
+  items: AbandonedCartItem[];
+  item_count: number;
+  cart_value: number;
+  updated_at: string;
+  last_reminded_at: string | null;
+  marketing_opt_out: boolean;
+}
+
 export interface ShopCategory {
   id: string;
   name: string;
@@ -306,6 +332,9 @@ export const shopAdminApi = {
   deleteProduct: (id: string) => apiClient.delete(`/admin/shop/products/${id}`),
   adjustStock: (id: string, b: { delta: number; reason: string; note?: string }) => apiClient.post<ApiSuccess<ShopProductAdmin>>(`/admin/shop/products/${id}/stock`, b).then((r) => r.data.data),
   stockMoves: (id: string) => get<StockMove[]>(`/admin/shop/products/${id}/stock-moves`),
+
+  carts: (params: { page?: number; page_size?: number } = {}) => apiClient.get<ApiPaginated<AbandonedCart>>("/admin/shop/carts", { params }).then((r) => r.data),
+  remindCart: (customerId: string) => apiClient.post<ApiSuccess<{ sent: boolean }>>(`/admin/shop/carts/${customerId}/remind`).then((r) => r.data.data),
 
   offers: () => get<ShopOffer[]>("/admin/shop/offers"),
   createOffer: (b: Partial<OfferInput>) => apiClient.post<ApiSuccess<ShopOffer>>("/admin/shop/offers", b).then((r) => r.data.data),

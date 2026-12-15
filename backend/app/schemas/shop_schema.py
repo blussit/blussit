@@ -354,6 +354,12 @@ class CartLine(BaseModel):
     qty: int = Field(ge=1, le=10)
 
 
+class CartSync(BaseModel):
+    """Pushed up by a signed-in customer's browser whenever their cart changes, purely so the
+    admin's cart-recovery list has something to show — never read back to price anything."""
+    items: list[CartLine] = Field(default_factory=list, max_length=30)
+
+
 _PLAIN = str.maketrans({"\u2018": "'", "\u2019": "'", "\u201c": "'", "\u201d": "'", "\u2013": "-", "\u2014": "-", "\u2026": "..."})
 
 

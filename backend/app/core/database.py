@@ -409,6 +409,7 @@ async def create_indexes() -> None:
     await db.shop_orders.create_index("courier_booking.state", sparse=True)
     await db.shop_orders.create_index("courier_booking.waybill", sparse=True)
     await db.shop_orders.create_index("payment.razorpay_order_id", sparse=True)
+    await db.shop_carts.create_index([("updated_at", -1)])
     await db.vehicle_types.create_index("slug", unique=True, sparse=True)
 
     await db.subscription_plans.create_index("slug", unique=True, sparse=True)

@@ -12,13 +12,14 @@ from app.core.storage import save_video_upload
 from app.routes.v1.catalog_routes import upload_catalogue_image
 from app.schemas.shop_schema import (
     SavedAddressWrite,
-    AdminReviewCreate, CouponCreate, CouponUpdate, OfferCreate, OfferUpdate, ProductCreate, ProductUpdate, ReviewCreate, ReviewModerate,
+    AdminReviewCreate, CartSync, CouponCreate, CouponUpdate, OfferCreate, OfferUpdate, ProductCreate, ProductUpdate, ReviewCreate, ReviewModerate,
     CourierParcel, PickupRequest, CollectionCreate, CollectionUpdate, ComboCreate, ComboUpdate, HomeBannerCreate, HomeBannerUpdate, OrderCancel, OrderCreate, OrderHelpCreate, OrderHelpReply, OrderNote, ShipmentInfo, OrderStatusChange, ProductBulk, QuoteRequest, VerifyShopPayment,
     ShopCategoryCreate, ShopCategoryUpdate, ShopSettingsUpdate, StockAdjust,
 )
 from app.services.audit_service import AuditService
 from app.services.shop_bundle_service import ShopBundleService
 from app.services.shop_address_service import ShopAddressService
+from app.services.shop_cart_service import ShopCartService
 from app.services.shop_catalog_service import ShopCatalogService
 from app.services.shop_coupon_service import ShopCouponService
 from app.services.shop_courier_service import ShopCourierService
@@ -96,6 +97,15 @@ async def cart_quote(payload: QuoteRequest, current_user: Optional[CurrentUser] 
     """Prices a cart from the database (the browser only says what and how many) and checks stock, the delivery address and an optional coupon code.
     A signed-in customer also gets the per-customer coupon limit checked."""
     return success(await ShopOrderService(db).quote(payload, current_user.id if current_user and current_user.role == "customer" else None))
+
+
+@router.put("/cart")
+async def sync_cart(payload: CartSync, current_user: CurrentUser = Depends(get_current_user), db: AsyncIOMotorDatabase = Depends(get_db)):
+    """The browser's own copy of the cart, mirrored here purely so the admin's cart-recovery list
+    has something to show — this never prices or reserves anything."""
+    user = await _customer(db, current_user)
+    await ShopCartService(db).sync(str(user["_id"]), payload.items)
+    return success(None)
 
 
 @router.get("/pincode/{pincode}")
@@ -250,6 +260,19 @@ async def _audit(db: AsyncIOMotorDatabase, user: CurrentUser, action: str, entit
 @admin_router.get("/summary")
 async def admin_summary(db: AsyncIOMotorDatabase = Depends(get_db)):
     return success(await ShopCatalogService(db).summary())
+
+
+@admin_router.get("/carts")
+async def admin_carts(page: int = Query(1, ge=1), page_size: int = Query(20, ge=1, le=100), db: AsyncIOMotorDatabase = Depends(get_db)):
+    rows, total = await ShopCartService(db).admin_list(page, page_size)
+    return paginated(rows, page, page_size, total)
+
+
+@admin_router.post("/carts/{customer_id}/remind")
+async def admin_remind_cart(customer_id: str, current_user: CurrentUser = Depends(get_current_user), db: AsyncIOMotorDatabase = Depends(get_db)):
+    out = await ShopCartService(db).send_reminder(customer_id, current_user.id, current_user.role, current_user.service_center_id)
+    await _audit(db, current_user, "SHOP_CART_REMINDER_SENT", "shop_carts", customer_id)
+    return success(out, "Reminder sent on WhatsApp")
 
 
 # Reuse the bookings catalogue's validated image uploader (JPG/PNG/WebP up to 5 MB, real-image check).

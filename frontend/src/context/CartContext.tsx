@@ -2,6 +2,7 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useRef, use
 import { useQuery } from "@tanstack/react-query";
 import { shopApi, type CartLineInput, type Quote } from "../api/shop";
 import { getErrorStatus } from "../lib/api-client";
+import { useAuth } from "./AuthContext";
 
 const KEY = "blussit:cart2";
 export const MAX_QTY = 10;
@@ -42,17 +43,32 @@ function read(): CartLineInput[] {
 export function CartProvider({ children }: { children: ReactNode }) {
   const [lines, setLines] = useState<CartLineInput[]>([]);
   const [open, setOpen] = useState(false);
+  const [hydrated, setHydrated] = useState(false);
   const loaded = useRef(false);
+  const { user } = useAuth();
 
   useEffect(() => {
     setLines(read());
     loaded.current = true;
+    setHydrated(true);
   }, []);
   useEffect(() => {
     const onStorage = (e: StorageEvent) => e.key === KEY && setLines(read());
     window.addEventListener("storage", onStorage);
     return () => window.removeEventListener("storage", onStorage);
   }, []);
+
+  // Mirrors the cart server-side while signed in, purely for the admin's cart-recovery list — a
+  // best-effort, fire-and-forget push, never awaited by anything the customer is doing. Guarded on
+  // `hydrated` so the real (not yet loaded) cart is never mistaken for "empty" and wipes a
+  // previous session's mirrored cart the instant the page opens.
+  useEffect(() => {
+    if (!hydrated || user?.role !== "customer") return;
+    const t = window.setTimeout(() => {
+      void shopApi.syncCart(lines).catch(() => {});
+    }, 1200);
+    return () => window.clearTimeout(t);
+  }, [lines, hydrated, user?.id, user?.role]);
 
   const commit = useCallback((next: CartLineInput[]) => {
     setLines(next);

@@ -309,6 +309,8 @@ export const shopApi = {
   publicOffers: () => get<PublicOffer[]>("/shop/offers/public"),
 
   quote: (b: { items: CartLineInput[]; state?: string; pincode?: string; payment_method?: "online" | "cod"; coupon_code?: string; with_coupons?: boolean }) => apiClient.post<ApiSuccess<Quote>>("/shop/cart/quote", b).then((r) => r.data.data),
+  /** Mirrors a signed-in customer's cart server-side (admin cart-recovery only — never priced from here). */
+  syncCart: (items: CartLineInput[]) => apiClient.put("/shop/cart", { items }),
   createOrder: (b: { items: CartLineInput[]; address: DeliveryAddress; payment_method: "online" | "cod"; coupon_code?: string }) => apiClient.post<ApiSuccess<{ order: CustomerOrder; checkout: Checkout | null }>>("/shop/orders", b).then((r) => r.data.data),
   verifyPayment: (orderId: string, b: { razorpay_order_id: string; razorpay_payment_id: string; razorpay_signature: string }) => apiClient.post<ApiSuccess<CustomerOrder>>(`/shop/orders/${orderId}/verify-payment`, b).then((r) => r.data.data),
   orders: () => get<CustomerOrder[]>("/shop/orders"),
