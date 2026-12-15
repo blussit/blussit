@@ -73,6 +73,19 @@ export interface ShopCollectionPublic {
   products: ShopProduct[];
 }
 
+/** One slide of the shop's home-page banner carousel, as the storefront sees it: text and the
+ *  button are already only present when the admin actually set them (category_slug is the
+ *  button's destination; no category_slug means no button at all). */
+export interface ShopHomeBannerPublic {
+  id: string;
+  image: string;
+  heading: string;
+  subheading: string;
+  button_label: string;
+  category_slug?: string | null;
+  category_name?: string | null;
+}
+
 export interface ShopComboPublic {
   id: string;
   title: string;
@@ -147,6 +160,8 @@ export interface Quote {
   allowed_states: string[];
   delivery_error: string | null;
   cod_available: boolean;
+  /** Why COD isn't on offer for this cart/address right now (null when it is, or when COD is off shop-wide). */
+  cod_unavailable_reason: string | null;
   issues: { id: string; message: string }[];
   can_order: boolean;
 }
@@ -284,6 +299,7 @@ export const shopApi = {
   reviews: (slug: string) => get<PublicReview[]>(`/shop/products/${slug}/reviews`),
   reviewStatus: (slug: string) => get<{ can_review: boolean; reason: "not_delivered" | "already_reviewed" | "not_customer" | null }>(`/shop/products/${slug}/review-status`),
   addReview: (slug: string, b: { rating: number; title?: string; body?: string }) => apiClient.post<ApiSuccess<null>>(`/shop/products/${slug}/reviews`, b).then((r) => r.data),
+  homeBanners: () => get<ShopHomeBannerPublic[]>("/shop/home-banners"),
   collections: (homeOnly = false) => get<ShopCollectionPublic[]>("/shop/collections", { home_only: homeOnly }),
   combos: () => get<ShopComboPublic[]>("/shop/combos"),
   settings: () => get<ShopPublicSettings>("/shop/settings"),

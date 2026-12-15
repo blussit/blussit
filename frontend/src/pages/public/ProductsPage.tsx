@@ -70,8 +70,8 @@ export default function ProductsPage() {
   const shown = useMemo(() => filterProducts(data, applied), [data, applied]);
   const nActive = activeFilterCount(filters);
   const searching = applied.q.trim().length > 0 || applied.category !== "all" || activeFilterCount(applied) > 0;
-  const pickQuery = (q: string) => {
-    setFilters((f) => ({ ...f, q, category: "all" }));
+  const pickCategory = (slug: string) => {
+    setFilters((f) => ({ ...f, q: "", category: slug }));
     document.getElementById("shop-results")?.scrollIntoView({ behavior: "smooth", block: "start" });
   };
   const category = categories.find((c) => c.slug === applied.category);
@@ -103,7 +103,7 @@ export default function ProductsPage() {
 
         <div className="container-page space-y-3 pt-3 sm:space-y-4 sm:pt-4">
           <h1 className="sr-only">Car Care Products</h1>
-          {!searching && <ShopHero onPick={pickQuery} />}
+          {!searching && <ShopHero onPickCategory={pickCategory} />}
 
           {!searching && collections.map((c) => (
             <Panel key={c.id} title={c.title} sub={c.description}>
@@ -133,7 +133,6 @@ export default function ProductsPage() {
             ) : (
               <Panel
                 title={heading}
-                sub={`${shown.length} ${shown.length === 1 ? "product" : "products"}`}
                 right={
                   <div className="flex items-center gap-2">
                     {searching && <button type="button" onClick={() => setFilters(DEFAULT_FILTERS)} className="mr-1 text-[13px] font-semibold underline underline-offset-4">Clear All</button>}

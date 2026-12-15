@@ -13,7 +13,7 @@ from app.routes.v1.catalog_routes import upload_catalogue_image
 from app.schemas.shop_schema import (
     SavedAddressWrite,
     AdminReviewCreate, CouponCreate, CouponUpdate, OfferCreate, OfferUpdate, ProductCreate, ProductUpdate, ReviewCreate, ReviewModerate,
-    CourierParcel, PickupRequest, CollectionCreate, CollectionUpdate, ComboCreate, ComboUpdate, OrderCancel, OrderCreate, OrderHelpCreate, OrderHelpReply, OrderNote, ShipmentInfo, OrderStatusChange, ProductBulk, QuoteRequest, VerifyShopPayment,
+    CourierParcel, PickupRequest, CollectionCreate, CollectionUpdate, ComboCreate, ComboUpdate, HomeBannerCreate, HomeBannerUpdate, OrderCancel, OrderCreate, OrderHelpCreate, OrderHelpReply, OrderNote, ShipmentInfo, OrderStatusChange, ProductBulk, QuoteRequest, VerifyShopPayment,
     ShopCategoryCreate, ShopCategoryUpdate, ShopSettingsUpdate, StockAdjust,
 )
 from app.services.audit_service import AuditService
@@ -56,6 +56,11 @@ async def storefront_products(
 ):
     rows, total = await ShopCatalogService(db).storefront_list(q, category, sort, min_price, max_price, in_stock, featured, page, page_size)
     return paginated(rows, page, page_size, total)
+
+
+@router.get("/home-banners")
+async def storefront_home_banners(db: AsyncIOMotorDatabase = Depends(get_db)):
+    return success(await ShopBundleService(db).storefront_banners())
 
 
 @router.get("/collections")
@@ -463,6 +468,32 @@ async def admin_update_settings(payload: ShopSettingsUpdate, current_user: Curre
     out = await ShopCatalogService(db).update_settings(payload)
     await _audit(db, current_user, "SHOP_UPDATE_SETTINGS", "shop_settings", "main", {"fields": sorted(payload.model_dump(exclude_unset=True))})
     return success(out, "Shop settings saved")
+
+
+@admin_router.get("/home-banners")
+async def admin_home_banners(db: AsyncIOMotorDatabase = Depends(get_db)):
+    return success(await ShopBundleService(db).admin_list_banners())
+
+
+@admin_router.post("/home-banners")
+async def admin_create_home_banner(payload: HomeBannerCreate, current_user: CurrentUser = Depends(get_current_user), db: AsyncIOMotorDatabase = Depends(get_db)):
+    out = await ShopBundleService(db).create_banner(payload)
+    await _audit(db, current_user, "SHOP_CREATE_HOME_BANNER", "shop_home_banners", out["id"])
+    return success(out, "Banner added")
+
+
+@admin_router.put("/home-banners/{banner_id}")
+async def admin_update_home_banner(banner_id: str, payload: HomeBannerUpdate, current_user: CurrentUser = Depends(get_current_user), db: AsyncIOMotorDatabase = Depends(get_db)):
+    out = await ShopBundleService(db).update_banner(banner_id, payload)
+    await _audit(db, current_user, "SHOP_UPDATE_HOME_BANNER", "shop_home_banners", banner_id, {"fields": sorted(payload.model_dump(exclude_unset=True))})
+    return success(out, "Banner updated")
+
+
+@admin_router.delete("/home-banners/{banner_id}")
+async def admin_delete_home_banner(banner_id: str, current_user: CurrentUser = Depends(get_current_user), db: AsyncIOMotorDatabase = Depends(get_db)):
+    await ShopBundleService(db).delete_banner(banner_id)
+    await _audit(db, current_user, "SHOP_DELETE_HOME_BANNER", "shop_home_banners", banner_id)
+    return success(None, "Banner deleted")
 
 
 @admin_router.get("/collections")

@@ -149,6 +149,31 @@ async def test_cod_order_takes_stock_and_cancel_returns_it(db, gw):
         assert again.status_code == 409 and await _stock(db, a["id"]) == 5  # no double give-back
 
 
+async def test_cod_can_be_switched_off_per_product(db, gw):
+    h = await _admin(db)
+    ch, _ = await _customer_headers(db)
+    async with _client() as c:
+        a = await _product(c, h, name="ZT Trusted", price=300, stock_qty=5)
+        b = await _product(c, h, name="ZT Not Yet On COD", price=200, stock_qty=5, cod_allowed=False)
+        await _set(c, h, cod_enabled=True, cod_fee=30)
+        quote = lambda *pairs: c.post("/api/v1/shop/cart/quote", json={"items": _items(*pairs), "payment_method": "cod"})
+        only_a = (await quote((a["id"], 1))).json()["data"]
+        assert only_a["cod_available"] is True and only_a["cod_unavailable_reason"] is None
+        only_b = (await quote((b["id"], 1))).json()["data"]
+        assert only_b["cod_available"] is False and "ZT Not Yet On COD" in only_b["cod_unavailable_reason"]
+        mixed = (await quote((a["id"], 1), (b["id"], 1))).json()["data"]
+        assert mixed["cod_available"] is False  # one non-COD item blocks the whole cart
+
+        combo = (await c.post("/api/v1/admin/shop/combos", json={"title": "Mix Kit", "items": [{"product_id": a["id"], "qty": 1}, {"product_id": b["id"], "qty": 1}], "price": 450}, headers=h)).json()["data"]
+        combo_quote = (await c.post("/api/v1/shop/cart/quote", json={"items": [{"kind": "combo", "id": combo["id"], "qty": 1}], "payment_method": "cod"})).json()["data"]
+        assert combo_quote["cod_available"] is False  # a combo containing a non-COD product is itself non-COD
+
+        blocked_order = await c.post("/api/v1/shop/orders", json={"items": _items((b["id"], 1)), "address": MP, "payment_method": "cod"}, headers=ch)
+        assert blocked_order.status_code == 400 and "ZT Not Yet On COD" in blocked_order.json()["message"]
+        ok_order = await c.post("/api/v1/shop/orders", json={"items": _items((a["id"], 1)), "address": MP, "payment_method": "cod"}, headers=ch)
+        assert ok_order.status_code == 200, ok_order.text
+
+
 async def test_online_order_is_held_then_confirmed_by_a_verified_payment(db, gw):
     h = await _admin(db)
     ch, _ = await _customer_headers(db)

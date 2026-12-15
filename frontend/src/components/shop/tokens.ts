@@ -9,3 +9,9 @@ export const GOLD = "#B08A3C";
 export const IVORY = "#F5F6FA"; // porcelain: page ground and the stage behind a drawn product
 export const RULE = "#E3E6EF";
 export const SERIF = 'var(--font-brand), "Outfit", "Inter", sans-serif';
+
+// The home hero carousel's banner photos (ShopHero, AdminShopHomeBannersPage). The admin crops to
+// one fixed, wide shape (matches how it's shown on desktop); the storefront shows it a little
+// taller on phones, where that same wide strip would read as too short to hold any text.
+export const BANNER_ASPECT = 4.6; // admin crop tool + desktop display
+export const BANNER_ASPECT_MOBILE = 2.7; // < md breakpoint only

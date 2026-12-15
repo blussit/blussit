@@ -42,6 +42,7 @@ export interface ShopProductAdmin {
   track_stock: boolean;
   is_active: boolean;
   is_featured: boolean;
+  cod_allowed: boolean;
   tags: string[];
   related_ids: string[];
   display_order: number;
@@ -195,6 +196,22 @@ export interface ShopCollection {
   is_active: boolean;
 }
 
+/** One slide of the shop's home-page banner carousel. Heading, subheading and the button are
+ *  each independently optional — a bare photo with none of them is a deliberate choice, not a
+ *  half-filled form. The button needs a category to open, so each implies the other. */
+export interface ShopHomeBanner {
+  id: string;
+  image: string;
+  heading: string;
+  subheading: string;
+  button_label: string;
+  category_id?: string | null;
+  category_slug?: string | null;
+  category_name?: string | null;
+  display_order: number;
+  is_active: boolean;
+}
+
 export interface ComboItemInput {
   product_id: string;
   qty: number;
@@ -295,6 +312,13 @@ export const shopAdminApi = {
 
   settings: () => get<ShopSettings>("/admin/shop/settings"),
   saveSettings: (b: Partial<ShopSettings>) => apiClient.put<ApiSuccess<ShopSettings>>("/admin/shop/settings", b).then((r) => r.data.data),
+
+  homeBanners: () => get<ShopHomeBanner[]>("/admin/shop/home-banners"),
+  createHomeBanner: (b: { image: string; heading?: string; subheading?: string; button_label?: string; category_id?: string | null; display_order?: number; is_active?: boolean }) =>
+    apiClient.post<ApiSuccess<ShopHomeBanner>>("/admin/shop/home-banners", b).then((r) => r.data.data),
+  updateHomeBanner: (id: string, b: Partial<{ image: string; heading: string; subheading: string; button_label: string; category_id: string | null; clear_category: boolean; display_order: number; is_active: boolean }>) =>
+    apiClient.put<ApiSuccess<ShopHomeBanner>>(`/admin/shop/home-banners/${id}`, b).then((r) => r.data.data),
+  deleteHomeBanner: (id: string) => apiClient.delete(`/admin/shop/home-banners/${id}`),
 
   collections: () => get<ShopCollection[]>("/admin/shop/collections"),
   createCollection: (b: Partial<ShopCollection>) => apiClient.post<ApiSuccess<ShopCollection>>("/admin/shop/collections", b).then((r) => r.data.data),

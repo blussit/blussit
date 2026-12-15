@@ -217,7 +217,7 @@ export default function CheckoutPage() {
           </label>
         ))}
       </div>
-      {settings?.cod_enabled && q?.cod_available === false && <p className="mt-2 text-[12px]" style={{ color: MUTED }}>Cash on delivery isn't available at {d.active?.pincode}.</p>}
+      {settings?.cod_enabled && q?.cod_available === false && <p className="mt-2 text-[12px]" style={{ color: MUTED }}>{q.cod_unavailable_reason ?? "Cash on delivery isn't available for this order."}</p>}
       {!q?.delivery_error && (
         <p className="mt-2.5 flex items-center gap-2 text-[12.5px]" data-testid="expected-delivery">
           <Truck className="h-4 w-4 shrink-0 text-[#15803D]" aria-hidden="true" />

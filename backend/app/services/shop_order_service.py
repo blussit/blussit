@@ -86,6 +86,7 @@ class ShopOrderService:
         issues: list[dict] = []
         stock: dict[str, int] = {}
         names: dict[str, str] = {}
+        cod_blocked_by: list[str] = []  # names of items that don't take COD; any one blocks COD for the whole order
         for (kind, ident), qty in merged.items():
             if not ObjectId.is_valid(ident):
                 raise BadRequestException("An item in your cart is no longer available")
@@ -98,6 +99,8 @@ class ShopOrderService:
                 names[ident] = p["name"]
                 if p.get("track_stock", True):
                     stock[ident] = stock.get(ident, 0) + qty
+                if not p.get("cod_allowed", True):
+                    cod_blocked_by.append(p["name"])
             else:
                 c = await self.db.shop_combos.find_one({"_id": ObjectId(ident), "is_deleted": {"$ne": True}, "is_active": True})
                 if not c:
@@ -106,15 +109,20 @@ class ShopOrderService:
                 if not view["items"] or len(view["items"]) < len(c["items"]):
                     raise BadRequestException(f"{c['title']} is not available right now")
                 lines.append({"kind": "combo", "id": ident, "name": c["title"], "size_label": f"{len(c['items'])} products", "image": c.get("image") or (view["items"][0].get("image")), "qty": qty, "unit_price": view["price"], "mrp": view["regular_total"], "list_price": max(round(float(view["regular_total"])), view["price"]), "line_total": view["price"] * qty, "category_id": None, "components": [{"product_id": i["product_id"], "name": i["name"], "qty": i["qty"], "price": i["price"]} for i in view["items"]]})
+                combo_cod_blocked = False
                 for comp in c["items"]:
                     prod = await self.db.shop_products.find_one({"_id": ObjectId(comp["product_id"])})
                     names[comp["product_id"]] = prod["name"] if prod else "an item"
+                    if prod and not prod.get("cod_allowed", True):
+                        combo_cod_blocked = True
                     for cc in lines[-1]["components"]:
                         if cc["product_id"] == comp["product_id"]:
                             cc["gst_rate"] = float(prod.get("gst_rate") or 0) if prod else 0.0
                             cc["hsn"] = (prod or {}).get("hsn_code")
                     if prod and prod.get("track_stock", True):
                         stock[comp["product_id"]] = stock.get(comp["product_id"], 0) + comp["qty"] * qty
+                if combo_cod_blocked:
+                    cod_blocked_by.append(c["title"])
         for pid, need in stock.items():
             row = await self.db.shop_products.find_one({"_id": ObjectId(pid)}, {"stock_qty": 1})
             have = int((row or {}).get("stock_qty") or 0)
@@ -150,7 +158,13 @@ class ShopOrderService:
                 delivery_error = f"Cash on delivery isn't available at {pincode}. Please pay online"
             elif payment_method == "online" and not courier["prepaid"]:
                 delivery_error = f"Online-paid delivery isn't available at {pincode}. Please choose cash on delivery"
-        cod_available = bool(cfg.get("cod_enabled")) and (courier is None or courier["cod"])
+        cod_available = bool(cfg.get("cod_enabled")) and not cod_blocked_by and (courier is None or courier["cod"])
+        cod_unavailable_reason = None
+        if cfg.get("cod_enabled") and not cod_available:
+            if cod_blocked_by:
+                cod_unavailable_reason = f"Cash on delivery isn't available for {', '.join(cod_blocked_by)}."
+            elif courier and not courier["cod"]:
+                cod_unavailable_reason = f"Cash on delivery isn't available at {pincode}."
         # Coupon: stacks AFTER product offers and the cart-level offer; shipping above was decided before it (see shop_coupon_service).
         coupon, coupon_error, coupon_doc = None, None, None
         if (coupon_code or "").strip():
@@ -165,7 +179,7 @@ class ShopOrderService:
             l.pop("category_id", None)
         return {"lines": lines, "stock_lines": stock, "mrp_total": sum(l["list_price"] * l["qty"] for l in lines), "coupons": offered, "subtotal": subtotal, "discount": discount, "discount_label": discount_label, "shipping_fee": shipping, "cod_fee": cod_fee,
                 "coupon": coupon, "coupon_discount": coupon_discount, "coupon_error": coupon_error, "_coupon_doc": coupon_doc,
-                "total": after - coupon_discount + shipping + cod_fee, "free_shipping_above": free_at, "payment_method": payment_method, "cod_available": cod_available, "allowed_states": allowed, "delivery_error": delivery_error, "issues": issues, "can_order": not issues and not delivery_error}
+                "total": after - coupon_discount + shipping + cod_fee, "free_shipping_above": free_at, "payment_method": payment_method, "cod_available": cod_available, "cod_unavailable_reason": cod_unavailable_reason, "allowed_states": allowed, "delivery_error": delivery_error, "issues": issues, "can_order": not issues and not delivery_error}
 
     async def pincode_info(self, pincode: str) -> dict:
         """For the address form: city, state and whether the shop can deliver there (our state rule first, then the courier's)."""
@@ -262,6 +276,8 @@ class ShopOrderService:
         q = await self.price_cart(p.items, p.payment_method, a.state, a.pincode, p.coupon_code, uid)
         if q["delivery_error"]:
             raise BadRequestException(q["delivery_error"])
+        if p.payment_method == "cod" and not q["cod_available"]:
+            raise BadRequestException(q["cod_unavailable_reason"] or "Cash on delivery is not available")
         if q["coupon_error"]:
             raise BadRequestException(q["coupon_error"])  # never place the order without the discount the customer was shown
         if q["issues"]:

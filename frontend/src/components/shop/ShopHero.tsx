@@ -1,106 +1,125 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { useQuery } from "@tanstack/react-query";
 import { ArrowRight, ChevronLeft, ChevronRight } from "lucide-react";
-import { ProductArt } from "../public/ProductArt";
-import { getProduct, type Product } from "../../data/products";
+import { shopApi } from "../../api/shop";
 import { SERIF } from "./tokens";
 
-interface Slide {
-  title: string;
-  line: string;
-  cta: string;
-  query: string;
-  bg: string;
-  ink: string;
-  products: string[];
-}
-
-// Copy makes no price or delivery promises: that stays in the catalogue and checkout.
-const SLIDES: Slide[] = [
-  { title: "Showroom Shine,\nAt Home", line: "Professional polish for your car.", cta: "Shop Polish", query: "polish", bg: "linear-gradient(115deg,#0F1A3A 0%,#1A2A5E 58%,#23408E 100%)", ink: "#FFFFFF", products: ["car-polish", "quick-detailer"] },
-  { title: "Wash Day\nEssentials", line: "Shampoo, towels and more.", cta: "Shop Wash Care", query: "shampoo", bg: "linear-gradient(115deg,#0F1A3A 0%,#2A2350 60%,#4B3A72 100%)", ink: "#FFFFFF", products: ["foam-shampoo", "microfibre-towels"] },
-  { title: "Fresh Inside\nOut", line: "Care for seats, dash and glass.", cta: "Shop Interior", query: "interior", bg: "linear-gradient(115deg,#0F1A3A 0%,#123A4A 60%,#17596A 100%)", ink: "#FFFFFF", products: ["leather-conditioner", "interior-cleaner"] },
-];
-
-/** The shop's hero: horizontally swipeable slides (CSS scroll-snap, no animation library) with dots, arrows and a slow autoplay. */
-export function ShopHero({ onPick }: { onPick: (query: string) => void }) {
+/** The shop's hero: horizontally swipeable admin-uploaded banners (CSS scroll-snap, no animation
+ *  library) with dots, arrows and a slow autoplay. Heading, subheading and the button are each
+ *  only shown when the admin set them — a banner can be a plain offer photo with nothing on it.
+ *  Renders nothing while there are no banners to show. */
+export function ShopHero({ onPickCategory }: { onPickCategory: (slug: string) => void }) {
   const track = useRef<HTMLDivElement>(null);
   const [active, setActive] = useState(0);
   const paused = useRef(false);
+  const { data: slides = [] } = useQuery({ queryKey: ["shop-home-banners"], queryFn: shopApi.homeBanners });
 
   const go = useCallback((i: number) => {
     const el = track.current;
-    if (!el) return;
-    const n = (i + SLIDES.length) % SLIDES.length;
-    el.scrollTo({ left: n * el.clientWidth, behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
-  }, []);
+    if (!el || !slides.length) return;
+    const reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    // Past the last real slide: glide into the clone tacked on after it (see the track below)
+    // instead of wrapping straight to 0 — the clone is pixel-identical to slide 1, so continuing
+    // to scroll forward into it reads as one unbroken loop rather than a stop-and-restart.
+    if (i === slides.length && slides.length > 1 && !reduced) {
+      el.scrollTo({ left: slides.length * el.clientWidth, behavior: "smooth" });
+      return;
+    }
+    const n = (i + slides.length) % slides.length;
+    el.scrollTo({ left: n * el.clientWidth, behavior: reduced ? "auto" : "smooth" });
+  }, [slides.length]);
 
   useEffect(() => {
     const el = track.current;
     if (!el) return;
+    const n = slides.length || 1;
     let raf = 0;
+    let settle = 0;
     const onScroll = () => {
       cancelAnimationFrame(raf);
-      raf = requestAnimationFrame(() => setActive(Math.round(el.scrollLeft / Math.max(el.clientWidth, 1))));
+      raf = requestAnimationFrame(() => setActive(Math.round(el.scrollLeft / Math.max(el.clientWidth, 1)) % n));
+      // Once scrolling has actually stopped (not mid-glide — reacting then would cut the motion
+      // short right as it crosses into the clone), sitting on the clone means snapping back to the
+      // real first slide underneath it: same picture, so the snap is invisible.
+      window.clearTimeout(settle);
+      settle = window.setTimeout(() => {
+        if (Math.round(el.scrollLeft / Math.max(el.clientWidth, 1)) >= n) el.scrollTo({ left: 0, behavior: "auto" });
+      }, 120);
     };
     el.addEventListener("scroll", onScroll, { passive: true });
     return () => {
       el.removeEventListener("scroll", onScroll);
       cancelAnimationFrame(raf);
+      window.clearTimeout(settle);
     };
-  }, []);
+  }, [slides.length]);
 
   useEffect(() => {
-    if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+    if (slides.length < 2 || window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
     const t = window.setInterval(() => {
       if (!paused.current && !document.hidden) go(active + 1);
     }, 5500);
     return () => window.clearInterval(t);
-  }, [active, go]);
+  }, [active, go, slides.length]);
 
   const hold = (v: boolean) => () => {
     paused.current = v;
   };
 
+  if (!slides.length) return null;
+
   return (
     <section aria-roledescription="carousel" aria-label="Featured" className="relative" onPointerEnter={hold(true)} onPointerLeave={hold(false)} onFocus={hold(true)} onBlur={hold(false)}>
       <div ref={track} className="flex snap-x snap-mandatory overflow-x-auto rounded-2xl [-ms-overflow-style:none] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
-        {SLIDES.map((s, i) => (
-          <div key={s.title} role="group" aria-roledescription="slide" aria-label={`${i + 1} of ${SLIDES.length}`} className="relative flex min-h-[148px] w-full shrink-0 snap-center items-center overflow-hidden px-5 py-5 sm:min-h-[176px] md:min-h-[208px] md:px-12" style={{ background: s.bg, color: s.ink }}>
-            <span className="pointer-events-none absolute -right-10 -top-16 h-56 w-56 rounded-full opacity-[0.12] md:h-80 md:w-80" style={{ background: "radial-gradient(circle,#FFD21F 0%,transparent 70%)" }} aria-hidden="true" />
-            <div className="relative z-10 max-w-[52%]">
-              <h2 className="whitespace-pre-line text-[21px] font-semibold leading-[1.08] sm:text-[27px] md:text-[34px]" style={{ fontFamily: SERIF }}>
-                {s.title}
-              </h2>
-              <span className="mt-2 block h-px w-10" style={{ backgroundColor: "#D4AF4A" }} aria-hidden="true" />
-              <p className="mt-2 text-[12.5px] opacity-85 sm:text-[14px]">{s.line}</p>
-              <button type="button" onClick={() => onPick(s.query)} className="shop-gold mt-3 inline-flex h-9 items-center gap-2 rounded-[10px] px-4 text-[13px] font-bold">
-                {s.cta}
-                <ArrowRight className="h-4 w-4" strokeWidth={2.5} aria-hidden="true" />
-              </button>
+        {/* A clone of the first slide tacked on after the last one, purely so the last slide has
+            somewhere forward to glide into — see `looping` above. Hidden from assistive tech: it's
+            a duplicate, not new content. */}
+        {(slides.length > 1 ? [...slides, slides[0]] : slides).map((s, i) => {
+          const isClone = i === slides.length;
+          const hasText = !!(s.heading || s.subheading || (s.button_label && s.category_slug));
+          // aspect-[2.7/1] / md:aspect-[4.6/1] must match BANNER_ASPECT_MOBILE / BANNER_ASPECT in ./tokens (Tailwind needs the literal class, not the constant)
+          return (
+            <div key={isClone ? `${s.id}__loop` : s.id} role="group" aria-roledescription="slide" aria-label={`${(i % slides.length) + 1} of ${slides.length}`} aria-hidden={isClone || undefined} className="relative aspect-[2.7/1] w-full shrink-0 snap-center overflow-hidden bg-[#0F1A3A] md:aspect-[4.6/1]">
+              <img src={s.image} alt="" className="absolute inset-0 h-full w-full object-cover" />
+              {hasText && <div className="absolute inset-0 bg-gradient-to-r from-black/60 via-black/25 to-transparent" aria-hidden="true" />}
+              {hasText && (
+                <div className="relative z-10 flex h-full max-w-[70%] flex-col justify-center px-5 text-white sm:max-w-[60%] md:px-12">
+                  {s.heading && (
+                    <h2 className="whitespace-pre-line text-[18px] font-semibold leading-[1.1] sm:text-[25px] md:text-[32px]" style={{ fontFamily: SERIF }}>
+                      {s.heading}
+                    </h2>
+                  )}
+                  {s.subheading && <p className="mt-1.5 text-[12px] opacity-90 sm:text-[14px]">{s.subheading}</p>}
+                  {s.button_label && s.category_slug && (
+                    <button type="button" onClick={() => onPickCategory(s.category_slug as string)} className="shop-gold mt-3 inline-flex h-9 w-fit items-center gap-2 rounded-[10px] px-4 text-[13px] font-bold">
+                      {s.button_label}
+                      <ArrowRight className="h-4 w-4" strokeWidth={2.5} aria-hidden="true" />
+                    </button>
+                  )}
+                </div>
+              )}
             </div>
-            <div className="pointer-events-none absolute bottom-0 right-3 z-10 flex items-end gap-1 sm:right-10 md:gap-3" aria-hidden="true">
-              {s.products.map((id, k) => {
-                const p = getProduct(id) as Product;
-                return <ProductArt key={id} product={p} className={`w-auto drop-shadow-[0_10px_14px_rgba(0,0,0,0.25)] ${k === 0 ? "h-[104px] sm:h-[142px] md:h-[176px]" : "h-[80px] sm:h-[112px] md:h-[140px]"}`} />;
-              })}
-            </div>
-          </div>
-        ))}
+          );
+        })}
       </div>
 
-      <button type="button" aria-label="Previous slide" onClick={() => go(active - 1)} className="absolute left-3 top-1/2 hidden h-10 w-10 -translate-y-1/2 items-center justify-center rounded-full bg-white/90 text-[#0F1A3A] shadow-md transition-colors hover:bg-white md:flex">
-        <ChevronLeft className="h-5 w-5" />
-      </button>
-      <button type="button" aria-label="Next slide" onClick={() => go(active + 1)} className="absolute right-3 top-1/2 hidden h-10 w-10 -translate-y-1/2 items-center justify-center rounded-full bg-white/90 text-[#0F1A3A] shadow-md transition-colors hover:bg-white md:flex">
-        <ChevronRight className="h-5 w-5" />
-      </button>
-      <div className="absolute bottom-1.5 left-5 z-20 flex gap-1.5 md:left-12" role="tablist" aria-label="Choose slide">
-        {SLIDES.map((s, i) => (
-          <button key={s.title} type="button" role="tab" aria-selected={i === active} aria-label={`Slide ${i + 1}`} onClick={() => go(i)} className="flex h-4 items-center" >
-            <span className={`block h-1.5 rounded-full transition-all duration-300 ${i === active ? "w-6 bg-[#D4AF4A]" : "w-1.5 bg-white/60"}`} />
+      {slides.length > 1 && (
+        <>
+          <button type="button" aria-label="Previous slide" onClick={() => go(active - 1)} className="absolute left-3 top-1/2 hidden h-10 w-10 -translate-y-1/2 items-center justify-center rounded-full bg-white/90 text-[#0F1A3A] shadow-md transition-colors hover:bg-white md:flex">
+            <ChevronLeft className="h-5 w-5" />
           </button>
-        ))}
-      </div>
+          <button type="button" aria-label="Next slide" onClick={() => go(active + 1)} className="absolute right-3 top-1/2 hidden h-10 w-10 -translate-y-1/2 items-center justify-center rounded-full bg-white/90 text-[#0F1A3A] shadow-md transition-colors hover:bg-white md:flex">
+            <ChevronRight className="h-5 w-5" />
+          </button>
+          <div className="absolute bottom-1.5 left-5 z-20 flex gap-1.5 md:left-12" role="tablist" aria-label="Choose slide">
+            {slides.map((s, i) => (
+              <button key={s.id} type="button" role="tab" aria-selected={i === active} aria-label={`Slide ${i + 1}`} onClick={() => go(i)} className="flex h-4 items-center">
+                <span className={`block h-1.5 rounded-full transition-all duration-300 ${i === active ? "w-6 bg-[#D4AF4A]" : "w-1.5 bg-white/60"}`} />
+              </button>
+            ))}
+          </div>
+        </>
+      )}
     </section>
   );
 }

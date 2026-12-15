@@ -3,7 +3,7 @@ import re
 from datetime import date, datetime
 from typing import Literal, Optional
 
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, Field, field_validator, model_validator
 
 
 def _clean_list(values: Optional[list[str]], limit: int, each: int) -> Optional[list[str]]:
@@ -103,6 +103,7 @@ class ProductCreate(BaseModel):
     track_stock: bool = True
     is_active: bool = True
     is_featured: bool = False
+    cod_allowed: bool = Field(default=True, description="Off for products not yet trusted with cash on delivery; a cart with one blocks COD for the whole order")
     tags: list[str] = Field(default_factory=list)
     related_ids: list[str] = Field(default_factory=list)
     display_order: int = 0
@@ -156,6 +157,7 @@ class ProductUpdate(BaseModel):
     track_stock: Optional[bool] = None
     is_active: Optional[bool] = None
     is_featured: Optional[bool] = None
+    cod_allowed: Optional[bool] = None
     tags: Optional[list[str]] = None
     related_ids: Optional[list[str]] = None
     display_order: Optional[int] = None
@@ -262,6 +264,39 @@ class ShopSettingsUpdate(BaseModel):
     default_box_width_cm: Optional[float] = Field(default=None, gt=0, le=200)
     default_box_height_cm: Optional[float] = Field(default=None, gt=0, le=200)
     delivery_states: Optional[list[str]] = Field(default=None, max_length=40, description="States we deliver to; empty = all of India")
+
+
+class HomeBannerCreate(BaseModel):
+    """One slide of the shop home page's banner carousel: a photo the admin uploads and crops to
+    the exact shape it is shown at, with optional text over it and an optional button to one
+    category. Heading, subheading and the button are each independently optional — a banner
+    with none of them is a deliberate, valid choice: a pure offer picture with nothing written
+    on it. The button needs a category to go to; a category with no button is pointless, so
+    each implies the other."""
+    image: str = Field(min_length=1, max_length=500)
+    heading: str = Field(default="", max_length=80)
+    subheading: str = Field(default="", max_length=140)
+    button_label: str = Field(default="", max_length=24)
+    category_id: Optional[str] = Field(default=None, max_length=40)
+    display_order: int = 0
+    is_active: bool = True
+
+    @model_validator(mode="after")
+    def _button_needs_category(self):
+        if bool(self.button_label.strip()) != bool(self.category_id):
+            raise ValueError("A button needs both its label and the category it opens — set both, or neither.")
+        return self
+
+
+class HomeBannerUpdate(BaseModel):
+    image: Optional[str] = Field(default=None, min_length=1, max_length=500)
+    heading: Optional[str] = Field(default=None, max_length=80)
+    subheading: Optional[str] = Field(default=None, max_length=140)
+    button_label: Optional[str] = Field(default=None, max_length=24)
+    category_id: Optional[str] = Field(default=None, max_length=40)
+    clear_category: bool = False
+    display_order: Optional[int] = None
+    is_active: Optional[bool] = None
 
 
 class CollectionCreate(BaseModel):

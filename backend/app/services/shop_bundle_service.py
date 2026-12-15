@@ -10,7 +10,7 @@ from motor.motor_asyncio import AsyncIOMotorDatabase
 from pymongo import ReturnDocument
 
 from app.core.exceptions import BadRequestException, ConflictException, NotFoundException
-from app.schemas.shop_schema import CollectionCreate, CollectionUpdate, ComboCreate, ComboItem, ComboUpdate
+from app.schemas.shop_schema import CollectionCreate, CollectionUpdate, ComboCreate, ComboItem, ComboUpdate, HomeBannerCreate, HomeBannerUpdate
 from app.services.shop_catalog_service import ShopCatalogService, now, _oid, public_product
 from app.utils.serializers import serialize_doc, serialize_list
 from app.utils.text import slugify
@@ -174,3 +174,80 @@ class ShopBundleService:
         if not row:
             raise NotFoundException("Combo not found")
         return (await self._combo_views([row]))[0]
+
+    # ───────── home banners ─────────
+    async def _category_or_raise(self, category_id: str) -> dict:
+        cat = await self.db.shop_categories.find_one({"_id": _oid(category_id, "Category"), "is_deleted": {"$ne": True}})
+        if not cat:
+            raise NotFoundException("Category not found")
+        return cat
+
+    def _banner_view(self, b: dict, categories: dict[str, dict]) -> dict:
+        cat = categories.get(str(b.get("category_id"))) if b.get("category_id") else None
+        doc = {
+            "id": str(b["_id"]), "image": b.get("image"), "heading": b.get("heading", ""), "subheading": b.get("subheading", ""),
+            "button_label": b.get("button_label", "") if cat else "",
+            "category_slug": cat["slug"] if cat else None, "category_name": cat["name"] if cat else None,
+        }
+        return doc
+
+    async def _banner_categories(self, rows: list[dict]) -> dict[str, dict]:
+        ids = [b["category_id"] for b in rows if b.get("category_id") and ObjectId.is_valid(b["category_id"])]
+        if not ids:
+            return {}
+        cats = await self.db.shop_categories.find({"_id": {"$in": [ObjectId(i) for i in ids]}, "is_deleted": {"$ne": True}}).to_list(200)
+        return {str(c["_id"]): c for c in cats}
+
+    async def admin_list_banners(self) -> list[dict]:
+        rows = await self.db.shop_home_banners.find({"is_deleted": {"$ne": True}}).sort([("display_order", 1), ("created_at", -1)]).to_list(100)
+        cats = await self._banner_categories(rows)
+        out = []
+        for b in rows:
+            view = self._banner_view(b, cats)
+            view.update({"is_active": b.get("is_active", True), "display_order": b.get("display_order", 0), "category_id": b.get("category_id")})
+            out.append(view)
+        return out
+
+    async def create_banner(self, p: HomeBannerCreate) -> dict:
+        if p.category_id:
+            await self._category_or_raise(p.category_id)
+        doc = {**p.model_dump(), "is_deleted": False, "created_at": now(), "updated_at": now()}
+        res = await self.db.shop_home_banners.insert_one(doc)
+        return (await self.admin_list_banners_by_id(str(res.inserted_id)))
+
+    async def admin_list_banners_by_id(self, bid: str) -> dict:
+        row = await self.db.shop_home_banners.find_one({"_id": _oid(bid, "Banner")})
+        cats = await self._banner_categories([row]) if row else {}
+        view = self._banner_view(row, cats)
+        view.update({"is_active": row.get("is_active", True), "display_order": row.get("display_order", 0), "category_id": row.get("category_id")})
+        return view
+
+    async def update_banner(self, bid: str, p: HomeBannerUpdate) -> dict:
+        cur = await self.db.shop_home_banners.find_one({"_id": _oid(bid, "Banner"), "is_deleted": {"$ne": True}})
+        if not cur:
+            raise NotFoundException("Banner not found")
+        data = p.model_dump(exclude_unset=True, exclude={"clear_category"})
+        if p.clear_category:
+            data["category_id"] = None
+        if "category_id" in data and data["category_id"]:
+            await self._category_or_raise(data["category_id"])
+        # Validate the state the write would leave it in, not just what this call sent —
+        # a PATCH may only touch the label or only the category.
+        final_label = (data.get("button_label", cur.get("button_label", "")) or "").strip()
+        final_category = data["category_id"] if "category_id" in data else cur.get("category_id")
+        if bool(final_label) != bool(final_category):
+            raise BadRequestException("A button needs both its label and the category it opens — set both, or neither.")
+        data = {k: v for k, v in data.items() if v is not None or k in ("image", "category_id")}
+        data["updated_at"] = now()
+        await self.db.shop_home_banners.update_one({"_id": cur["_id"]}, {"$set": data})
+        return await self.admin_list_banners_by_id(bid)
+
+    async def delete_banner(self, bid: str) -> None:
+        res = await self.db.shop_home_banners.update_one({"_id": _oid(bid, "Banner"), "is_deleted": {"$ne": True}}, {"$set": {"is_deleted": True, "updated_at": now()}})
+        if not res.matched_count:
+            raise NotFoundException("Banner not found")
+
+    async def storefront_banners(self) -> list[dict]:
+        rows = await self.db.shop_home_banners.find({"is_deleted": {"$ne": True}, "is_active": True}).sort([("display_order", 1), ("created_at", -1)]).to_list(50)
+        cats = await self._banner_categories(rows)
+        return [self._banner_view(b, cats) for b in rows]

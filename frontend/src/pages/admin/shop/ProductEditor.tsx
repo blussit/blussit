@@ -39,18 +39,19 @@ interface Form {
   gst_rate: string;
   is_active: boolean;
   is_featured: boolean;
+  cod_allowed: boolean;
   related_ids: string[];
   display_order: string;
 }
 
-const blank: Form = { name: "", category_id: "", brand: "Blussit", sku: "", size_label: "", short_description: "", description: "", highlights: "", tags: "", media: [], how_to_use: "", specs: [], option_group: "", price: "", mrp: "", stock_qty: "0", track_stock: true, low_stock_threshold: "5", weight_grams: "", length_cm: "", width_cm: "", height_cm: "", weight_unit: "g", size_unit: "cm", hsn_code: "", return_days: "", replace_days: "", gst_rate: "0", is_active: true, is_featured: false, related_ids: [], display_order: "0" };
+const blank: Form = { name: "", category_id: "", brand: "Blussit", sku: "", size_label: "", short_description: "", description: "", highlights: "", tags: "", media: [], how_to_use: "", specs: [], option_group: "", price: "", mrp: "", stock_qty: "0", track_stock: true, low_stock_threshold: "5", weight_grams: "", length_cm: "", width_cm: "", height_cm: "", weight_unit: "g", size_unit: "cm", hsn_code: "", return_days: "", replace_days: "", gst_rate: "0", is_active: true, is_featured: false, cod_allowed: true, related_ids: [], display_order: "0" };
 
 const fromProduct = (p: ShopProductAdmin): Form => ({
   name: p.name, category_id: p.category_id ?? "", brand: p.brand, sku: p.sku, size_label: p.size_label, short_description: p.short_description, description: p.description,
   highlights: p.highlights.join("\n"), tags: p.tags.join(", "), media: p.media ?? p.images.map((url) => ({ type: "image" as const, url })), how_to_use: p.how_to_use ?? "", specs: (p.specs ?? []).map((r) => ({ ...r })), option_group: p.option_group ?? "", price: String(p.price), mrp: p.mrp ? String(p.mrp) : "", stock_qty: String(p.stock_qty),
   track_stock: p.track_stock, low_stock_threshold: String(p.low_stock_threshold), weight_grams: String(p.weight_grams), length_cm: p.length_cm ? String(p.length_cm) : "",
   width_cm: p.width_cm ? String(p.width_cm) : "", height_cm: p.height_cm ? String(p.height_cm) : "", weight_unit: "g", size_unit: "cm", hsn_code: p.hsn_code ?? "", return_days: p.return_days != null ? String(p.return_days) : "", replace_days: p.replace_days != null ? String(p.replace_days) : "", gst_rate: String(p.gst_rate),
-  is_active: p.is_active, is_featured: p.is_featured, related_ids: p.related_ids, display_order: String(p.display_order),
+  is_active: p.is_active, is_featured: p.is_featured, cod_allowed: p.cod_allowed, related_ids: p.related_ids, display_order: String(p.display_order),
 });
 
 const num = (v: string) => (v.trim() === "" ? undefined : Number(v));
@@ -123,6 +124,7 @@ export function ProductEditor({ product, onClose }: { product: ShopProductAdmin 
         gst_rate: Number(f.gst_rate) || 0,
         is_active: f.is_active,
         is_featured: f.is_featured,
+        cod_allowed: f.cod_allowed,
         related_ids: f.related_ids,
         display_order: Number(f.display_order) || 0,
       };
@@ -231,6 +233,7 @@ export function ProductEditor({ product, onClose }: { product: ShopProductAdmin 
             <Input label={`Width (${f.size_unit})`} type="number" min={0} step="any" value={f.width_cm} onChange={(e) => set("width_cm", e.target.value)} hint="Optional" />
             <Input label={`Height (${f.size_unit})`} type="number" min={0} step="any" value={f.height_cm} onChange={(e) => set("height_cm", e.target.value)} hint="Optional" />
           </div>
+          <Switch label="Cash On Delivery" description="Off for products not trusted with COD yet; a cart with even one such product pays online instead." checked={f.cod_allowed} onChange={(v) => set("cod_allowed", v)} />
         </Section>
 
         <Section title="Returns And Replacement" hint="Leave empty to use the shop's setting. 0 means not allowed.">
