@@ -291,23 +291,14 @@
         x.onload = function () {
           if (x.status !== 200) return done();
           box.innerHTML = x.responseText;
-          var started = false;
-          function go() {
-            if (started) return;
-            started = true;
+          // The mark is drawn live (its own paths, stroked and filled) and the
+          // tagline is set in the site's own body font, already loading for the
+          // page underneath — nothing here waits on a picture or a special
+          // weight, so one rAF tick (paint the opening frame first) is enough.
+          requestAnimationFrame(function () {
             box.className = (box.className ? box.className + " " : "") + "go";
-            setTimeout(fly, 2950);
-          }
-          // The mark is drawn live (an SVG, not a picture) — it only needs its own
-          // bold weight of the brand font in place first, or the boundary draws in
-          // the fallback system face and visibly swaps partway through.
-          if (document.fonts && document.fonts.load) {
-            Promise.race([
-              document.fonts.load('800 110px Outfit').then(function () { return document.fonts.ready; }),
-              new Promise(function (r) { setTimeout(r, 1200); }),
-            ]).then(go, go);
-          }
-          setTimeout(go, 1800); // a slow network never holds the page back
+            setTimeout(fly, 3150);
+          });
         };
         x.onerror = done;
         x.send();
