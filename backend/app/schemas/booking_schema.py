@@ -333,6 +333,9 @@ class ManagerLogBookingRequest(BaseModel):
     lines: list[QuickBookingLine] = Field(min_length=1)
     scheduled_date: str = Field(pattern=r"^\d{4}-\d{2}-\d{2}$")
     service_time: str = Field(pattern=r"^([01]\d|2[0-3]):[0-5]\d$")
+    # Admin only — a manager always logs into his own center, so this is
+    # ignored for him; an admin has no center of his own and must pick one.
+    service_center_id: Optional[str] = Field(default=None, min_length=24, max_length=24)
     # Where it was done — ONE of: a saved address of this customer
     # (address_id), a new pinned/typed address (address), or just typed text
     # (address_line, the original form).

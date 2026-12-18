@@ -9,9 +9,10 @@ from fastapi import APIRouter, Depends, File, Query, UploadFile
 from motor.motor_asyncio import AsyncIOMotorDatabase
 
 from app.controllers.upload_controller import UploadController
-from app.core.dependencies import CurrentUser, get_db, require_admin
+from app.core.dependencies import CurrentUser, get_db
 from app.core.config import settings
 from app.core.exceptions import BadRequestException, NotFoundException
+from app.core.permissions import allow_section
 from app.core.responses import success
 from app.core.storage import record_photo_upload, save_photo_upload
 from app.schemas.whatsapp_campaign_schema import (
@@ -48,14 +49,14 @@ def _filter(
 
 
 @router.get("")
-async def list_campaigns(page: int = Query(1, ge=1, le=10_000), page_size: int = 20, admin: CurrentUser = Depends(require_admin), db: AsyncIOMotorDatabase = Depends(get_db)):
+async def list_campaigns(page: int = Query(1, ge=1, le=10_000), page_size: int = 20, admin: CurrentUser = Depends(allow_section("whatsapp", "view")), db: AsyncIOMotorDatabase = Depends(get_db)):
     return success(await svc.list_campaigns(db, page, page_size))
 
 
 @router.get("/audience")
 async def audience(
     page: int = Query(1, ge=1, le=10_000), page_size: int = 25, after: str | None = None, f: AudienceFilter = Depends(_filter),
-    admin: CurrentUser = Depends(require_admin), db: AsyncIOMotorDatabase = Depends(get_db),
+    admin: CurrentUser = Depends(allow_section("whatsapp", "view")), db: AsyncIOMotorDatabase = Depends(get_db),
 ):
     return success(await svc.list_audience(db, f, None, page, page_size, after))
 
@@ -63,7 +64,7 @@ async def audience(
 @router.post("/audience/selection")
 async def audience_page_with_selection(
     body: SelectionBody, page: int = Query(1, ge=1, le=10_000), page_size: int = 25, after: str | None = None,
-    admin: CurrentUser = Depends(require_admin), db: AsyncIOMotorDatabase = Depends(get_db),
+    admin: CurrentUser = Depends(allow_section("whatsapp", "view")), db: AsyncIOMotorDatabase = Depends(get_db),
 ):
     """One page of the filtered audience with each row's `selected` flag
     resolved against the selection, plus the selected / matching totals."""
@@ -74,13 +75,13 @@ async def audience_page_with_selection(
 
 
 @router.get("/template")
-async def template_status(admin: CurrentUser = Depends(require_admin), db: AsyncIOMotorDatabase = Depends(get_db)):
+async def template_status(admin: CurrentUser = Depends(allow_section("whatsapp", "view")), db: AsyncIOMotorDatabase = Depends(get_db)):
     """Is the festival template usable? Asks Meta for the latest review result first."""
     return success(await svc.refresh_template_state(db))
 
 
 @router.post("/template/submit")
-async def submit_template(admin: CurrentUser = Depends(require_admin), db: AsyncIOMotorDatabase = Depends(get_db)):
+async def submit_template(admin: CurrentUser = Depends(allow_section("whatsapp", "edit")), db: AsyncIOMotorDatabase = Depends(get_db)):
     """Submit the festival template to Meta (it mints its own sample-image handle)."""
     result = await svc.submit_template(db)
     await _audit(db).log_action(admin.id, admin.role, "SUBMIT_CAMPAIGN_TEMPLATE", "whatsapp", result.get("name"), {"status": result.get("status"), "submitted": result.get("submitted")})
@@ -88,7 +89,7 @@ async def submit_template(admin: CurrentUser = Depends(require_admin), db: Async
 
 
 @router.get("/templates")
-async def list_templates(refresh: bool = False, admin: CurrentUser = Depends(require_admin), db: AsyncIOMotorDatabase = Depends(get_db)):
+async def list_templates(refresh: bool = False, admin: CurrentUser = Depends(allow_section("whatsapp", "view")), db: AsyncIOMotorDatabase = Depends(get_db)):
     """The picture-header templates a campaign can use. `refresh` first asks Meta for the latest
     review results (at most about once every 20 seconds, so a button can't hammer Meta)."""
     if refresh and settings.WHATSAPP_PROVIDER == "meta_cloud":
@@ -99,7 +100,7 @@ async def list_templates(refresh: bool = False, admin: CurrentUser = Depends(req
 
 
 @router.post("/templates")
-async def create_template(body: TemplateCreate, admin: CurrentUser = Depends(require_admin), db: AsyncIOMotorDatabase = Depends(get_db)):
+async def create_template(body: TemplateCreate, admin: CurrentUser = Depends(allow_section("whatsapp", "edit")), db: AsyncIOMotorDatabase = Depends(get_db)):
     """Write a new template and send it to Meta. Nothing is pre-filled: the message is exactly what the admin typed."""
     view = await submit_campaign_template(db, admin.id, body.title, body.body, body.footer, body.examples)
     await _audit(db).log_action(admin.id, admin.role, "CREATE_CAMPAIGN_TEMPLATE", "whatsapp", view["name"], {"status": view["status"]})
@@ -107,7 +108,7 @@ async def create_template(body: TemplateCreate, admin: CurrentUser = Depends(req
 
 
 @router.post("/templates/{name}/hide")
-async def hide_template(name: str, admin: CurrentUser = Depends(require_admin), db: AsyncIOMotorDatabase = Depends(get_db)):
+async def hide_template(name: str, admin: CurrentUser = Depends(allow_section("whatsapp", "edit")), db: AsyncIOMotorDatabase = Depends(get_db)):
     """Take a template off the list (it stays on Meta; a rejected or old one just clutters the picker)."""
     res = await db.whatsapp_templates.update_one(
         {"name": name, "$or": [{"kind": "campaign"}, {"header_format": "IMAGE"}]}, {"$set": {"disabled": True}}
@@ -119,7 +120,7 @@ async def hide_template(name: str, admin: CurrentUser = Depends(require_admin), 
 
 
 @router.post("/image")
-async def upload_image(file: UploadFile = File(...), admin: CurrentUser = Depends(require_admin), db: AsyncIOMotorDatabase = Depends(get_db)):
+async def upload_image(file: UploadFile = File(...), admin: CurrentUser = Depends(allow_section("whatsapp", "edit")), db: AsyncIOMotorDatabase = Depends(get_db)):
     """The festival picture: JPEG or PNG, up to 5 MB, stored on the public
     image storage so Meta can fetch it."""
     if (file.content_type or "") not in ("image/jpeg", "image/png"):
@@ -144,45 +145,45 @@ async def upload_image(file: UploadFile = File(...), admin: CurrentUser = Depend
 
 
 @router.post("")
-async def create_campaign(body: CampaignCreate, admin: CurrentUser = Depends(require_admin), db: AsyncIOMotorDatabase = Depends(get_db)):
+async def create_campaign(body: CampaignCreate, admin: CurrentUser = Depends(allow_section("whatsapp", "edit")), db: AsyncIOMotorDatabase = Depends(get_db)):
     c = await svc.create_draft(db, admin, body.name, body.message, body.image_url, body.template_name, body.params)
     await _audit(db).log_action(admin.id, admin.role, "CREATE_CAMPAIGN", "whatsapp", str(c["_id"]), {"name": c["name"]})
     return success(svc._public(c), "Campaign saved")
 
 
 @router.get("/{campaign_id}")
-async def get_campaign(campaign_id: str, admin: CurrentUser = Depends(require_admin), db: AsyncIOMotorDatabase = Depends(get_db)):
+async def get_campaign(campaign_id: str, admin: CurrentUser = Depends(allow_section("whatsapp", "view")), db: AsyncIOMotorDatabase = Depends(get_db)):
     return success(await svc.progress(db, campaign_id))
 
 
 @router.put("/{campaign_id}")
-async def update_campaign(campaign_id: str, body: CampaignUpdate, admin: CurrentUser = Depends(require_admin), db: AsyncIOMotorDatabase = Depends(get_db)):
+async def update_campaign(campaign_id: str, body: CampaignUpdate, admin: CurrentUser = Depends(allow_section("whatsapp", "edit")), db: AsyncIOMotorDatabase = Depends(get_db)):
     c = await svc.update_draft(db, campaign_id, body.model_dump(exclude_none=True))
     await _audit(db).log_action(admin.id, admin.role, "UPDATE_CAMPAIGN", "whatsapp", campaign_id, {"fields": sorted(body.model_dump(exclude_none=True))})
     return success(svc._public(c), "Campaign saved")
 
 
 @router.delete("/{campaign_id}")
-async def delete_campaign(campaign_id: str, admin: CurrentUser = Depends(require_admin), db: AsyncIOMotorDatabase = Depends(get_db)):
+async def delete_campaign(campaign_id: str, admin: CurrentUser = Depends(allow_section("whatsapp", "edit")), db: AsyncIOMotorDatabase = Depends(get_db)):
     await svc.delete_draft(db, campaign_id)
     await _audit(db).log_action(admin.id, admin.role, "DELETE_CAMPAIGN", "whatsapp", campaign_id, {})
     return success(None, "Draft deleted")
 
 
 @router.post("/{campaign_id}/preview")
-async def preview(campaign_id: str, body: SelectionBody, admin: CurrentUser = Depends(require_admin), db: AsyncIOMotorDatabase = Depends(get_db)):
+async def preview(campaign_id: str, body: SelectionBody, admin: CurrentUser = Depends(allow_section("whatsapp", "view")), db: AsyncIOMotorDatabase = Depends(get_db)):
     return success(await svc.quote(db, await svc.get_campaign(db, campaign_id), body.selection))
 
 
 @router.post("/{campaign_id}/test")
-async def test_send(campaign_id: str, admin: CurrentUser = Depends(require_admin), db: AsyncIOMotorDatabase = Depends(get_db)):
+async def test_send(campaign_id: str, admin: CurrentUser = Depends(allow_section("whatsapp", "edit")), db: AsyncIOMotorDatabase = Depends(get_db)):
     result = await svc.send_test(db, admin, campaign_id)
     await _audit(db).log_action(admin.id, admin.role, "TEST_CAMPAIGN", "whatsapp", campaign_id, {})
     return success(result, "Test message sent to your number")
 
 
 @router.post("/{campaign_id}/send")
-async def send(campaign_id: str, body: SendBody, admin: CurrentUser = Depends(require_admin), db: AsyncIOMotorDatabase = Depends(get_db)):
+async def send(campaign_id: str, body: SendBody, admin: CurrentUser = Depends(allow_section("whatsapp", "edit")), db: AsyncIOMotorDatabase = Depends(get_db)):
     result = await svc.send_campaign(db, admin, campaign_id, body.selection, body.confirm_count)
     if not result.get("already_started"):
         await _audit(db).log_action(
@@ -193,7 +194,7 @@ async def send(campaign_id: str, body: SendBody, admin: CurrentUser = Depends(re
 
 
 @router.post("/{campaign_id}/retry")
-async def retry(campaign_id: str, admin: CurrentUser = Depends(require_admin), db: AsyncIOMotorDatabase = Depends(get_db)):
+async def retry(campaign_id: str, admin: CurrentUser = Depends(allow_section("whatsapp", "edit")), db: AsyncIOMotorDatabase = Depends(get_db)):
     """Try the held-back people again (at most twice each, a day apart, never numbers that are not on WhatsApp)."""
     result = await svc.retry_failed(db, campaign_id, admin)
     await _audit(db).log_action(admin.id, admin.role, "RETRY_CAMPAIGN", "whatsapp", campaign_id, {"requeued": result["requeued"]})
@@ -201,7 +202,7 @@ async def retry(campaign_id: str, admin: CurrentUser = Depends(require_admin), d
 
 
 @router.post("/{campaign_id}/cancel")
-async def cancel(campaign_id: str, admin: CurrentUser = Depends(require_admin), db: AsyncIOMotorDatabase = Depends(get_db)):
+async def cancel(campaign_id: str, admin: CurrentUser = Depends(allow_section("whatsapp", "edit")), db: AsyncIOMotorDatabase = Depends(get_db)):
     result = await svc.cancel_campaign(db, admin, campaign_id)
     if not result.get("already_finished"):
         await _audit(db).log_action(admin.id, admin.role, "CANCEL_CAMPAIGN", "whatsapp", campaign_id, {"counts": result["counts"]})
@@ -211,6 +212,6 @@ async def cancel(campaign_id: str, admin: CurrentUser = Depends(require_admin), 
 @router.get("/{campaign_id}/recipients")
 async def recipients(
     campaign_id: str, status: str | None = None, page: int = Query(1, ge=1, le=10_000), page_size: int = 50,
-    admin: CurrentUser = Depends(require_admin), db: AsyncIOMotorDatabase = Depends(get_db),
+    admin: CurrentUser = Depends(allow_section("whatsapp", "view")), db: AsyncIOMotorDatabase = Depends(get_db),
 ):
     return success(await svc.list_recipients(db, campaign_id, status, page, page_size))

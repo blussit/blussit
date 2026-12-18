@@ -35,6 +35,7 @@ per wa_id); processed message ids are recorded in whatsapp_message_dedup
 (unique index + TTL) because Meta redelivers webhooks on retry and a
 retried "Confirm" tap must not create a second booking.
 """
+import difflib
 import logging
 import random
 import re
@@ -105,7 +106,7 @@ _LIVE_STATUSES = ["awaiting_payment", "pending", "assigned", "captain_on_the_way
 
 # A new booking being built (vehicle type -> confirm). Free-text questions
 # asked here are answered and the same step is offered again, never lost.
-_DRAFT_STATES = {"q_city", "await_city", "q_type", "q_service", "q_plan", "q_extras_ask", "q_extras", "q_address", "await_location", "await_addr_pincode", "q_when", "confirm", "q_coupon"}
+_DRAFT_STATES = {"q_city", "await_city", "await_lead_city", "q_type", "q_service", "q_plan", "q_extras_ask", "q_extras", "q_address", "await_location", "await_addr_pincode", "q_when", "confirm", "q_coupon"}
 # Price-lookup taps (vehicle type -> service -> that price). Stateless: every id carries
 # its own context, so they work from any point of the chat.
 _PRICE_PREFIXES = ("pt:", "ps:", "pbook:", "ptypes")
@@ -511,6 +512,102 @@ class WhatsAppBotService:
             await self._route_staff_to_inbox(wa_id, phone, staff)
             return
         convo = await self._load_conversation(wa_id)
+
+        # The very first thing any chat is asked, before name, before the
+        # menu, before anything else — a CRM label for every lead (not
+        # gated on a second city existing yet, unlike the booking-time
+        # _ask_city below) so admin can filter/reach leads by city, and so
+        # pricing is right from the first screen once multiple cities sell.
+        # Both features reuse the same "city:" row-id shape, so a reply
+        # only ever belongs here when the booking-time picker (q_city /
+        # await_city) isn't the one that's actually open right now.
+        if kind == "reply" and str(value).startswith("city:") and convo.get("state") not in ("q_city", "await_city"):
+            await self._on_lead_city(wa_id, phone, profile_name, convo, str(value))
+            return
+        if convo.get("state") == "await_lead_city":
+            await self._on_lead_city_text(wa_id, phone, profile_name, convo, kind, value)
+            return
+        if not convo.get("city_asked"):
+            # An already-registered phone (booked on the website, never
+            # messaged us before) must still be linked to this conversation
+            # on this very first turn — otherwise the next message (e.g. a
+            # bare "cancel") would see no customer_id and be misread as a
+            # global reset instead of a real booking command. A genuinely
+            # new number stays unlinked (no name yet) exactly as before.
+            existing_id = await self._live_customer_id(wa_id, convo.get("customer_id"))
+            if not existing_id:
+                existing_id, _ = await self._ensure_customer(wa_id, profile_name)
+            if existing_id:
+                await self._set_state(wa_id, convo.get("state"), convo.get("data") or {}, customer_id=existing_id)
+            await self._send_lead_city_ask(wa_id, phone)
+            return
+
+        await self._dispatch(wa_id, phone, profile_name, convo, kind, value, message)
+
+    async def _send_lead_city_ask(self, wa_id: str, phone: str) -> None:
+        served = await served_cities(self.db)
+        rows = [{"id": f"city:{c}", "title": _short(c)} for c in served[:9]]
+        rows.append({"id": "city:other", "title": "My City Isn't Listed"})
+        await self.wa.send_list(phone, "Welcome to Blussit! 👋\nWhich city are you in? 📍", "Choose City", rows)
+        await self.conversations.update_one({"wa_id": wa_id}, {"$set": {"city_asked": True}, "$setOnInsert": {"wa_id": wa_id}}, upsert=True)
+
+    async def _on_lead_city(self, wa_id: str, phone: str, profile_name: str | None, convo: dict, value: str) -> None:
+        typed = value.split(":", 1)[1]
+        if typed == "change":
+            if convo.get("state") == "await_lead_city":
+                await self._set_state(wa_id, None, {})
+            await self._send_lead_city_ask(wa_id, phone)
+            return
+        if typed == "other":
+            await self.wa.send_text(phone, "Which city are you in?")
+            await self._set_state(wa_id, "await_lead_city", {})
+            return
+        served = await served_cities(self.db)
+        match = next((c for c in served if city_key(c) == city_key(typed)), None) or typed
+        await self.conversations.update_one({"wa_id": wa_id}, {"$set": {"city": match, "city_asked": True}}, upsert=True)
+        if convo.get("state") == "await_lead_city":
+            await self._set_state(wa_id, None, {})
+            convo = {**convo, "state": None, "data": {}}
+        # Picked a real city: carry straight on to booking — a brand-new
+        # number is asked its name next, an existing one sees the menu.
+        await self._dispatch(wa_id, phone, profile_name, convo, "text", "hi", {"type": "text", "text": {"body": "hi"}})
+
+    async def _on_lead_city_text(self, wa_id: str, phone: str, profile_name: str | None, convo: dict, kind: str, value) -> None:
+        """The typed answer to "Which city are you in?" after "My City Isn't
+        Listed": a served city (typos tolerated) carries on as if picked from
+        the list; anything else is saved as a coverage lead for admin."""
+        data = convo.get("data") or {}
+        name = " ".join(re.sub(r"[^\w\s.'&-]", " ", str(value) if kind == "text" else "").split())[:60]
+        if len(name) < 2 or not any(ch.isalpha() for ch in name):
+            if data.get("tries"):
+                await self._set_state(wa_id, None, {})
+                await self._send_lead_city_ask(wa_id, phone)
+            else:
+                await self.wa.send_text(phone, "Please type your city name, like Bhopal.")
+                await self._set_state(wa_id, "await_lead_city", {"tries": 1})
+            return
+        served = await served_cities(self.db)
+        keys = {city_key(c): c for c in served}
+        close = difflib.get_close_matches(city_key(name), list(keys), n=1, cutoff=0.8)
+        if close:
+            await self._on_lead_city(wa_id, phone, profile_name, convo, f"city:{keys[close[0]]}")
+            return
+        digits = "".join(ch for ch in str(phone) if ch.isdigit())[-10:]
+        city = name.title()
+        leads = self.db["coverage_leads"]
+        known = await leads.find_one({"phone": digits, "pincode": "", "is_deleted": {"$ne": True}}, {"city_area": 1})
+        if not known or city_key(known.get("city_area")) != city_key(city):
+            lead_name = profile_name or "WhatsApp customer"
+            await CoverageLeadService(self.db).capture(lead_name, digits, "", city, "Asked on WhatsApp")
+        await self.conversations.update_one({"wa_id": wa_id}, {"$set": {"lead_city": city, "city_asked": True}}, upsert=True)
+        await self._set_state(wa_id, None, {})
+        await self.wa.send_buttons(
+            phone,
+            f"We're not in {_short(city, 40)} yet — but we're coming soon! 🎉 We'll message you the day we launch.",
+            [{"id": "city:change", "title": "Choose Another City"}],
+        )
+
+    async def _dispatch(self, wa_id: str, phone: str, profile_name: str | None, convo: dict, kind: str, value, message: dict) -> None:
         text_lower = " ".join(value.lower().split()) if kind == "text" else ""
 
         # Marketing opt-in/out by keyword ("STOP" also resets the chat below).

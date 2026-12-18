@@ -4,12 +4,15 @@ import seoConfig from "../../seo/pages.json";
 // Google picks sitelinks (the extra links shown under the main search result) itself, from site
 // structure and real click data — nothing here can force an exact set, but a clear
 // SiteNavigationElement list is the documented signal for which internal pages it should treat as
-// the site's main sections. Deliberately just the two pillars: every wash service now lives in
-// the home page's own Services section (no separate page per service to list), and Products is
-// the one other thing this business sells.
+// the site's main sections. Deep Cleaning and Rubbing & Polishing are real cards in the home
+// page's own Services section (ServicesShowcase.tsx gives them #deep-cleaning/#rubbing-polishing
+// anchors whenever a matching service is live) — same-page anchors, never separate pages, and a
+// weaker signal to Google than a standalone URL, so it may still choose not to show them.
 const HOME_NAV = [
   { name: "Services", path: "/#services" },
   { name: "Products", path: "/products" },
+  { name: "Rubbing & Polishing", path: "/#rubbing-polishing" },
+  { name: "Deep Cleaning", path: "/#deep-cleaning" },
 ];
 
 /** Home page only: ties the brand name to the domain (Organization) and offers the handful of

@@ -326,7 +326,7 @@ async def test_cancel_shows_the_charge_before_and_the_wallet_line_after(db, clea
 async def test_a_chat_linked_to_an_account_with_another_number_books_nothing_for_it(db, clean):
     s = await _rig(db, clean)
     stranger = f"9199{next(_n):08d}"[:12]
-    await db.whatsapp_conversations.insert_one({"wa_id": stranger, "customer_id": s["cu"]["id"], "state": "menu", "data": {}, "updated_at": __import__("datetime").datetime.now(__import__("datetime").timezone.utc)})
+    await db.whatsapp_conversations.insert_one({"wa_id": stranger, "customer_id": s["cu"]["id"], "state": "menu", "data": {}, "city_asked": True, "updated_at": __import__("datetime").datetime.now(__import__("datetime").timezone.utc)})
     await s["bot"].handle_webhook(wa_payload(stranger, text="hi"))
     convo = await db.whatsapp_conversations.find_one({"wa_id": stranger})
     assert convo.get("customer_id") != s["cu"]["id"]

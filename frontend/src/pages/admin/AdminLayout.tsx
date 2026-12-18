@@ -10,6 +10,7 @@ import {
   CalendarOff,
   CalendarX2,
   Car,
+  CheckCircle2,
   ClipboardList,
   CreditCard,
   FileClock,
@@ -36,6 +37,9 @@ import { DashboardShell, type NavEntry, type NavGroup, type NavItem } from "../.
 import { CustomerLookup } from "../../components/shared/CustomerLookup";
 import { useSocietyEnabled } from "../../hooks/useFeatures";
 import { WorkspaceSwitch } from "../../components/admin/WorkspaceSwitch";
+import { AdminAccessGate } from "../../components/admin/AdminAccessGate";
+import { useAuth } from "../../context/AuthContext";
+import { canAccess, filterNavForUser, hasWorkspace, supervisorHome } from "../../lib/adminAccess";
 
 // Dashboard, WhatsApp and Bookings stay on top as plain links; everything else
 // sits in a collapsible group (every page appears exactly once).
@@ -43,6 +47,7 @@ const dashboard: NavItem = { label: "Dashboard", to: "/admin", icon: LayoutDashb
 const whatsapp: NavItem = { label: "WhatsApp", to: "/admin/whatsapp", icon: MessageCircle };
 const bookings: NavItem = { label: "Bookings", to: "/admin/bookings", icon: ListChecks };
 const newBooking: NavItem = { label: "New Booking", to: "/admin/new-booking", icon: CalendarPlus };
+const logJob: NavItem = { label: "Log A Done Job", to: "/admin/log-job", icon: CheckCircle2 };
 const contactMessages: NavItem = { label: "Contact Messages", to: "/admin/contact-messages", icon: Mail };
 const planRequests: NavItem = { label: "Custom Plan Requests", to: "/admin/plan-enquiries", icon: ClipboardList };
 const coverageRequests: NavItem = { label: "Coverage Requests", to: "/admin/coverage-requests", icon: MapPin };
@@ -54,6 +59,7 @@ const groups: NavGroup[] = [
     label: "Plans & Societies",
     icon: CreditCard,
     children: [
+      { label: "Build A Plan", to: "/admin/build-plan", icon: Layers },
       { label: "Purchased Plans", to: "/admin/purchased-plans", icon: CreditCard },
       { label: "Custom Plans", to: "/admin/custom-plans", icon: Layers },
       { label: "Societies", to: "/admin/societies", icon: Building },
@@ -124,6 +130,8 @@ const withMarkers = (group: NavGroup, markers: Record<string, Partial<NavItem>>)
 });
 
 export default function AdminLayout() {
+  const { user } = useAuth();
+  const isAdmin = user?.role === "admin";
   // Paused while the tab is hidden (react-query default); the server
   // answers it from a 15 s shared cache, and marking a chat read
   // invalidates it directly.
@@ -131,6 +139,7 @@ export default function AdminLayout() {
     queryKey: ["wa-badge"],
     queryFn: whatsappCrmApi.badge,
     refetchInterval: 30000,
+    enabled: canAccess(user, "whatsapp"),
   });
   // New (unseen) contact messages / custom-plan requests / coverage requests:
   // a red dot on the link and on its group. Refetched on focus and on a live
@@ -140,6 +149,7 @@ export default function AdminLayout() {
     queryFn: adminInboxApi.badges,
     refetchInterval: 30000,
     refetchOnWindowFocus: true,
+    enabled: isAdmin, // admin-only endpoint
   });
   const markers: Record<string, Partial<NavItem>> = {
     [contactMessages.to]: { dot: (inbox?.contact_messages || 0) > 0 },
@@ -149,15 +159,25 @@ export default function AdminLayout() {
   };
   // Society menus come back only while the Society Features switch is on.
   const societyOn = useSocietyEnabled();
-  const items: NavEntry[] = [
+  const all: NavEntry[] = [
     dashboard,
     { ...whatsapp, badge: waBadge?.unread_conversations || 0 },
-    bookings, newBooking,
+    bookings, newBooking, logJob,
     ...groups.map((g) => withMarkers({ ...g, children: g.children.filter((c) => societyOn || !SOCIETY_PATHS.includes(c.to)) }, markers)),
   ];
+  // A supervisor sees only what their sections cover (the backend is the real gate).
+  // New Booking / Log A Done Job book through manager-or-admin endpoints, so they stay off a supervisor's menu.
+  const items: NavEntry[] = isAdmin
+    ? all
+    : all
+        .map((e) => ("children" in e ? { ...e, children: filterNavForUser(user, e.children) } : e))
+        .filter((e) => ("children" in e ? e.children.length > 0 : filterNavForUser(user, [e]).length > 0));
+  const firstPage = supervisorHome(user, "bookings") ?? (hasWorkspace(user, "shop") ? "/admin/shop" : "/admin/profile");
   return (
-    <DashboardShell navItems={items} portalLabel="Super Admin" headerRight={<CustomerLookup />} workspaceSwitch={<WorkspaceSwitch current="bookings" />}>
-      <Outlet />
+    <DashboardShell navItems={items} portalLabel={isAdmin ? "Super Admin" : "Supervisor"} headerRight={isAdmin ? <CustomerLookup /> : undefined} workspaceSwitch={<WorkspaceSwitch current="bookings" />}>
+      <AdminAccessGate home={firstPage} front="/admin">
+        <Outlet />
+      </AdminAccessGate>
     </DashboardShell>
   );
 }

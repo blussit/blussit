@@ -11,11 +11,18 @@ from fastapi.responses import Response
 from motor.motor_asyncio import AsyncIOMotorDatabase
 
 from app.core.dependencies import CurrentUser, get_db, require_admin
+from app.core.permissions import allow_section
 from app.core.responses import paginated, success
 from app.schemas.finance_schema import FinanceEntryCreate, FinanceEntryUpdate, FinanceVoidRequest
 from app.services.finance_service import FinanceService
 
+# Kept registered (now with zero routes) in case anything else imports it;
+# every route below moved to finance_section_router, which allows a
+# "finance" supervisor in too — a router-level blanket dependency can't be
+# bypassed per-route (same reasoning as shop_routes.shop_section_router /
+# whatsapp_crm_routes.whatsapp_section_router).
 router = APIRouter(prefix="/admin/finance", tags=["Finance"], dependencies=[Depends(require_admin)])
+finance_section_router = APIRouter(prefix="/admin/finance", tags=["Finance"])
 
 _DAY = r"^\d{4}-\d{2}-\d{2}$"
 
@@ -37,7 +44,7 @@ def _filters(
     }
 
 
-@router.get("/entries")
+@finance_section_router.get("/entries", dependencies=[Depends(allow_section("finance", "view"))])
 async def list_entries(
     filters: dict = Depends(_filters),
     page: int = Query(1, ge=1, le=10_000),
@@ -48,8 +55,8 @@ async def list_entries(
     return paginated(items, page, page_size, total)
 
 
-@router.get("/entries.csv")
-async def export_entries(filters: dict = Depends(_filters), current_user: CurrentUser = Depends(require_admin), db: AsyncIOMotorDatabase = Depends(get_db)):
+@finance_section_router.get("/entries.csv")
+async def export_entries(filters: dict = Depends(_filters), current_user: CurrentUser = Depends(allow_section("finance", "view")), db: AsyncIOMotorDatabase = Depends(get_db)):
     body = await FinanceService(db).export_csv(current_user.id, current_user.role, **filters)
     return Response(
         content=body, media_type="text/csv; charset=utf-8",
@@ -57,22 +64,22 @@ async def export_entries(filters: dict = Depends(_filters), current_user: Curren
     )
 
 
-@router.post("/entries")
-async def create_entry(payload: FinanceEntryCreate, current_user: CurrentUser = Depends(require_admin), db: AsyncIOMotorDatabase = Depends(get_db)):
+@finance_section_router.post("/entries")
+async def create_entry(payload: FinanceEntryCreate, current_user: CurrentUser = Depends(allow_section("finance", "edit")), db: AsyncIOMotorDatabase = Depends(get_db)):
     return success(await FinanceService(db).create(payload, current_user.id, current_user.role), "Entry added")
 
 
-@router.patch("/entries/{entry_id}")
-async def update_entry(entry_id: str, payload: FinanceEntryUpdate, current_user: CurrentUser = Depends(require_admin), db: AsyncIOMotorDatabase = Depends(get_db)):
+@finance_section_router.patch("/entries/{entry_id}")
+async def update_entry(entry_id: str, payload: FinanceEntryUpdate, current_user: CurrentUser = Depends(allow_section("finance", "edit")), db: AsyncIOMotorDatabase = Depends(get_db)):
     return success(await FinanceService(db).update(entry_id, payload, current_user.id, current_user.role), "Entry updated")
 
 
-@router.post("/entries/{entry_id}/void")
-async def void_entry(entry_id: str, payload: FinanceVoidRequest, current_user: CurrentUser = Depends(require_admin), db: AsyncIOMotorDatabase = Depends(get_db)):
+@finance_section_router.post("/entries/{entry_id}/void")
+async def void_entry(entry_id: str, payload: FinanceVoidRequest, current_user: CurrentUser = Depends(allow_section("finance", "edit")), db: AsyncIOMotorDatabase = Depends(get_db)):
     return success(await FinanceService(db).void(entry_id, payload.reason, current_user.id, current_user.role), "Entry voided")
 
 
-@router.get("/summary")
+@finance_section_router.get("/summary", dependencies=[Depends(allow_section("finance", "view"))])
 async def summary(
     date_from: str | None = Query(None, alias="from", pattern=_DAY),
     date_to: str | None = Query(None, alias="to", pattern=_DAY),
@@ -81,6 +88,6 @@ async def summary(
     return success(await FinanceService(db).summary(date_from, date_to))
 
 
-@router.get("/categories")
+@finance_section_router.get("/categories", dependencies=[Depends(allow_section("finance", "view"))])
 async def categories(db: AsyncIOMotorDatabase = Depends(get_db)):
     return success(await FinanceService(db).categories())

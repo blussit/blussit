@@ -23,7 +23,6 @@ import {
   istDay,
   istHour,
   mapsUrl,
-  needsManager,
   pickNext,
   stepOf,
   useCarTypes,
@@ -154,8 +153,7 @@ export default function CaptainTodayPage() {
   const remaining = jobs.filter((j) => j.scheduled_date.slice(0, 10) <= todayKey).length;
   const completed = (recent.data?.data ?? []).filter((j) => istDay(j.completed_at) === todayKey).length;
   const next = pickNext(jobs);
-  const stuck = jobs.filter((j) => needsManager(j)).length;
-  const later = next ? toSlabs(jobs).filter((s) => s.key !== next.key && !needsManager(currentCar(s))).length : 0;
+  const later = next ? toSlabs(jobs).filter((s) => s.key !== next.key).length : 0;
 
   const hour = istHour();
   const hello = hour < 12 ? t("captain.v2.goodMorning") : hour < 17 ? t("captain.v2.goodAfternoon") : t("captain.v2.goodEvening");
@@ -233,13 +231,6 @@ export default function CaptainTodayPage() {
         />
       ) : next ? (
         <NextBookingCard slab={next} />
-      ) : stuck > 0 ? (
-        // Every job left is waiting on the manager (e.g. its window was
-        // missed) — "No jobs" beside "N remaining" would contradict itself.
-        <Panel className="px-4 py-8 text-center">
-          <p className="text-[15px] font-bold text-[#0E1A33]">{t("captain.v2.allWaiting")}</p>
-          <p className="mt-1 text-sm text-[#5F6878]">{t("captain.v2.allWaitingSub")}</p>
-        </Panel>
       ) : (
         <Panel className="px-4 py-8 text-center">
           <p className="text-[15px] font-bold text-[#0E1A33]">{t("captain.v2.noJobs")}</p>
@@ -250,11 +241,6 @@ export default function CaptainTodayPage() {
       {later > 0 && (
         <Link to="/captain/jobs" className="flex min-h-[52px] items-center justify-between rounded-[16px] border border-[#E4E9F1] px-4 text-[15px] font-semibold text-[#0E1A33]">
           {t("captain.v2.moreJobs").replace("{n}", String(later))} <ChevronRight className="h-5 w-5 text-[#A3AAB6]" />
-        </Link>
-      )}
-      {stuck > 0 && (
-        <Link to="/captain/jobs" className="block">
-          <Notice tone="gray">{t("captain.v2.waitingManager").replace("{n}", String(stuck))}</Notice>
         </Link>
       )}
 

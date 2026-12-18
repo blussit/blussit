@@ -16,8 +16,8 @@ Disallow: /login
 Disallow: /forgot-password
 # Per-society signup links — private to each society.
 Disallow: /society/
-# Build files behind the clean URLs (/services is served from
-# /_pages/services.html) — only the clean URLs should be indexed.
+# Build files behind the clean URLs (/products is served from
+# /_pages/products.html) — only the clean URLs should be indexed.
 Disallow: /_pages/
 Disallow: /spa.html
 

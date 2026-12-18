@@ -25,6 +25,8 @@ import { bookingServiceLabel, toSlabs, type BookingSlab } from "../../lib/bookin
 import { vehicleLabel } from "../../lib/constants";
 import { bookingCarAndService, toTitle } from "../../lib/titleCase";
 import type { Booking } from "../../types";
+import { useAuth } from "../../context/AuthContext";
+import SupervisorBookingsView from "../../components/admin/SupervisorBookingsView";
 
 /**
  * Section 10/11 of the BLUSSIT UX update — admin never sees every booking
@@ -34,6 +36,13 @@ import type { Booking } from "../../types";
  * BookingDetailDrawer) open.
  */
 export default function AdminBookingsPage() {
+  const { user } = useAuth();
+  // The center-by-center queue below runs on manager-only endpoints; a supervisor gets a plain list instead.
+  if (user?.role === "supervisor") return <SupervisorBookingsView />;
+  return <AdminBookingsPageInner />;
+}
+
+function AdminBookingsPageInner() {
   const [selectedCenterId, setSelectedCenterId] = useState<string | null>(null);
   const [showRecycleBin, setShowRecycleBin] = useState(false);
 

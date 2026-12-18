@@ -1,7 +1,11 @@
 import { Outlet } from "react-router-dom";
 import { Boxes, FolderTree, Image, Layers, LayoutDashboard, Package, Percent, Receipt, Settings, ShoppingCart, Star, Tags, Ticket } from "lucide-react";
-import { DashboardShell, type NavEntry } from "../../../components/layout/DashboardShell";
+import { DashboardShell, type NavEntry, type NavItem } from "../../../components/layout/DashboardShell";
 import { WorkspaceSwitch } from "../../../components/admin/WorkspaceSwitch";
+import { ShopLiveBar } from "../../../components/admin/shop/ShopLiveBar";
+import { AdminAccessGate } from "../../../components/admin/AdminAccessGate";
+import { useAuth } from "../../../context/AuthContext";
+import { filterNavForUser, supervisorHome } from "../../../lib/adminAccess";
 
 // The Shop workspace: its own sidebar, its own pages. Nothing here touches bookings.
 const items: NavEntry[] = [
@@ -21,9 +25,15 @@ const items: NavEntry[] = [
 ];
 
 export default function AdminShopLayout() {
+  const { user } = useAuth();
+  // A supervisor sees only the shop pages their sections cover (orders, products, stock, categories).
+  const visible = filterNavForUser(user, items as NavItem[]);
   return (
-    <DashboardShell navItems={items} portalLabel="Super Admin · Shop" workspaceSwitch={<WorkspaceSwitch current="shop" />}>
+    <DashboardShell navItems={visible} portalLabel={user?.role === "supervisor" ? "Supervisor · Shop" : "Super Admin · Shop"} workspaceSwitch={<WorkspaceSwitch current="shop" />}>
+      <AdminAccessGate home={supervisorHome(user, "shop") ?? supervisorHome(user, "bookings") ?? "/admin/profile"} front="/admin/shop">
+        <ShopLiveBar />
       <Outlet />
+      </AdminAccessGate>
     </DashboardShell>
   );
 }

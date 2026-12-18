@@ -66,7 +66,7 @@ from app.models.enums import CustomerWalletEntryKind, NotificationType, Subscrip
 from app.utils.money import round_rupees, split_whole_rupees
 from app.utils.text import normalize_plate
 from app.utils.timezone import day_label, from_stored, now_ist
-from app.services.city_pricing import primary_listed
+from app.services.city_pricing import center_city, localized, offered_in, primary_listed
 
 logger = logging.getLogger(__name__)
 
@@ -184,14 +184,29 @@ class CustomPlanService:
         rows = await self.db.vehicle_types.find({"is_deleted": {"$ne": True}}, {"name": 1, "is_active": 1}).to_list(length=200)
         return {str(r["_id"]): r for r in rows}
 
+    async def city_of_center(self, center_id: str | None) -> str:
+        """The city a cart is priced in: the city of the center doing the job
+        ("" = primary prices, for a cart with no center yet)."""
+        if not center_id or not ObjectId.is_valid(center_id):
+            return ""
+        return center_city(await self.db.service_centers.find_one({"_id": ObjectId(center_id)}, {"location.city": 1}))
+
     async def _price(
         self, cars, discount_amount: int, actor_role: str, customer_id: str | None, *, resolve: bool, saved_cars: bool = True,
+        city: str = "", percent: int | None = None,
     ) -> dict:
         """The cart priced exactly as it will be charged. `resolve`: find or
         save each plate on the customer's account (create / revise); the
         preview only looks the plate up (same refusals, nothing saved).
         `saved_cars`: the customer is known to the actor's center, so their
-        saved cars (`vehicle_id`) may be named."""
+        saved cars (`vehicle_id`) may be named.
+
+        `city`: whose prices apply — the city of the cart's service center
+        (city_pricing: a service not offered there is refused, one with its
+        own sheet is priced from it). "" = primary prices.
+        `percent`: the plan builder's tier discount — a whole-rupee share of
+        the subtotal instead of a manager's rupee `discount_amount` (a
+        system rule, so no manager cap applies)."""
         from app.services.payment_service import manual_plan_discount
         from app.services.subscription_service import service_price_for_type
 
@@ -235,7 +250,13 @@ class CustomPlanService:
             items = []
             for item in car.items:
                 service = services.get(item.service_id)
-                if not service or not service.get("is_active", True) or service.get("is_addon") or not primary_listed(service):
+                if not service or not service.get("is_active", True) or service.get("is_addon"):
+                    raise BadRequestException("Only active main services can go on a custom plan (add-ons are paid at the booking).")
+                if city:
+                    if not offered_in(service, city):
+                        raise BadRequestException(f"{service.get('name')} isn't offered in {city} yet.")
+                    service = localized(service, city)
+                elif not primary_listed(service):
                     raise BadRequestException("Only active main services can go on a custom plan (add-ons are paid at the booking).")
                 offered = service.get("vehicle_types") or []
                 if offered and vehicle_type not in offered:
@@ -244,6 +265,7 @@ class CustomPlanService:
                 items.append({
                     "service_id": item.service_id, "service_name": service.get("name"), "count": int(item.count),
                     "unit_price": unit, "line_total": round(unit * int(item.count), 2),
+                    "online_only": bool(service.get("prepaid_only")),
                 })
             priced.append({
                 "vehicle_id": str(vehicle["_id"]) if vehicle else None,
@@ -255,7 +277,10 @@ class CustomPlanService:
                 "price": round(sum(i["line_total"] for i in items), 2),
             })
         subtotal = round(sum(c["price"] for c in priced), 2)
-        discount = int(round_rupees(manual_plan_discount(discount_amount, subtotal, actor_role))) if discount_amount else 0
+        if percent is not None:
+            discount = int(round_rupees(subtotal * int(percent) / 100)) if percent else 0
+        else:
+            discount = int(round_rupees(manual_plan_discount(discount_amount, subtotal, actor_role))) if discount_amount else 0
         shares = split_whole_rupees(discount, [c["price"] for c in priced], [c["price"] for c in priced]) if discount else [0] * len(priced)
         for car, share in zip(priced, shares):
             car["discount_share"] = int(share)
@@ -263,6 +288,7 @@ class CustomPlanService:
         return {
             "cars": priced, "subtotal": subtotal, "discount_amount": discount,
             "total_amount": round(subtotal - discount, 2), "period_days": PERIOD_DAYS,
+            "service_city": city or None, "discount_percent": percent,
         }
 
     async def preview(self, payload, *, actor_role: str, actor_center_id: str | None) -> dict:
@@ -275,7 +301,9 @@ class CustomPlanService:
             return await self._preview_renewal(payload, actor_role=actor_role, actor_center_id=actor_center_id)
         customer, saved_cars = await self._customer_for(payload, actor_role, actor_center_id, create=False)
         customer_id = str(customer["_id"]) if customer else None
-        priced = await self._price(payload.cars, payload.discount_amount, actor_role, customer_id, resolve=False, saved_cars=saved_cars)
+        # Whose prices: a manager's own center's city; an admin names the center.
+        city = await self.city_of_center(actor_center_id if actor_role == "manager" else getattr(payload, "service_center_id", None))
+        priced = await self._price(payload.cars, payload.discount_amount, actor_role, customer_id, resolve=False, saved_cars=saved_cars, city=city)
         if customer_id:
             await self._refuse_cars_on_live_pass(customer_id, priced["cars"])
         return priced
@@ -298,7 +326,10 @@ class CustomPlanService:
         customer_id = cart["customer_id"]
         if payload.customer_id and payload.customer_id != customer_id:
             raise BadRequestException("This renewal is for the plan's own customer.")
-        priced = await self._price(payload.cars, payload.discount_amount, actor_role, customer_id, resolve=False)
+        priced = await self._price(
+            payload.cars, payload.discount_amount, actor_role, customer_id, resolve=False,
+            city=await self.city_of_center(cart.get("service_center_id")),
+        )
         cars = [{**c, "renews_subscription_id": links.get(c.get("vehicle_id") or "")} for c in priced["cars"]]
         await self._refuse_cars_on_live_pass(customer_id, cars, cart_id=cart_id)
         return priced
@@ -372,8 +403,23 @@ class CustomPlanService:
             raise BadRequestException("Pick a valid service center for this plan.")
         customer, saved_cars = await self._customer_for(payload, actor_role, actor_center_id)
         customer_id = str(customer["_id"])
-        priced = await self._price(payload.cars, payload.discount_amount, actor_role, customer_id, resolve=True, saved_cars=saved_cars)
+        priced = await self._price(
+            payload.cars, payload.discount_amount, actor_role, customer_id, resolve=True, saved_cars=saved_cars,
+            city=await self.city_of_center(center_id),
+        )
         await self._refuse_cars_on_live_pass(customer_id, priced["cars"])
+        return await self.view(await self.save_priced_cart(
+            customer_id, center_id, priced, actor_id=actor_id, actor_role=actor_role, note=payload.note,
+        ))
+
+    async def save_priced_cart(
+        self, customer_id: str, center_id: str, priced: dict, *, actor_id: str, actor_role: str, note: str | None = None,
+        extra: dict | None = None,
+    ) -> dict:
+        """Saves an already-priced cart as a DRAFT (the one place a cart is
+        inserted for a customer: staff create and the plan builder both come
+        here) and returns the stored document. `extra` = fields stamped on
+        the cart itself (the builder's city and discount percent)."""
         now = now_ist()
         doc = {
             "customer_id": customer_id,
@@ -384,17 +430,18 @@ class CustomPlanService:
             "revision": 1,
             **priced,
             "cars": [{**c, "status": "pending", "subscription_id": None} for c in priced["cars"]],
-            "note": (payload.note or "").strip() or None,
+            "note": (note or "").strip() or None,
             "link_order_ids": [],
             "payment": None,
             "created_at": now,
             "updated_at": now,
             "is_deleted": False,
+            **(extra or {}),
         }
         result = await self.carts.insert_one(doc)
         created = await self.carts.find_one({"_id": result.inserted_id})
         await self._ping(created)
-        return await self.view(created)
+        return created
 
     async def get(self, cart_id: str) -> dict:
         cart = await self.carts.find_one({"_id": ObjectId(cart_id), "is_deleted": {"$ne": True}}) if ObjectId.is_valid(cart_id or "") else None
@@ -414,7 +461,10 @@ class CustomPlanService:
         activate this cart — it is parked for a refund)."""
         cart = await self.for_actor(cart_id, actor_role, actor_center_id)
         self._ensure_open(cart)
-        priced = await self._price(payload.cars, payload.discount_amount, actor_role, cart["customer_id"], resolve=True)
+        priced = await self._price(
+            payload.cars, payload.discount_amount, actor_role, cart["customer_id"], resolve=True,
+            city=await self.city_of_center(cart.get("service_center_id")),
+        )
         links = await self._renewal_links(cart.get("renewal_of"))
         new_cars = [{**c, "status": "pending", "subscription_id": None, "renews_subscription_id": links.get(c.get("vehicle_id") or "")}
                     for c in priced["cars"]]
@@ -510,7 +560,10 @@ class CustomPlanService:
             ]
             if not car_inputs:
                 raise BadRequestException("No car on this plan can be renewed as it is — list the cars to renew.")
-        priced = await self._price(car_inputs, payload.discount_amount or 0, actor_role, old["customer_id"], resolve=True)
+        priced = await self._price(
+            car_inputs, payload.discount_amount or 0, actor_role, old["customer_id"], resolve=True,
+            city=await self.city_of_center(old.get("service_center_id")),
+        )
         new_id = ObjectId()
         cars = [{**c, "status": "pending", "subscription_id": None, "renews_subscription_id": links.get(c.get("vehicle_id") or "")}
                 for c in priced["cars"]]
@@ -1097,6 +1150,13 @@ class CustomPlanService:
             "plan_kind": CUSTOM_PLAN_TYPE,
             "custom_plan_id": str(cart["_id"]),
             "custom_plan_revision": int(cart.get("revision") or 1),
+            # The city this plan was priced in (redeemable only there — a
+            # pass without it is legacy and works anywhere) and the price
+            # locked at purchase: each service's per-wash price and the
+            # builder's discount percent.
+            "service_city": cart.get("service_city") or None,
+            "discount_percent": cart.get("discount_percent"),
+            "unit_prices": {str(i["service_id"]): float(i.get("unit_price") or 0) for i in car.get("items") or []},
             "assigned_by": cart.get("created_by"),
             "granted_by": actor_id,
             "cash_collected_by": actor_id if method == "cash" else None,
@@ -1371,6 +1431,9 @@ class CustomPlanService:
                 "customer_name": holder.get("full_name"),
                 "customer_phone": holder.get("phone"),
                 "service_center_id": cart.get("service_center_id"),
+                "service_city": cart.get("service_city"),
+                "discount_percent": cart.get("discount_percent"),
+                "source": cart.get("source"),
                 "plan_name": TEMPLATE_PLAN_NAME,
                 "status": cart.get("status"),
                 "revision": int(cart.get("revision") or 1),

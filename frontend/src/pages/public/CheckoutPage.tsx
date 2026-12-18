@@ -251,6 +251,7 @@ export default function CheckoutPage() {
           <div className="space-y-4 md:sticky md:top-20">
             {q ? <PriceDetails q={q} count={count} working={isFetching} /> : !quoteError && <PriceDetailsSkeleton />}
             {isCustomer && <button type="button" onClick={act} disabled={disabled} className="shop-gold hidden min-h-[52px] w-full items-center justify-center rounded-xl text-[16px] font-bold disabled:opacity-60 md:flex" style={{ color: NAVY }}>{label}</button>}
+            <p className="mt-2 text-center text-[12.5px] text-[#5F6878]">By Placing This Order You Agree To The <Link to="/terms#shop-products" className="font-semibold underline underline-offset-2">Shop Product Terms</Link></p>
             {isCustomer && blocked && <p className="hidden text-[13px] text-[#B42318] md:block">{blocked}</p>}
             {settings?.returns_note && <p className="text-[12.5px]" style={{ color: MUTED }}>{settings.returns_note}</p>}
             <p className="text-center text-[13px] font-semibold" style={{ color: MUTED }}>We Deliver Love With Care ❤️</p>

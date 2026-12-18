@@ -3,7 +3,7 @@ import { ChevronRight } from "lucide-react";
 import { formatDay, formatTime12 } from "../../lib/date";
 import { useCaptainTranslation } from "../../context/i18n/CaptainI18nContext";
 import type { BookingSlab } from "../../lib/bookingGroups";
-import { blockedByFlag, clock, currentCar, needsManager, paymentOf, rupees, stepOf, useCarTypes, visitCarService } from "./jobState";
+import { blockedByFlag, clock, currentCar, paymentOf, rupees, stepOf, useCarTypes, visitCarService } from "./jobState";
 import { Pill } from "./ui";
 
 /** One row in the Jobs tab — a multi-car visit is ONE row. */
@@ -16,7 +16,7 @@ export function JobListItem({ slab }: { slab: BookingSlab }) {
   const done = step === "done";
   const types = useCarTypes(slab.bookings);
 
-  const status = needsManager(car) || blockedByFlag(car)
+  const status = blockedByFlag(car)
     ? { tone: "amber" as const, text: t("captain.v2.status.manager") }
     : {
         start: { tone: "blue" as const, text: t("captain.v2.status.toStart") },

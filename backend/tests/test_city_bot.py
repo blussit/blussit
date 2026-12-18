@@ -4,7 +4,7 @@ from bson import ObjectId
 
 from app.services.whatsapp_bot_service import WhatsAppBotService
 from tests.factories import make_service_center
-from tests.test_whatsapp_bot import _register_wa_cleanup, last_out, rig, wa_payload  # noqa: F401  (rig is a fixture)
+from tests.test_whatsapp_bot import _register_wa_cleanup, last_out, rig, skip_city_ask, wa_payload  # noqa: F401  (rig is a fixture)
 
 pytestmark = pytest.mark.asyncio
 
@@ -26,6 +26,7 @@ async def two_cities(rig, db, cleanup):
 
 
 async def _customer(bot, db, cleanup):
+    await skip_city_ask(db, WA)
     await bot.handle_webhook(wa_payload(WA, text="hi", name="Meena Jain"))
     await bot.handle_webhook(wa_payload(WA, text="Meena Jain"))
     user = await db.users.find_one({"phone": PHONE})

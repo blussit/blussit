@@ -68,6 +68,11 @@ export interface CustomPlanCart {
   id: string;
   /** The center that sold it — its slots are the ones offered. */
   service_center_id?: string | null;
+  /** The city it was priced in (a plan built by the customer redeems only there). */
+  service_city?: string | null;
+  discount_percent?: number | null;
+  /** "plan_builder" = the customer built it themselves. */
+  source?: string | null;
   plan_name?: string | null;
   status: CustomPlanStatus | string;
   revision: number;
@@ -96,7 +101,11 @@ export interface CustomPlanCart {
 }
 
 export const customPlansMeApi = {
-  my: () => apiClient.get<ApiSuccess<CustomPlanCart[]>>("/subscriptions/custom-plans/my").then((r) => r.data.data),
+  // A plan the customer started building and never paid for bought nothing — it isn't listed.
+  my: () =>
+    apiClient
+      .get<ApiSuccess<CustomPlanCart[]>>("/subscriptions/custom-plans/my")
+      .then((r) => r.data.data.filter((c) => !(c.source === "plan_builder" && c.status === "awaiting_payment"))),
 };
 
 export const MY_CUSTOM_PLANS_QUERY_KEY = ["my-custom-plans"] as const;

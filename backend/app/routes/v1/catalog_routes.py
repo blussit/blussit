@@ -5,6 +5,7 @@ from motor.motor_asyncio import AsyncIOMotorDatabase
 
 from app.controllers.upload_controller import UploadController
 from app.controllers.catalog_controller import CategoryController, ComboOfferController, IncludeItemController, ServiceController
+from app.core.permissions import allow_section
 from app.core.dependencies import (
     CurrentUser,
     PaginationParams,
@@ -12,7 +13,6 @@ from app.core.dependencies import (
     get_current_user,
     get_db,
     is_catalogue_editor,
-    require_admin,
 )
 from app.core.exceptions import BadRequestException
 from app.core.responses import success
@@ -45,17 +45,17 @@ async def list_categories(
     return await CategoryController(db).list(active_only or not is_catalogue_editor(viewer))
 
 
-@category_router.post("", dependencies=[Depends(require_admin)])
+@category_router.post("", dependencies=[Depends(allow_section("services", "edit"))])
 async def create_category(payload: CategoryCreateRequest, current_user: CurrentUser = Depends(get_current_user), db: AsyncIOMotorDatabase = Depends(get_db)):
     return await CategoryController(db).create(current_user, payload)
 
 
-@category_router.put("/{category_id}", dependencies=[Depends(require_admin)])
+@category_router.put("/{category_id}", dependencies=[Depends(allow_section("services", "edit"))])
 async def update_category(category_id: str, payload: CategoryUpdateRequest, current_user: CurrentUser = Depends(get_current_user), db: AsyncIOMotorDatabase = Depends(get_db)):
     return await CategoryController(db).update(current_user, category_id, payload)
 
 
-@category_router.delete("/{category_id}", dependencies=[Depends(require_admin)])
+@category_router.delete("/{category_id}", dependencies=[Depends(allow_section("services", "edit"))])
 async def delete_category(category_id: str, current_user: CurrentUser = Depends(get_current_user), db: AsyncIOMotorDatabase = Depends(get_db)):
     return await CategoryController(db).delete(current_user, category_id)
 
@@ -64,7 +64,7 @@ _IMAGE_MAGIC = (b"\xff\xd8\xff", b"\x89PNG\r\n\x1a\n", b"RIFF")  # JPEG, PNG, We
 _MAX_IMAGE_BYTES = 5 * 1024 * 1024
 
 
-@service_router.post("/image", dependencies=[Depends(require_admin)])
+@service_router.post("/image", dependencies=[Depends(allow_section("services", "edit"))])
 async def upload_catalogue_image(file: UploadFile = File(...), current_user: CurrentUser = Depends(get_current_user), db: AsyncIOMotorDatabase = Depends(get_db)):
     """A service photo or a "what's included" tile picture: JPG, PNG or WebP up to 5 MB, on the public
     image storage. The URL it returns goes on the service / tile."""
@@ -89,7 +89,7 @@ async def upload_catalogue_image(file: UploadFile = File(...), current_user: Cur
     return success({"url": url}, "Image uploaded")
 
 
-@service_router.get("/images", dependencies=[Depends(require_admin)])
+@service_router.get("/images", dependencies=[Depends(allow_section("services", "view"))])
 async def catalogue_images(db: AsyncIOMotorDatabase = Depends(get_db)):
     """Pictures already uploaded for the catalogue, newest first. Job photos captains take are never listed."""
     urls: dict[str, None] = {}
@@ -120,23 +120,23 @@ async def get_service(service_id: str, city: Optional[str] = Query(default=None,
     return await ServiceController(db).get(service_id, public=bool(city) or not is_catalogue_editor(viewer), city=city)
 
 
-@service_router.post("", dependencies=[Depends(require_admin)])
+@service_router.post("", dependencies=[Depends(allow_section("services", "edit"))])
 async def create_service(payload: ServiceCreateRequest, current_user: CurrentUser = Depends(get_current_user), db: AsyncIOMotorDatabase = Depends(get_db)):
     return await ServiceController(db).create(current_user, payload)
 
 
-@service_router.put("/{service_id}", dependencies=[Depends(require_admin)])
+@service_router.put("/{service_id}", dependencies=[Depends(allow_section("services", "edit"))])
 async def update_service(service_id: str, payload: ServiceUpdateRequest, current_user: CurrentUser = Depends(get_current_user), db: AsyncIOMotorDatabase = Depends(get_db)):
     return await ServiceController(db).update(current_user, service_id, payload)
 
 
-@service_router.put("/{service_id}/cities/{city}", dependencies=[Depends(require_admin)])
+@service_router.put("/{service_id}/cities/{city}", dependencies=[Depends(allow_section("services", "edit"))])
 async def set_service_city(service_id: str, city: str, payload: CityPrice, current_user: CurrentUser = Depends(get_current_user), db: AsyncIOMotorDatabase = Depends(get_db)):
     """One city's Offered switch and prices. No prices + offered = the same as primary."""
     return await ServiceController(db).set_city(current_user, service_id, city, payload)
 
 
-@service_router.delete("/{service_id}", dependencies=[Depends(require_admin)])
+@service_router.delete("/{service_id}", dependencies=[Depends(allow_section("services", "edit"))])
 async def delete_service(service_id: str, current_user: CurrentUser = Depends(get_current_user), db: AsyncIOMotorDatabase = Depends(get_db)):
     return await ServiceController(db).delete(current_user, service_id)
 
@@ -154,22 +154,22 @@ async def get_combo_offer(combo_id: str, city: Optional[str] = Query(default=Non
     return await ComboOfferController(db).get(combo_id, public=bool(city) or not is_catalogue_editor(viewer), city=city)
 
 
-@combo_router.post("", dependencies=[Depends(require_admin)])
+@combo_router.post("", dependencies=[Depends(allow_section("services", "edit"))])
 async def create_combo_offer(payload: ComboOfferCreateRequest, current_user: CurrentUser = Depends(get_current_user), db: AsyncIOMotorDatabase = Depends(get_db)):
     return await ComboOfferController(db).create(current_user, payload)
 
 
-@combo_router.put("/{combo_id}", dependencies=[Depends(require_admin)])
+@combo_router.put("/{combo_id}", dependencies=[Depends(allow_section("services", "edit"))])
 async def update_combo_offer(combo_id: str, payload: ComboOfferUpdateRequest, current_user: CurrentUser = Depends(get_current_user), db: AsyncIOMotorDatabase = Depends(get_db)):
     return await ComboOfferController(db).update(current_user, combo_id, payload)
 
 
-@combo_router.put("/{combo_id}/cities/{city}", dependencies=[Depends(require_admin)])
+@combo_router.put("/{combo_id}/cities/{city}", dependencies=[Depends(allow_section("services", "edit"))])
 async def set_combo_city(combo_id: str, city: str, payload: CityPrice, current_user: CurrentUser = Depends(get_current_user), db: AsyncIOMotorDatabase = Depends(get_db)):
     return await ComboOfferController(db).set_city(current_user, combo_id, city, payload)
 
 
-@combo_router.delete("/{combo_id}", dependencies=[Depends(require_admin)])
+@combo_router.delete("/{combo_id}", dependencies=[Depends(allow_section("services", "edit"))])
 async def delete_combo_offer(combo_id: str, current_user: CurrentUser = Depends(get_current_user), db: AsyncIOMotorDatabase = Depends(get_db)):
     return await ComboOfferController(db).delete(current_user, combo_id)
 
@@ -183,16 +183,16 @@ async def list_include_items(
     return await IncludeItemController(db).list(active_only or not is_catalogue_editor(viewer))
 
 
-@include_router.post("", dependencies=[Depends(require_admin)])
+@include_router.post("", dependencies=[Depends(allow_section("services", "edit"))])
 async def create_include_item(payload: IncludeItemCreateRequest, current_user: CurrentUser = Depends(get_current_user), db: AsyncIOMotorDatabase = Depends(get_db)):
     return await IncludeItemController(db).create(current_user, payload)
 
 
-@include_router.put("/{item_id}", dependencies=[Depends(require_admin)])
+@include_router.put("/{item_id}", dependencies=[Depends(allow_section("services", "edit"))])
 async def update_include_item(item_id: str, payload: IncludeItemUpdateRequest, current_user: CurrentUser = Depends(get_current_user), db: AsyncIOMotorDatabase = Depends(get_db)):
     return await IncludeItemController(db).update(current_user, item_id, payload)
 
 
-@include_router.delete("/{item_id}", dependencies=[Depends(require_admin)])
+@include_router.delete("/{item_id}", dependencies=[Depends(allow_section("services", "edit"))])
 async def delete_include_item(item_id: str, current_user: CurrentUser = Depends(get_current_user), db: AsyncIOMotorDatabase = Depends(get_db)):
     return await IncludeItemController(db).delete(current_user, item_id)

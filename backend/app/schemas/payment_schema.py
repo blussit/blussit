@@ -7,8 +7,11 @@ class CreateOrderRequest(BaseModel):
     """The client only NAMES what it's paying for — the amount is always
     resolved server-side from the stored booking/plan (see
     PaymentService.create_order)."""
-    purpose: Literal["booking", "booking_group", "subscription", "society"]
+    purpose: Literal["booking", "booking_group", "subscription", "society", "custom_plan"]
     booking_id: Optional[str] = None
+    # A custom plan (plan builder) cart the customer is paying for at
+    # checkout; the amount is the cart's own total, never the client's.
+    custom_plan_id: Optional[str] = None
     # Society plans (docs/SOCIETY_PLANS.md): the enrollment being paid for,
     # and whether this is its next-cycle renewal. The amount comes from the
     # enrollment's frozen per-car prices, never from the client.

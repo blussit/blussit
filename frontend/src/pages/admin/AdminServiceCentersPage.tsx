@@ -1,3 +1,4 @@
+import { useCanEdit } from "../../hooks/useCanEdit";
 import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "react-router-dom";
@@ -43,6 +44,7 @@ const emptyForm = {
 };
 
 export default function AdminServiceCentersPage() {
+  const canEdit = useCanEdit("service_centers");
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const { push: pushToast } = useToast();
@@ -207,9 +209,11 @@ export default function AdminServiceCentersPage() {
             Manage regional hubs — coordinates and radius drive automatic booking dispatch.
           </p>
         </div>
-        <Button onClick={() => setOpen(true)}>
-          <Plus className="h-4 w-4" /> Add Service Center
-        </Button>
+        {canEdit && (
+          <Button onClick={() => setOpen(true)}>
+            <Plus className="h-4 w-4" /> Add Service Center
+          </Button>
+        )}
       </div>
       <label className="flex w-fit cursor-pointer items-center gap-2 text-sm text-[var(--color-text-secondary)]">
         <input type="checkbox" className="h-4 w-4 accent-[var(--color-primary)]" checked={showArchived} onChange={(e) => setShowArchived(e.target.checked)} />
@@ -264,7 +268,7 @@ export default function AdminServiceCentersPage() {
           {
             header: "",
             accessor: (c) =>
-              centerState(c) === "archived" ? (
+              !canEdit ? null : centerState(c) === "archived" ? (
                 <Button
                   size="sm"
                   variant="outline"

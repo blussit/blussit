@@ -114,6 +114,13 @@ class StaffCreateRequest(BaseModel):
     # A captain's pay terms (salary or commission, deposit, kit) — §7.13 D1.
     # The manager/admin forms must send it; gaps are filled from the center's default.
     pay: Optional[PayTermsCreate] = None
+    # Supervisor only — which SUPERVISOR_SECTIONS this one account can
+    # view/edit (app.core.permissions). Always re-cleaned server-side.
+    permissions: Optional[dict] = None
+    # Supervisor only — None/absent = every service center; a list narrows
+    # CENTER_SCOPED_SECTIONS to exactly those centers. Always re-cleaned
+    # server-side (app.core.permissions.clean_center_scope).
+    center_scope: Optional[list[str]] = None
 
     @field_validator("email")
     @classmethod
@@ -173,6 +180,15 @@ class AdminUserUpdateRequest(BaseModel):
     # Contact number an admin can correct (staff are created with one and
     # had no way to change it). Blank/None leaves the current number as is.
     phone: Optional[str] = None
+    # Supervisor only (app.core.permissions.SUPERVISOR_SECTIONS) — always
+    # re-cleaned server-side (UserService.admin_update_user), never trusted
+    # raw, same as at creation.
+    permissions: Optional[dict] = None
+    # Supervisor only — see StaffCreateRequest.center_scope. Sending an
+    # empty list clears it back to "every center" (exclude_unset is what
+    # lets this field go from "set" back to "unset" — same reasoning as
+    # service_center_id below).
+    center_scope: Optional[list[str]] = None
 
     @field_validator("phone")
     @classmethod
@@ -244,6 +260,11 @@ class UserPublic(BaseModel):
     # Captains only (§7.13): their pay terms — never present for a customer, a
     # manager or an admin, and never copied onto a booking or a public profile.
     pay: Optional[dict] = None
+    # Supervisors only — which sections they can view/edit (never present
+    # for any other role).
+    permissions: Optional[dict] = None
+    # Supervisors only — None = every service center.
+    center_scope: Optional[list[str]] = None
     # Optional: an account written by a script or an old import may lack it,
     # and /auth/me answering a 500 for that is worse than a null date.
     created_at: Optional[datetime] = None
@@ -268,6 +289,8 @@ class UserPublic(BaseModel):
             marketing_opt_out=bool(doc.get("marketing_opt_out", False)),
             whatsapp_new_booking_alerts=doc.get("whatsapp_new_booking_alerts") is not False,
             pay=_pay_public(doc) if doc.get("role") == "captain" else None,
+            permissions=doc.get("permissions") if doc.get("role") == "supervisor" else None,
+            center_scope=doc.get("center_scope") if doc.get("role") == "supervisor" else None,
             # created_at is a computed timestamp (aware at write time) — Mongo
             # hands it back naive-holding-UTC-digits, so it must go through
             # from_stored() here too. This bypasses serialize_doc entirely

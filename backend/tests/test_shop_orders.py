@@ -292,7 +292,7 @@ async def test_cancelling_a_paid_online_order_refunds_it(db, gw):
         gw.capture_for(rid, 300)
         await c.post(f"/api/v1/shop/orders/{r['order']['id']}/verify-payment", json={"razorpay_order_id": rid, "razorpay_payment_id": "pay_T1", "razorpay_signature": _sig(rid, "pay_T1")}, headers=ch)
         done = await c.post(f"/api/v1/shop/orders/{r['order']['id']}/cancel", json={"reason": "Wrong item"}, headers=ch)
-        assert done.status_code == 200 and gw.refunds == [("pay_T1", 30000)] and await _stock(db, a["id"]) == 5
+        assert done.status_code == 200 and gw.refunds == [("pay_T1", 20000)] and await _stock(db, a["id"]) == 5  # ₹100 cancellation fee kept
         assert done.json()["data"]["payment"]["refund_status"] == "refunded"
 
 

@@ -244,6 +244,11 @@ class ReviewModerate(BaseModel):
     admin_reply: Optional[str] = Field(default=None, max_length=600)
 
 
+class ShopLiveSwitch(BaseModel):
+    """The shop's Live / Offline switch — customers see the shop only while live."""
+    live: bool
+
+
 class ShopSettingsUpdate(BaseModel):
     """Business details printed on bills, plus the shipping and COD rules the checkout reads."""
     legal_name: Optional[str] = Field(default=None, min_length=2, max_length=120)
@@ -259,6 +264,7 @@ class ShopSettingsUpdate(BaseModel):
     returns_note: Optional[str] = Field(default=None, max_length=600)
     return_days: Optional[int] = Field(default=None, ge=0, le=365, description="Shop-wide return window; empty = say nothing about returns")
     replace_days: Optional[int] = Field(default=None, ge=0, le=365, description="Shop-wide replacement window")
+    cancel_fee: Optional[int] = Field(default=None, ge=0, le=5000, description="Whole rupees kept when a customer cancels a prepaid order before it is packed")
     default_low_stock_threshold: Optional[int] = Field(default=None, ge=0, le=100_000)
     courier_auto_book: Optional[bool] = Field(default=None, description="Book every confirmed order with Delhivery without a click")
     pickup_location_name: Optional[str] = Field(default=None, max_length=100, description="The pickup location exactly as registered in Delhivery (case matters)")

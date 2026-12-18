@@ -12,8 +12,10 @@ class ServiceCenterController:
         self.service = ServiceCenterService(db)
         self.audit = AuditService(db)
 
-    async def list(self, pagination: PaginationParams, active_only: bool, include_archived: bool = False):
-        items, total = await self.service.list_centers(pagination.page, pagination.page_size, pagination.search, active_only, include_archived)
+    async def list(self, pagination: PaginationParams, active_only: bool, include_archived: bool = False, center_ids: list[str] | None = None):
+        items, total = await self.service.list_centers(
+            pagination.page, pagination.page_size, pagination.search, active_only, include_archived, center_ids=center_ids,
+        )
         return paginated(items, pagination.page, pagination.page_size, total)
 
     async def get(self, center_id: str, redact: bool = False):

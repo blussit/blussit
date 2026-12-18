@@ -5,6 +5,7 @@ from pydantic import BaseModel
 from app.controllers.service_center_controller import ServiceCenterController
 from app.core.authz import ensure_own_center
 from app.core.dependencies import CurrentUser, PaginationParams, get_current_user, get_db, require_admin, require_manager_or_admin
+from app.core.permissions import allow_section, allowed_center_ids, ensure_center_in_scope
 from app.core.responses import success
 from app.schemas.service_center_schema import ServiceCenterCreateRequest, ServiceCenterUpdateRequest
 from app.schemas.catalog_schema import CityCopyRequest
@@ -31,14 +32,19 @@ class CapacityPolicyScheduleRequest(BaseModel):
     note: str | None = None
 
 
-@router.get("", dependencies=[Depends(require_admin)])
+@router.get("", dependencies=[Depends(allow_section("service_centers", "view"))])
 async def list_centers(
-    active_only: bool = False, include_archived: bool = False, pagination: PaginationParams = Depends(), db: AsyncIOMotorDatabase = Depends(get_db),
+    active_only: bool = False,
+    include_archived: bool = False,
+    pagination: PaginationParams = Depends(),
+    current_user: CurrentUser = Depends(get_current_user),
+    db: AsyncIOMotorDatabase = Depends(get_db),
 ):
     """`active_only` = pickers for NEW work (paused and archived centers are out);
     `include_archived` = history views (archived centers too, each row carries
     `status`: active | paused | archived)."""
-    return await ServiceCenterController(db).list(pagination, active_only, include_archived)
+    allowed = allowed_center_ids(current_user)
+    return await ServiceCenterController(db).list(pagination, active_only, include_archived, center_ids=allowed)
 
 
 @router.get("/lookup")
@@ -175,38 +181,47 @@ async def get_center(center_id: str, current_user: CurrentUser = Depends(get_cur
     return await ServiceCenterController(db).get(center_id, redact=current_user.role != "admin")
 
 
-@router.post("", dependencies=[Depends(require_admin)])
+@router.post("", dependencies=[Depends(allow_section("service_centers", "edit"))])
 async def create_center(
     payload: ServiceCenterCreateRequest,
     current_user: CurrentUser = Depends(get_current_user),
     db: AsyncIOMotorDatabase = Depends(get_db),
 ):
+    # A center-scoped supervisor may manage only the centers they were
+    # already given — a brand-new center is by definition outside that
+    # fixed list, so creation stays with admin / an unrestricted ("All
+    # Centers") supervisor only. (None never matches a real center id, so
+    # this is a no-op for anyone not center-restricted.)
+    ensure_center_in_scope(current_user, None)
     return await ServiceCenterController(db).create(current_user, payload)
 
 
-@router.put("/{center_id}", dependencies=[Depends(require_admin)])
+@router.put("/{center_id}", dependencies=[Depends(allow_section("service_centers", "edit"))])
 async def update_center(
     center_id: str,
     payload: ServiceCenterUpdateRequest,
     current_user: CurrentUser = Depends(get_current_user),
     db: AsyncIOMotorDatabase = Depends(get_db),
 ):
+    ensure_center_in_scope(current_user, center_id)
     return await ServiceCenterController(db).update(current_user, center_id, payload)
 
 
-@router.post("/{center_id}/restore", dependencies=[Depends(require_admin)])
+@router.post("/{center_id}/restore", dependencies=[Depends(allow_section("service_centers", "edit"))])
 async def restore_center(
     center_id: str,
     current_user: CurrentUser = Depends(get_current_user),
     db: AsyncIOMotorDatabase = Depends(get_db),
 ):
+    ensure_center_in_scope(current_user, center_id)
     return await ServiceCenterController(db).restore(current_user, center_id)
 
 
-@router.delete("/{center_id}", dependencies=[Depends(require_admin)])
+@router.delete("/{center_id}", dependencies=[Depends(allow_section("service_centers", "edit"))])
 async def delete_center(
     center_id: str,
     current_user: CurrentUser = Depends(get_current_user),
     db: AsyncIOMotorDatabase = Depends(get_db),
 ):
+    ensure_center_in_scope(current_user, center_id)
     return await ServiceCenterController(db).delete(current_user, center_id)

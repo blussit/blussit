@@ -1,15 +1,19 @@
 import { Link } from "react-router-dom";
-import { CustomPlanStrip, MONTHLY_STEPS, MonthlyPlanPicker, PlanSteps } from "../../../components/public/landing/PlansShowcase";
+import { BuildYourPlan } from "../../../components/plans/BuildYourPlan";
+import { CustomPlanStrip, FixedPlansIfOpen, MONTHLY_STEPS, PlanSteps } from "../../../components/public/landing/PlansShowcase";
 import { PLANS_FAQS } from "../../../seo/content";
 import { BLUE, FaqList, MUTED, PageHero, SeoPage, Section } from "./SeoKit";
 
-/** /plans/monthly - pick a car type, see one card per plan, subscribe. */
+/** /plans/monthly - build your own monthly plan: your washes, how many, one price. */
 export default function MonthlyPlansPage() {
   return (
     <SeoPage path="/plans/monthly" crumbs={[{ label: "Plans", path: "/plans" }, { label: "Monthly Plans", path: "/plans/monthly" }]}>
-      <PageHero eyebrow="Monthly Plans" title="Keep Your Car Clean, Every Month" intro="Pick your car, pick a plan. A set number of doorstep washes every month, at one fixed price." />
+      <PageHero eyebrow="Monthly Plans" title="Build Your Own Monthly Car Wash Plan" intro="Pick the washes you need and how many. The more you add, the bigger your discount." />
+      <section className="container-page max-w-2xl pb-10 md:pb-14">
+        <BuildYourPlan />
+      </section>
       <section className="container-page pb-10 md:pb-14">
-        <MonthlyPlanPicker />
+        <FixedPlansIfOpen />
       </section>
       <Section title="How It Works" tint>
         <PlanSteps steps={MONTHLY_STEPS} />

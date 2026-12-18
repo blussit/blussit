@@ -35,6 +35,7 @@ from pymongo.errors import DuplicateKeyError
 
 from app.core.config import settings
 from app.core.exceptions import BadRequestException, NotFoundException
+from app.services import city_pricing
 from app.services.whatsapp_service import (
     MetaCloudWhatsAppProvider,
     WhatsAppService,
@@ -119,6 +120,12 @@ EVENT_TEMPLATES = {
     # customers who haven't opted out (see NotificationService.notify).
     "repeat_booking": "blussit_repeat_booking",
     "we_miss_you": "blussit_we_miss_you",
+    # Shop orders (ShopOrderService._tell_customer) — own events, own
+    # templates, never shared with the booking ones above.
+    "shop_order_confirmed": "blussit_shop_order_confirmed_v1",
+    "shop_order_shipped": "blussit_shop_order_shipped_v1",
+    "shop_order_delivered": "blussit_shop_order_delivered_v1",
+    "shop_order_cancelled": "blussit_shop_order_cancelled_v1",
 }
 
 # Older templates an event may still use while its preferred one is in
@@ -332,6 +339,7 @@ class WhatsAppCrmService:
             "assigned_to": convo.get("assigned_to"),
             "assigned_to_name": convo.get("assigned_to_name"),
             "tags": convo.get("tags", []),
+            "city": convo.get("city"),
             "bot_paused": convo.get("bot_paused", False),
             "window": self._window_state(convo),
             "has_active_booking": convo.get("_has_active_booking", False),
@@ -339,13 +347,17 @@ class WhatsAppCrmService:
 
     async def list_conversations(
         self, filter_key: str = "all", search: str = "", agent_id: str | None = None,
-        limit: int = 50, before: str | None = None,
+        limit: int = 50, before: str | None = None, city: str | None = None,
     ) -> list[dict]:
         """Newest-first page of conversations. `before` is the
         last_message_at (ISO) of the last row the caller already has — the
-        next page starts strictly older than it."""
+        next page starts strictly older than it. `city` (the bot's first-ever
+        question — see WhatsAppBotService._send_lead_city_ask) narrows on top
+        of whichever filter_key tab is active."""
         limit = max(1, min(limit, CONVERSATION_PAGE_MAX))
         query: dict = {"last_message_at": {"$ne": None}}  # bot-state-only docs have no traffic
+        if city:
+            query["city"] = city
         if before:
             try:
                 cursor_at = datetime.fromisoformat(before.replace("Z", "+00:00"))
@@ -624,6 +636,20 @@ class WhatsAppCrmService:
         clean = [t.strip()[:40] for t in tags if t.strip()][:12]
         await self.db.whatsapp_conversations.update_one({"wa_id": wa_id}, {"$set": {"tags": clean}})
         return {"tags": clean}
+
+    async def set_city(self, wa_id: str, city: str | None) -> dict:
+        """Agent override of the bot's own first-question city label (or
+        setting it for a conversation the bot started before this existed).
+        A clean, exact-spelling match to a currently-served city is kept
+        as spelt there; anything else is kept as typed, so a correction
+        for a not-yet-served city still works."""
+        await self._require_convo(wa_id)
+        clean = (city or "").strip()[:60] or None
+        if clean:
+            served = await city_pricing.served_cities(self.db)
+            clean = next((c for c in served if city_pricing.city_key(c) == city_pricing.city_key(clean)), clean)
+        await self.db.whatsapp_conversations.update_one({"wa_id": wa_id}, {"$set": {"city": clean, "city_asked": True}})
+        return {"city": clean}
 
     async def set_bot_paused(self, wa_id: str, paused: bool) -> dict:
         await self._require_convo(wa_id)
@@ -1166,8 +1192,10 @@ class WhatsAppCrmService:
 # ----------------------------------------------------------------------
 SITE = "https://blussit.com"
 BOOKING_LINK = f"{SITE}/app/bookings/{{{{1}}}}"  # "…/app/bookings/{{1}}", filled with the booking id
+ORDER_LINK = f"{SITE}/app/shop/orders/{{{{1}}}}"  # "…/app/shop/orders/{{1}}", filled with the order id
 
 _BOOKING_EXAMPLE = ["Star Wash", "BK-1042", "12 Oct 2026", "9:00 AM – 12:00 PM", "Hatchback"]
+_ORDER_EXAMPLE = ["ORD-00123", "999"]  # order_no, total (no ₹ — the template body already has the symbol)
 
 
 def _def(name: str, category: str, body: str, examples: list[str], button_text: str | None = None,
@@ -1247,6 +1275,22 @@ CURRENT_TEMPLATE_DEFS: list[dict] = [
     _def("blussit_wallet_debited_v1", "UTILITY",
          "Hi {{1}}, ₹{{2}} has been deducted from your Blussit wallet.\nReason: {{3}}\nWallet Balance: {{4}}\nCall us for any query.",
          ["Asha", "50", "Late cancellation charge for BK-1042", "-₹50"], "View Wallet", f"{SITE}/app/wallet"),
+    # -- shop orders (deliberately separate from the booking templates above —
+    # own wording, own events, own call sites in shop_order_service.py; never
+    # touches whatsapp_conversations.state, so it can't interrupt a booking
+    # chat in progress) -----------------------------------------------------
+    _def("blussit_shop_order_confirmed_v1", "UTILITY",
+         "📦 Order confirmed\n🧾 {{1}}\n💰 Total: ₹{{2}}\nWe'll notify you once it ships.\nCall us for any query.",
+         _ORDER_EXAMPLE, "View Order", ORDER_LINK),
+    _def("blussit_shop_order_shipped_v1", "UTILITY",
+         "🚚 Order shipped\n🧾 {{1}}\n📮 Courier: {{2}}\nTrack it below.\nCall us for any query.",
+         [_ORDER_EXAMPLE[0], "Delhivery"], "Track Order", ORDER_LINK),
+    _def("blussit_shop_order_delivered_v1", "UTILITY",
+         "✅ Order delivered\n🧾 {{1}}\nThank you for shopping with Blussit! You can rate the products any time.\nCall us for any query.",
+         [_ORDER_EXAMPLE[0]], "View Order", ORDER_LINK),
+    _def("blussit_shop_order_cancelled_v1", "UTILITY",
+         "❌ Order cancelled\n🧾 {{1}}\n💳 {{2}}\nCall us for any query.",
+         [_ORDER_EXAMPLE[0], "₹999 has been refunded to your payment method."], "View Order", ORDER_LINK),
     # -- plans -----------------------------------------------------------
     _def("blussit_subscription_payment_link_v1", "UTILITY",
          "💳 Pay ₹{{1}} to activate {{2}}:\n{{3}}\nCall us for any query.",

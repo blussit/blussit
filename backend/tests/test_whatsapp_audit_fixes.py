@@ -115,6 +115,12 @@ async def rig(db, cleanup):
     await unpark_centers(db, parked)
 
 
+async def _skip_city_ask(db, wa_id: str) -> None:
+    """These tests exercise handoff/payment/notification behaviour, not the
+    bot's first-ever "which city" question (that has its own test)."""
+    await db.whatsapp_conversations.update_one({"wa_id": wa_id}, {"$set": {"city_asked": True}}, upsert=True)
+
+
 def _wa_cleanup(cleanup, wa_id, phone):
     cleanup.append(("whatsapp_conversations", {"wa_id": wa_id}))
     cleanup.append(("whatsapp_outbox", {"phone": phone}))
@@ -131,6 +137,7 @@ def _track(cleanup, cid: str):
 
 async def drive_to_confirm(db, bot, rig, wa_id, *, new_name=None):
     """hi -> (name) -> book -> type -> service -> when -> address -> Confirm buttons."""
+    await _skip_city_ask(db, wa_id)
     await bot.handle_webhook(wa_payload(wa_id, text="hi"))
     if new_name:
         await bot.handle_webhook(wa_payload(wa_id, text=new_name))
@@ -171,8 +178,9 @@ async def _last_out(db, phone):
     return await db.whatsapp_outbox.find_one({"phone": phone}, sort=[("_id", -1)])
 
 
-async def _two_strikes(bot, wa_id):
+async def _two_strikes(db, bot, wa_id):
     """Out of the bot's depth twice at the vehicle-type step -> handoff."""
+    await _skip_city_ask(db, wa_id)
     await bot.handle_webhook(wa_payload(wa_id, text="hi"))
     await bot.handle_webhook(wa_payload(wa_id, reply="menu:book"))
     await bot.handle_webhook(wa_payload(wa_id, text="what is the meaning of life"))  # (a captain/price question is now answered)
@@ -187,7 +195,7 @@ async def test_pay_button_is_honoured_while_bot_is_handed_off(db, cleanup, rig, 
     wa_id, phone = _wa("77701")
     _wa_cleanup(cleanup, wa_id, phone)
     _cid, booking = await book_via_bot(db, bot, rig, wa_id, phone, cleanup, "Handoff Pay")
-    await _two_strikes(bot, wa_id)
+    await _two_strikes(db, bot, wa_id)
     convo = await db.whatsapp_conversations.find_one({"wa_id": wa_id})
     assert convo["bot_paused"] is True and convo["bot_paused_by"] == "bot"
 
@@ -206,10 +214,11 @@ async def test_bot_handoff_resumes_after_quiet_period(db, cleanup, rig):
     bot = WhatsAppBotService(db)
     wa_id, phone = _wa("77702")
     _wa_cleanup(cleanup, wa_id, phone)
+    await _skip_city_ask(db, wa_id)
     await bot.handle_webhook(wa_payload(wa_id, text="hi"))
     await bot.handle_webhook(wa_payload(wa_id, text="Quiet Resume"))
     _track(cleanup, str((await db.users.find_one({"phone": phone}))["_id"]))
-    await _two_strikes(bot, wa_id)
+    await _two_strikes(db, bot, wa_id)
     assert (await db.whatsapp_conversations.find_one({"wa_id": wa_id}))["bot_paused"] is True
 
     # Inside the quiet period: still the human's.
@@ -324,6 +333,7 @@ async def test_delete_user_unlinks_the_whatsapp_conversation(db, cleanup, rig):
     bot = WhatsAppBotService(db)
     wa_id, phone = _wa("77707")
     _wa_cleanup(cleanup, wa_id, phone)
+    await _skip_city_ask(db, wa_id)
     await bot.handle_webhook(wa_payload(wa_id, text="hi"))
     await bot.handle_webhook(wa_payload(wa_id, text="Gone Soon"))
     uid = str((await db.users.find_one({"phone": phone}))["_id"])
@@ -337,6 +347,7 @@ async def test_dead_customer_link_is_re_resolved_and_can_book(db, cleanup, rig):
     bot = WhatsAppBotService(db)
     wa_id, phone = _wa("77708")
     _wa_cleanup(cleanup, wa_id, phone)
+    await _skip_city_ask(db, wa_id)
     await bot.handle_webhook(wa_payload(wa_id, text="hi"))
     await bot.handle_webhook(wa_payload(wa_id, text="Old Account"))
     old_id = str((await db.users.find_one({"phone": phone}))["_id"])
@@ -409,6 +420,7 @@ async def test_free_text_pings_admins_once_per_conversation(db, cleanup, rig):
     bot = WhatsAppBotService(db)
     wa_id, phone = _wa("77711")
     _wa_cleanup(cleanup, wa_id, phone)
+    await _skip_city_ask(db, wa_id)
     await bot.handle_webhook(wa_payload(wa_id, text="hi"))
     await bot.handle_webhook(wa_payload(wa_id, text="Many Questions"))
     _track(cleanup, str((await db.users.find_one({"phone": phone}))["_id"]))
@@ -438,6 +450,7 @@ async def test_bot_collected_name_is_capped_and_cleaned(db, cleanup, rig):
     bot = WhatsAppBotService(db)
     wa_id, phone = _wa("77712")
     _wa_cleanup(cleanup, wa_id, phone)
+    await _skip_city_ask(db, wa_id)
     await bot.handle_webhook(wa_payload(wa_id, text="hi"))
     await bot.handle_webhook(wa_payload(wa_id, text="Ravi\u0000 Kumar\u0007\n\tSharma " + "x" * 300))
     user = await db.users.find_one({"phone": phone})

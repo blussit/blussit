@@ -3,13 +3,15 @@ Service-zone management (admin draws polygons) + the public pin-based
 coverage check the booking wizard uses. Zone edits are audited.
 """
 import httpx
+from bson import ObjectId
 from fastapi import APIRouter, Depends
 from motor.motor_asyncio import AsyncIOMotorDatabase
 from pydantic import BaseModel, Field
 
 from app.utils import map_link
-from app.core.exceptions import BadRequestException
-from app.core.dependencies import CurrentUser, get_current_user, get_db, require_admin
+from app.core.exceptions import BadRequestException, NotFoundException
+from app.core.dependencies import CurrentUser, get_current_user, get_db
+from app.core.permissions import allow_section, allowed_center_ids, ensure_center_in_scope
 from app.core.responses import success
 from app.services.audit_service import AuditService
 from app.services.zone_service import ZoneService
@@ -36,27 +38,45 @@ class CoverageCheckRequest(BaseModel):
     pincode: str | None = Field(default=None, max_length=10)
 
 
-@router.get("", dependencies=[Depends(require_admin)])
-async def list_zones(service_center_id: str | None = None, db: AsyncIOMotorDatabase = Depends(get_db)):
-    return success(await ZoneService(db).list_zones(service_center_id))
+async def _zone_center_or_404(db: AsyncIOMotorDatabase, zone_id: str) -> str | None:
+    zone = await db.service_zones.find_one({"_id": ObjectId(zone_id)}, {"service_center_id": 1}) if ObjectId.is_valid(zone_id) else None
+    if not zone:
+        raise NotFoundException("Zone not found")
+    return zone.get("service_center_id")
 
 
-@router.post("", dependencies=[Depends(require_admin)])
+@router.get("", dependencies=[Depends(allow_section("service_zones", "view"))])
+async def list_zones(
+    service_center_id: str | None = None, current_user: CurrentUser = Depends(get_current_user), db: AsyncIOMotorDatabase = Depends(get_db),
+):
+    allowed = allowed_center_ids(current_user)
+    if service_center_id and allowed is not None and service_center_id not in allowed:
+        return success([])
+    zones = await ZoneService(db).list_zones(service_center_id)
+    if allowed is not None:
+        zones = [z for z in zones if z.get("service_center_id") in allowed]
+    return success(zones)
+
+
+@router.post("", dependencies=[Depends(allow_section("service_zones", "edit"))])
 async def create_zone(payload: ZoneCreateRequest, current_user: CurrentUser = Depends(get_current_user), db: AsyncIOMotorDatabase = Depends(get_db)):
+    ensure_center_in_scope(current_user, payload.service_center_id)
     zone = await ZoneService(db).create_zone(payload.name, payload.service_center_id, payload.ring)
     await AuditService(db).log_action(current_user.id, current_user.role, "CREATE_SERVICE_ZONE", "zones", zone["id"], {"name": zone["name"]})
     return success(zone, message="Zone created")
 
 
-@router.put("/{zone_id}", dependencies=[Depends(require_admin)])
+@router.put("/{zone_id}", dependencies=[Depends(allow_section("service_zones", "edit"))])
 async def update_zone(zone_id: str, payload: ZoneUpdateRequest, current_user: CurrentUser = Depends(get_current_user), db: AsyncIOMotorDatabase = Depends(get_db)):
+    ensure_center_in_scope(current_user, await _zone_center_or_404(db, zone_id))
     zone = await ZoneService(db).update_zone(zone_id, name=payload.name, ring=payload.ring, is_active=payload.is_active)
     await AuditService(db).log_action(current_user.id, current_user.role, "UPDATE_SERVICE_ZONE", "zones", zone_id, {"fields": [k for k, v in payload.model_dump().items() if v is not None]})
     return success(zone, message="Zone updated")
 
 
-@router.delete("/{zone_id}", dependencies=[Depends(require_admin)])
+@router.delete("/{zone_id}", dependencies=[Depends(allow_section("service_zones", "edit"))])
 async def delete_zone(zone_id: str, current_user: CurrentUser = Depends(get_current_user), db: AsyncIOMotorDatabase = Depends(get_db)):
+    ensure_center_in_scope(current_user, await _zone_center_or_404(db, zone_id))
     await ZoneService(db).delete_zone(zone_id)
     await AuditService(db).log_action(current_user.id, current_user.role, "DELETE_SERVICE_ZONE", "zones", zone_id, {})
     return success({}, message="Zone removed")

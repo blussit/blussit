@@ -20,7 +20,7 @@ from app.core.config import settings
 from app.core.exceptions import BadRequestException, ConflictException, ForbiddenException, NotFoundException
 from app.models.enums import NotificationType
 from app.schemas.shop_schema import CartLine, OrderCancel, OrderCreate, OrderHelpCreate, OrderHelpReply, OrderStatusChange, QuoteRequest, ShipmentInfo, VerifyShopPayment
-from app.services.payment_service import _expected_signature, _razorpay_client, _rzp
+from app.services.payment_service import _covers, _expected_signature, _razorpay_client, _rzp
 from app.services.shop_bundle_service import ShopBundleService
 from app.services.shop_coupon_service import ShopCouponService
 from app.services.delhivery_service import check_pincode
@@ -325,9 +325,10 @@ class ShopOrderService:
                 raise BadRequestException(f"Couldn't start the payment - please try again. ({type(exc).__name__})") from exc
             await self.db.shop_orders.update_one({"_id": oid}, {"$set": {"payment.razorpay_order_id": rz["id"]}})
             checkout = {"order_id": rz["id"], "amount": q["total"] * 100, "currency": "INR", "key_id": settings.RAZORPAY_KEY_ID, "mode": settings.razorpay_mode, "description": f"Blussit order {order_no}"}
-        if not online:
-            await ShopCourierService(self.db).order_confirmed(await self.db.shop_orders.find_one({"_id": oid}))
         fresh = await self.db.shop_orders.find_one({"_id": oid})
+        if not online:
+            await ShopCourierService(self.db).order_confirmed(fresh)
+            await self._tell_customer(fresh, "confirmed")
         return {"order": self._view(fresh), "checkout": checkout}
 
     # ───────────── payment ─────────────
@@ -344,6 +345,11 @@ class ShopOrderService:
             raise ConflictException("We are still confirming your payment. Please check My Orders in a minute.") from exc
         if pay.get("order_id") != p.razorpay_order_id:
             raise BadRequestException("That payment does not belong to this order")
+        # The amount and currency are checked BEFORE any capture: an authorised
+        # payment for the wrong amount must never be turned into real money.
+        if pay.get("status") in ("authorized", "captured") and not self._payment_matches(order, pay):
+            await self._flag(order, f"Payment of {pay.get('amount')} {pay.get('currency')} paise but the order is {int(order['total']) * 100} paise INR - not captured, check and refund")
+            raise ConflictException("We could not match your payment to the order amount. Our team will contact you.")
         if pay.get("status") == "authorized":
             try:
                 pay = await _rzp(client.payment.capture, p.razorpay_payment_id, int(pay["amount"]), {"currency": "INR"})
@@ -353,7 +359,7 @@ class ShopOrderService:
             raise BadRequestException("This payment didn't go through at the bank - no money was taken. Please try again.")
         if pay.get("status") != "captured":
             raise ConflictException("We are still confirming your payment. Please check My Orders in a minute.")
-        if int(pay.get("amount") or 0) != int(order["total"]) * 100:
+        if not self._payment_matches(order, pay):
             await self._flag(order, f"Captured {pay.get('amount')} paise but the order is {int(order['total']) * 100} paise - check and refund")
             raise ConflictException("We could not match your payment to the order amount. Our team will contact you.")
         fresh = await self._apply_paid(order, pay["id"], "verify")
@@ -362,10 +368,16 @@ class ShopOrderService:
     async def settle_from_webhook(self, order: dict, payment: dict) -> str:
         if payment.get("status") != "captured":
             return "ignored"
-        if int(payment.get("amount") or 0) != int(order["total"]) * 100:
+        if not self._payment_matches(order, payment):
             await self._flag(order, f"Webhook captured {payment.get('amount')} paise but the order is {int(order['total']) * 100} paise - check and refund")
             return "amount_mismatch"
         return (await self._apply_paid(order, payment["id"], "webhook"))["status"]
+
+    @staticmethod
+    def _payment_matches(order: dict, pay: dict) -> bool:
+        """The payment is for exactly this order: its total in INR (the same
+        fee-bearer-aware check bookings use)."""
+        return _covers(pay, int(order["total"]) * 100) and str(pay.get("currency") or "INR").upper() == "INR"
 
     async def _flag(self, order: dict, note: str) -> None:
         logger.error("Shop order %s: %s", order.get("order_no"), note)
@@ -380,6 +392,7 @@ class ShopOrderService:
         )
         if claimed:
             await ShopCourierService(self.db).order_confirmed(claimed)
+            await self._tell_customer(claimed, "confirmed")
             return claimed
         cur = await self.db.shop_orders.find_one({"_id": order["_id"]})
         if (cur.get("payment") or {}).get("status") == "paid":
@@ -408,17 +421,22 @@ class ShopOrderService:
             return revived or cur
         return cur
 
-    async def _refund(self, order: dict, why: str) -> None:
+    async def _refund(self, order: dict, why: str, amount: Optional[int] = None) -> None:
+        """Refund a paid online order. `amount` (whole rupees) is what goes back; None = the whole total.
+        0 or less means the cancellation fee covers everything: nothing is sent to Razorpay."""
         pay = order.get("payment") or {}
         pid = pay.get("razorpay_payment_id")
         if pay.get("method") != "online" or pay.get("status") != "paid" or not pid:
             return
+        rupees = int(order["total"]) if amount is None else min(int(amount), int(order["total"]))
+        if rupees <= 0:
+            return
         try:
-            r = await _rzp(_razorpay_client().payment.refund, pid, {"amount": int(order["total"]) * 100, "notes": {"order_no": order["order_no"], "reason": why[:100]}})
+            r = await _rzp(_razorpay_client().payment.refund, pid, {"amount": rupees * 100, "notes": {"order_no": order["order_no"], "reason": why[:100]}})
             upd = {"payment.status": "refunded", "payment.refund_id": r.get("id"), "payment.refund_status": "refunded", "payment.refunded_at": now()}
         except Exception as exc:  # noqa: BLE001 - never lose the fact that money is owed back
             logger.exception("Refund failed for shop order %s", order["order_no"])
-            upd = {"payment.refund_status": "refund_due", "needs_attention": f"Refund failed ({type(exc).__name__}) - refund this order manually"}
+            upd = {"payment.refund_status": "refund_due", "needs_attention": f"Refund failed ({type(exc).__name__}) - refund ₹{rupees} manually"}
         await self.db.shop_orders.update_one({"_id": order["_id"]}, {"$set": {**upd, "updated_at": now()}})
 
     # ───────────── cancel / status ─────────────
@@ -442,9 +460,26 @@ class ShopOrderService:
             await self._give_back(claimed.get("stock_lines") or {}, claimed["order_no"], "Order cancelled")
         await self._release_coupon(claimed)
         fresh = await self.db.shop_orders.find_one({"_id": order["_id"]})
-        await self._refund(fresh, reason or "Order cancelled")
+        refund_amount: Optional[int] = None
+        pay = fresh.get("payment") or {}
+        if actor == "customer" and pay.get("method") == "online" and pay.get("status") == "paid":
+            # A customer who cancels a PREPAID order keeps nothing of the fee: it stays with us. Admin/manager/system
+            # cancels (out of stock, payment problems) always refund in full.
+            total = int(fresh["total"])
+            fee = min(int((await self.catalog.get_settings()).get("cancel_fee") or 0), total)
+            refund_amount = total - fee
+            note = f"₹{fee} cancellation fee kept; ₹{refund_amount} refunded" if fee else "No cancellation fee"
+            if fee:
+                await self.db.shop_orders.update_one(
+                    {"_id": fresh["_id"]},
+                    {"$set": {"cancellation_fee": fee, "refund_amount": refund_amount}, "$push": {"timeline": {"status": "cancelled", "at": now(), "by": "system", "note": note}}},
+                )
+                fresh = await self.db.shop_orders.find_one({"_id": order["_id"]})
+        await self._refund(fresh, reason or "Order cancelled", refund_amount)
         await ShopCourierService(self.db).cancel_booking(fresh)
-        return await self.db.shop_orders.find_one({"_id": order["_id"]})
+        final = await self.db.shop_orders.find_one({"_id": order["_id"]})
+        await self._tell_customer(final, "cancelled")
+        return final
 
     async def set_status(self, order_id: str, p: OrderStatusChange, actor_id: str) -> dict:
         order = await self.db.shop_orders.find_one({"_id": _oid(order_id)})
@@ -476,20 +511,47 @@ class ShopOrderService:
 
     # ───────────── tracking + help ─────────────
     async def _tell_customer(self, order: dict, status: str) -> None:
-        """A bell notification when the order ships or arrives. Never allowed to fail the status change."""
-        text = {"shipped": ("Your order is on the way", "{no} has been shipped{via}. Open the order to track it."),
-                "delivered": ("Your order was delivered", "{no} has been delivered. Thank you for shopping with Blussit! You can download the bill and rate the products now.")}.get(status)
-        if not text or not order.get("customer_id"):
-            return
+        """A bell + WhatsApp template (its own, separate from the wash-booking
+        ones — see EVENT_TEMPLATES's shop_order_* keys) for the four moments a
+        customer actually cares about. Never "packed" — nothing to tell them
+        yet — and never allowed to fail the status change itself."""
         ship = order.get("shipment") or {}
         via = f" with {ship['courier']}" if status == "shipped" and ship.get("courier") else ""
-        await self._bell(order["customer_id"], text[0], text[1].format(no=order["order_no"], via=via), str(order["_id"]))
+        refund = ""
+        if status == "cancelled":
+            pay = order.get("payment") or {}
+            fee = int(order.get("cancellation_fee") or 0)
+            back = int(order["refund_amount"]) if fee else int(order["total"])
+            if fee and back <= 0:
+                refund = f" The ₹{fee} cancellation fee covers the whole amount, so nothing is refunded."
+            elif pay.get("status") == "refunded":
+                refund = f" ₹{back} has been refunded to your payment method." + (f" (₹{fee} cancellation fee kept.)" if fee else "")
+            elif pay.get("refund_status") == "refund_due":
+                refund = f" Your refund of ₹{back} is being processed." + (f" (₹{fee} cancellation fee kept.)" if fee else "")
+        text = {
+            "confirmed": ("Order confirmed", "{no} is confirmed. We'll notify you once it ships."),
+            "shipped": ("Your order is on the way", "{no} has been shipped{via}. Open the order to track it."),
+            "delivered": ("Your order was delivered", "{no} has been delivered. Thank you for shopping with Blussit! You can download the bill and rate the products now."),
+            "cancelled": ("Order cancelled", "{no} has been cancelled.{refund}"),
+        }.get(status)
+        if not text or not order.get("customer_id"):
+            return
+        wa_event, wa_params = {
+            "confirmed": ("shop_order_confirmed", [order["order_no"], str(int(order["total"]))]),
+            "shipped": ("shop_order_shipped", [order["order_no"], ship.get("courier") or "our courier partner"]),
+            "delivered": ("shop_order_delivered", [order["order_no"]]),
+            "cancelled": ("shop_order_cancelled", [order["order_no"], refund.strip() or "Nothing was charged."]),
+        }[status]
+        await self._bell(order["customer_id"], text[0], text[1].format(no=order["order_no"], via=via, refund=refund), str(order["_id"]), wa_event, wa_params)
 
-    async def _bell(self, user_id: str, title: str, message: str, reference_id: str) -> None:
+    async def _bell(self, user_id: str, title: str, message: str, reference_id: str, wa_event: str | None = None, wa_params: list[str] | None = None) -> None:
         try:
             from app.services.notification_service import NotificationService
 
-            await NotificationService(self.db).notify(user_id, title, message, NotificationType.SYSTEM, reference_id, send_whatsapp=False)
+            await NotificationService(self.db).notify(
+                user_id, title, message, NotificationType.SYSTEM, reference_id,
+                wa_event=wa_event, wa_params=wa_params, send_whatsapp=wa_event is not None,
+            )
         except Exception:  # noqa: BLE001
             logger.exception("Could not send the shop notification %r", title)
 

@@ -382,7 +382,7 @@ export function CollectionsReportCard({
 function AttentionRow({ item, queryKey }: { item: NonNullable<BaseReport["attention"]>[number]; queryKey: string }) {
   const queryClient = useQueryClient();
   const [note, setNote] = useState("");
-  const [outcome, setOutcome] = useState<"refunded" | "activated" | "other">(item.refund_status === "due" ? "refunded" : "other");
+  const [outcome, setOutcome] = useState<"refunded" | "activated" | "other">(item.refund_status === "due" || item.refund_status === "failed" ? "refunded" : "other");
   const [refund, setRefund] = useState("");
   const [open, setOpen] = useState(false);
   const refundNum = refund.trim() === "" ? undefined : Number(refund);
@@ -403,7 +403,7 @@ function AttentionRow({ item, queryKey }: { item: NonNullable<BaseReport["attent
           : item.purpose === "subscription"
             ? ` · ${[toTitle(item.plan_name) || "Plan", carAndService(item.vehicle_type_name, item.service_name)].filter(Boolean).join(" · ")}`
             : ""}{" "}
-        — {item.refund_status === "due" ? "Refund due (paid, then cancelled)" : item.reason}
+        — {item.refund_status === "due" ? "Refund due (paid, then cancelled) — refund it in Razorpay" : item.reason}
         {item.flagged_at ? ` (${formatDateTime(item.flagged_at)})` : ""}
         {item.payment_id ? <span className="font-mono-num"> · {item.payment_id}</span> : null}
         {item.id && !open && (

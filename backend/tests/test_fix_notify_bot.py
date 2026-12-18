@@ -134,7 +134,7 @@ async def test_cash_after_online_voids_the_open_link(db, cleanup, monkeypatch):
     uid, phone = await _customer(db, cleanup)
     center = await make_service_center(db)
     cleanup.append(("service_centers", {"_id": ObjectId(center)}))
-    await db.whatsapp_conversations.insert_one({"wa_id": f"91{phone}", "customer_id": uid, "state": None, "data": {}})
+    await db.whatsapp_conversations.insert_one({"wa_id": f"91{phone}", "customer_id": uid, "state": None, "data": {}, "city_asked": True})
     res = await db.bookings.insert_one({
         "booking_number": f"BK-FIXCASH{_RUN}", "customer_id": uid, "customer_phone": phone, "service_center_id": center,
         "status": "pending", "payment_method": "cash", "payment_status": "pending", "total_amount": 349.0,
@@ -162,6 +162,7 @@ async def _approve(db, cleanup, name, category):
 async def test_stop_opts_out_of_marketing_but_not_updates(db, cleanup):
     await _approve(db, cleanup, "blussit_repeat_booking", "MARKETING")
     uid, phone = await _customer(db, cleanup)
+    await db.whatsapp_conversations.update_one({"wa_id": f"91{phone}"}, {"$set": {"city_asked": True}}, upsert=True)
     await WhatsAppBotService(db).handle_webhook(_payload(f"91{phone}", text="STOP"))
     user = await db.users.find_one({"_id": ObjectId(uid)})
     assert user["marketing_opt_out"] is True
@@ -203,6 +204,7 @@ async def test_meta_131050_and_user_preferences_record_the_opt_out(db, cleanup):
 async def test_bot_replies_in_production_but_proactive_nudge_waits_for_the_window(db, cleanup, monkeypatch):
     monkeypatch.setattr(settings, "APP_ENV", "production")
     uid, phone = await _customer(db, cleanup)
+    await db.whatsapp_conversations.update_one({"wa_id": f"91{phone}"}, {"$set": {"city_asked": True}}, upsert=True)
     await WhatsAppBotService(db).handle_webhook(_payload(f"91{phone}", text="hi"))
     menu = await db.whatsapp_outbox.find_one({"phone": phone}, sort=[("_id", -1)])
     assert menu.get("ok") is not False and menu.get("interactive_kind") == "buttons"

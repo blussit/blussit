@@ -43,9 +43,10 @@ export default function ShopOrderDetailPage() {
   const cart = useCart();
   const [downloading, setDownloading] = useState(false);
   const { data: o, isLoading, error, refetch } = useQuery({ queryKey: ["shop-my-order", id], queryFn: () => shopApi.order(id), refetchInterval: (q) => (q.state.data?.status === "pending_payment" ? 5000 : 30_000) });
+  const { data: shopSettings } = useQuery({ queryKey: ["shop-settings"], queryFn: shopApi.settings, staleTime: 5 * 60_000 });
   const cancel = useMutation({
     mutationFn: () => shopApi.cancelOrder(id, "Cancelled by customer"),
-    onSuccess: (r) => { qc.setQueryData(["shop-my-order", id], r); qc.invalidateQueries({ queryKey: ["shop-my-orders"] }); toast.push({ tone: "success", title: "Order cancelled", message: r.payment.status === "refunded" ? "Your refund is on its way." : undefined }); },
+    onSuccess: (r) => { qc.setQueryData(["shop-my-order", id], r); qc.invalidateQueries({ queryKey: ["shop-my-orders"] }); toast.push({ tone: "success", title: "Order cancelled", message: r.payment.status === "refunded" ? (r.cancellation_fee ? `₹${r.cancellation_fee} fee kept — ₹${r.refund_amount ?? 0} is on its way back.` : "Your refund is on its way.") : undefined }); },
     onError: (e) => toast.push({ tone: "error", title: getErrorMessage(e) }),
   });
   const download = async () => {
@@ -65,6 +66,13 @@ export default function ShopOrderDetailPage() {
 
   const head = orderHeadline(o);
   const canCancel = o.status === "pending_payment" || o.status === "confirmed";
+  const prepaid = o.payment.method === "online" && o.payment.status === "paid";
+  const cancelFee = prepaid ? Math.min(shopSettings?.cancel_fee ?? 100, o.total) : 0;
+  const cancelMessage = !prepaid
+    ? "Nothing has been charged."
+    : cancelFee > 0
+      ? `₹${cancelFee} Cancellation Fee Applies — You'll Get ₹${o.total - cancelFee} Back`
+      : "You will get a full refund to your payment method.";
   const buyAgain = () => {
     o.items.forEach((i) => cart.add(i.id, i.qty, i.kind));
     cart.setOpen(true);
@@ -129,7 +137,7 @@ export default function ShopOrderDetailPage() {
           <div className="flex flex-wrap gap-2">
             {o.has_invoice ? <button type="button" onClick={download} disabled={downloading} className={btn("primary", "md")}><Download className="h-4 w-4" />{downloading ? "Preparing" : `Download Bill${o.invoice ? ` (${o.invoice.number})` : ""}`}</button> : !["cancelled", "returned"].includes(o.status) && <p className="flex min-h-11 items-center rounded-xl bg-[#F7FAFF] px-4 text-sm text-[#5F6878]">Your bill is available once the order is delivered.</p>}
             <button type="button" onClick={buyAgain} className={btn("outline", "md")}><RotateCcw className="h-4 w-4" />Buy Again</button>
-            {canCancel && <button type="button" disabled={cancel.isPending} onClick={async () => (await confirm({ title: "Cancel this order?", message: o.payment.status === "paid" ? "You will get a full refund to your payment method." : "Nothing has been charged.", confirmLabel: "Cancel Order", cancelLabel: "Keep Order", tone: "danger" })) && cancel.mutate()} className={btn("danger", "md")}>Cancel Order</button>}
+            {canCancel && <button type="button" disabled={cancel.isPending} onClick={async () => (await confirm({ title: "Cancel this order?", message: cancelMessage, confirmLabel: "Cancel Order", cancelLabel: "Keep Order", tone: "danger" })) && cancel.mutate()} className={btn("danger", "md")}>Cancel Order</button>}
           </div>
 
           <OrderHelp o={o} />

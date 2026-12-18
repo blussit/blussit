@@ -37,14 +37,13 @@ export function stepOf(b: Booking): Step {
 
 export const isFinished = (b: Booking) => b.status === "completed" || b.status === "cancelled";
 
-/** Window long gone — the backend refuses every captain action; only a
- * manager can reschedule/reassign it. */
-export const needsManager = (b: Booking) => b.issue_flag === "captain_missed_window" && !b.issue_resolved;
-
 // Flags each step lets through (backend: start_heading exempts
-// captain_not_started; ARRIVAL_STAGE_EXEMPT_FLAGS; COMPLETION_EXEMPT_FLAGS).
+// captain_not_started and captain_missed_window; ARRIVAL_STAGE_EXEMPT_FLAGS;
+// COMPLETION_EXEMPT_FLAGS). A captain running late is never held up over
+// it — only a self-reported risk or a genuinely unreachable captain
+// (neither listed here, by design) still needs the manager first.
 const EXEMPT: Partial<Record<Step, string[]>> = {
-  start: ["captain_not_started"],
+  start: ["captain_not_started", "captain_missed_window"],
   arrive: ["captain_delay", "captain_late_start"],
   before: ["captain_delay", "captain_late_start"],
   after: ["service_overrun", "captain_late_start"],
@@ -203,15 +202,13 @@ export function currentCar(slab: BookingSlab, pickedId?: string | null): Booking
   return (pickedId && open.find((c) => c.id === pickedId)) || open[0] || slab.primary;
 }
 
-/** The "Next booking": whatever he's in the middle of, else the next job
- * he can actually act on (a missed-window job waiting on the manager never
- * sits on top), soonest first — the list arrives sorted by the server. */
+/** The "Next booking": whatever he's in the middle of, else the next job,
+ * soonest first — the list arrives sorted by the server. */
 export function pickNext(jobs: Booking[], excludeKey?: string | null): BookingSlab | null {
   const slabs = toSlabs(jobs).filter((s) => s.key !== excludeKey);
-  const live = slabs.filter((s) => !needsManager(currentCar(s)));
   return (
-    live.find((s) => ["captain_on_the_way", "service_started"].includes(currentCar(s).status)) ||
-    live[0] ||
+    slabs.find((s) => ["captain_on_the_way", "service_started"].includes(currentCar(s).status)) ||
+    slabs[0] ||
     null
   );
 }

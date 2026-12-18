@@ -9,7 +9,8 @@ from fastapi import APIRouter, Depends, Query
 from fastapi.responses import Response
 from motor.motor_asyncio import AsyncIOMotorDatabase
 
-from app.core.dependencies import CurrentUser, get_db, require_admin, require_captain, require_manager_or_admin, require_staff
+from app.core.dependencies import CurrentUser, get_db, require_captain, require_manager_or_admin, require_staff
+from app.core.permissions import allow_section
 from app.core.responses import paginated, success
 from app.schemas.payroll_schema import (
     AdjustmentCreate, AttendanceOverride, CashReceived, CommissionSet, EntryEdit, DepositAction, FinalizeRequest, InvoicePay, KitReturn, KitUpdate, MarkPaidRequest, MarkUnpaidRequest, PaymentCreate,
@@ -88,7 +89,7 @@ async def void_invoice(
 @router.get("/reconcile")
 async def reconcile(
     center_id: str | None = Query(None, max_length=40), limit: int = Query(500, ge=1, le=2000),
-    current_user: CurrentUser = Depends(require_admin), db: AsyncIOMotorDatabase = Depends(get_db),
+    current_user: CurrentUser = Depends(allow_section("finance", "view")), db: AsyncIOMotorDatabase = Depends(get_db),
 ):
     return success(await _svc(db).reconcile(center_id, limit))
 
@@ -322,13 +323,13 @@ async def booking_captain_money(booking_id: str, current_user: CurrentUser = Dep
 
 
 @router.put("/entries/{ledger_id}")
-async def edit_entry(ledger_id: str, payload: EntryEdit, current_user: CurrentUser = Depends(require_admin), db: AsyncIOMotorDatabase = Depends(get_db)):
+async def edit_entry(ledger_id: str, payload: EntryEdit, current_user: CurrentUser = Depends(allow_section("finance", "edit")), db: AsyncIOMotorDatabase = Depends(get_db)):
     result = await _svc(db).edit_entry(ledger_id, payload.amount_paise, payload.note, payload.reason, current_user)
     return success(result, "Entry changed")
 
 
 @router.post("/entries/{ledger_id}/delete")
-async def delete_entry(ledger_id: str, payload: ReasonRequest, current_user: CurrentUser = Depends(require_admin), db: AsyncIOMotorDatabase = Depends(get_db)):
+async def delete_entry(ledger_id: str, payload: ReasonRequest, current_user: CurrentUser = Depends(allow_section("finance", "edit")), db: AsyncIOMotorDatabase = Depends(get_db)):
     result = await _svc(db).delete_entry(ledger_id, payload.reason, current_user)
     return success(result, "Entry deleted")
 

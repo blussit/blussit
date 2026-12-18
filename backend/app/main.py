@@ -54,6 +54,7 @@ from app.routes.v1 import (
     staff_directory_routes,
     staff_ops_routes,
     subscription_routes,
+    plan_builder_routes,
     upload_routes,
     user_routes,
     vehicle_type_routes,
@@ -1885,14 +1886,17 @@ def include_business_routers(target: FastAPI) -> None:
     target.include_router(catalog_routes.include_router, prefix=api_prefix)
     target.include_router(shop_routes.router, prefix=api_prefix)
     target.include_router(shop_routes.admin_router, prefix=api_prefix)
+    target.include_router(shop_routes.shop_section_router, prefix=api_prefix)
     target.include_router(service_center_routes.router, prefix=api_prefix)
     target.include_router(booking_routes.router, prefix=api_prefix)
     target.include_router(booking_routes.charge_router, prefix=api_prefix)
     target.include_router(admin_booking_routes.router, prefix=api_prefix)
+    target.include_router(admin_booking_routes.booking_history_section_router, prefix=api_prefix)
     target.include_router(admin_inbox_routes.router, prefix=api_prefix)
     target.include_router(feature_routes.router, prefix=api_prefix)
     target.include_router(subscription_routes.plan_router, prefix=api_prefix)
     target.include_router(subscription_routes.subscription_router, prefix=api_prefix)
+    target.include_router(plan_builder_routes.router, prefix=api_prefix)
     target.include_router(coupon_routes.router, prefix=api_prefix)
     target.include_router(complaint_routes.router, prefix=api_prefix)
     target.include_router(review_routes.router, prefix=api_prefix)
@@ -1915,20 +1919,23 @@ def include_business_routers(target: FastAPI) -> None:
     target.include_router(upload_routes.router, prefix=api_prefix)
     target.include_router(vehicle_type_routes.router, prefix=api_prefix)
     target.include_router(pricing_routes.router, prefix=api_prefix)
+    target.include_router(pricing_routes.pricing_section_router, prefix=api_prefix)
     target.include_router(booking_policy_routes.router, prefix=api_prefix)
     target.include_router(homepage_config_routes.router, prefix=api_prefix)
     target.include_router(settings_history_routes.router, prefix=api_prefix)
+    target.include_router(settings_history_routes.settings_history_section_router, prefix=api_prefix)
     target.include_router(ws_routes.router, prefix=api_prefix)
     target.include_router(purchase_confirmation_routes.router, prefix=api_prefix)
     target.include_router(whatsapp_webhook_routes.router, prefix=api_prefix)
     target.include_router(whatsapp_crm_routes.router, prefix=api_prefix)
+    target.include_router(whatsapp_crm_routes.whatsapp_section_router, prefix=api_prefix)
     target.include_router(whatsapp_campaign_routes.router, prefix=api_prefix)
     target.include_router(zone_routes.router, prefix=api_prefix)
     target.include_router(coverage_lead_routes.router, prefix=api_prefix)
     target.include_router(society_routes.form_router, prefix=api_prefix)
     target.include_router(society_routes.society_router, prefix=api_prefix)
     target.include_router(society_routes.enrollment_router, prefix=api_prefix)
-    target.include_router(society_routes.plan_router, prefix=api_prefix)
+    target.include_router(society_routes.plan_section_router, prefix=api_prefix)
     target.include_router(society_schedule_routes.router, prefix=api_prefix)
     target.include_router(society_support_routes.issue_router, prefix=api_prefix)
     target.include_router(society_support_routes.lead_router, prefix=api_prefix)
@@ -1936,7 +1943,9 @@ def include_business_routers(target: FastAPI) -> None:
     target.include_router(holiday_routes.public_router, prefix=api_prefix)
     target.include_router(holiday_routes.customer_router, prefix=api_prefix)
     target.include_router(finance_routes.router, prefix=api_prefix)
+    target.include_router(finance_routes.finance_section_router, prefix=api_prefix)
     target.include_router(franchise_routes.router, prefix=api_prefix)
+    target.include_router(franchise_routes.franchise_section_router, prefix=api_prefix)
     target.include_router(payroll_routes.router, prefix=api_prefix)
 
 

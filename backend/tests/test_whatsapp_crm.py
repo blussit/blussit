@@ -19,7 +19,7 @@ from app.core.exceptions import BadRequestException
 from app.services.whatsapp_bot_service import WhatsAppBotService
 from app.services.whatsapp_crm_service import WhatsAppCrmService
 
-from tests.test_whatsapp_bot import wa_payload
+from tests.test_whatsapp_bot import skip_city_ask, wa_payload
 
 
 def _cleanup_wa(cleanup, wa_id, phone):
@@ -143,6 +143,7 @@ async def test_event_template_gating_and_fallback(db, cleanup):
 async def test_assignment_requires_staff_role(db, cleanup):
     wa_id, phone = "918887771006", "8887771006"
     _cleanup_wa(cleanup, wa_id, phone)
+    await skip_city_ask(db, wa_id)
     bot = WhatsAppBotService(db)
     await bot.handle_webhook(wa_payload(wa_id, text="hi"))
     await bot.handle_webhook(wa_payload(wa_id, text="Assign Tester"))  # brand-new number: name first

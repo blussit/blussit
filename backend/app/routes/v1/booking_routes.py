@@ -9,6 +9,7 @@ from app.core.responses import success
 from app.models.enums import BookingStatus
 
 from app.controllers.booking_controller import BookingController
+from app.core.permissions import allow_section, allowed_center_ids, ensure_center_in_scope
 from app.core.dependencies import (
     CurrentUser,
     PaginationParams,
@@ -18,7 +19,6 @@ from app.core.dependencies import (
     require_admin,
     require_captain,
     require_customer,
-    require_manager,
     require_manager_or_admin,
     require_staff,
 )
@@ -131,11 +131,12 @@ async def manager_quick_create_booking(
     return await BookingController(db).manager_quick_create(current_user, payload)
 
 
-@router.post("/manager-log-completed", dependencies=[Depends(require_manager)])
+@router.post("/manager-log-completed", dependencies=[Depends(require_manager_or_admin)])
 async def manager_log_completed_booking(
     payload: ManagerLogBookingRequest, current_user: CurrentUser = Depends(get_current_user), db: AsyncIOMotorDatabase = Depends(get_db)
 ):
-    """A walk-in / phone-in job the manager did himself, saved as done."""
+    """A walk-in / phone-in job the manager did himself, saved as done — or,
+    for an admin, logged on behalf of any service center."""
     return await BookingController(db).manager_log_completed(current_user, payload)
 
 
@@ -224,7 +225,7 @@ async def list_subscribers_for_center(
     return await BookingController(db).list_subscribers_for_center(current_user, service_center_id)
 
 
-@router.get("", dependencies=[Depends(require_admin)])
+@router.get("", dependencies=[Depends(allow_section("bookings", "view"))])
 async def list_all(
     status: Optional[str] = None,
     service_center_id: Optional[str] = None,
@@ -236,6 +237,7 @@ async def list_all(
     end: Optional[str] = None,
     date_field: str = "created",
     pagination: PaginationParams = Depends(),
+    current_user: CurrentUser = Depends(get_current_user),
     db: AsyncIOMotorDatabase = Depends(get_db),
 ):
     """`period`/`start`/`end` are the SAME period the admin KPI dashboard
@@ -248,8 +250,14 @@ async def list_all(
     filters: dict = {}
     if status:
         filters["status"] = status
+    allowed = allowed_center_ids(current_user)
     if service_center_id:
-        filters["service_center_id"] = service_center_id
+        if allowed is not None and service_center_id not in allowed:
+            filters["service_center_id"] = "__none__"  # outside scope — matches nothing, never leaks
+        else:
+            filters["service_center_id"] = service_center_id
+    elif allowed is not None:
+        filters["service_center_id"] = {"$in": allowed}
     # The KPI explorer's chart drill-downs (KpiService.explorer): the same
     # service / car-type / channel slice the clicked bar was built from.
     if service_id:
@@ -262,7 +270,7 @@ async def list_all(
     return await BookingController(db).list_all(filters, pagination)
 
 
-@router.post("/admin/reconcile-slot-counters", dependencies=[Depends(require_admin)])
+@router.post("/admin/reconcile-slot-counters", dependencies=[Depends(allow_section("bookings", "edit"))])
 async def reconcile_slot_counters(
     repair: bool = False, current_user: CurrentUser = Depends(get_current_user), db: AsyncIOMotorDatabase = Depends(get_db)
 ):
@@ -273,24 +281,37 @@ async def reconcile_slot_counters(
     return await BookingController(db).reconcile_slot_counters(current_user, repair)
 
 
-@router.get("/recycle-bin", dependencies=[Depends(require_admin)])
+@router.get("/recycle-bin", dependencies=[Depends(allow_section("bookings", "view"))])
 async def list_recycle_bin(pagination: PaginationParams = Depends(), db: AsyncIOMotorDatabase = Depends(get_db)):
     """Soft-deleted bookings, most-recently-deleted first, each with
     days_remaining until the 30-day auto-purge sweep removes it for good."""
     return await BookingController(db).list_recycle_bin(pagination)
 
 
-@router.post("/{booking_id}/delete", dependencies=[Depends(require_admin)])
+async def _booking_center_or_404(db: AsyncIOMotorDatabase, booking_id: str):
+    from bson import ObjectId
+
+    from app.core.exceptions import NotFoundException
+
+    booking = await db.bookings.find_one({"_id": ObjectId(booking_id)}, {"service_center_id": 1}) if ObjectId.is_valid(booking_id) else None
+    if not booking:
+        raise NotFoundException("Booking not found")
+    return booking.get("service_center_id")
+
+
+@router.post("/{booking_id}/delete", dependencies=[Depends(allow_section("bookings", "edit"))])
 async def soft_delete_booking(booking_id: str, current_user: CurrentUser = Depends(get_current_user), db: AsyncIOMotorDatabase = Depends(get_db)):
     """Moves this booking (and every other live car on its visit) to the
     recycle bin — reversible for 30 days. Never blocked by attached
     captain-wallet money / a paid online payment / a complaint; see
     BookingService.soft_delete_booking for why."""
+    ensure_center_in_scope(current_user, await _booking_center_or_404(db, booking_id))
     return await BookingController(db).soft_delete(current_user, booking_id)
 
 
-@router.post("/{booking_id}/restore", dependencies=[Depends(require_admin)])
+@router.post("/{booking_id}/restore", dependencies=[Depends(allow_section("bookings", "edit"))])
 async def restore_booking(booking_id: str, current_user: CurrentUser = Depends(get_current_user), db: AsyncIOMotorDatabase = Depends(get_db)):
+    ensure_center_in_scope(current_user, await _booking_center_or_404(db, booking_id))
     return await BookingController(db).restore(current_user, booking_id)
 
 

@@ -1,3 +1,4 @@
+import { shopReadable, useShopState } from "../hooks/useShopState";
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { shopApi, type CartLineInput, type Quote } from "../api/shop";
@@ -62,13 +63,15 @@ export function CartProvider({ children }: { children: ReactNode }) {
   // best-effort, fire-and-forget push, never awaited by anything the customer is doing. Guarded on
   // `hydrated` so the real (not yet loaded) cart is never mistaken for "empty" and wipes a
   // previous session's mirrored cart the instant the page opens.
+  // Not while the shop is offline: the server refuses it, and a customer there has no shop to mirror.
+  const shopOpen = shopReadable(useShopState());
   useEffect(() => {
-    if (!hydrated || user?.role !== "customer") return;
+    if (!hydrated || !shopOpen || user?.role !== "customer") return;
     const t = window.setTimeout(() => {
       void shopApi.syncCart(lines).catch(() => {});
     }, 1200);
     return () => window.clearTimeout(t);
-  }, [lines, hydrated, user?.id, user?.role]);
+  }, [lines, hydrated, shopOpen, user?.id, user?.role]);
 
   const commit = useCallback((next: CartLineInput[]) => {
     setLines(next);

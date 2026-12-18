@@ -94,6 +94,8 @@ export interface ManagerLogPayload {
   captain_id?: string;
   /** The captain's cut in paise (the form takes rupees) — at most 70% of the job. */
   commission_amount_paise?: number;
+  /** Admin only — he has no center of his own, so he must pick one. */
+  service_center_id?: string;
 }
 
 /** Who did a manager-closed job and what they earn on it (optional). */

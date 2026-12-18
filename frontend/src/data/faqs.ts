@@ -42,9 +42,9 @@ export const FAQS: Faq[] = [
   },
   {
     id: "monthly-pass",
-    question: "How Does The Monthly Pass Work?",
+    question: "How Does A Monthly Plan Work?",
     answer:
-      "A Monthly Pass covers one car for one month with a set number of washes. The price depends on your car type and the wash you choose. Book each wash from your account whenever it suits you. Extras like polish are paid separately, and unused washes don't carry over to the next month.",
+      "You build it: pick your car type, the washes you want and how many of each. Prices follow the service prices in your area, and the more washes you add, the bigger your discount. Book each wash from your account whenever it suits you. Extras like polish are paid separately, and unused washes don't carry over to the next month.",
   },
   {
     id: "society",

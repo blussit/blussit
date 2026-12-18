@@ -1,24 +1,28 @@
 from fastapi import APIRouter, Depends
 from motor.motor_asyncio import AsyncIOMotorDatabase
 
-from app.core.dependencies import CurrentUser, get_current_user, get_db, require_admin
+from app.core.dependencies import CurrentUser, get_db, require_admin
+from app.core.permissions import allow_section
 from app.core.responses import success
 from app.schemas.pricing_schema import PricingConfigRequest
 from app.services.audit_service import AuditService
 from app.services.pricing_service import PricingService
 
+# Kept registered (now with zero routes) in case anything else imports it —
+# see finance_routes.router for the same reasoning.
 router = APIRouter(prefix="/pricing-config", tags=["Pricing"], dependencies=[Depends(require_admin)])
+pricing_section_router = APIRouter(prefix="/pricing-config", tags=["Pricing"])
 
 
-@router.get("")
+@pricing_section_router.get("", dependencies=[Depends(allow_section("finance", "view"))])
 async def get_pricing_config(db: AsyncIOMotorDatabase = Depends(get_db)):
     return success(await PricingService(db).get_pricing_config())
 
 
-@router.put("")
+@pricing_section_router.put("")
 async def set_pricing_config(
     payload: PricingConfigRequest,
-    current_user: CurrentUser = Depends(get_current_user),
+    current_user: CurrentUser = Depends(allow_section("finance", "edit")),
     db: AsyncIOMotorDatabase = Depends(get_db),
 ):
     await PricingService(db).set_pricing_config(

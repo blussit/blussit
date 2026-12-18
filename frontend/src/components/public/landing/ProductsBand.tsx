@@ -6,6 +6,7 @@ import { ShopProductArt } from "../../shop/ShopProductArt";
 import { badgeOf } from "../../shop/ProductCard";
 import { ProductScene } from "../ProductArt";
 import { INR } from "./shared";
+import { shopReadable, useShopState } from "../../../hooks/useShopState";
 
 const SHOWN = 8;
 /** Phones swipe the row (two cards and a peek); tablets show one row of four, desktops one row of six. */
@@ -48,10 +49,25 @@ function ProductCard({ p }: { p: ShopProduct }) {
  * their prices. Products without a photo show the drawn bottle until the admin uploads one.
  */
 export function ProductsBand() {
-  const { data, isPending, isError, refetch } = useQuery({ queryKey: ["shop-home-products"], queryFn: () => shopApi.products({ page_size: 10 }), staleTime: 300_000 });
+  const state = useShopState();
+  const { data, isPending, isError, refetch } = useQuery({ queryKey: ["shop-home-products"], queryFn: () => shopApi.products({ page_size: 10 }), staleTime: 300_000, enabled: shopReadable(state) });
   const items = (data ?? []).filter((p) => p.in_stock).sort((a, b) => rank(b) - rank(a)).slice(0, SHOWN);
   // A wide screen keeps to one full row; a phone can swipe through all of them.
   const hideOnDesktop = (i: number) => (i >= 6 ? "md:hidden" : i >= 4 ? "md:hidden lg:block" : "");
+
+  // Offline: one quiet line in the same panel — no products, no dead-end link.
+  if (state === "closed") {
+    return (
+      <section id="products" className="bg-white pt-10 md:pt-14">
+        <div className="container-page">
+          <div className="rounded-[28px] bg-[#0E1A33] px-5 py-6 text-white md:px-6">
+            <h2 className="font-display text-[24px] font-extrabold leading-tight tracking-[-0.01em] md:text-[26px]">Car Care Products</h2>
+            <p className="mt-1.5 text-[14px] leading-snug text-[#B9C4D9] md:text-[14.5px]">Coming Soon</p>
+          </div>
+        </div>
+      </section>
+    );
+  }
 
   return (
     <section id="products" className="bg-white pt-10 md:pt-14">

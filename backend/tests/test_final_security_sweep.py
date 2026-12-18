@@ -85,13 +85,15 @@ async def test_manager_create_with_a_new_address_in_another_centers_area_is_refu
     assert await db.bookings.count_documents({"customer_id": centers["customer"]}) == 0
 
 
-async def test_log_a_done_job_is_manager_only_and_files_under_their_own_center(db, centers):
-    """The admin has no center of their own — 'log a done job' is the
-    manager's tool (the admin's center view hides it)."""
+async def test_log_a_done_job_is_for_manager_and_admin_only(db, centers):
+    """A manager logs into their own center; an admin (no center of their own)
+    must name one. Customers and captains are refused outright."""
     admin = await db.users.find_one({"role": "admin"})
     async with _client() as client:
         res = await client.post("/api/v1/bookings/manager-log-completed", json={}, headers=_auth(str(admin["_id"]), "admin"))
-    assert res.status_code == 403
+        assert res.status_code == 422  # allowed in; the empty body is what is refused
+        res = await client.post("/api/v1/bookings/manager-log-completed", json={}, headers=_auth(centers["customer"], "customer"))
+        assert res.status_code == 403
 
 
 async def test_staff_created_captain_must_change_the_password_on_first_login(db, centers, cleanup):

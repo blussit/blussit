@@ -14,7 +14,7 @@ from app.utils.timezone import now_ist
 from app.utils.vehicle_reg import validate_indian_registration
 
 from tests.factories import get_star_wash_service_id, get_hatchback_type_id
-from tests.test_whatsapp_bot import BOT_PIN, last_out, make_default_hours_center, park_competing_centers, unpark_centers, wa_payload
+from tests.test_whatsapp_bot import BOT_PIN, last_out, make_default_hours_center, park_competing_centers, skip_city_ask, unpark_centers, wa_payload
 
 
 def test_registration_validator_accepts_real_indian_formats():
@@ -51,6 +51,7 @@ def _register_wa_cleanup(cleanup, wa_id, phone):
 
 
 async def _to_service_step(bot, db, wa_id, hatchback):
+    await skip_city_ask(db, wa_id)
     await bot.handle_webhook(wa_payload(wa_id, text="hi"))
     await bot.handle_webhook(wa_payload(wa_id, text="WA Tester"))  # brand-new number: name first
     await bot.handle_webhook(wa_payload(wa_id, reply="menu:book"))
@@ -91,6 +92,7 @@ async def test_book_again_replays_the_last_visit(rig, db, cleanup):
 
     wa_id, phone = "918887772002", "8887772002"
     _register_wa_cleanup(cleanup, wa_id, phone)
+    await skip_city_ask(db, wa_id)
     cleanup.append(("bookings", {"customer_phone": phone}))
     cleanup.append(("addresses", {"line1": "9 Again Street"}))
     customer = await AuthService(db).ensure_customer_by_phone(phone, "Again Tester")
@@ -126,6 +128,7 @@ async def test_book_again_replays_the_last_visit(rig, db, cleanup):
 async def test_two_strikes_hand_off_to_admin_and_pause_bot(rig, db, cleanup):
     wa_id, phone = "918887772003", "8887772003"
     _register_wa_cleanup(cleanup, wa_id, phone)
+    await skip_city_ask(db, wa_id)
     admin = await db.users.find_one({"role": "admin"})
     if admin:
         cleanup.append(("notifications", {"user_id": str(admin["_id"]), "title": "WhatsApp customer needs help"}))
@@ -149,6 +152,7 @@ async def test_two_strikes_hand_off_to_admin_and_pause_bot(rig, db, cleanup):
 async def test_out_of_menu_question_pings_admin_but_keeps_menu(rig, db, cleanup):
     wa_id, phone = "918887772004", "8887772004"
     _register_wa_cleanup(cleanup, wa_id, phone)
+    await skip_city_ask(db, wa_id)
     admin = await db.users.find_one({"role": "admin"})
     if admin:
         cleanup.append(("notifications", {"user_id": str(admin["_id"]), "title": "WhatsApp customer needs help"}))

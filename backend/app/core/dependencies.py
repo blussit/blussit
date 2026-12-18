@@ -32,12 +32,21 @@ class CurrentUser:
         email: Optional[str] = None,
         phone: Optional[str] = None,
         service_center_id: Optional[str] = None,
+        permissions: Optional[dict] = None,
+        center_scope: Optional[list] = None,
     ):
         self.id = id
         self.role = role
         self.email = email
         self.phone = phone
         self.service_center_id = service_center_id
+        # Only meaningful for role == "supervisor" (app.core.permissions) —
+        # always the live DB value, never a token claim, same as role/center.
+        self.permissions = permissions
+        # None = every service center; a list narrows CENTER_SCOPED_SECTIONS
+        # (app.core.permissions.allowed_center_ids). Supervisor-only, same
+        # freshness rule as permissions.
+        self.center_scope = center_scope
 
 
 async def get_current_user(
@@ -86,6 +95,8 @@ async def resolve_access_token(token: str) -> CurrentUser:
         email=user.get("email"),
         phone=user.get("phone"),
         service_center_id=user.get("service_center_id"),
+        permissions=user.get("permissions"),
+        center_scope=user.get("center_scope"),
     )
 
 
@@ -129,8 +140,16 @@ async def get_catalogue_viewer(
 def is_catalogue_editor(user: CurrentUser | None) -> bool:
     """Admin/manager — the only callers a public catalogue endpoint shows
     switched-off rows (active_only=false) or internal fields (a service's
-    captain_fee) to. Everyone else, signed in or not, gets the public view."""
-    return bool(user and user.role in (UserRole.ADMIN.value, UserRole.MANAGER.value))
+    captain_fee) to. Everyone else, signed in or not, gets the public view.
+    A supervisor counts only with "services" view switched on for their
+    account — not merely for holding the role (app.core.permissions)."""
+    if not user:
+        return False
+    if user.role in (UserRole.ADMIN.value, UserRole.MANAGER.value):
+        return True
+    if user.role == UserRole.SUPERVISOR.value:
+        return bool((user.permissions or {}).get("services", {}).get("view"))
+    return False
 
 
 def _a(role: str) -> str:

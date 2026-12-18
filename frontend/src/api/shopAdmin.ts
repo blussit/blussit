@@ -180,6 +180,7 @@ export interface ShopSettings {
   free_shipping_above: number;
   cod_enabled: boolean;
   cod_fee: number;
+  cancel_fee?: number;
   returns_note: string;
   return_days: number | null;
   replace_days: number | null;

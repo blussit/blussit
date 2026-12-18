@@ -31,8 +31,12 @@
   ],
   "rewrites": [
     {
-      "source": "/:page(plans|book|service-policy|cancellation-policy|privacy-policy|terms)",
+      "source": "/:page(plans|book|service-policy|cancellation-policy|privacy-policy|terms|products)",
       "destination": "/_pages/:page.html"
+    },
+    {
+      "source": "/plans/:slug(monthly|society)",
+      "destination": "/_pages/plans/:slug.html"
     },
     {
       "source": "/:area(app|admin|manager|captain)",

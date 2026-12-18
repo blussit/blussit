@@ -37,6 +37,7 @@ DEFAULT_SETTINGS: dict[str, Any] = {
     "returns_note": "",
     "return_days": None,  # nothing is promised on the product page until the admin sets these
     "replace_days": None,
+    "cancel_fee": 100,  # whole rupees kept when a CUSTOMER cancels a prepaid order (before it is packed)
     "default_low_stock_threshold": 5,
     "delivery_states": [],  # only used once a GSTIN is saved; empty = all of India
     "courier_auto_book": False,  # real, chargeable bookings: the admin switches it on
@@ -646,7 +647,7 @@ class ShopCatalogService:
 
     async def public_settings(self) -> dict:
         s = await self.get_settings()
-        out = {k: s[k] for k in ("shipping_fee", "free_shipping_above", "cod_enabled", "cod_fee", "returns_note", "return_days", "replace_days")}
+        out = {k: s[k] for k in ("shipping_fee", "free_shipping_above", "cod_enabled", "cod_fee", "returns_note", "return_days", "replace_days", "cancel_fee")}
         out["delivery_states"] = effective_states(s.get("delivery_states"))
         return out
 

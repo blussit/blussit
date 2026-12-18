@@ -339,7 +339,13 @@ async def test_timing_address_offer_help_and_thanks_each_answer_and_show_the_men
 
 
 async def test_unknown_text_at_the_menu_still_notifies_the_team(db, clean):
-    s = await _after_hi(db, clean)
+    s = await _rig(db, clean)
+    # This is about the unrecognised-text-at-menu ping, not the bot's
+    # first-ever "which city" question (that has its own test) — seed
+    # city_asked so "hi" reaches the menu directly, same as _after_hi
+    # elsewhere, but landing IN "menu" state (what this test needs).
+    await db.whatsapp_conversations.update_one({"wa_id": s["wa_id"]}, {"$set": {"city_asked": True}}, upsert=True)
+    await say(s, text="hi")
     await say(s, text="do you also clean sofas at home?")
     sent = await outbox(db, s)
     assert "team has been notified" in sent[-2]["message"] and "prices" in sent[-2]["message"]
@@ -441,6 +447,10 @@ async def test_a_brand_new_number_asking_a_price_is_answered_and_not_asked_for_a
     s = await _rig(db, clean)
     await db.users.delete_one({"_id": ObjectId(s["cu"]["id"])})  # the number has no account now
     await db.whatsapp_conversations.delete_many({"wa_id": s["wa_id"]})
+    # This is about _ANSWERABLE_BEFORE_SIGNUP, not the bot's first-ever
+    # "which city" question (that has its own test) — seed city_asked so
+    # the very first "kitna rate hai?" reaches it directly, as before.
+    await db.whatsapp_conversations.insert_one({"wa_id": s["wa_id"], "state": None, "data": {}, "city_asked": True})
     await say(s, text="kitna rate hai?")
     sent = await outbox(db, s)
     assert any(m.get("interactive_kind") == "list" and any(r.startswith("pt:") for r in row_ids(m)) for m in sent)
@@ -568,7 +578,7 @@ async def test_a_stale_price_row_for_a_removed_type_is_handled_politely(db, clea
 async def test_a_five_digit_pincode_is_refused_with_help_instead_of_crashing_the_address(db, clean):
     s = await _rig(db, clean)
     await db.whatsapp_conversations.update_one(
-        {"wa_id": s["wa_id"]}, {"$set": {"state": "await_addr_pincode", "data": {"latitude": 1.0, "longitude": 1.0}, "updated_at": __import__("datetime").datetime.now(__import__("datetime").timezone.utc)}},
+        {"wa_id": s["wa_id"]}, {"$set": {"state": "await_addr_pincode", "data": {"latitude": 1.0, "longitude": 1.0}, "city_asked": True, "updated_at": __import__("datetime").datetime.now(__import__("datetime").timezone.utc)}},
         upsert=True,
     )
     await say(s, text="45201")

@@ -6,6 +6,7 @@ from fastapi import APIRouter, Depends, File, Path, Query, Response, UploadFile
 from motor.motor_asyncio import AsyncIOMotorDatabase
 
 from app.core.dependencies import CurrentUser, get_current_user, get_db, get_optional_user, require_admin
+from app.core.permissions import allow_section
 from app.core.exceptions import ForbiddenException
 from app.core.responses import paginated, success
 from app.core.storage import save_video_upload
@@ -14,7 +15,7 @@ from app.schemas.shop_schema import (
     SavedAddressWrite,
     AdminReviewCreate, CartSync, CouponCreate, CouponUpdate, OfferCreate, OfferUpdate, ProductCreate, ProductUpdate, ReviewCreate, ReviewModerate,
     CourierParcel, PickupRequest, CollectionCreate, CollectionUpdate, ComboCreate, ComboUpdate, HomeBannerCreate, HomeBannerUpdate, OrderCancel, OrderCreate, OrderHelpCreate, OrderHelpReply, OrderNote, ShipmentInfo, OrderStatusChange, ProductBulk, QuoteRequest, VerifyShopPayment,
-    ShopCategoryCreate, ShopCategoryUpdate, ShopSettingsUpdate, StockAdjust,
+    ShopCategoryCreate, ShopCategoryUpdate, ShopLiveSwitch, ShopSettingsUpdate, StockAdjust,
 )
 from app.services.audit_service import AuditService
 from app.services.shop_bundle_service import ShopBundleService
@@ -25,15 +26,21 @@ from app.services.shop_coupon_service import ShopCouponService
 from app.services.shop_courier_service import ShopCourierService
 from app.services.shop_invoice_service import ShopInvoiceService
 from app.services.shop_order_service import ShopOrderService
+from app.services.shop_switch import require_shop_open, set_shop_live, shop_live, shop_open_flag
 from app.services.shop_wishlist_service import ShopWishlistService
 
 router = APIRouter(prefix="/shop", tags=["Shop"])
 admin_router = APIRouter(prefix="/admin/shop", tags=["Shop Admin"], dependencies=[Depends(require_admin)])
+# Reachable by a Supervisor with the matching section permission too (see app.core.permissions) —
+# the handful of Orders / Catalogue & Stock routes below, nothing else in this file.
+shop_section_router = APIRouter(prefix="/admin/shop", tags=["Shop Admin"])
 
 
 # ───────────── public storefront ─────────────
 @router.get("/categories")
-async def storefront_categories(db: AsyncIOMotorDatabase = Depends(get_db)):
+async def storefront_categories(open_: bool = Depends(shop_open_flag), db: AsyncIOMotorDatabase = Depends(get_db)):
+    if not open_:
+        return success([])
     return success(await ShopCatalogService(db).list_categories(active_only=True))
 
 
@@ -53,33 +60,42 @@ async def storefront_products(
     featured: bool = False,
     page: int = Query(1, ge=1, le=500),
     page_size: int = Query(24, ge=1, le=60),
+    open_: bool = Depends(shop_open_flag),
     db: AsyncIOMotorDatabase = Depends(get_db),
 ):
+    if not open_:
+        return paginated([], page, page_size, 0)
     rows, total = await ShopCatalogService(db).storefront_list(q, category, sort, min_price, max_price, in_stock, featured, page, page_size)
     return paginated(rows, page, page_size, total)
 
 
 @router.get("/home-banners")
-async def storefront_home_banners(db: AsyncIOMotorDatabase = Depends(get_db)):
+async def storefront_home_banners(open_: bool = Depends(shop_open_flag), db: AsyncIOMotorDatabase = Depends(get_db)):
+    if not open_:
+        return success([])
     return success(await ShopBundleService(db).storefront_banners())
 
 
 @router.get("/collections")
-async def storefront_collections(home_only: bool = False, db: AsyncIOMotorDatabase = Depends(get_db)):
+async def storefront_collections(home_only: bool = False, open_: bool = Depends(shop_open_flag), db: AsyncIOMotorDatabase = Depends(get_db)):
+    if not open_:
+        return success([])
     return success(await ShopBundleService(db).storefront_collections(home_only))
 
 
-@router.get("/collections/{slug}")
+@router.get("/collections/{slug}", dependencies=[Depends(require_shop_open)])
 async def storefront_collection(slug: str, db: AsyncIOMotorDatabase = Depends(get_db)):
     return success(await ShopBundleService(db).storefront_collection(slug))
 
 
 @router.get("/combos")
-async def storefront_combos(db: AsyncIOMotorDatabase = Depends(get_db)):
+async def storefront_combos(open_: bool = Depends(shop_open_flag), db: AsyncIOMotorDatabase = Depends(get_db)):
+    if not open_:
+        return success([])
     return success(await ShopBundleService(db).storefront_combos())
 
 
-@router.get("/combos/{slug}")
+@router.get("/combos/{slug}", dependencies=[Depends(require_shop_open)])
 async def storefront_combo(slug: str, db: AsyncIOMotorDatabase = Depends(get_db)):
     return success(await ShopBundleService(db).storefront_combo(slug))
 
@@ -92,14 +108,14 @@ async def _customer(db: AsyncIOMotorDatabase, current_user: CurrentUser) -> dict
     return user
 
 
-@router.post("/cart/quote")
+@router.post("/cart/quote", dependencies=[Depends(require_shop_open)])
 async def cart_quote(payload: QuoteRequest, current_user: Optional[CurrentUser] = Depends(get_optional_user), db: AsyncIOMotorDatabase = Depends(get_db)):
     """Prices a cart from the database (the browser only says what and how many) and checks stock, the delivery address and an optional coupon code.
     A signed-in customer also gets the per-customer coupon limit checked."""
     return success(await ShopOrderService(db).quote(payload, current_user.id if current_user and current_user.role == "customer" else None))
 
 
-@router.put("/cart")
+@router.put("/cart", dependencies=[Depends(require_shop_open)])
 async def sync_cart(payload: CartSync, current_user: CurrentUser = Depends(get_current_user), db: AsyncIOMotorDatabase = Depends(get_db)):
     """The browser's own copy of the cart, mirrored here purely so the admin's cart-recovery list
     has something to show — this never prices or reserves anything."""
@@ -146,18 +162,22 @@ async def remove_address(address_id: str, current_user: CurrentUser = Depends(ge
 
 
 @router.get("/coupons/public")
-async def public_coupons(db: AsyncIOMotorDatabase = Depends(get_db)):
+async def public_coupons(open_: bool = Depends(shop_open_flag), db: AsyncIOMotorDatabase = Depends(get_db)):
     """Active coupons the admin marked public (private codes are never listed). No usage counters."""
+    if not open_:
+        return success([])
     return success(await ShopCouponService(db).public_list())
 
 
 @router.get("/offers/public")
-async def public_offers(db: AsyncIOMotorDatabase = Depends(get_db)):
+async def public_offers(open_: bool = Depends(shop_open_flag), db: AsyncIOMotorDatabase = Depends(get_db)):
     """Live automatic offers in plain words (no code needed)."""
+    if not open_:
+        return success([])
     return success(await ShopCouponService(db).public_offers())
 
 
-@router.post("/orders")
+@router.post("/orders", dependencies=[Depends(require_shop_open)])
 async def create_order(payload: OrderCreate, current_user: CurrentUser = Depends(get_current_user), db: AsyncIOMotorDatabase = Depends(get_db)):
     return success(await ShopOrderService(db).create(await _customer(db, current_user), payload), "Order placed")
 
@@ -184,17 +204,21 @@ async def my_invoice(order_id: str, current_user: CurrentUser = Depends(get_curr
 
 
 @router.get("/wishlist")
-async def my_wishlist(current_user: CurrentUser = Depends(get_current_user), db: AsyncIOMotorDatabase = Depends(get_db)):
+async def my_wishlist(open_: bool = Depends(shop_open_flag), current_user: CurrentUser = Depends(get_current_user), db: AsyncIOMotorDatabase = Depends(get_db)):
+    if not open_:
+        return success({"ids": [], "products": []})
     svc = ShopWishlistService(db)
     return success({"ids": await svc.ids(current_user.id), "products": await svc.products(current_user.id)})
 
 
 @router.get("/wishlist/ids")
-async def my_wishlist_ids(current_user: CurrentUser = Depends(get_current_user), db: AsyncIOMotorDatabase = Depends(get_db)):
+async def my_wishlist_ids(open_: bool = Depends(shop_open_flag), current_user: CurrentUser = Depends(get_current_user), db: AsyncIOMotorDatabase = Depends(get_db)):
+    if not open_:
+        return success([])
     return success(await ShopWishlistService(db).ids(current_user.id))
 
 
-@router.put("/wishlist/{product_id}")
+@router.put("/wishlist/{product_id}", dependencies=[Depends(require_shop_open)])
 async def wishlist_add(product_id: str, current_user: CurrentUser = Depends(get_current_user), db: AsyncIOMotorDatabase = Depends(get_db)):
     return success(await ShopWishlistService(db).add(current_user.id, product_id))
 
@@ -221,28 +245,28 @@ async def order_help(order_id: str, payload: OrderHelpCreate, current_user: Curr
     return success(await ShopOrderService(db).ask_for_help(current_user.id, order_id, payload), "We have your message")
 
 
-@router.get("/products/{slug}")
+@router.get("/products/{slug}", dependencies=[Depends(require_shop_open)])
 async def storefront_product(slug: str, db: AsyncIOMotorDatabase = Depends(get_db)):
     product = await ShopCatalogService(db).storefront_get(slug)
     product["offers_here"] = await ShopCouponService(db).for_product(product["id"])
     return success(product)
 
 
-@router.get("/products/{slug}/reviews")
+@router.get("/products/{slug}/reviews", dependencies=[Depends(require_shop_open)])
 async def storefront_reviews(slug: str, db: AsyncIOMotorDatabase = Depends(get_db)):
     svc = ShopCatalogService(db)
     prod = await svc.storefront_get(slug)
     return success(await svc.list_reviews(prod["id"]))
 
 
-@router.get("/products/{slug}/review-status")
+@router.get("/products/{slug}/review-status", dependencies=[Depends(require_shop_open)])
 async def storefront_review_status(slug: str, current_user: CurrentUser = Depends(get_current_user), db: AsyncIOMotorDatabase = Depends(get_db)):
     if current_user.role != "customer":
         return success({"can_review": False, "reason": "not_customer"})
     return success(await ShopCatalogService(db).review_status(slug, current_user.id))
 
 
-@router.post("/products/{slug}/reviews")
+@router.post("/products/{slug}/reviews", dependencies=[Depends(require_shop_open)])
 async def storefront_add_review(slug: str, payload: ReviewCreate, current_user: CurrentUser = Depends(get_current_user), db: AsyncIOMotorDatabase = Depends(get_db)):
     if current_user.role != "customer":
         raise ForbiddenException("Only customers can review products")
@@ -288,33 +312,33 @@ async def upload_product_video(file: UploadFile = File(...), current_user: Curre
     return success({"url": await save_video_upload(file)}, "Video uploaded")
 
 
-@admin_router.get("/categories")
+@shop_section_router.get("/categories", dependencies=[Depends(allow_section("shop_inventory", "view"))])
 async def admin_categories(db: AsyncIOMotorDatabase = Depends(get_db)):
     return success(await ShopCatalogService(db).list_categories(active_only=False))
 
 
-@admin_router.post("/categories")
+@shop_section_router.post("/categories", dependencies=[Depends(allow_section("shop_inventory", "edit"))])
 async def admin_create_category(payload: ShopCategoryCreate, current_user: CurrentUser = Depends(get_current_user), db: AsyncIOMotorDatabase = Depends(get_db)):
     out = await ShopCatalogService(db).create_category(payload)
     await _audit(db, current_user, "SHOP_CREATE_CATEGORY", "shop_categories", out["id"], {"name": out["name"]})
     return success(out, "Category added")
 
 
-@admin_router.put("/categories/{category_id}")
+@shop_section_router.put("/categories/{category_id}", dependencies=[Depends(allow_section("shop_inventory", "edit"))])
 async def admin_update_category(category_id: str, payload: ShopCategoryUpdate, current_user: CurrentUser = Depends(get_current_user), db: AsyncIOMotorDatabase = Depends(get_db)):
     out = await ShopCatalogService(db).update_category(category_id, payload)
     await _audit(db, current_user, "SHOP_UPDATE_CATEGORY", "shop_categories", category_id, payload.model_dump(exclude_unset=True))
     return success(out, "Category updated")
 
 
-@admin_router.delete("/categories/{category_id}")
+@shop_section_router.delete("/categories/{category_id}", dependencies=[Depends(allow_section("shop_inventory", "edit"))])
 async def admin_delete_category(category_id: str, current_user: CurrentUser = Depends(get_current_user), db: AsyncIOMotorDatabase = Depends(get_db)):
     await ShopCatalogService(db).delete_category(category_id)
     await _audit(db, current_user, "SHOP_DELETE_CATEGORY", "shop_categories", category_id)
     return success(None, "Category deleted")
 
 
-@admin_router.get("/products")
+@shop_section_router.get("/products", dependencies=[Depends(allow_section("shop_inventory", "view"))])
 async def admin_products(
     q: str = Query("", max_length=80),
     category_id: str = Query("", max_length=40),
@@ -338,60 +362,60 @@ def _csv(rows: list[dict], name: str, empty_headers: list[str]) -> Response:
     return Response("\ufeff" + buf.getvalue(), media_type="text/csv; charset=utf-8", headers={"Content-Disposition": f'attachment; filename="{name}"', "Cache-Control": "private, no-store"})
 
 
-@admin_router.get("/products/export")
+@shop_section_router.get("/products/export", dependencies=[Depends(allow_section("shop_inventory", "view"))])
 async def admin_export_products(db: AsyncIOMotorDatabase = Depends(get_db)):
     from datetime import date
     return _csv(await ShopCatalogService(db).export_products(), f"blussit-products-{date.today()}.csv", ["SKU", "Name"])
 
 
-@admin_router.post("/products/bulk")
+@shop_section_router.post("/products/bulk", dependencies=[Depends(allow_section("shop_inventory", "edit"))])
 async def admin_bulk_products(payload: ProductBulk, current_user: CurrentUser = Depends(get_current_user), db: AsyncIOMotorDatabase = Depends(get_db)):
     n = await ShopCatalogService(db).bulk_products(payload.ids, payload.action)
     await _audit(db, current_user, "SHOP_BULK_PRODUCTS", "shop_products", "bulk", {"action": payload.action, "count": n})
     return success({"changed": n}, f"{n} product{'s' if n != 1 else ''} updated")
 
 
-@admin_router.post("/products/{product_id}/duplicate")
+@shop_section_router.post("/products/{product_id}/duplicate", dependencies=[Depends(allow_section("shop_inventory", "edit"))])
 async def admin_duplicate_product(product_id: str, current_user: CurrentUser = Depends(get_current_user), db: AsyncIOMotorDatabase = Depends(get_db)):
     out = await ShopCatalogService(db).duplicate_product(product_id, current_user.id)
     await _audit(db, current_user, "SHOP_DUPLICATE_PRODUCT", "shop_products", out["id"], {"from": product_id})
     return success(out, "Copy added (hidden, no stock)")
 
 
-@admin_router.get("/products/{product_id}")
+@shop_section_router.get("/products/{product_id}", dependencies=[Depends(allow_section("shop_inventory", "view"))])
 async def admin_product(product_id: str, db: AsyncIOMotorDatabase = Depends(get_db)):
     return success(await ShopCatalogService(db).admin_get_product(product_id))
 
 
-@admin_router.post("/products")
+@shop_section_router.post("/products", dependencies=[Depends(allow_section("shop_inventory", "edit"))])
 async def admin_create_product(payload: ProductCreate, current_user: CurrentUser = Depends(get_current_user), db: AsyncIOMotorDatabase = Depends(get_db)):
     out = await ShopCatalogService(db).create_product(payload, current_user.id)
     await _audit(db, current_user, "SHOP_CREATE_PRODUCT", "shop_products", out["id"], {"name": out["name"], "price": out["price"]})
     return success(out, "Product added")
 
 
-@admin_router.put("/products/{product_id}")
+@shop_section_router.put("/products/{product_id}", dependencies=[Depends(allow_section("shop_inventory", "edit"))])
 async def admin_update_product(product_id: str, payload: ProductUpdate, current_user: CurrentUser = Depends(get_current_user), db: AsyncIOMotorDatabase = Depends(get_db)):
     out = await ShopCatalogService(db).update_product(product_id, payload)
     await _audit(db, current_user, "SHOP_UPDATE_PRODUCT", "shop_products", product_id, {"fields": sorted(payload.model_dump(exclude_unset=True))})
     return success(out, "Product updated")
 
 
-@admin_router.delete("/products/{product_id}")
+@shop_section_router.delete("/products/{product_id}", dependencies=[Depends(allow_section("shop_inventory", "edit"))])
 async def admin_delete_product(product_id: str, current_user: CurrentUser = Depends(get_current_user), db: AsyncIOMotorDatabase = Depends(get_db)):
     await ShopCatalogService(db).delete_product(product_id)
     await _audit(db, current_user, "SHOP_DELETE_PRODUCT", "shop_products", product_id)
     return success(None, "Product deleted")
 
 
-@admin_router.post("/products/{product_id}/stock")
+@shop_section_router.post("/products/{product_id}/stock", dependencies=[Depends(allow_section("shop_inventory", "edit"))])
 async def admin_adjust_stock(product_id: str, payload: StockAdjust, current_user: CurrentUser = Depends(get_current_user), db: AsyncIOMotorDatabase = Depends(get_db)):
     out = await ShopCatalogService(db).adjust_stock(product_id, payload, current_user.id)
     await _audit(db, current_user, "SHOP_ADJUST_STOCK", "shop_products", product_id, {"delta": payload.delta, "reason": payload.reason})
     return success(out, "Stock updated")
 
 
-@admin_router.get("/products/{product_id}/stock-moves")
+@shop_section_router.get("/products/{product_id}/stock-moves", dependencies=[Depends(allow_section("shop_inventory", "view"))])
 async def admin_stock_moves(product_id: str, db: AsyncIOMotorDatabase = Depends(get_db)):
     return success(await ShopCatalogService(db).stock_moves(product_id))
 
@@ -479,6 +503,20 @@ async def admin_delete_review(review_id: str, current_user: CurrentUser = Depend
     await ShopCatalogService(db).delete_review(review_id)
     await _audit(db, current_user, "SHOP_DELETE_REVIEW", "shop_reviews", review_id)
     return success(None, "Review deleted")
+
+
+@admin_router.get("/live")
+async def admin_get_live(db: AsyncIOMotorDatabase = Depends(get_db)):
+    return success({"shop_live": await shop_live(db)})
+
+
+@admin_router.put("/live")
+async def admin_set_live(payload: ShopLiveSwitch, current_user: CurrentUser = Depends(get_current_user), db: AsyncIOMotorDatabase = Depends(get_db)):
+    before = await shop_live(db)
+    live = await set_shop_live(db, payload.live, current_user.id)
+    if before != live:
+        await _audit(db, current_user, "SHOP_LIVE" if live else "SHOP_OFFLINE", "shop_settings", "shop_switch", {"shop_live": live, "was": before})
+    return success({"shop_live": live}, "The shop is live" if live else "The shop is offline — only admins can see it")
 
 
 @admin_router.get("/settings")
@@ -571,7 +609,7 @@ async def admin_delete_combo(combo_id: str, current_user: CurrentUser = Depends(
     return success(None, "Combo deleted")
 
 
-@admin_router.get("/orders")
+@shop_section_router.get("/orders", dependencies=[Depends(allow_section("shop_orders", "view"))])
 async def admin_orders(
     status: str = Query("", pattern="^(|pending_payment|confirmed|packed|shipped|delivered|cancelled|returned|needs_attention|help)$"),
     q: str = Query("", max_length=60),
@@ -583,7 +621,7 @@ async def admin_orders(
     return paginated(rows, page, page_size, total)
 
 
-@admin_router.get("/orders/export")
+@shop_section_router.get("/orders/export", dependencies=[Depends(allow_section("shop_orders", "view"))])
 async def admin_export_orders(
     status: str = Query("", pattern="^(|pending_payment|confirmed|packed|shipped|delivered|cancelled|returned|needs_attention|help)$"),
     q: str = Query("", max_length=60),
@@ -593,40 +631,40 @@ async def admin_export_orders(
     return _csv(await ShopOrderService(db).export_rows(status, q), f"blussit-orders-{date.today()}.csv", ["Order", "Status"])
 
 
-@admin_router.post("/orders/{order_id}/note")
+@shop_section_router.post("/orders/{order_id}/note", dependencies=[Depends(allow_section("shop_orders", "edit"))])
 async def admin_order_note(order_id: str, payload: OrderNote, current_user: CurrentUser = Depends(get_current_user), db: AsyncIOMotorDatabase = Depends(get_db)):
     out = await ShopOrderService(db).add_note(order_id, payload.note, current_user.email or current_user.id)
     await _audit(db, current_user, "SHOP_ORDER_NOTE", "shop_orders", order_id)
     return success(out, "Note added")
 
 
-@admin_router.get("/orders/{order_id}")
+@shop_section_router.get("/orders/{order_id}", dependencies=[Depends(allow_section("shop_orders", "view"))])
 async def admin_order(order_id: str, db: AsyncIOMotorDatabase = Depends(get_db)):
     return success(await ShopOrderService(db).admin_get(order_id))
 
 
-@admin_router.post("/orders/{order_id}/status")
+@shop_section_router.post("/orders/{order_id}/status", dependencies=[Depends(allow_section("shop_orders", "edit"))])
 async def admin_order_status(order_id: str, payload: OrderStatusChange, current_user: CurrentUser = Depends(get_current_user), db: AsyncIOMotorDatabase = Depends(get_db)):
     out = await ShopOrderService(db).set_status(order_id, payload, current_user.id)
     await _audit(db, current_user, "SHOP_ORDER_STATUS", "shop_orders", order_id, {"status": payload.status})
     return success(out, "Order updated")
 
 
-@admin_router.put("/orders/{order_id}/shipment")
+@shop_section_router.put("/orders/{order_id}/shipment", dependencies=[Depends(allow_section("shop_orders", "edit"))])
 async def admin_order_shipment(order_id: str, payload: ShipmentInfo, current_user: CurrentUser = Depends(get_current_user), db: AsyncIOMotorDatabase = Depends(get_db)):
     out = await ShopOrderService(db).update_shipment(order_id, payload)
     await _audit(db, current_user, "SHOP_ORDER_SHIPMENT", "shop_orders", order_id)
     return success(out, "Delivery details saved")
 
 
-@admin_router.post("/orders/{order_id}/help/{help_id}/reply")
+@shop_section_router.post("/orders/{order_id}/help/{help_id}/reply", dependencies=[Depends(allow_section("shop_orders", "edit"))])
 async def admin_order_help_reply(order_id: str, help_id: str, payload: OrderHelpReply, current_user: CurrentUser = Depends(get_current_user), db: AsyncIOMotorDatabase = Depends(get_db)):
     out = await ShopOrderService(db).answer_help(order_id, help_id, payload)
     await _audit(db, current_user, "SHOP_ORDER_HELP_REPLY", "shop_orders", order_id)
     return success(out, "Reply sent")
 
 
-@admin_router.post("/orders/{order_id}/cancel")
+@shop_section_router.post("/orders/{order_id}/cancel", dependencies=[Depends(allow_section("shop_orders", "edit"))])
 async def admin_cancel_order(order_id: str, payload: OrderCancel, current_user: CurrentUser = Depends(get_current_user), db: AsyncIOMotorDatabase = Depends(get_db)):
     svc = ShopOrderService(db)
     await svc.cancel(order_id, payload.reason, actor="admin")
@@ -634,19 +672,19 @@ async def admin_cancel_order(order_id: str, payload: OrderCancel, current_user: 
     return success(await svc.admin_get(order_id), "Order cancelled")
 
 
-@admin_router.post("/orders/{order_id}/refund")
+@shop_section_router.post("/orders/{order_id}/refund", dependencies=[Depends(allow_section("shop_orders", "edit"))])
 async def admin_refund_order(order_id: str, current_user: CurrentUser = Depends(get_current_user), db: AsyncIOMotorDatabase = Depends(get_db)):
     out = await ShopOrderService(db).refund_order(order_id)
     await _audit(db, current_user, "SHOP_ORDER_REFUND", "shop_orders", order_id)
     return success(out, "Refund requested")
 
 
-@admin_router.get("/sales")
+@shop_section_router.get("/sales", dependencies=[Depends(allow_section("shop_orders", "view"))])
 async def admin_sales(days: int = Query(30, ge=1, le=365), db: AsyncIOMotorDatabase = Depends(get_db)):
     return success(await ShopOrderService(db).sales(days))
 
 
-@admin_router.get("/orders/{order_id}/invoice")
+@shop_section_router.get("/orders/{order_id}/invoice", dependencies=[Depends(allow_section("shop_orders", "view"))])
 async def admin_invoice(order_id: str, db: AsyncIOMotorDatabase = Depends(get_db)):
     pdf, name = await ShopInvoiceService(db).pdf_for(order_id)
     return Response(pdf, media_type="application/pdf", headers={"Content-Disposition": f'attachment; filename="{name}"', "Cache-Control": "private, no-store"})

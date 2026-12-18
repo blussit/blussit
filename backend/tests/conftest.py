@@ -99,6 +99,21 @@ async def db():
 
     await mongodb.db["settings"].update_one({"key": SETTING_KEY}, {"$set": {"key": SETTING_KEY, "value": {"society_enabled": True}}}, upsert=True)
     reset_cache()
+    # Same for the Shop: it starts OFFLINE on a real platform (shop_switch.py);
+    # the shop suites test the live shop. tests/test_shop_live_switch.py flips it.
+    from app.services import shop_switch
+
+    await mongodb.db["settings"].update_one({"key": shop_switch.SETTING_KEY}, {"$set": {"key": shop_switch.SETTING_KEY, "value": {"shop_live": True}}}, upsert=True)
+    shop_switch.reset_cache()
+    # The old fixed plans are NOT sold on a real platform (plan_builder_settings);
+    # the subscription suites test them, so the suite runs with them open.
+    # tests/test_plan_builder.py flips it explicitly.
+    from app.services import plan_builder_settings
+
+    await mongodb.db["settings"].update_one(
+        {"key": plan_builder_settings.SETTING_KEY}, {"$set": {"key": plan_builder_settings.SETTING_KEY, "value": {"fixed_plans_open": True}}}, upsert=True,
+    )
+    plan_builder_settings.reset_cache()
     yield mongodb.db
     await close_mongo_connection()
 

@@ -1,3 +1,4 @@
+import { useCanEdit } from "../../hooks/useCanEdit";
 import { useRef, useState, type ReactNode } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ImagePlus, MoreHorizontal, Pencil, Plus, Power, Star, Trash2 } from "lucide-react";
@@ -69,6 +70,7 @@ function toNumberMap(input: Record<string, string>): Record<string, number> {
 }
 
 export default function AdminServicesPage() {
+  const canEdit = useCanEdit("services");
   const queryClient = useQueryClient();
   const confirm = useConfirm();
   const { push: pushToast } = useToast();
@@ -289,12 +291,16 @@ export default function AdminServicesPage() {
               <MoreHorizontal className="h-4 w-4" /> More
             </Button>
           )}
-          <Button variant="outline" className="whitespace-nowrap" onClick={() => setCatOpen(true)}>
-            <Plus className="h-4 w-4" /> Add Category
-          </Button>
-          <Button className="whitespace-nowrap" onClick={() => setOpen(true)}>
-            <Plus className="h-4 w-4" /> Add Service{city ? ` In ${toTitle(city)}` : ""}
-          </Button>
+          {canEdit && (
+            <>
+              <Button variant="outline" className="whitespace-nowrap" onClick={() => setCatOpen(true)}>
+                <Plus className="h-4 w-4" /> Add Category
+              </Button>
+              <Button className="whitespace-nowrap" onClick={() => setOpen(true)}>
+                <Plus className="h-4 w-4" /> Add Service{city ? ` In ${toTitle(city)}` : ""}
+              </Button>
+            </>
+          )}
         </div>
       </div>
 
@@ -370,7 +376,7 @@ export default function AdminServicesPage() {
           {
             header: "",
             accessor: (s) => (
-              <div className="flex gap-2" onClick={(e) => e.stopPropagation()}>
+              <div className={canEdit ? "flex gap-2" : "hidden"} onClick={(e) => e.stopPropagation()}>
                 <Button size="sm" variant="outline" aria-label={`Edit ${toTitle(s.name)}`} title="Edit" onClick={() => openEdit(s)}>
                   <Pencil className="h-3.5 w-3.5" />
                 </Button>

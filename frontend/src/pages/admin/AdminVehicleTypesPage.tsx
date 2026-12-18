@@ -1,3 +1,4 @@
+import { useCanEdit } from "../../hooks/useCanEdit";
 import { useState, type ReactNode } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Pencil, Plus, Power, Star, Trash2 } from "lucide-react";
@@ -25,6 +26,7 @@ function Stat({ label, value, tone, icon }: { label: string; value: number | str
 }
 
 export default function AdminVehicleTypesPage() {
+  const canEdit = useCanEdit("services");
   const queryClient = useQueryClient();
   const { push: pushToast } = useToast();
   const confirm = useConfirm();
@@ -95,9 +97,11 @@ export default function AdminVehicleTypesPage() {
             The body types services, combos, and subscription plans can be restricted to (Hatchback, Sedan, SUV, ...).
           </p>
         </div>
-        <Button onClick={() => setOpen(true)}>
-          <Plus className="h-4 w-4" /> Add Type
-        </Button>
+        {canEdit && (
+          <Button onClick={() => setOpen(true)}>
+            <Plus className="h-4 w-4" /> Add Type
+          </Button>
+        )}
       </div>
 
       <DataTable<VehicleTypeOption>
@@ -114,7 +118,7 @@ export default function AdminVehicleTypesPage() {
           {
             header: "",
             accessor: (t) => (
-              <div className="flex gap-2" onClick={(e) => e.stopPropagation()}>
+              <div className={canEdit ? "flex gap-2" : "hidden"} onClick={(e) => e.stopPropagation()}>
                 <Button size="sm" variant="outline" aria-label={`Edit ${toTitle(t.name)}`} title="Edit" onClick={() => openEdit(t)}>
                   <Pencil className="h-3.5 w-3.5" />
                 </Button>

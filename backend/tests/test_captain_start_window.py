@@ -116,11 +116,13 @@ async def test_late_start_is_flagged_with_penalty(rig):
 
 
 @pytest.mark.asyncio
-async def test_start_heading_blocked_once_window_missed_by_days(rig):
-    """The gap this fixes: a captain must NOT be able to just "start
-    heading" on a booking that's been sitting unstarted for days — past
-    captain_start_lockout_hours, start_heading is blocked outright and
-    needs a manager reschedule/reassign, not just a bigger penalty."""
+async def test_start_heading_not_blocked_once_window_missed_by_days(rig):
+    """Founder: punctuality is tracked (the penalty below, KPIs, payroll) —
+    the job itself is never held up over it. A captain can always start
+    heading out and get the work done, however long the booking has sat
+    unstarted; the manager queue still sees it (flag_late_to_start escalates
+    to captain_missed_window — see the sweep tests below) but that's
+    visibility, not a gate on this action."""
     bs = BookingService(rig["db"])
     now = datetime.now(timezone.utc)
     target_date, slot_key = _find_slot_far_in_future(now)
@@ -134,12 +136,40 @@ async def test_start_heading_blocked_once_window_missed_by_days(rig):
     # test_late_start_is_flagged_with_penalty).
     await rig["db"].bookings.update_one({"_id": ObjectId(booking["id"])}, {"$set": {"estimated_start_at": days_past, "assigned_at": days_past - timedelta(hours=1)}})
 
-    with pytest.raises(BadRequestException, match="expired too long ago"):
-        await bs.start_heading(booking["id"], HeadingRequest(latitude=22.7, longitude=75.8, equipment_used=[]), rig["captain_id"])
+    result = await bs.start_heading(booking["id"], HeadingRequest(latitude=22.7, longitude=75.8, equipment_used=[]), rig["captain_id"])
+    assert result["status"] == "captain_on_the_way"
+    assert result["captain_start_stage"] == "severely_late"
+    assert result["late_penalty_pct"] > 0
 
-    # Confirmed still blocked, not silently downgraded to another stage.
-    unchanged = await rig["db"].bookings.find_one({"_id": ObjectId(booking["id"])})
-    assert unchanged["status"] == "assigned"
+
+@pytest.mark.asyncio
+async def test_start_heading_not_blocked_by_open_missed_window_flag(rig):
+    """The sweep's own captain_missed_window flag (set purely to alert the
+    manager — see test_sweep_flags_missed_window_distinctly_once_locked_out)
+    must not then block the very action that resolves it."""
+    bs = BookingService(rig["db"])
+    now = datetime.now(timezone.utc)
+    target_date, slot_key = _find_slot_far_in_future(now)
+    booking = await bs.create_booking(rig["customer_id"], BookingCreateRequest(vehicle_id=rig["vehicle_id"], address_id=rig["address_id"], service_ids=[rig["foam"]], scheduled_date=target_date, scheduled_slot=slot_key))
+    await bs.assign_captain(booking["id"], BookingAssignCaptainRequest(captain_id=rig["captain_id"]), "system", "admin", None)
+
+    from app.utils.timezone import now_ist
+
+    days_past = now_ist() - timedelta(days=2)
+    await rig["db"].bookings.update_one({"_id": ObjectId(booking["id"])}, {"$set": {"estimated_start_at": days_past, "assigned_at": days_past - timedelta(hours=1)}})
+    fresh = await rig["db"].bookings.find_one({"_id": ObjectId(booking["id"])})
+    await bs.flag_late_to_start(fresh)
+    flagged = await rig["db"].bookings.find_one({"_id": ObjectId(booking["id"])})
+    assert flagged["issue_flag"] == "captain_missed_window"
+
+    result = await bs.start_heading(booking["id"], HeadingRequest(latitude=22.7, longitude=75.8, equipment_used=[]), rig["captain_id"])
+    assert result["status"] == "captain_on_the_way"
+    # The "hasn't started" flag is gone — superseded by "started, but late"
+    # (its own penalty, asserted in test_late_start_is_flagged_with_penalty),
+    # which is itself exempt everywhere too, so this never chains into a
+    # second block.
+    assert result["issue_flag"] == "captain_late_start"
+    assert result["late_penalty_pct"] > 0
 
 
 @pytest.mark.asyncio

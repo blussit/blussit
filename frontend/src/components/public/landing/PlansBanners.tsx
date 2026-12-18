@@ -4,7 +4,7 @@ import { ArrowRight, Building2, CalendarDays, type LucideIcon } from "lucide-rea
 type Banner = { to: string; title: string; Icon: LucideIcon; image: string; dark: boolean; testId: string };
 
 const BANNERS: Banner[] = [
-  { to: "/plans/monthly", title: "Monthly Plans", Icon: CalendarDays, image: "/img/plans-card1-800.webp", dark: true, testId: "plan-banner-monthly" },
+  { to: "/plans/monthly", title: "Build Your Plan", Icon: CalendarDays, image: "/img/plans-card1-800.webp", dark: true, testId: "plan-banner-monthly" },
   { to: "/plans/society", title: "Society Plans", Icon: Building2, image: "/img/plans-card3-800.webp", dark: false, testId: "plan-banner-society" },
 ];
 

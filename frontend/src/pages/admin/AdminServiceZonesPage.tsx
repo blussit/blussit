@@ -7,6 +7,7 @@
  * the map, double-click to finish. Click an existing zone to select it,
  * drag its corners to adjust, then "Save shape".
  */
+import { useCanEdit } from "../../hooks/useCanEdit";
 import { useEffect, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { MapPinned, Pencil, Trash2 } from "lucide-react";
@@ -21,6 +22,7 @@ import { toTitle } from "../../lib/titleCase";
 const INDORE = { lat: 22.7196, lng: 75.8577 };
 
 export default function AdminServiceZonesPage() {
+  const canEdit = useCanEdit("service_zones");
   const qc = useQueryClient();
   const confirm = useConfirm();
   const mapRef = useRef<HTMLDivElement>(null);
@@ -243,7 +245,7 @@ export default function AdminServiceZonesPage() {
 
       <div className="grid grid-cols-1 gap-5 xl:grid-cols-[340px_1fr]">
         <div className="space-y-4">
-          <Card>
+          <Card className={canEdit ? "" : "hidden"}>
             <CardBody className="space-y-3 p-4">
               <p className="text-sm font-semibold text-[var(--color-text-primary)]">New Zone</p>
               <Select label="Service Center" value={centerId} onChange={(e) => setCenterId(e.target.value)}>
@@ -305,7 +307,7 @@ export default function AdminServiceZonesPage() {
                       </button>
                       <Badge tone={zone.is_active ? "success" : "neutral"}>{zone.is_active ? "Active" : "Off"}</Badge>
                     </div>
-                    <div className="mt-2 flex items-center gap-3 text-xs">
+                    <div className={canEdit ? "mt-2 flex items-center gap-3 text-xs" : "hidden"}>
                       <button
                         type="button"
                         className="font-medium text-[var(--color-text-secondary)] underline"

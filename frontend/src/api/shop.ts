@@ -109,6 +109,8 @@ export interface ShopPublicSettings {
   return_days?: number | null;
   replace_days?: number | null;
   returns_note: string;
+  /** Whole rupees kept when a customer cancels a prepaid order. */
+  cancel_fee?: number;
   delivery_states: string[];
 }
 
@@ -254,6 +256,8 @@ export interface CustomerOrder {
   total: number;
   address: DeliveryAddress;
   payment: { method: "online" | "cod"; status: string; paid_at?: string; refund_status?: string };
+  cancellation_fee?: number;
+  refund_amount?: number;
   timeline: { status: string; label: string; at: string }[];
   shipment: Shipment | null;
   help: OrderHelp[];

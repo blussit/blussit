@@ -51,14 +51,14 @@ export function PolicyPage({ path, title, intro, updated, children }: { path: st
   );
 }
 
-export function PolicyCard({ icon: Icon, title, children }: { icon: LucideIcon; title: string; children: ReactNode }) {
+export function PolicyCard({ icon: Icon, title, children, as: Heading = "h2" }: { icon: LucideIcon; title: string; children: ReactNode; as?: "h2" | "h3" }) {
   return (
     <section className="rounded-[18px] border border-[#E4EBF5] bg-white p-5 md:p-6">
       <div className="flex items-center gap-3">
         <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-[#EEF4FF]">
           <Icon className="h-[18px] w-[18px]" style={{ color: BLUE }} aria-hidden="true" />
         </span>
-        <h2 className="font-display text-[18px] font-bold md:text-[19px]">{title}</h2>
+        <Heading className="font-display text-[18px] font-bold md:text-[19px]">{title}</Heading>
       </div>
       <div className="mt-3 text-[15px] leading-[1.65]" style={{ color: MUTED }}>
         {children}

@@ -78,6 +78,9 @@ class CustomPlanPreviewRequest(_CustomPlanCartBody):
     revise apply); any other live pass is still refused."""
 
     renewal_of: Optional[_ObjectId] = None
+    # Admin only (a manager is always priced at their own center): whose city
+    # prices the preview uses — the same center create will be given.
+    service_center_id: Optional[_ObjectId] = None
 
 
 class CustomPlanCreateRequest(_CustomPlanCartBody):

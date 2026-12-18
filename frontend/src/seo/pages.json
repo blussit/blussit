@@ -13,7 +13,7 @@
     {
       "path": "/plans",
       "title": "Monthly Car Wash Plans in Indore | Blussit",
-      "description": "Monthly car wash plans in Indore: a Monthly Pass for regular doorstep washes, Society Plans with daily car cleaning, and custom plans for fleets.",
+      "description": "Monthly car wash plans in Indore: build your own plan with the washes you need, Society Plans with daily car cleaning, and custom plans for fleets.",
       "changefreq": "weekly",
       "priority": "0.8"
     },
@@ -41,14 +41,14 @@
     {
       "path": "/privacy-policy",
       "title": "Privacy Policy | Blussit",
-      "description": "What Blussit collects, why we use it and who we share it with. We use your details only to run your bookings and support you, and never sell them.",
+      "description": "What Blussit collects, why, who sees it and your rights under India's DPDP Act. We use your details only to run bookings and orders, never sell them.",
       "changefreq": "yearly",
       "priority": "0.2"
     },
     {
       "path": "/terms",
       "title": "Terms & Conditions | Blussit",
-      "description": "The simple rules for booking a Blussit doorstep car or bike wash in Indore: booking, payment, cancellation, monthly plans and service concerns.",
+      "description": "Simple terms for Blussit doorstep washes and shop products: booking, payment, cancellation, delivery, returns and how your data is used.",
       "changefreq": "yearly",
       "priority": "0.2"
     },
@@ -61,8 +61,8 @@
     },
     {
       "path": "/plans/monthly",
-      "title": "Monthly Car Wash Plan in Indore | Blussit",
-      "description": "A Monthly Pass for regular doorstep car washes in Indore: one car, a set number of washes a month, booked once. Custom plans for more cars.",
+      "title": "Build Your Monthly Car Wash Plan in Indore | Blussit",
+      "description": "Build your own monthly car wash plan in Indore: pick your car, the washes you want and how many, and save more with every extra wash. Doorstep service.",
       "changefreq": "weekly",
       "priority": "0.7"
     },

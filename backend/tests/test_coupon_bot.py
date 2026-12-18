@@ -29,6 +29,10 @@ async def rig(db, cleanup):
     data = {"lines": [line], "address_id": c[2], "address_label": "Home", "center_id": center_id, "date": when, "slot": slot}
     bot = WhatsAppBotService(db)
     await bot._hold_and_confirm(wa_id, phone, c[0], dict(data))
+    # These tests exercise the coupon step, not the bot's first-ever "which
+    # city" question (that has its own test) — _hold_and_confirm never
+    # goes through handle_webhook, so the gate never got a chance to set it.
+    await db.whatsapp_conversations.update_one({"wa_id": wa_id}, {"$set": {"city_asked": True}}, upsert=True)
     return bot, phone, wa_id, c[0]
 
 

@@ -34,6 +34,7 @@ export const ROLE_BASE_PATH: Record<string, string> = {
   customer: "/app",
   manager: "/manager",
   admin: "/admin",
+  supervisor: "/admin",
   captain: "/captain",
 };
 

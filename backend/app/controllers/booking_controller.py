@@ -204,9 +204,16 @@ class BookingController:
         return success(result, "Booking saved — it confirms once paid online")
 
     async def manager_log_completed(self, current_user: CurrentUser, payload: ManagerLogBookingRequest):
-        """A job the manager already did himself, saved directly as done."""
+        """A job the manager already did himself, saved directly as done —
+        or, for an admin (who has no center of his own), one logged for
+        whichever center he picked."""
+        from app.core.exceptions import BadRequestException
+
+        center_id = current_user.service_center_id or payload.service_center_id
+        if not center_id:
+            raise BadRequestException("Choose a service center")
         result = await self.service.create_manager_logged_visit(
-            payload, manager_id=current_user.id, manager_center_id=current_user.service_center_id
+            payload, manager_id=current_user.id, manager_center_id=center_id
         )
         for b in result.get("bookings") or []:
             # The manager's discount and tip on the job, before/after

@@ -5,8 +5,9 @@ from motor.motor_asyncio import AsyncIOMotorDatabase
 
 from app.controllers.review_controller import ReviewController
 from app.core.authz import ensure_own_center
-from app.core.dependencies import CurrentUser, PaginationParams, get_current_user, get_db, require_admin, require_customer, require_manager_or_admin
+from app.core.dependencies import CurrentUser, PaginationParams, get_current_user, get_db, require_customer, require_manager_or_admin
 from app.core.exceptions import NotFoundException
+from app.core.permissions import allow_section
 from app.repositories.user_repository import UserRepository
 from app.schemas.review_schema import ReviewCreateRequest, ReviewUpdateRequest
 
@@ -23,7 +24,7 @@ async def list_my_reviews(
     return await ReviewController(db).list_my_reviews(current_user, ids or None)
 
 
-@router.get("/admin/all", dependencies=[Depends(require_admin)])
+@router.get("/admin/all", dependencies=[Depends(allow_section("customer_care", "view"))])
 async def list_all_reviews_for_admin(
     include_deleted: bool = False,
     service_center_id: Optional[str] = Query(None, pattern=r"^[0-9a-fA-F]{24}$"),

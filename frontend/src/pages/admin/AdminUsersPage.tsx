@@ -11,12 +11,13 @@ import { Button, DataTable, ErrorState, Input, Modal, Select, StatusBadge } from
 import { CustomerDetailDrawer } from "../../components/shared/CustomerDetailDrawer";
 import { StaffResetPasswordDialog } from "../../components/shared/StaffResetPasswordDialog";
 import { ManagerAlertsToggle } from "../../components/manager/WhatsAppAlertsSwitch";
+import { CenterScopePicker, SupervisorPermissionsEditor, emptySupervisorPermissions } from "../../components/admin/SupervisorPermissionsEditor";
 import { useConfirm } from "../../context/ConfirmContext";
 import { useToast } from "../../context/ToastContext";
 import { useAuth } from "../../context/AuthContext";
 import { getErrorMessage } from "../../lib/api-client";
 import { cleanMobileInput, validateIndianMobile } from "../../lib/validators";
-import type { User, UserRole } from "../../types";
+import type { SupervisorPermissions, User, UserRole } from "../../types";
 import { centerLabel } from "../../lib/centerLabel";
 
 /** A pasted "+91 98765 43210" should still find the stored 10-digit number. */
@@ -49,6 +50,8 @@ export default function AdminUsersPage() {
   // Captains are created with how they are paid (salary / commission), a deposit and a kit.
   const [pay, setPay] = useState<PayDraft>(() => emptyPayDraft());
   const [payPrefilled, setPayPrefilled] = useState(false);
+  const [permissions, setPermissions] = useState<SupervisorPermissions>(() => emptySupervisorPermissions());
+  const [centerScope, setCenterScope] = useState<string[] | null>(null);
   const [error, setError] = useState("");
   // Editing an EXISTING account — most often to link/relink a manager's
   // service center. adminUserApi.update (PUT /users/:id) already existed
@@ -57,6 +60,8 @@ export default function AdminUsersPage() {
   // it short of a raw API call — a real incident this closes.
   const [editUser, setEditUser] = useState<User | null>(null);
   const [editForm, setEditForm] = useState({ full_name: "", role: "captain" as UserRole, service_center_id: "", phone: "" });
+  const [editPermissions, setEditPermissions] = useState<SupervisorPermissions>(() => emptySupervisorPermissions());
+  const [editCenterScope, setEditCenterScope] = useState<string[] | null>(null);
   const [editError, setEditError] = useState("");
   // A customer's name opens their full purchase history (bookings + plans);
   // get_customer_360 is customer-only, so staff rows don't get this.
@@ -119,7 +124,11 @@ export default function AdminUsersPage() {
       };
       return form.role === "captain"
         ? payrollApi.createCaptain({ ...common, pay: payDraftToPayload(pay) })
-        : adminUserApi.createStaff({ ...common, role: form.role });
+        : adminUserApi.createStaff({
+            ...common,
+            role: form.role,
+            ...(form.role === "supervisor" ? { permissions, center_scope: centerScope ?? undefined } : {}),
+          });
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["admin-users"] });
@@ -128,6 +137,8 @@ export default function AdminUsersPage() {
       setForm(emptyForm);
       setPay(emptyPayDraft());
       setPayPrefilled(false);
+      setPermissions(emptySupervisorPermissions());
+      setCenterScope(null);
       pushToast({ tone: "success", title: "Staff account created" });
     },
     onError: (err) => setError(getErrorMessage(err)),
@@ -173,6 +184,7 @@ export default function AdminUsersPage() {
         ...rest,
         service_center_id: editForm.service_center_id || null,
         ...(phoneChanged ? { phone } : {}),
+        ...(editForm.role === "supervisor" ? { permissions: editPermissions, center_scope: editCenterScope } : {}),
       });
     },
     onSuccess: () => {
@@ -186,6 +198,8 @@ export default function AdminUsersPage() {
   const openEdit = (u: User) => {
     setEditError("");
     setEditForm({ full_name: u.full_name, role: u.role, service_center_id: u.service_center_id || "", phone: u.phone || "" });
+    setEditPermissions(u.permissions || emptySupervisorPermissions());
+    setEditCenterScope(u.center_scope ?? null);
     setEditUser(u);
   };
 
@@ -298,6 +312,7 @@ export default function AdminUsersPage() {
           <option value="customer">Customer</option>
           <option value="captain">Captain</option>
           <option value="manager">Manager</option>
+          <option value="supervisor">Supervisor</option>
           <option value="admin">Admin</option>
         </Select>
         <Select label="Center" value={centerFilter} onChange={(e) => { setCenterFilter(e.target.value); setPage(1); }}>
@@ -416,6 +431,10 @@ export default function AdminUsersPage() {
                 return;
               }
             }
+            if (form.role === "supervisor" && centerScope !== null && centerScope.length === 0) {
+              setError("Pick at least one service center, or choose All Service Centers.");
+              return;
+            }
             createStaffMutation.mutate();
           }}
         >
@@ -442,6 +461,7 @@ export default function AdminUsersPage() {
           <Select label="Role" value={form.role} onChange={(e) => setForm({ ...form, role: e.target.value as UserRole })}>
             <option value="captain">Captain</option>
             <option value="manager">Manager</option>
+            <option value="supervisor">Supervisor</option>
             <option value="admin">Admin</option>
           </Select>
           <Select label="Service Center" value={form.service_center_id} onChange={(e) => setForm({ ...form, service_center_id: e.target.value })}>
@@ -454,6 +474,12 @@ export default function AdminUsersPage() {
           </Select>
           {centersError}
           {form.role === "captain" && <PayFields value={pay} onChange={setPay} prefilled={payPrefilled} />}
+          {form.role === "supervisor" && (
+            <>
+              <SupervisorPermissionsEditor value={permissions} onChange={setPermissions} />
+              <CenterScopePicker value={centerScope} onChange={setCenterScope} centers={centers?.data || []} />
+            </>
+          )}
           {error && <p className="text-sm text-[var(--color-error)]">{error}</p>}
           <Button type="submit" className="w-full" isLoading={createStaffMutation.isPending}>
             Create Account
@@ -469,6 +495,10 @@ export default function AdminUsersPage() {
             setEditError("");
             if (editForm.phone !== (editUser?.phone || "") && !validateIndianMobile(editForm.phone)) {
               setEditError("Enter a valid 10-digit mobile number.");
+              return;
+            }
+            if (editForm.role === "supervisor" && editCenterScope !== null && editCenterScope.length === 0) {
+              setEditError("Pick at least one service center, or choose All Service Centers.");
               return;
             }
             updateMutation.mutate();
@@ -489,6 +519,7 @@ export default function AdminUsersPage() {
               <Select label="Role" value={editForm.role} onChange={(e) => setEditForm({ ...editForm, role: e.target.value as UserRole })}>
                 <option value="captain">Captain</option>
                 <option value="manager">Manager</option>
+                <option value="supervisor">Supervisor</option>
                 <option value="admin">Admin</option>
               </Select>
               <Select
@@ -517,6 +548,12 @@ export default function AdminUsersPage() {
                 <p className="text-xs text-amber-600">
                   A manager with no center can't sell/assign plans, or see their own Subscriptions or KPI pages.
                 </p>
+              )}
+              {editForm.role === "supervisor" && (
+                <>
+                  <SupervisorPermissionsEditor value={editPermissions} onChange={setEditPermissions} />
+                  <CenterScopePicker value={editCenterScope} onChange={setEditCenterScope} centers={centers?.data || []} />
+                </>
               )}
             </>
           )}

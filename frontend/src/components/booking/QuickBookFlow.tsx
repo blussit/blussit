@@ -265,8 +265,8 @@ export function QuickBookFlow({ mode, layout }: { mode: Mode; layout?: "page" | 
   const [centerId, setCenterId] = useState("");
   const [centerCity, setCenterCity] = useState("");
   const [centerState, setCenterState] = useState("");
-  // An admin books into a center they pick; everyone else gets the one serving the address.
-  const isAdmin = mode === "manager" && user?.role === "admin";
+  // An admin books (or logs a done job) into a center they pick; everyone else gets the one serving the address.
+  const isAdmin = isManager && user?.role === "admin";
   const [staffCenter, setStaffCenter] = useState("");
   const { data: centerPage } = useQuery({ queryKey: ["booking-centers"], queryFn: () => adminServiceCenterApi.list({ active_only: true, page_size: 100 }), enabled: isAdmin });
   const centerOptions = centerPage?.data || [];
@@ -1417,6 +1417,7 @@ export function QuickBookFlow({ mode, layout }: { mode: Mode; layout?: "page" | 
         tip_method: tipNum > 0 ? tipMethod : undefined,
         send_whatsapp: sendWhatsApp,
         ...(commissionOn ? commissionPayload(commission, payCaptains.data) : {}),
+        ...(staffCenter ? { service_center_id: staffCenter } : {}),
       };
       const result = await bookingApi.managerLogCompleted(logPayload);
       try {

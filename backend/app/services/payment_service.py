@@ -166,7 +166,14 @@ _sweeps_paused_until = 0.0
 _OPEN = ["created", "failed"]
 # The browser's verify is the fast path; the sweep gives it this long first.
 _ORDER_SWEEP_MIN_AGE = timedelta(minutes=2)
-_ORDER_SWEEP_MAX_AGE = timedelta(hours=48)
+_ORDER_SWEEP_MAX_AGE = timedelta(days=7)
+# Past 48 h an unsettled checkout order is only a long-shot (a payment confirmed
+# by the bank days late): look at it twice a day, not every 2 h.
+_ORDER_SWEEP_FULL_RATE_AGE = timedelta(hours=48)
+_ORDER_LONG_RECHECK = timedelta(hours=12)
+# A webhook event row still "processing" this long belongs to an instance that
+# died mid-event: the next delivery of it is processed instead of dropped.
+_WEBHOOK_STALE_PROCESSING = timedelta(minutes=5)
 _ORDER_RECHECK_FIRST = timedelta(minutes=2)
 # How long a payment link (and a WhatsApp auto-pay authorisation) stays
 # payable. Without an expiry Razorpay accepts payment on it for months —
@@ -218,7 +225,7 @@ REFUND_DUE = "refund_due"
 REFUNDED = PaymentStatus.REFUNDED.value
 # Attention rows that are about money OTHER than the order's own payment —
 # they never mean "this booking's payment is still being worked out".
-_SIDE_LEDGER_KINDS = ["refund_due", "duplicate_payment", "amount_mismatch"]
+_SIDE_LEDGER_KINDS = ["refund_due", "duplicate_payment", "amount_mismatch", "refund_failed", "dispute"]
 # An open checkout order is handed back (same Razorpay order) instead of a
 # second one being minted, while it is this fresh — younger than the
 # order sweep's own 48 h horizon, so a reused order is still watched.
@@ -390,6 +397,8 @@ class PaymentService:
             amount_paise, description, reference = await SocietyService(self.db).payment_quote(
                 customer_id, payload.society_enrollment_id, payload.society_renewal, coupon_code=code if payload.society_renewal else None,
             )
+        elif payload.purpose == "custom_plan":
+            amount_paise, description, reference = await self._custom_plan_order(customer_id, payload)
         else:
             amount_paise, description, reference = await self._subscription_order(customer_id, payload)
             if payload.auto_pay:
@@ -601,13 +610,46 @@ class PaymentService:
             "open_key": f"group:{payload.booking_group_id}:{','.join(sorted(payable_ids))}",
         }
 
+    async def _custom_plan_order(self, customer_id: str, payload: CreateOrderRequest) -> tuple[int, str, dict]:
+        """Checkout for one custom-plan cart (the plan builder): the amount is
+        the cart's total at its current revision. Paying it settles through
+        the same _apply_order_paid -> activate_from_payment as a staff link."""
+        from app.services.custom_plan_service import CustomPlanService, OPEN_STATUSES, TEMPLATE_PLAN_ID
+
+        if not payload.custom_plan_id or not ObjectId.is_valid(payload.custom_plan_id):
+            raise BadRequestException("custom_plan_id is required for a plan payment")
+        carts = CustomPlanService(self.db)
+        cart = await carts.get(payload.custom_plan_id)
+        if cart.get("customer_id") != customer_id:
+            raise NotFoundException("Custom plan not found")
+        if cart.get("status") not in OPEN_STATUSES:
+            raise BadRequestException("This plan is no longer open for payment.")
+        # Refused BEFORE any money moves, exactly where activation would skip it.
+        await carts._refuse_cars_on_live_pass(customer_id, cart["cars"], cart_id=str(cart["_id"]))
+        revision = int(cart.get("revision") or 1)
+        reference = {
+            "receipt": f"cpl-{str(cart['_id'])[-10:]}-{revision}",
+            "plan_id": TEMPLATE_PLAN_ID,
+            "custom_plan_id": str(cart["_id"]), "custom_plan_revision": revision,
+            "car_count": len(cart.get("cars") or []),
+            "base_amount_paise": int(round(float(cart.get("subtotal") or 0) * 100)),
+            "discount_paise": int(round(float(cart.get("discount_amount") or 0) * 100)),
+            "service_center_id": cart.get("service_center_id"),
+            "open_key": f"custom_plan:{cart['_id']}:{revision}",
+        }
+        return int(round(float(cart.get("total_amount") or 0) * 100)), carts._describe(cart), reference
+
     async def _subscription_order(self, customer_id: str, payload: CreateOrderRequest) -> tuple[int, str, dict]:
         # Same eligibility the (now payment-gated) subscribe path enforces,
         # checked EARLY so the customer isn't charged for a purchase the
         # verify step would then refuse to create.
         from app.schemas.subscription_schema import SubscribeRequest
+        from app.services.plan_builder_settings import require_fixed_plans_open
         from app.services.subscription_service import UserSubscriptionService, resolve_plan_price
 
+        # New sale of a fixed plan: closed unless the admin reopened them
+        # (renewals, auto-pay cycles and upgrades never come through here).
+        await require_fixed_plans_open(self.db)
         if not payload.plan_id:
             raise BadRequestException("plan_id is required for a subscription payment")
         plan = await self.plan_repo.find_by_id(payload.plan_id)
@@ -1844,6 +1886,15 @@ class PaymentService:
         return {"$set": {"next_check_at": now_ist() + delay}, "$inc": {"checks": 1}}
 
     @classmethod
+    def _checkout_backoff(cls, doc: dict) -> dict:
+        """Checkout orders: the usual backoff for their first 48 h, then every
+        _ORDER_LONG_RECHECK until the sweep's 7-day horizon."""
+        created = doc.get("created_at")
+        if created is not None and now_ist() - from_stored(created) > _ORDER_SWEEP_FULL_RATE_AGE:
+            return {"$set": {"next_check_at": now_ist() + _ORDER_LONG_RECHECK}, "$inc": {"checks": 1}}
+        return cls._order_backoff(doc)
+
+    @classmethod
     def _pending_backoff(cls, doc: dict) -> dict:
         """Links and mandates: every pass while fresh (_PENDING_FRESH), then
         _order_backoff (2, 4, 8… minutes, capped at every 2 h)."""
@@ -1854,8 +1905,8 @@ class PaymentService:
 
     async def sync_pending_orders(self) -> int:
         """Reminder-loop sweep for one-time checkout orders nobody verified:
-        from 2 minutes old (verify's head start) up to 2 days, backing off
-        per order (2, 4, 8… minutes, then every 2 h), a capped batch per
+        from 2 minutes old (verify's head start) up to 7 days, backing off
+        per order (2, 4, 8… minutes, then every 2 h, then twice a day after 48 h), a capped batch per
         pass, longest-unchecked first. Captured → settled exactly like a
         verify; authorised → captured first. Also parks any claim whose
         settlement was interrupted. Returns how many orders it settled."""
@@ -1879,7 +1930,7 @@ class PaymentService:
         client = _razorpay_client()
         settled = 0
         async for doc, remote in self._gateway_sweep(
-            due, client.order.payments, "razorpay_order_id", "checkout order", schedule=self._order_backoff
+            due, client.order.payments, "razorpay_order_id", "checkout order", schedule=self._checkout_backoff
         ):
             try:
                 if await self._apply_order_payments(doc, remote, client, via="sweep") == "paid":
@@ -2110,7 +2161,7 @@ class PaymentService:
                     "reason": failure.get("description") or "The payment didn't go through.",
                     "at": _iso(failure.get("at")),
                 }
-        issues = [d for d in docs if d.get("status") == "paid_attention" and not d.get("resolved_at") and d.get("kind") != "refund_due"]
+        issues = [d for d in docs if d.get("status") == "paid_attention" and not d.get("resolved_at") and d.get("kind") not in ("refund_due", "refund_failed", "dispute")]
         attention = None
         if issues:
             attention = {
@@ -2167,7 +2218,15 @@ class PaymentService:
         try:
             await events.insert_one({"_id": event_id, "event": name, "status": "processing", "received_at": now_ist()})
         except DuplicateKeyError:
-            return {"status": "duplicate"}
+            # A row stuck "processing" is an instance that died mid-event: the
+            # retry takes it over (one atomic claim, so two retries can't both
+            # run it) instead of being thrown away as a duplicate.
+            claimed = await events.find_one_and_update(
+                {"_id": event_id, "status": "processing", "received_at": {"$lt": now_ist() - _WEBHOOK_STALE_PROCESSING}},
+                {"$set": {"received_at": now_ist()}, "$inc": {"reclaims": 1}},
+            )
+            if not claimed:
+                return {"status": "duplicate"}
         try:
             outcome = await self._dispatch_webhook(name, event.get("payload") or {})
         except Exception:
@@ -2249,6 +2308,16 @@ class PaymentService:
             return await self.record_refund(
                 refund["payment_id"], int(refund.get("amount") or 0), refund_id=refund["id"], via="webhook",
             )
+        if name == "refund.failed":
+            refund = entity("refund")
+            if not refund.get("id") or not refund.get("payment_id"):
+                return "ignored"
+            return await self._record_refund_failed(refund)
+        if name.startswith("payment.dispute."):
+            dispute = entity("dispute")
+            if not dispute.get("id"):
+                return "ignored"
+            return await self._record_dispute(name, dispute)
         if name in (
             "subscription.activated", "subscription.charged",
             "subscription.pending", "subscription.halted", "subscription.cancelled", "subscription.completed",
@@ -2265,6 +2334,115 @@ class PaymentService:
             )
             return "mandate_nudged" if result.matched_count else "unknown_mandate"
         return "ignored"
+
+    async def _alert_admins(self, title: str, message: str) -> None:
+        """Every admin's in-app bell — no customer message (a failed refund or a
+        chargeback is for the team to act on). Best-effort."""
+        try:
+            from app.services.notification_service import NotificationService
+
+            notifications = NotificationService(self.db)
+            admins = await self.db.users.find(
+                {"role": "admin", "is_deleted": {"$ne": True}, "is_active": {"$ne": False}}, {"_id": 1}
+            ).to_list(length=20)
+            for admin in admins:
+                await notifications.notify(str(admin["_id"]), title, message, NotificationType.SYSTEM, None, send_whatsapp=False)
+        except Exception:  # noqa: BLE001
+            logger.exception("Could not send the admin alert %r", title)
+
+    async def _record_refund_failed(self, refund: dict) -> str:
+        """Razorpay could not return the money (refund.failed). The open
+        refund-due / duplicate / parked rows for that payment go back to "failed"
+        (still unresolved, so still in the attention queue and still counted as
+        owed); with no such row — a refund started from the Razorpay dashboard —
+        a refund_failed row is added. Admins are told once per refund id."""
+        payment_id, refund_id = refund["payment_id"], refund["id"]
+        amount = int(refund.get("amount") or 0)
+        reason = f"Razorpay couldn't complete refund {refund_id} (₹{amount / 100:g}) — refund it again or pay it back another way"
+        now = now_ist()
+        rows = await self.orders.find(
+            {"razorpay_payment_id": payment_id, "status": "paid_attention", "resolved_at": None, "refund_status": {"$ne": "refunded"}}
+        ).to_list(length=20)
+        changed = 0
+        for row in rows:
+            result = await self.orders.update_one(
+                {"_id": row["_id"], "refund_failed_id": {"$ne": refund_id}},
+                {"$set": {"refund_status": "failed", "refund_failed_id": refund_id, "refund_failed_at": now,
+                          "attention_reason": reason, "flagged_at": now}},
+            )
+            changed += result.modified_count
+        if not rows:
+            paid = await self.orders.find_one({"razorpay_payment_id": payment_id, "kind": {"$in": [None, "link"]}}, sort=[("paid_at", -1)])
+            doc = {
+                "_id": f"refundfail_{refund_id}", "kind": "refund_failed", "purpose": (paid or {}).get("purpose"),
+                "customer_id": (paid or {}).get("customer_id"), "parent_order_id": (paid or {}).get("razorpay_order_id") or (paid or {}).get("razorpay_link_id"),
+                "razorpay_payment_id": payment_id, "refund_failed_id": refund_id, "amount_paise": amount, "currency": "INR",
+                "status": "paid_attention", "refund_status": "failed", "attention_reason": reason, "detected_via": "webhook",
+                "created_at": now, "flagged_at": now,
+            }
+            for key in ("booking_id", "booking_ids", "booking_group_id", "booking_number", "receipt", "plan_id"):
+                if (paid or {}).get(key):
+                    doc[key] = paid[key]
+            try:
+                await self.orders.insert_one(doc)
+            except DuplicateKeyError:
+                return "duplicate_refund_failure"
+            changed = 1
+        if not changed:
+            return "duplicate_refund_failure"
+        logger.error("Razorpay refund %s for payment %s failed", refund_id, payment_id)
+        await self._alert_admins("Refund failed", f"₹{amount / 100:g} · {payment_id}: {reason}. See Collections → needs attention.")
+        return "refund_failed"
+
+    async def _record_dispute(self, name: str, dispute: dict) -> str:
+        """A chargeback event (payment.dispute.*): recorded on the attention
+        queue (one row per dispute id, updated as it moves) and on the paid
+        order, admins told when it opens, needs action or is lost. Nothing is
+        done to the booking or the money automatically — the team answers it in
+        the Razorpay dashboard. Won/closed leave the queue by themselves."""
+        dispute_id = dispute["id"]
+        payment_id = dispute.get("payment_id")
+        status = str(dispute.get("status") or name.rsplit(".", 1)[-1])
+        amount = int(dispute.get("amount") or 0)
+        reason_code = dispute.get("reason_code") or dispute.get("reason_description") or "not given"
+        final = status in ("won", "closed")
+        reason = f"chargeback {status.replace('_', ' ')} — ₹{amount / 100:g}, reason: {reason_code}; answer it in the Razorpay dashboard"
+        if dispute.get("respond_by"):
+            reason += f" (respond by {datetime.fromtimestamp(int(dispute['respond_by']), tz=timezone.utc).date().isoformat()})"
+        now = now_ist()
+        paid = (
+            await self.orders.find_one({"razorpay_payment_id": payment_id, "kind": {"$in": [None, "link"]}}, sort=[("paid_at", -1)])
+            if payment_id else None
+        ) or {}
+        row_id = f"dispute_{dispute_id}"
+        update = {"dispute_status": status, "dispute_event": name, "attention_reason": reason, "updated_at": now}
+        if final:
+            update.update({"resolved_at": now, "resolved_by": "razorpay", "resolution": f"dispute_{status}", "resolution_note": f"Dispute {status}"})
+        existing = await self.orders.find_one({"_id": row_id}, {"dispute_status": 1})
+        announce = not existing or existing.get("dispute_status") != status
+        if not existing:
+            doc = {
+                "_id": row_id, "kind": "dispute", "purpose": paid.get("purpose"), "customer_id": paid.get("customer_id"),
+                "parent_order_id": paid.get("razorpay_order_id") or paid.get("razorpay_link_id"), "razorpay_payment_id": payment_id,
+                "dispute_id": dispute_id, "dispute_reason": reason_code, "dispute_respond_by": dispute.get("respond_by"),
+                "amount_paise": amount, "currency": str(dispute.get("currency") or "INR").upper(), "status": "paid_attention",
+                "refund_status": None, "detected_via": "webhook", "created_at": now, "flagged_at": now, **update,
+            }
+            for key in ("booking_id", "booking_ids", "booking_group_id", "booking_number", "receipt", "plan_id"):
+                if paid.get(key):
+                    doc[key] = paid[key]
+            try:
+                await self.orders.insert_one(doc)
+            except DuplicateKeyError:
+                announce = False  # a concurrent delivery created it and told the admins
+                await self.orders.update_one({"_id": row_id}, {"$set": update})
+        else:
+            await self.orders.update_one({"_id": row_id}, {"$set": update})
+        if paid:
+            await self.orders.update_one({"_id": paid["_id"]}, {"$set": {"dispute_id": dispute_id, "dispute_status": status}})
+        if announce and not final:
+            await self._alert_admins("Payment dispute", f"{payment_id or 'a payment'}: {reason}.")
+        return f"dispute_{status}"
 
     # -- Captain doorstep settlement ------------------------------------
     #
@@ -2774,11 +2952,11 @@ class PaymentService:
         # in the window — so neither looks like revenue.
         refund_rows = await self.orders.aggregate([
             {"$match": {"$or": [
-                {"refund_status": "due", "resolved_at": None},
+                {"refund_status": {"$in": ["due", "failed"]}, "resolved_at": None},
                 {"refund_status": "refunded", "refunded_at": window},
             ]}},
             {"$group": {
-                "_id": "$refund_status",
+                "_id": {"$cond": [{"$eq": ["$refund_status", "failed"]}, "due", "$refund_status"]},
                 "amount_paise": {"$sum": {"$ifNull": ["$refunded_amount_paise", "$amount_paise"]}},
                 "count": {"$sum": 1},
             }},
@@ -3689,8 +3867,10 @@ class PaymentService:
         required yet, no side effects, nothing created. Mirrors exactly
         what manager_subscription_offer will charge, so the number the
         manager sees is the number that gets sent."""
+        from app.services.plan_builder_settings import require_fixed_plans_open
         from app.services.subscription_service import UserSubscriptionService
 
+        await require_fixed_plans_open(self.db)
         subs = UserSubscriptionService(self.db)
         from app.services.subscription_service import service_price_for_type
 
@@ -3753,8 +3933,10 @@ class PaymentService:
         only, never trusted."""
         from app.services.auth_service import AuthService
         from app.schemas.subscription_schema import SubscribeRequest
+        from app.services.plan_builder_settings import require_fixed_plans_open
         from app.services.subscription_service import UserSubscriptionService
 
+        await require_fixed_plans_open(self.db)
         subs = UserSubscriptionService(self.db)
         plan, _service, base_price = await subs.resolve_service_price(payload.plan_id, payload.vehicle_type, payload.service_id)
         if not payload.recurring and not payload.coupon_code:

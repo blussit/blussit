@@ -5,6 +5,7 @@ import { subscriptionApi } from "../../api/engagement";
 import { catalogApi, vehicleTypeApi, planServicesQuery } from "../../api/catalog";
 import { adminSubscriptionPlanApi } from "../../api/admin";
 import { Badge, Button, DataTable, ErrorState, Input, Modal, Select } from "../../components/ui";
+import { PlanDiscountsCard } from "../../components/admin/PlanDiscountsCard";
 import { useConfirm } from "../../context/ConfirmContext";
 import { getErrorMessage } from "../../lib/api-client";
 import { useToast } from "../../context/ToastContext";
@@ -209,6 +210,8 @@ export default function AdminSubscriptionPlansPage() {
           <Plus className="h-4 w-4" /> Add Plan
         </Button>
       </div>
+
+      <PlanDiscountsCard />
 
       <DataTable<SubscriptionPlan>
         isLoading={isLoading}

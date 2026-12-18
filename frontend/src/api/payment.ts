@@ -25,12 +25,13 @@ export interface RazorpayOrder {
 
 export interface VerifyPaymentResult {
   status: "paid";
-  purpose: "booking" | "booking_group" | "subscription" | "society";
+  purpose: "booking" | "booking_group" | "subscription" | "society" | "custom_plan";
   /** The purchase set up a recurring mandate, not just one cycle. */
   auto_pay?: boolean;
   booking_id?: string;
   booking_group_id?: string;
   subscription_id?: string;
+  custom_plan_id?: string;
   subscription?: UserSubscription & { plan_name?: string };
   /** Issued once per purchase, to whichever request confirms it first. */
   confirmation_token?: string;
@@ -40,7 +41,7 @@ export interface VerifyPaymentResult {
 /** An order's state as the server (asking Razorpay) sees it right now. */
 export interface PaymentStatusResult {
   status: "paid" | "pending" | "failed" | "needs_attention";
-  purpose: "booking" | "booking_group" | "subscription" | "society";
+  purpose: "booking" | "booking_group" | "subscription" | "society" | "custom_plan";
   confirming?: boolean;
   failure_reason?: string | null;
   booking_id?: string;

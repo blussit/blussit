@@ -28,7 +28,7 @@ export default function AdminShopSettingsPage() {
   useEffect(() => { if (data) setF(data); }, [data]);
   const { data: courier } = useQuery({ queryKey: ["shop-courier"], queryFn: shopAdminApi.courier });
   const save = useMutation({
-    mutationFn: () => shopAdminApi.saveSettings({ ...f!, gstin: (f!.gstin ?? "").trim() || null, shipping_fee: Number(f!.shipping_fee) || 0, free_shipping_above: Number(f!.free_shipping_above) || 0, cod_fee: Number(f!.cod_fee) || 0, default_low_stock_threshold: Number(f!.default_low_stock_threshold) || 0, pickup_location_name: f!.pickup_location_name.trim(), courier_auto_book: f!.courier_auto_book && !!f!.pickup_location_name.trim(), default_box_length_cm: Number(f!.default_box_length_cm) || 15, default_box_width_cm: Number(f!.default_box_width_cm) || 10, default_box_height_cm: Number(f!.default_box_height_cm) || 10 }),
+    mutationFn: () => shopAdminApi.saveSettings({ ...f!, gstin: (f!.gstin ?? "").trim() || null, shipping_fee: Number(f!.shipping_fee) || 0, free_shipping_above: Number(f!.free_shipping_above) || 0, cod_fee: Number(f!.cod_fee) || 0, cancel_fee: Math.max(0, Math.round(Number(f!.cancel_fee ?? 100) || 0)), default_low_stock_threshold: Number(f!.default_low_stock_threshold) || 0, pickup_location_name: f!.pickup_location_name.trim(), courier_auto_book: f!.courier_auto_book && !!f!.pickup_location_name.trim(), default_box_length_cm: Number(f!.default_box_length_cm) || 15, default_box_width_cm: Number(f!.default_box_width_cm) || 10, default_box_height_cm: Number(f!.default_box_height_cm) || 10 }),
     onSuccess: (s) => { qc.setQueryData(["shop-settings"], s); void qc.invalidateQueries({ queryKey: ["shop-courier"] }); setErr(""); toast.push({ tone: "success", title: "Shop Settings Saved" }); },
     onError: (e) => setErr(getErrorMessage(e)),
   });
@@ -94,6 +94,9 @@ export default function AdminShopSettingsPage() {
       <Card title="Payment" hint="Online payment is always on.">
         <Switch label="Cash On Delivery" description="Let customers pay when the parcel arrives." checked={f.cod_enabled} onChange={(v) => set("cod_enabled", v)} />
         {f.cod_enabled && <Input label="COD Fee (₹)" type="number" min={0} value={f.cod_fee} onChange={(e) => set("cod_fee", Number(e.target.value))} />}
+      </Card>
+      <Card title="Cancellation" hint="Customers can cancel until the order is packed.">
+        <Input label="Prepaid Cancellation Fee (₹)" type="number" min={0} value={f.cancel_fee ?? 100} onChange={(e) => set("cancel_fee", Number(e.target.value))} hint="Kept when a customer cancels a prepaid order. Cash on delivery, unpaid and store-side cancellations have no fee." />
       </Card>
       <Card title="Stock And Returns">
         <div className="grid gap-3 sm:grid-cols-2">

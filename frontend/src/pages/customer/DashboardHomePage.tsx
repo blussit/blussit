@@ -32,7 +32,6 @@ import { VehicleIcon, isBikeType } from "../../components/shared/VehicleIcon";
 import { useAuth } from "../../context/AuthContext";
 import { format, formatDay, formatSlot } from "../../lib/date";
 import { toSlabs, type BookingSlab } from "../../lib/bookingGroups";
-import { passHeadlinePrice } from "../../lib/passPricing";
 import { useSocietyEnabled } from "../../hooks/useFeatures";
 import { buyAgainCandidates, isCustomPlanPass, isLivePass, isSocietyPass, passState, societyPassPath } from "../../lib/passState";
 import type { ApiPaginated } from "../../lib/api-client";
@@ -229,9 +228,6 @@ export default function CustomerDashboardPage() {
   const quickMore = mains.length > QUICK_MAX;
 
   // ---- plan banner ------------------------------------------------------------
-  const monthly = (plansQuery.data || []).filter((p) => (p.billing_cycle || "monthly") === "monthly");
-  const fromPrices = monthly.map((p) => passHeadlinePrice(p, services, vehicleTypes)).filter((n): n is number => n != null);
-  const fromPrice = fromPrices.length ? Math.min(...fromPrices) : null;
 
   // ---- render pieces ----------------------------------------------------------
   const passCard = (sub: UserSubscription) => {
@@ -348,8 +344,8 @@ export default function CustomerDashboardPage() {
             <RotateCcw className="h-4 w-4" /> Buy Again
           </button>
         ) : plansQuery.isLoading ? null : (
-          <Link to="/app/subscriptions" className="shrink-0 text-sm font-semibold text-[#0A66F0] hover:underline">
-            See Plans
+          <Link to="/app/plans/build" className="shrink-0 text-sm font-semibold text-[#0A66F0] hover:underline">
+            Build Your Plan
           </Link>
         )}
       </div>
@@ -460,25 +456,17 @@ export default function CustomerDashboardPage() {
 
   const planBanner = (
     <Link
-      to="/app/subscriptions"
+      to="/app/plans/build"
       className="relative block overflow-hidden rounded-2xl bg-[linear-gradient(120deg,#0A66F0_0%,#2F7FF5_60%,#5B9BFA_100%)] p-5 text-white shadow-[0_14px_30px_-16px_rgba(10,102,240,0.7)]"
     >
       <span aria-hidden className="pointer-events-none absolute -right-8 -top-10 h-36 w-36 rounded-full bg-white/10" />
       <span aria-hidden className="pointer-events-none absolute -bottom-12 right-16 h-28 w-28 rounded-full bg-white/10" />
       <span className="relative flex flex-wrap items-center justify-between gap-4">
         <span className="min-w-0">
-          <span className="block font-display text-[18px] font-bold">Monthly Care Plan</span>
-          <span className="mt-0.5 block text-sm text-white/85">
-            {fromPrice != null ? (
-              <>
-                From <span className="tabular-nums font-semibold text-white">₹{fromPrice}</span>/month
-              </>
-            ) : (
-              "Regular washes, booked in two taps."
-            )}
-          </span>
+          <span className="block font-display text-[18px] font-bold">Build Your Plan</span>
+          <span className="mt-0.5 block text-sm text-white/85">Pick your washes. More washes, bigger discount.</span>
         </span>
-        <span className={btn("yellow", "md", "rounded-full px-5")}>View Plans</span>
+        <span className={btn("yellow", "md", "rounded-full px-5")}>Build Plan</span>
       </span>
     </Link>
   );

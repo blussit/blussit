@@ -12,7 +12,8 @@ from fastapi import APIRouter, Depends, Query
 from fastapi.responses import JSONResponse
 from motor.motor_asyncio import AsyncIOMotorDatabase
 
-from app.core.dependencies import CurrentUser, PaginationParams, get_db, require_admin, require_customer
+from app.core.dependencies import CurrentUser, PaginationParams, get_db, require_customer
+from app.core.permissions import allow_section
 from app.core.responses import paginated, success
 from app.schemas.holiday_schema import HolidayCreateRequest, HolidayUpdateRequest
 from app.services.holiday_service import HolidayService
@@ -26,22 +27,20 @@ customer_router = APIRouter(prefix="/holidays", tags=["Holidays"])
 PUBLIC_HOLIDAYS_CACHE = "public, max-age=60"
 
 
-@admin_router.get("")
+@admin_router.get("", dependencies=[Depends(allow_section("service_centers", "view"))])
 async def list_holidays(
     status: Literal["upcoming", "active", "past", "all"] = "upcoming",
     pagination: PaginationParams = Depends(),
-    _: CurrentUser = Depends(require_admin),
     db: AsyncIOMotorDatabase = Depends(get_db),
 ):
     items, total = await HolidayService(db).list(status, pagination.page, pagination.page_size)
     return paginated(items, pagination.page, pagination.page_size, total)
 
 
-@admin_router.post("/preview")
+@admin_router.post("/preview", dependencies=[Depends(allow_section("service_centers", "edit"))])
 async def preview_holiday(
     payload: HolidayCreateRequest,
     holiday_id: str | None = Query(None, description="Preview an edit of this holiday"),
-    _: CurrentUser = Depends(require_admin),
     db: AsyncIOMotorDatabase = Depends(get_db),
 ):
     """Validation + labels + the popup + affected bookings — nothing written."""
@@ -49,21 +48,21 @@ async def preview_holiday(
 
 
 @admin_router.post("")
-async def create_holiday(payload: HolidayCreateRequest, current_user: CurrentUser = Depends(require_admin), db: AsyncIOMotorDatabase = Depends(get_db)):
+async def create_holiday(payload: HolidayCreateRequest, current_user: CurrentUser = Depends(allow_section("service_centers", "edit")), db: AsyncIOMotorDatabase = Depends(get_db)):
     result = await HolidayService(db).create(payload, current_user.id, current_user.role)
     return success(result, "Holiday saved")
 
 
 @admin_router.patch("/{holiday_id}")
 async def update_holiday(
-    holiday_id: str, payload: HolidayUpdateRequest, current_user: CurrentUser = Depends(require_admin), db: AsyncIOMotorDatabase = Depends(get_db),
+    holiday_id: str, payload: HolidayUpdateRequest, current_user: CurrentUser = Depends(allow_section("service_centers", "edit")), db: AsyncIOMotorDatabase = Depends(get_db),
 ):
     result = await HolidayService(db).update(holiday_id, payload, current_user.id, current_user.role)
     return success(result, "Holiday updated")
 
 
 @admin_router.post("/{holiday_id}/end")
-async def end_holiday(holiday_id: str, current_user: CurrentUser = Depends(require_admin), db: AsyncIOMotorDatabase = Depends(get_db)):
+async def end_holiday(holiday_id: str, current_user: CurrentUser = Depends(allow_section("service_centers", "edit")), db: AsyncIOMotorDatabase = Depends(get_db)):
     result = await HolidayService(db).end(holiday_id, current_user.id, current_user.role)
     return success(result, "Holiday ended — booking is open again")
 

@@ -24,6 +24,32 @@ DEFAULT_ITEMS: list[tuple[str, str]] = [
     ("Waterless Exterior Clean", "/img/includes/waterless-clean.svg"),
     ("Bike Foam Wash", "/img/includes/bike-wash.svg"),
     ("Body Polish", "/img/includes/polish-wax.svg"),
+    # 2026-12-17: rubbing & polishing + a deeper interior-detailing pass —
+    # added so admin isn't stuck picking the nearest existing tile once
+    # those services are built out (founder's reference screenshots).
+    ("Door Polish", "/img/includes/door-polish.svg"),
+    ("Boot Space Cleaning", "/img/includes/boot-space-cleaning.svg"),
+    ("Body Rubbing", "/img/includes/body-rubbing.svg"),
+    ("Body Waxing", "/img/includes/body-waxing.svg"),
+    ("Roof Rubbing", "/img/includes/roof-rubbing.svg"),
+    ("Grit Paper Rubbing", "/img/includes/grit-paper-rubbing.svg"),
+    ("Bonnet Rubbing", "/img/includes/bonnet-rubbing.svg"),
+    ("Door Panel Rubbing", "/img/includes/door-panel-rubbing.svg"),
+    ("Headlight Polishing", "/img/includes/headlight-polishing.svg"),
+    ("Full Exterior Treatment", "/img/includes/full-exterior-treatment.svg"),
+    ("Logo Detailing", "/img/includes/logo-detailing.svg"),
+    ("Tyre Cleaning", "/img/includes/tyre-cleaning.svg"),
+    ("Seat Deep Cleaning", "/img/includes/seat-deep-cleaning.svg"),
+    ("Roof Cleaning", "/img/includes/roof-cleaning.svg"),
+    ("Door & Panel Cleaning", "/img/includes/door-panel-cleaning.svg"),
+    ("Seat Belt Cleaning", "/img/includes/seat-belt-cleaning.svg"),
+    ("Dashboard Cleaning", "/img/includes/dashboard-cleaning.svg"),
+    ("AC Vent Cleaning", "/img/includes/ac-vent-cleaning.svg"),
+    ("Steering Detailing", "/img/includes/steering-detailing.svg"),
+    ("Gearbox & Multimedia Cleaning", "/img/includes/gearbox-multimedia-cleaning.svg"),
+    ("Underbody Wash", "/img/includes/underbody-wash.svg"),
+    ("Engine Wash", "/img/includes/engine-wash.svg"),
+    ("Mud On Tire Cleaning", "/img/includes/mud-tyre-cleaning.svg"),
 ]
 MAX_ITEMS_PER_SERVICE = 24
 

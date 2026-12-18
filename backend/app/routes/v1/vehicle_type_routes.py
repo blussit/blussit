@@ -2,7 +2,8 @@ from fastapi import APIRouter, Depends
 from motor.motor_asyncio import AsyncIOMotorDatabase
 
 from app.controllers.vehicle_type_controller import VehicleTypeController
-from app.core.dependencies import CurrentUser, get_catalogue_viewer, get_current_user, get_db, is_catalogue_editor, require_admin
+from app.core.dependencies import CurrentUser, get_catalogue_viewer, get_current_user, get_db, is_catalogue_editor
+from app.core.permissions import allow_section
 from app.schemas.vehicle_type_schema import VehicleTypeCreateRequest, VehicleTypeUpdateRequest
 
 router = APIRouter(prefix="/vehicle-types", tags=["Vehicle Types"])
@@ -24,14 +25,14 @@ async def lookup_vehicle_types(db: AsyncIOMotorDatabase = Depends(get_db)):
     return await VehicleTypeController(db).lookup()
 
 
-@router.post("", dependencies=[Depends(require_admin)])
+@router.post("", dependencies=[Depends(allow_section("services", "edit"))])
 async def create_vehicle_type(
     payload: VehicleTypeCreateRequest, current_user: CurrentUser = Depends(get_current_user), db: AsyncIOMotorDatabase = Depends(get_db)
 ):
     return await VehicleTypeController(db).create(current_user, payload)
 
 
-@router.put("/{vehicle_type_id}", dependencies=[Depends(require_admin)])
+@router.put("/{vehicle_type_id}", dependencies=[Depends(allow_section("services", "edit"))])
 async def update_vehicle_type(
     vehicle_type_id: str,
     payload: VehicleTypeUpdateRequest,
@@ -41,7 +42,7 @@ async def update_vehicle_type(
     return await VehicleTypeController(db).update(current_user, vehicle_type_id, payload)
 
 
-@router.delete("/{vehicle_type_id}", dependencies=[Depends(require_admin)])
+@router.delete("/{vehicle_type_id}", dependencies=[Depends(allow_section("services", "edit"))])
 async def delete_vehicle_type(
     vehicle_type_id: str, current_user: CurrentUser = Depends(get_current_user), db: AsyncIOMotorDatabase = Depends(get_db)
 ):

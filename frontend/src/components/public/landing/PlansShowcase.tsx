@@ -88,6 +88,13 @@ function useSocietyFromPrice(): number {
   return info.data?.from_price ?? FALLBACK_SOCIETY_FROM;
 }
 
+/** The old fixed monthly plans — only when the admin has reopened them (the public list is empty otherwise). */
+export function FixedPlansIfOpen() {
+  const { data } = useQuery({ queryKey: ["public-plans"], queryFn: () => subscriptionApi.plans(true) });
+  if (!data?.some((p) => p.is_active !== false)) return null;
+  return <MonthlyPlanPicker id="fixed-plans" />;
+}
+
 /** Car-type chips, then one card per monthly plan priced for that car. */
 export function MonthlyPlanPicker({ id = "monthly-plans" }: { id?: string }) {
   const navigate = useNavigate();
@@ -275,9 +282,9 @@ export function PlanSteps({ steps }: { steps: { title: string; text: string }[] 
 }
 
 export const MONTHLY_STEPS = [
-  { title: "Pick Your Plan", text: "Choose your car type and a plan." },
-  { title: "Pay Online", text: "Your washes start right away." },
-  { title: "Book Each Wash", text: "Pick a day and time. We come to your door." },
+  { title: "Pick Your Washes", text: "Choose your car and how many of each wash you need." },
+  { title: "See Your Price", text: "The more washes you add, the bigger your discount." },
+  { title: "Pay And Book", text: "Pay online, then book each wash for any day you like." },
 ];
 
 export const SOCIETY_STEPS = [
@@ -362,19 +369,18 @@ export function SocietyPlanCard() {
 
 /** The /plans overview: three plain options, each with its own button. */
 export function PlanOptions() {
-  const from = useMonthlyFromPrice();
   const societyFrom = useSocietyFromPrice();
   const [enquiry, setEnquiry] = useState(false);
   const { user } = useAuth();
   const cards: { title: string; price: ReactNode; text: string; Icon: typeof CarFront; action: ReactNode }[] = [
     {
-      title: "Monthly Plan",
-      price: from != null ? <Price prefix="From" amount={INR(from)} unit="/ Month" /> : null,
-      text: "One car, a set number of washes every month.",
+      title: "Build Your Plan",
+      price: null,
+      text: "Pick your washes and how many. The more you add, the more you save.",
       Icon: CarFront,
       action: (
         <Link to="/plans/monthly" className={GOLD_BTN} style={{ color: NAVY }}>
-          See Monthly Plans <ArrowRight className="h-4 w-4" strokeWidth={2.5} aria-hidden="true" />
+          Build Your Plan <ArrowRight className="h-4 w-4" strokeWidth={2.5} aria-hidden="true" />
         </Link>
       ),
     },

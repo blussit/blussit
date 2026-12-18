@@ -1,7 +1,8 @@
 from fastapi import APIRouter, Depends
 from motor.motor_asyncio import AsyncIOMotorDatabase
 
-from app.core.dependencies import CurrentUser, get_current_user, get_db, require_admin
+from app.core.dependencies import CurrentUser, get_current_user, get_db
+from app.core.permissions import allow_section
 from app.core.responses import success
 from app.schemas.content_schema import HomepageConfigUpdateRequest
 from app.services.audit_service import AuditService, field_changes
@@ -16,7 +17,7 @@ async def get_homepage_config(db: AsyncIOMotorDatabase = Depends(get_db)):
     return success(await HomepageConfigService(db).get_config())
 
 
-@router.put("", dependencies=[Depends(require_admin)])
+@router.put("", dependencies=[Depends(allow_section("website", "edit"))])
 async def set_homepage_config(
     payload: HomepageConfigUpdateRequest,
     current_user: CurrentUser = Depends(get_current_user),

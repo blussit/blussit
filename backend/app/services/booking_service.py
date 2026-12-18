@@ -3589,7 +3589,7 @@ class BookingService:
             # (also the target customer when staff book on someone's behalf).
             consumption = await self.subscription_service.plan_consumption(
                 subscription_id, vehicle_id, services, customer_id, vehicle_type=vehicle_type, as_of=as_of,
-                scheduled_date=scheduled_date,
+                scheduled_date=scheduled_date, service_city=city or None,
             )
             discount = await self._subscription_discount(
                 subscription_id, services, vehicle_type, first_time_eligible, consumption=consumption, quantities=quantities, city=city,
@@ -6079,9 +6079,11 @@ class BookingService:
         if not booking:
             raise NotFoundException("Booking not found")
         await self._ensure_captain_job(booking, captain_id)
-        # "captain_not_started" exists specifically to prompt exactly this
-        # action — it must not block the captain from taking it.
-        _ensure_no_open_issue(booking, exempt_flags=frozenset({"captain_not_started"}))
+        # "captain_not_started" and its escalation "captain_missed_window"
+        # exist specifically to prompt exactly this action — neither must
+        # block the captain from taking it (founder: track punctuality,
+        # never hold up the work over it — see the lockout note below).
+        _ensure_no_open_issue(booking, exempt_flags=frozenset({"captain_not_started", "captain_missed_window"}))
         if booking["status"] != BookingStatus.ASSIGNED.value:
             raise BadRequestException("This booking is not ready to start heading out")
         _ensure_transition_allowed(booking["status"], BookingStatus.CAPTAIN_ON_THE_WAY.value)
@@ -6127,23 +6129,16 @@ class BookingService:
                 f"the scheduled time (in about {minutes_to_wait} more minutes)."
             )
 
-        # A captain must NOT be able to just "start heading" on a booking
-        # whose window expired so long ago it's effectively abandoned — a
-        # penalty label alone (below) isn't a real safeguard for something
-        # that's been sitting for hours or days; the customer may no longer
-        # even be expecting it that day. Past this point the booking needs
-        # an actual manager decision (reschedule to a real new time, or
-        # reassign/cancel) before anyone can act on it again — see
-        # find_bookings_late_to_start/flag_late_to_start for the matching
-        # sweep-side flag that surfaces this in the manager queue.
-        lockout_hours = policy.get("captain_start_lockout_hours", 4)
-        lockout_at = window_end + timedelta(hours=lockout_hours)
-        # (a manager's / admin's Unblock lifts this lockout: start_lockout_lifted)
-        if now > lockout_at and not booking.get("start_lockout_lifted"):
-            raise BadRequestException(
-                "This booking's scheduled window expired too long ago to start now — a manager needs to reschedule "
-                "or reassign it first."
-            )
+        # A captain running very late is never hard-blocked from starting —
+        # find_bookings_late_to_start/flag_late_to_start (the sweep) still
+        # escalates this to "captain_missed_window" past
+        # captain_start_lockout_hours purely so the manager's queue sees it
+        # and can reschedule/reassign if that's genuinely the right call,
+        # but the captain himself can always just start the job and get the
+        # work done (founder: punctuality is tracked via the penalty below
+        # and KPIs, never a reason to hold the job up). A manager's/admin's
+        # Unblock can still set start_lockout_lifted for any older rows that
+        # already carry it, but nothing here reads it as a gate anymore.
 
         # Which stage the captain is starting in, and what it costs them —
         # e.g. an 11:30 slot needing 40 minutes runs 11:00–11:30 (early/on-time,

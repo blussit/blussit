@@ -192,7 +192,7 @@ async def test_settings_gstin_validation_and_public_subset(db):
         cleared = await c.put("/api/v1/admin/shop/settings", json={"gstin": ""}, headers=h)
         assert cleared.json()["data"]["gstin"] is None
         pub = (await c.get("/api/v1/shop/settings")).json()["data"]
-        assert pub == {"shipping_fee": 60, "free_shipping_above": 499, "cod_enabled": True, "cod_fee": 30, "returns_note": "", "return_days": None, "replace_days": None, "delivery_states": STATES}  # no limit set: all of India
+        assert pub == {"shipping_fee": 60, "free_shipping_above": 499, "cod_enabled": True, "cod_fee": 30, "cancel_fee": 100, "returns_note": "", "return_days": None, "replace_days": None, "delivery_states": STATES}  # no limit set: all of India
 
 
 async def test_cod_default_backfills_only_products_missing_it(db):

@@ -82,6 +82,10 @@ RULES: list[tuple[str, int, int, str | None]] = [
     # Read-only price quote, re-asked as the customer changes the cart — its
     # own bucket so quoting can never use up the budget for actually booking.
     ("/api/v1/bookings/quote", 120, 60, "POST"),
+    # Build Your Plan: the same read-only quote, and the customer's checkout
+    # (each call saves a plan and mints a Razorpay order).
+    ("/api/v1/plans/build/quote", 120, 60, "POST"),
+    ("/api/v1/plans/build$", 20, 60, "POST"),
     # The signed-in customer's own create paths ONLY. A bare
     # "/api/v1/bookings" prefix also caught every staff write under it —
     # assign, photos, heading, mark-done — so a busy manager or captain

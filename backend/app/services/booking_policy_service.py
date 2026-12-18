@@ -35,16 +35,12 @@ Booking policy — the admin-configurable rules that keep scheduling honest:
     (estimated_start_at, or the slot end for the hard "severely late"
     boundary) a captain can still start before the penalty escalates.
   - captain_start_lockout_hours: how many hours past late_start_grace_minutes
-    an ASSIGNED booking's captain can still be allowed to start it at all
-    (default 4). Below this, a late start just costs a penalty (see
-    LATE_START_PENALTY_PCT/SEVERE_LATE_START_PENALTY_PCT) but is still
-    allowed — the captain simply got moving late. Past it, the booking is
-    considered abandoned: start_heading is blocked outright and the
-    automated sweep re-flags it as "captain_missed_window" (distinct from
-    the earlier "captain_not_started" nudge, and NOT exempt from blocking)
-    so a manager has to reschedule or reassign it before anyone can act on
-    it again — a captain should never be able to "start" a job that's
-    days stale with nothing but a bigger penalty label on it.
+    an ASSIGNED, still-unstarted booking is left alone before the automated
+    sweep escalates it from "captain_not_started" to "captain_missed_window"
+    so it shows up in the manager's queue. VISIBILITY ONLY (default 4): it
+    never blocks the captain — start_heading always lets him start, a late
+    start just costs the penalty (see LATE_START_PENALTY_PCT/
+    SEVERE_LATE_START_PENALTY_PCT) and the flag is exempt from blocking.
   - cancellation_fee_1_to_4h / cancellation_fee_under_1h /
     cancellation_fee_after_captain_left: the late-cancellation charge (₹)
     for a customer-requested cancellation 1–4 hours before the slot, under

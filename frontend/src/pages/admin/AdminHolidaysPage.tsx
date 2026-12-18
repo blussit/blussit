@@ -1,3 +1,4 @@
+import { useCanEdit } from "../../hooks/useCanEdit";
 import { useEffect, useMemo, useState } from "react";
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { AlertTriangle, CalendarOff, Pencil, Plus, Power } from "lucide-react";
@@ -80,6 +81,7 @@ const TEXTAREA =
  * handled.
  */
 export default function AdminHolidaysPage() {
+  const canEdit = useCanEdit("service_centers");
   const queryClient = useQueryClient();
   const confirm = useConfirm();
   const { push: pushToast } = useToast();
@@ -192,9 +194,11 @@ export default function AdminHolidaysPage() {
           <h1 className="text-2xl font-bold text-[var(--color-text-primary)]">Holidays</h1>
           <p className="mt-1 text-sm text-[var(--color-text-secondary)]">Close booking for a day or a few — all centers or selected ones. Customers see a friendly popup.</p>
         </div>
-        <Button onClick={openCreate}>
-          <Plus className="h-4 w-4" /> Add Holiday
-        </Button>
+        {canEdit && (
+          <Button onClick={openCreate}>
+            <Plus className="h-4 w-4" /> Add Holiday
+          </Button>
+        )}
       </div>
 
       <SegmentedTabs
@@ -242,7 +246,7 @@ export default function AdminHolidaysPage() {
           {
             header: "",
             accessor: (h) =>
-              h.status === "past" ? null : (
+              h.status === "past" || !canEdit ? null : (
                 <div className="flex gap-2">
                   <Button size="sm" variant="ghost" aria-label={`Edit ${h.dates_label}`} title="Edit" onClick={() => openEdit(h)}>
                     <Pencil className="h-3.5 w-3.5" />

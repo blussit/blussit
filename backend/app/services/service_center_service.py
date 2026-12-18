@@ -46,11 +46,16 @@ class ServiceCenterService:
             out.append(row)
         return out
 
-    async def list_centers(self, page: int, page_size: int, search: str | None, active_only: bool = False, include_archived: bool = False):
+    async def list_centers(
+        self, page: int, page_size: int, search: str | None, active_only: bool = False, include_archived: bool = False,
+        center_ids: list[str] | None = None,
+    ):
         """`include_archived` (admin history views): archived centers too —
         their records stay readable, each row says active / paused / archived.
-        `active_only` (pickers for new work) wins: paused and archived are out."""
-        items, total = await self.repo.search(search, page, page_size, active_only, include_archived and not active_only)
+        `active_only` (pickers for new work) wins: paused and archived are out.
+        `center_ids`: a center-scoped supervisor's allowed centers (None =
+        unrestricted — admin, or a supervisor never narrowed)."""
+        items, total = await self.repo.search(search, page, page_size, active_only, include_archived and not active_only, center_ids=center_ids)
         return await self._decorate(items), total
 
     async def get(self, center_id: str, redact: bool = False) -> dict:

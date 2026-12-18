@@ -1,3 +1,4 @@
+import { useCanEdit } from "../../hooks/useCanEdit";
 import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Pencil, Plus, Power, Trash2 } from "lucide-react";
@@ -26,6 +27,7 @@ const emptyForm = {
 };
 
 export default function AdminComboOffersPage() {
+  const canEdit = useCanEdit("services");
   const queryClient = useQueryClient();
   const { push: pushToast } = useToast();
   const confirm = useConfirm();
@@ -131,9 +133,11 @@ export default function AdminComboOffersPage() {
             Bundle services into a single sellable item at its own price — e.g. "Exterior + Interior + Wax" at ₹899.
           </p>
         </div>
-        <Button onClick={() => setOpen(true)}>
-          <Plus className="h-4 w-4" /> Add Combo{city ? ` In ${toTitle(city)}` : ""}
-        </Button>
+        {canEdit && (
+          <Button onClick={() => setOpen(true)}>
+            <Plus className="h-4 w-4" /> Add Combo{city ? ` In ${toTitle(city)}` : ""}
+          </Button>
+        )}
       </div>
 
       <CitySwitcher city={city} cities={cities} onChange={setCity} />
@@ -187,7 +191,7 @@ export default function AdminComboOffersPage() {
           {
             header: "",
             accessor: (c) => (
-              <div className="flex gap-2">
+              <div className={canEdit ? "flex gap-2" : "hidden"}>
                 <Button size="sm" variant="outline" aria-label={`Edit ${toTitle(c.name)}`} title="Edit" onClick={() => openEdit(c)}>
                   <Pencil className="h-3.5 w-3.5" />
                 </Button>

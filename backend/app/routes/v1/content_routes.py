@@ -10,6 +10,7 @@ from app.core.dependencies import (
     is_catalogue_editor,
     require_admin,
 )
+from app.core.permissions import allow_section
 from app.core.responses import paginated, success
 from app.schemas.content_schema import (
     ContactMessageCreateRequest,
@@ -40,7 +41,7 @@ async def list_faqs(
     return success(await FaqService(db).list_all(active_only or not is_catalogue_editor(viewer)))
 
 
-@faq_router.post("", dependencies=[Depends(require_admin)])
+@faq_router.post("", dependencies=[Depends(allow_section("website", "edit"))])
 async def create_faq(payload: FaqCreateRequest, current_user: CurrentUser = Depends(get_current_user), db: AsyncIOMotorDatabase = Depends(get_db)):
     result = await FaqService(db).create(payload)
     await AuditService(db).log_action(current_user.id, current_user.role, "CREATE_FAQ", "faqs", result["id"])
@@ -48,7 +49,7 @@ async def create_faq(payload: FaqCreateRequest, current_user: CurrentUser = Depe
 
 
 # Every content edit leaves an audit row with before/after (ADM-12).
-@faq_router.put("/{faq_id}", dependencies=[Depends(require_admin)])
+@faq_router.put("/{faq_id}", dependencies=[Depends(allow_section("website", "edit"))])
 async def update_faq(faq_id: str, payload: FaqUpdateRequest, current_user: CurrentUser = Depends(get_current_user), db: AsyncIOMotorDatabase = Depends(get_db)):
     service = FaqService(db)
     before = await service.repo.find_by_id(faq_id)
@@ -60,7 +61,7 @@ async def update_faq(faq_id: str, payload: FaqUpdateRequest, current_user: Curre
     return success(result, "FAQ updated successfully")
 
 
-@faq_router.delete("/{faq_id}", dependencies=[Depends(require_admin)])
+@faq_router.delete("/{faq_id}", dependencies=[Depends(allow_section("website", "edit"))])
 async def delete_faq(faq_id: str, current_user: CurrentUser = Depends(get_current_user), db: AsyncIOMotorDatabase = Depends(get_db)):
     service = FaqService(db)
     before = await service.repo.find_by_id(faq_id)
@@ -76,7 +77,7 @@ async def list_testimonials(
     return success(await TestimonialService(db).list_all(featured_only or not is_catalogue_editor(viewer)))
 
 
-@testimonial_router.post("", dependencies=[Depends(require_admin)])
+@testimonial_router.post("", dependencies=[Depends(allow_section("website", "edit"))])
 async def create_testimonial(payload: TestimonialCreateRequest, current_user: CurrentUser = Depends(get_current_user), db: AsyncIOMotorDatabase = Depends(get_db)):
     result = await TestimonialService(db).create(payload)
     await AuditService(db).log_action(
@@ -85,7 +86,7 @@ async def create_testimonial(payload: TestimonialCreateRequest, current_user: Cu
     return success(result, "Testimonial created successfully")
 
 
-@testimonial_router.put("/{testimonial_id}", dependencies=[Depends(require_admin)])
+@testimonial_router.put("/{testimonial_id}", dependencies=[Depends(allow_section("website", "edit"))])
 async def update_testimonial(
     testimonial_id: str, payload: TestimonialUpdateRequest, current_user: CurrentUser = Depends(get_current_user), db: AsyncIOMotorDatabase = Depends(get_db),
 ):
@@ -99,7 +100,7 @@ async def update_testimonial(
     return success(result, "Testimonial updated successfully")
 
 
-@testimonial_router.delete("/{testimonial_id}", dependencies=[Depends(require_admin)])
+@testimonial_router.delete("/{testimonial_id}", dependencies=[Depends(allow_section("website", "edit"))])
 async def delete_testimonial(testimonial_id: str, current_user: CurrentUser = Depends(get_current_user), db: AsyncIOMotorDatabase = Depends(get_db)):
     service = TestimonialService(db)
     before = await service.repo.find_by_id(testimonial_id)
@@ -135,7 +136,7 @@ async def submit_contact_message(payload: ContactMessageCreateRequest, db: Async
     return success(result, "Thanks — we've received your message and will get back to you shortly.")
 
 
-@contact_router.get("", dependencies=[Depends(require_admin)])
+@contact_router.get("", dependencies=[Depends(allow_section("customer_care", "view"))])
 async def list_contact_messages(pagination: PaginationParams = Depends(), db: AsyncIOMotorDatabase = Depends(get_db)):
     items, total = await ContactMessageService(db).list_all(pagination.page, pagination.page_size)
     return paginated(items, pagination.page, pagination.page_size, total)

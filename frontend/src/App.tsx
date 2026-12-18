@@ -25,6 +25,7 @@ import LandingPage from "./pages/public/LandingPage";
 // spinner before showing the very same page.
 import PlansPage from "./pages/public/seo/PlansPage";
 import ProductsPage from "./pages/public/ProductsPage";
+import { ShopRoute } from "./components/shop/ShopGate";
 const ShopOrdersPage = lazy(() => import("./pages/customer/ShopOrdersPage"));
 const ShopOrderDetailPage = lazy(() => import("./pages/customer/ShopOrderDetailPage"));
 const ShopAddressesPage = lazy(() => import("./pages/customer/ShopAddressesPage"));
@@ -58,6 +59,7 @@ const MyBookingsPage = lazy(() => import("./pages/customer/MyBookingsPage"));
 const BookingDetailPage = lazy(() => import("./pages/customer/BookingDetailPage"));
 const ThankYouPage = lazy(() => import("./pages/customer/ThankYouPage"));
 const SubscriptionsPage = lazy(() => import("./pages/customer/SubscriptionsPage"));
+const BuildPlanPage = lazy(() => import("./pages/customer/BuildPlanPage"));
 const AddressesPage = lazy(() => import("./pages/customer/AddressesPage"));
 const SupportPage = lazy(() => import("./pages/customer/SupportPage"));
 const GaragePage = lazy(() => import("./pages/customer/GaragePage"));
@@ -83,6 +85,7 @@ const BookingQueuePage = lazy(() => import("./pages/manager/BookingQueuePage"));
 const ManagerCaptainsPage = lazy(() => import("./pages/manager/ManagerCaptainsPage"));
 const ManagerSubscribersPage = lazy(() => import("./pages/manager/ManagerSubscribersPage"));
 const ManagerSellPlanPage = lazy(() => import("./pages/manager/ManagerSellPlanPage"));
+const ManagerBuildPlanPage = lazy(() => import("./pages/manager/ManagerBuildPlanPage"));
 const ManagerInventoryPage = lazy(() => import("./pages/manager/ManagerInventoryPage"));
 const ManagerComplaintsPage = lazy(() => import("./pages/manager/ManagerComplaintsPage"));
 const ManagerReviewsPage = lazy(() => import("./pages/manager/ManagerReviewsPage"));
@@ -220,10 +223,10 @@ export default function App() {
             <Route path="/services" element={<Navigate to="/#services" replace />} />
             <Route path="/services/:slug" element={<Navigate to="/#services" replace />} />
             <Route path="/plans" element={<PlansPage />} />
-            <Route path="/products" element={<ProductsPage />} />
-            <Route path="/products/:slug" element={<ProductDetailPage />} />
+            <Route path="/products" element={<ShopRoute><ProductsPage /></ShopRoute>} />
+            <Route path="/products/:slug" element={<ShopRoute><ProductDetailPage /></ShopRoute>} />
             <Route path="/offers" element={<OffersPublicPage />} />
-            <Route path="/checkout" element={<CheckoutPage />} />
+            <Route path="/checkout" element={<ShopRoute><CheckoutPage /></ShopRoute>} />
             <Route path="/plans/monthly" element={<MonthlyPlansPage />} />
             <Route path="/plans/society" element={<SocietyPlansPage />} />
             {/* Retired — it was duplicating the home page's own "doorstep car wash in Indore" targeting and splitting search relevance between the two. vercel.json 301s this permanently; this is only the local-dev/defence-in-depth fallback. */}
@@ -259,6 +262,7 @@ export default function App() {
                 <Route path="bookings" element={<MyBookingsPage />} />
                 <Route path="bookings/:id" element={<BookingDetailPage />} />
                 <Route path="subscriptions" element={<SubscriptionsPage />} />
+                <Route path="plans/build" element={<BuildPlanPage />} />
                 <Route path="society/:token" element={<SocietyGate><SocietyFormPage embedded /></SocietyGate>} />
                 <Route path="addresses" element={<AddressesPage />} />
                 <Route path="support" element={<SupportPage />} />
@@ -269,7 +273,7 @@ export default function App() {
                 <Route path="wallet" element={<WalletPage />} />
                 <Route path="shop/orders" element={<ShopOrdersPage />} />
                 <Route path="shop/orders/:id" element={<ShopOrderDetailPage />} />
-                <Route path="shop/wishlist" element={<WishlistPage />} />
+                <Route path="shop/wishlist" element={<ShopRoute><WishlistPage /></ShopRoute>} />
                 <Route path="shop/addresses" element={<ShopAddressesPage />} />
                 <Route path="notifications" element={<NotificationsPage />} />
               </Route>
@@ -306,7 +310,8 @@ export default function App() {
                 <Route path="salary" element={<ManagerSalaryPage />} />
                 <Route path="salary/invoice/:id" element={<PayrollInvoicePage />} />
                 <Route path="subscribers" element={<ManagerSubscribersPage />} />
-                <Route path="sell-plan" element={<ManagerSellPlanPage />} />
+                <Route path="sell-plan" element={<ManagerBuildPlanPage />} />
+                <Route path="sell-fixed-plan" element={<ManagerSellPlanPage />} />
                 <Route path="custom-plans" element={<ManagerCustomPlansPage />} />
                 <Route path="inventory" element={<ManagerInventoryPage />} />
                 <Route path="complaints" element={<ManagerComplaintsPage />} />
@@ -321,8 +326,8 @@ export default function App() {
               </Route>
             </Route>
 
-            {/* Admin portal */}
-            <Route element={<ProtectedRoute allowedRoles={["admin"]} />}>
+            {/* Admin portal — a supervisor gets in too; the layouts filter by their sections. */}
+            <Route element={<ProtectedRoute allowedRoles={["admin", "supervisor"]} />}>
               {/* The Shop workspace: separate layout and pages from the Bookings admin below. */}
               <Route path="/admin/shop" element={<AdminShopLayout />}>
                 <Route index element={<AdminShopDashboardPage />} />
@@ -344,6 +349,7 @@ export default function App() {
                 <Route index element={<AdminDashboardPage />} />
                 <Route path="bookings" element={<AdminBookingsPage />} />
                 <Route path="new-booking" element={<ManagerNewBookingPage />} />
+                <Route path="log-job" element={<ManagerLogJobPage />} />
                 <Route path="bookings/:id" element={<StaffBookingRedirect base="/admin/bookings" />} />
                 <Route path="users" element={<AdminUsersPage />} />
                 <Route path="captains" element={<AdminCaptainsPage />} />
@@ -359,6 +365,7 @@ export default function App() {
                 <Route path="plan-enquiries" element={<AdminPlanEnquiriesPage />} />
                 <Route path="coverage-requests" element={<AdminCoverageLeadsPage />} />
                 <Route path="pricing" element={<AdminPricingPage />} />
+                <Route path="build-plan" element={<ManagerBuildPlanPage />} />
                 <Route path="subscription-plans" element={<AdminSubscriptionPlansPage />} />
                 <Route path="purchased-plans" element={<AdminPurchasedPlansPage />} />
                 <Route path="custom-plans" element={<AdminCustomPlansPage />} />

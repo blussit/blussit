@@ -15,12 +15,12 @@ from app.core.dependencies import (
     get_current_user,
     get_db,
     get_optional_user,
-    require_admin,
     require_captain,
     require_customer,
     require_manager_or_admin,
 )
 from app.core.exceptions import BadRequestException
+from app.core.permissions import allow_section
 from app.core.responses import success
 from app.schemas.society_schema import (
     ActivateEnrollmentRequest,
@@ -51,7 +51,11 @@ from app.utils.response_text import plural
 form_router = APIRouter(prefix="/society-forms", tags=["Society form (public)"], dependencies=[Depends(society_must_be_on)])
 society_router = APIRouter(prefix="/societies", tags=["Societies"], dependencies=[Depends(society_must_be_on)])
 enrollment_router = APIRouter(prefix="/society-enrollments", tags=["Society enrollments"], dependencies=[Depends(society_must_be_on), Depends(require_manager_or_admin)])
-plan_router = APIRouter(prefix="/society-plans", tags=["Society plans"], dependencies=[Depends(society_must_be_on), Depends(require_admin)])
+# Society plan CRUD, opened to a supervisor with the "plans_societies"
+# section switched on — a blanket require_admin can't be bypassed
+# per-route, so this router carries no blanket admin dependency (still
+# gated by society_must_be_on, same as every other society route).
+plan_section_router = APIRouter(prefix="/society-plans", tags=["Society plans"], dependencies=[Depends(society_must_be_on)])
 
 
 async def _audit(db, user: CurrentUser, action: str, collection: str, ref: str, details: dict | None = None) -> None:
@@ -468,12 +472,12 @@ async def society_payment_link(enrollment_id: str, payload: SocietyPaymentLinkRe
 # ---------------------------------------------------------------------------
 
 
-@plan_router.get("")
+@plan_section_router.get("", dependencies=[Depends(allow_section("plans_societies", "view"))])
 async def list_society_plans(db: AsyncIOMotorDatabase = Depends(get_db)):
     return success(await SocietyService(db).list_plans())
 
 
-@plan_router.get("/rate-card")
+@plan_section_router.get("/rate-card", dependencies=[Depends(allow_section("plans_societies", "view"))])
 async def get_rate_card(db: AsyncIOMotorDatabase = Depends(get_db)):
     service = SocietyService(db)
     card = await service.rate_card_view()
@@ -481,7 +485,7 @@ async def get_rate_card(db: AsyncIOMotorDatabase = Depends(get_db)):
     return success(card)
 
 
-@plan_router.put("/rate-card")
+@plan_section_router.put("/rate-card", dependencies=[Depends(allow_section("plans_societies", "edit"))])
 async def save_rate_card(payload: RateCardRequest, current_user: CurrentUser = Depends(get_current_user), db: AsyncIOMotorDatabase = Depends(get_db)):
     service = SocietyService(db)
     card = await service.save_rate_card(payload, current_user.id)
@@ -490,14 +494,14 @@ async def save_rate_card(payload: RateCardRequest, current_user: CurrentUser = D
     return success(card, "Rate card saved")
 
 
-@plan_router.post("")
+@plan_section_router.post("", dependencies=[Depends(allow_section("plans_societies", "edit"))])
 async def create_society_plan(payload: SocietyPlanRequest, current_user: CurrentUser = Depends(get_current_user), db: AsyncIOMotorDatabase = Depends(get_db)):
     result = await SocietyService(db).create_plan(payload, current_user.id)
     await _audit(db, current_user, "CREATE_SOCIETY_PLAN", "subscription_plans", result["id"])
     return success(result, "Plan created")
 
 
-@plan_router.put("/{plan_id}")
+@plan_section_router.put("/{plan_id}", dependencies=[Depends(allow_section("plans_societies", "edit"))])
 async def update_society_plan(plan_id: str, payload: SocietyPlanUpdateRequest, current_user: CurrentUser = Depends(get_current_user), db: AsyncIOMotorDatabase = Depends(get_db)):
     result = await SocietyService(db).update_plan(plan_id, payload)
     await _audit(db, current_user, "UPDATE_SOCIETY_PLAN", "subscription_plans", plan_id)

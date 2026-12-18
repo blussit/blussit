@@ -80,6 +80,14 @@ async def last_out(db, phone: str) -> dict:
     return await db.whatsapp_outbox.find_one({"phone": phone}, sort=[("_id", -1)])
 
 
+async def skip_city_ask(db, wa_id: str) -> None:
+    """These tests exercise booking/payment/CRM behaviour, not the bot's
+    first-ever "which city" question (that has its own test) — seed
+    city_asked so a test's first "hi" behaves exactly as it did before
+    that gate existed."""
+    await db.whatsapp_conversations.update_one({"wa_id": wa_id}, {"$set": {"city_asked": True}}, upsert=True)
+
+
 # Where these suites' customers drop their WhatsApp pin, and the pincode
 # their factory-made saved addresses carry (factories.make_address default).
 BOT_PIN = (22.701, 75.801)
@@ -166,6 +174,7 @@ async def test_full_booking_flow_from_a_brand_new_whatsapp_number(rig, db, clean
     bot = WhatsAppBotService(db)
     wa_id, phone = "918887770001", "8887770001"
     _register_wa_cleanup(cleanup, wa_id, phone)
+    await skip_city_ask(db, wa_id)
 
     # 1. First contact — a brand-new number is asked for their name before
     # anything else (never silently taken from the WhatsApp profile, which
@@ -267,6 +276,7 @@ async def test_duplicate_webhook_delivery_is_ignored(rig, db, cleanup):
     bot = WhatsAppBotService(db)
     wa_id, phone = "918887770002", "8887770002"
     _register_wa_cleanup(cleanup, wa_id, phone)
+    await skip_city_ask(db, wa_id)
 
     payload = wa_payload(wa_id, text="hi", wamid="wamid.TESTDUPLICATE01")
     first = await bot.handle_webhook(payload)
@@ -296,6 +306,7 @@ async def test_existing_customer_is_linked_not_duplicated(rig, db, cleanup):
     customer = await db.users.find_one({"_id": ObjectId(customer_id)})
     wa_id = f"91{customer['phone']}"
     _register_wa_cleanup(cleanup, wa_id, customer["phone"])
+    await skip_city_ask(db, wa_id)
 
     bot = WhatsAppBotService(db)
     await bot.handle_webhook(wa_payload(wa_id, text="hello"))
@@ -343,6 +354,7 @@ async def test_cancel_resets_the_conversation(rig, db, cleanup):
     bot = WhatsAppBotService(db)
     wa_id, phone = "918887770003", "8887770003"
     _register_wa_cleanup(cleanup, wa_id, phone)
+    await skip_city_ask(db, wa_id)
 
     await bot.handle_webhook(wa_payload(wa_id, text="hi"))
     await bot.handle_webhook(wa_payload(wa_id, text="Cancel Tester"))
@@ -450,7 +462,7 @@ async def test_stateless_pay_buttons_send_link_or_cash_ack(db, cleanup, rig, mon
     cleanup.append(("payment_orders", {"customer_id": customer_id}))
     # The chat's number IS the account's number (the bot refuses a chat linked to an account with another phone).
     await db.users.update_one({"_id": _OID(customer_id)}, {"$set": {"phone": phone}})
-    await db.whatsapp_conversations.insert_one({"wa_id": wa_id, "customer_id": customer_id, "state": None, "data": {}})
+    await db.whatsapp_conversations.insert_one({"wa_id": wa_id, "customer_id": customer_id, "state": None, "data": {}, "city_asked": True})
 
     res = await db.bookings.insert_one({
         "booking_number": "BK-WAPAY", "customer_id": customer_id, "service_center_id": rig["center_id"],
@@ -494,7 +506,7 @@ async def test_cash_button_promotes_an_awaiting_payment_booking(db, cleanup, rig
     cleanup.append(("daily_capacity", {"service_center_id": rig["center_id"]}))
     # The chat's number IS the account's number (the bot refuses a chat linked to an account with another phone).
     await db.users.update_one({"_id": _OID(customer_id)}, {"$set": {"phone": phone}})
-    await db.whatsapp_conversations.insert_one({"wa_id": wa_id, "customer_id": customer_id, "state": None, "data": {}})
+    await db.whatsapp_conversations.insert_one({"wa_id": wa_id, "customer_id": customer_id, "state": None, "data": {}, "city_asked": True})
 
     bs = BookingService(db)
     when = (now_ist().date() + timedelta(days=2)).isoformat()
@@ -543,7 +555,7 @@ async def test_payment_reminder_sends_the_same_stateless_buttons(db, cleanup, ri
     cleanup.append(("whatsapp_message_dedup", {}))
     # The chat's number IS the account's number (the bot refuses a chat linked to an account with another phone).
     await db.users.update_one({"_id": _OID(customer_id)}, {"$set": {"phone": phone}})
-    await db.whatsapp_conversations.insert_one({"wa_id": wa_id, "customer_id": customer_id, "state": None, "data": {}})
+    await db.whatsapp_conversations.insert_one({"wa_id": wa_id, "customer_id": customer_id, "state": None, "data": {}, "city_asked": True})
 
     res = await db.bookings.insert_one({
         "booking_number": "BK-WAREMIND", "customer_id": customer_id, "customer_phone": phone,

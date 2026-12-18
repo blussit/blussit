@@ -26,7 +26,7 @@ from app.schemas.subscription_schema import (
 from app.utils.serializers import serialize_doc, serialize_list
 from app.utils.text import slugify
 from app.utils.timezone import IST, day_label, from_stored, now_ist, to_ist
-from app.services.city_pricing import primary_listed
+from app.services.city_pricing import city_key, primary_listed
 
 # Car vs bike classification of a vehicle-type name (the booking mix rules use
 # the same words) — a car plan never pays for a bike.
@@ -1429,6 +1429,7 @@ class UserSubscriptionService:
     async def plan_consumption(
         self, subscription_id: str, vehicle_id: str | None, services: list[dict], customer_id: str,
         vehicle_type: str | None = None, as_of: datetime | None = None, scheduled_date=None,
+        service_city: str | None = None,
     ) -> dict:
         """Validates the subscription can actually cover this booking's
         services and computes exactly what WOULD be deducted, without
@@ -1457,7 +1458,12 @@ class UserSubscriptionService:
         A pass covers only bookings dated inside its own period (or a society
         pass's granted extension): a date on/after its end is refused
         (founder rule, PASS-3). None (older callers) skips the date check —
-        the booking hooks still enforce it (ensure_subscription_covers_date)."""
+        the booking hooks still enforce it (ensure_subscription_covers_date).
+
+        `service_city` — the city of the center doing the booking. A custom
+        pass priced in a city (its stored `service_city`) is redeemable only
+        there; a pass with none is legacy and works anywhere. None (the city
+        isn't known yet) skips the check."""
         sub = await self._get_active_subscription(subscription_id)
         if scheduled_date is not None:
             ensure_pass_covers_date(sub, scheduled_date)
@@ -1490,7 +1496,7 @@ class UserSubscriptionService:
         # ---- CUSTOM PASS: one named car, per-service quotas (custom
         # multi-car plan, 2026-10-07) ---------------------------------------
         if is_custom_pass(sub):
-            return await self._custom_consumption(sub, vehicle_id, services)
+            return await self._custom_consumption(sub, vehicle_id, services, service_city)
 
         plan = await self.plan_repo.find_by_id(sub["plan_id"])
 
@@ -1626,7 +1632,7 @@ class UserSubscriptionService:
         names = [await self._type_name(t) for t in (type_a, type_b)]
         return bool(_BIKE_TYPE_WORD.search(names[0] or "")) == bool(_BIKE_TYPE_WORD.search(names[1] or ""))
 
-    async def _custom_consumption(self, sub: dict, vehicle_id: str | None, services: list[dict]) -> dict:
+    async def _custom_consumption(self, sub: dict, vehicle_id: str | None, services: list[dict], service_city: str | None = None) -> dict:
         """A custom pass covers ONLY its own car (never a type-only booking
         or another car), and only the services it has a quota for: each
         main service on the booking with a quota spends one of it; a main
@@ -1642,6 +1648,12 @@ class UserSubscriptionService:
         if not vehicle_id or vehicle_id != named:
             raise BadRequestException(
                 f"This plan is for {plate} only — book that car with it, or book this one as a normal paid wash."
+            )
+        bought_in = sub.get("service_city")
+        if bought_in and service_city and city_key(bought_in) != city_key(service_city):
+            raise BadRequestException(
+                f"This plan was bought for {bought_in} — it can only be used for washes in {bought_in}. "
+                "Book this one as a normal paid wash."
             )
         totals = {str(k): int(v) for k, v in (sub.get("total_by_service") or {}).items()}
         remaining = {str(k): int(v) for k, v in (sub.get("remaining_by_service") or {}).items()}

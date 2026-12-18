@@ -6,6 +6,7 @@ import { ArrowRight, Bike, Check, ChevronRight, CircleDot, Clock, DoorOpen, Drop
 import { useAuth } from "../../../context/AuthContext";
 import { catalogApi } from "../../../api/catalog";
 import { useDialogStack } from "../../ui/Modal";
+import { IncludeBadge } from "../../ui/IncludeBadge";
 import { useBodyScrollLock } from "../../../hooks/useBodyScrollLock";
 import type { Service, ServiceIncludeItem } from "../../../types";
 import { INR, groupServices, parseIncludes, priceView, serviceImage, serviceImageSrcSet, titleCase, type ServiceGroup } from "./shared";
@@ -16,10 +17,18 @@ const BLUE = "#0A66F0";
 const PRICE_FONT = 'var(--font-brand), "Plus Jakarta Sans", "Inter", sans-serif';
 const LAST_SERVICE_KEY = "blussit:lastServiceCard";
 // Landing order (founder's call); anything else follows in admin order.
-const CARD_ORDER = [/deep clean/i, /waterless/i, /star/i, /jet/i, /bike|scooty|scooter/i];
+const CARD_ORDER = [/deep clean/i, /waterless/i, /star/i, /jet/i, /bike|scooty|scooter/i, /polish/i];
 const cardRank = (name: string) => {
   const i = CARD_ORDER.findIndex((re) => re.test(name));
   return i === -1 ? CARD_ORDER.length : i;
+};
+
+/** Real, same-page anchors for the two cards Google is asked to sitelink
+ *  to by name (see PageSeo's HOME_NAV) — never a separate page/URL. */
+const anchorIdFor = (name: string): string | undefined => {
+  if (/deep clean/i.test(name)) return "deep-cleaning";
+  if (/polish/i.test(name) && !/bike/i.test(name)) return "rubbing-polishing";
+  return undefined;
 };
 
 /* What a line of a service's description is about, so it gets an icon and so the popup can say
@@ -113,11 +122,14 @@ export function ServicesShowcase({ id, title, subtitle }: { row?: boolean; id?: 
           </p>
         )}
         <ul className="mt-5 grid grid-cols-1 gap-3 sm:mt-6 sm:grid-cols-2 sm:gap-5 lg:grid-cols-3 xl:grid-cols-5">
-          {groups.map((g, i) => (
-            <li key={g.primary.id} className="flex">
-              <ServiceCard group={g} index={i} onOpen={() => setOpen(g)} />
-            </li>
-          ))}
+          {groups.map((g, i) => {
+            const anchor = anchorIdFor(g.primary.name);
+            return (
+              <li key={g.primary.id} id={anchor} className={`flex${anchor ? " scroll-mt-[76px]" : ""}`}>
+                <ServiceCard group={g} index={i} onOpen={() => setOpen(g)} />
+              </li>
+            );
+          })}
         </ul>
       </div>
       {open && <IncludesModal key={open.primary.id} group={open} index={groups.indexOf(open)} all={mains} library={library ?? []} onClose={() => setOpen(null)} />}
@@ -226,6 +238,25 @@ function tilesFor(service: Service, all: Service[], library: ServiceIncludeItem[
   return { included, left };
 }
 
+/** One picture tile of the popup: a green tick in the corner when the service covers it, a red cross (and a softer tile) when it doesn't. */
+function TileCard({ tile: t, included }: { tile: Tile; included: boolean }) {
+  return (
+    <li className={`relative flex flex-col items-center gap-2 rounded-2xl bg-[#F5F8FC] px-2 pb-3 pt-3.5 text-center${included ? "" : " opacity-70"}`}>
+      <IncludeBadge included={included} />
+      {t.image ? (
+        <img src={t.image} alt="" decoding="async" className="h-[72px] w-[72px] object-contain" />
+      ) : (
+        <span className="flex h-14 w-14 items-center justify-center rounded-full bg-white text-[#0A66F0] shadow-[0_2px_8px_rgba(15,30,60,0.08)]">
+          {t.Icon && <t.Icon className="h-6 w-6" strokeWidth={2} aria-hidden="true" />}
+        </span>
+      )}
+      <span className="text-[12.5px] font-semibold leading-tight" style={{ color: NAVY }}>
+        {t.label}
+      </span>
+    </li>
+  );
+}
+
 /** The popup: a sheet that slides up from the bottom on phones and eases in on laptops, with a fading backdrop; it animates out the same way.
  *  Pure CSS transitions on transform/opacity only (compositor-run, no JS per frame, no blur). The animation is started two frames after
  *  mount so the page-scroll lock's one-off reflow finishes first and can't steal the opening frames. */
@@ -294,19 +325,7 @@ function IncludesModal({ group, index, all, library, onClose }: { group: Service
             </h3>
             <ul className="mt-3 grid grid-cols-2 gap-2.5">
               {included.map((t) => (
-                <li key={t.key} className="flex flex-col items-center gap-2 rounded-2xl bg-[#F5F8FC] px-2 pb-3 pt-3.5 text-center">
-                  {t.image ? (
-                    <img src={t.image} alt="" decoding="async" className="h-[72px] w-[72px] object-contain" />
-                  ) : (
-                    <span className="flex h-14 w-14 items-center justify-center rounded-full bg-white text-[#0A66F0] shadow-[0_2px_8px_rgba(15,30,60,0.08)]">
-                      {t.Icon && <t.Icon className="h-6 w-6" strokeWidth={2} aria-hidden="true" />}
-                    </span>
-                  )}
-                  <span className="flex items-start gap-1 text-[12.5px] font-semibold leading-tight" style={{ color: NAVY }}>
-                    <Check className="mt-[1px] h-3.5 w-3.5 shrink-0 text-[#16A34A]" strokeWidth={3} aria-hidden="true" />
-                    {t.label}
-                  </span>
-                </li>
+                <TileCard key={t.key} tile={t} included />
               ))}
             </ul>
           </section>
@@ -317,14 +336,23 @@ function IncludesModal({ group, index, all, library, onClose }: { group: Service
             <h3 className="text-[15px] font-bold" style={{ color: NAVY }}>
               Not Included
             </h3>
-            <ul className="mt-2.5 space-y-2">
-              {left.map((t) => (
-                <li key={t.key} className="flex items-center gap-2.5 text-[14px]" style={{ color: "#3A4456" }}>
-                  <X className="h-4 w-4 shrink-0 text-[#E5484D]" strokeWidth={2.6} aria-hidden="true" />
-                  {t.label}
-                </li>
-              ))}
-            </ul>
+            {left.some((t) => t.image) && (
+              <ul className="mt-3 grid grid-cols-2 gap-2.5">
+                {left.filter((t) => t.image).map((t) => (
+                  <TileCard key={t.key} tile={t} included={false} />
+                ))}
+              </ul>
+            )}
+            {left.some((t) => !t.image) && (
+              <ul className="mt-2.5 space-y-2">
+                {left.filter((t) => !t.image).map((t) => (
+                  <li key={t.key} className="flex items-center gap-2.5 text-[14px]" style={{ color: "#3A4456" }}>
+                    <X className="h-4 w-4 shrink-0 text-[#E5484D]" strokeWidth={2.6} aria-hidden="true" />
+                    {t.label}
+                  </li>
+                ))}
+              </ul>
+            )}
           </section>
         )}
 

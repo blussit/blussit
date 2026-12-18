@@ -496,6 +496,15 @@ export default function SubscriptionsPage() {
           <ErrorState message="Couldn't load the passes on sale." busy={plansFetching} onRetry={() => void refetchPlans()} />
         ) : (
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
+            <Card className="flex flex-col justify-between p-5">
+              <div>
+                <h3 className="font-display font-bold text-[#0E1A33]">Build Your Plan</h3>
+                <p className="mt-1 text-sm text-gray-600">Pick your washes and how many. More washes, bigger discount.</p>
+              </div>
+              <Button variant="info" className="mt-4 w-full" onClick={() => navigate("/app/plans/build")}>
+                Build Your Plan
+              </Button>
+            </Card>
             {(plans || []).map((plan) => {
               const from = passHeadlinePrice(plan, services, vehicleTypes);
               const menuNames = (plan.included_service_ids || []).map(serviceName).filter(Boolean);

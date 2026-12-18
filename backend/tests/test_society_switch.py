@@ -69,9 +69,9 @@ async def test_default_is_off_and_a_read_error_fails_closed(db, off, monkeypatch
 
 async def test_the_public_features_endpoint_reports_it(db, off):
     async with client() as c:
-        assert (await c.get(f"{API}/features")).json()["data"] == {"society_enabled": False}
+        assert (await c.get(f"{API}/features")).json()["data"]["society_enabled"] is False
         await set_society_enabled(db, True, None)
-        assert (await c.get(f"{API}/features")).json()["data"] == {"society_enabled": True}
+        assert (await c.get(f"{API}/features")).json()["data"]["society_enabled"] is True
 
 
 # ------------------------------------------------------------------ routes sleep

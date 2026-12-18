@@ -10,6 +10,13 @@ class UserRole(str, Enum):
     CAPTAIN = "captain"
     MANAGER = "manager"
     ADMIN = "admin"
+    # Admin-configurable access (2026-12-17) — unlike every role above, a
+    # supervisor's reach isn't implied by the role itself: it's whichever
+    # SUPERVISOR_SECTIONS admin switched on for that one account (see
+    # app/core/permissions.py). Only admin may create one (AuthService
+    # .create_staff_account already refuses any non-captain role from a
+    # manager, which covers this for free).
+    SUPERVISOR = "supervisor"
 
 
 class UserStatus(str, Enum):

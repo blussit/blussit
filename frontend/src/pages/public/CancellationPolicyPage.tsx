@@ -1,5 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
-import { Clock, IndianRupee } from "lucide-react";
+import { Link } from "react-router-dom";
+import { Clock, IndianRupee, Package } from "lucide-react";
 import { bookingPolicyApi } from "../../api/catalog";
 import { PolicyCard, PolicyPage, Points } from "./PolicyKit";
 
@@ -41,7 +42,7 @@ export default function CancellationPolicyPage() {
       path="/cancellation-policy"
       title="Cancellation Policy"
       intro={`Cancel free up to ${freeHours} hours before your slot. After that, a small charge applies — the later you cancel, the more it is.`}
-      updated="7 October 2026"
+      updated="18 December 2026"
     >
       <section className="overflow-hidden rounded-[18px] border border-[#E4EBF5] bg-white">
         <div className="flex items-center gap-3 px-5 pt-5 md:px-6 md:pt-6">
@@ -80,6 +81,15 @@ export default function CancellationPolicyPage() {
             `Changes (date, address, services) are allowed until ${editLock} before your slot.`,
           ]}
         />
+      </PolicyCard>
+      <PolicyCard icon={Package} title="Shop Orders">
+        <p>
+          A shop order can be cancelled until it is packed. A prepaid order has a cancellation fee deducted from the refund — see{" "}
+          <Link to="/terms#shop-products" className="font-semibold text-[#0A66F0] underline underline-offset-2">
+            Shop Product Terms
+          </Link>
+          .
+        </p>
       </PolicyCard>
     </PolicyPage>
   );

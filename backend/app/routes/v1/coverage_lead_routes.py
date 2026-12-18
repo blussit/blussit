@@ -2,7 +2,8 @@ from fastapi import APIRouter, Depends
 from motor.motor_asyncio import AsyncIOMotorDatabase
 from pydantic import BaseModel, Field, model_validator
 
-from app.core.dependencies import PaginationParams, get_db, require_admin
+from app.core.dependencies import PaginationParams, get_db
+from app.core.permissions import allow_section
 from app.core.responses import paginated, success
 from app.services.coverage_lead_service import CoverageLeadService
 
@@ -36,12 +37,12 @@ async def capture_lead(payload: CoverageLeadCreateRequest, db: AsyncIOMotorDatab
     return success(None, "Thanks! We'll let you know as soon as we launch in your area.")
 
 
-@router.get("", dependencies=[Depends(require_admin)])
+@router.get("", dependencies=[Depends(allow_section("customer_care", "view"))])
 async def list_leads(pagination: PaginationParams = Depends(), db: AsyncIOMotorDatabase = Depends(get_db)):
     items, total = await CoverageLeadService(db).list_for_admin(pagination.page, pagination.page_size)
     return paginated(items, pagination.page, pagination.page_size, total)
 
 
-@router.get("/summary", dependencies=[Depends(require_admin)])
+@router.get("/summary", dependencies=[Depends(allow_section("customer_care", "view"))])
 async def leads_summary(db: AsyncIOMotorDatabase = Depends(get_db)):
     return success(await CoverageLeadService(db).summary_for_admin())

@@ -6,6 +6,7 @@ from pymongo.errors import DuplicateKeyError
 
 from app.core.authz import account_switched_off
 from app.core.exceptions import BadRequestException, ConflictException, NotFoundException
+from app.core.permissions import clean_center_scope, clean_permissions
 from app.repositories.booking_repository import BookingRepository
 from app.repositories.user_repository import UserRepository
 from app.schemas.user_schema import AdminUserUpdateRequest, UserPublic, UserUpdateRequest
@@ -113,6 +114,17 @@ class UserService:
         if not others:
             raise BadRequestException("This is the only active admin account — add another admin first.")
 
+    async def _ensure_centers_exist(self, center_ids: list[str]) -> None:
+        """A supervisor's center_scope, batched into one query — same
+        existence check service_center_id already gets, just for a list."""
+        if not all(ObjectId.is_valid(c) for c in center_ids):
+            raise BadRequestException("That service center doesn't exist.")
+        found = await self.db.service_centers.count_documents(
+            {"_id": {"$in": [ObjectId(c) for c in center_ids]}, "is_deleted": {"$ne": True}}
+        )
+        if found != len(set(center_ids)):
+            raise BadRequestException("That service center doesn't exist.")
+
     async def _captain_live_work(self, captain_id: str, session=None) -> tuple[list[dict], list[dict]]:
         """(live bookings he holds, societies he is the standing captain of)."""
         jobs = await self.db.bookings.find(
@@ -191,6 +203,10 @@ class UserService:
         # `is not None` here used to silently ignore that, the one field on
         # this form that legitimately needs to go from "set" back to "unset".
         data = {k: v.value if hasattr(v, "value") else v for k, v in payload.model_dump(exclude_unset=True).items()}
+        if "permissions" in data:
+            data["permissions"] = clean_permissions(data["permissions"])
+        if "center_scope" in data:
+            data["center_scope"] = clean_center_scope(data["center_scope"])
         if "phone" in data:
             phone = data.pop("phone")
             current = await self.repo.find_by_id(user_id)
@@ -210,6 +226,8 @@ class UserService:
                 {"_id": ObjectId(center_id), "is_deleted": {"$ne": True}}, {"_id": 1}
             ):
                 raise BadRequestException("That service center doesn't exist.")
+        if data.get("center_scope"):
+            await self._ensure_centers_exist(data["center_scope"])
         before = await self.repo.find_by_id(user_id)
         if not before:
             raise NotFoundException("User not found")

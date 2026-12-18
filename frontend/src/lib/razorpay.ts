@@ -1,5 +1,5 @@
 import axios from "axios";
-import { paymentApi, type PaymentStatusResult, type VerifyPaymentResult } from "../api/payment";
+import { paymentApi, type PaymentStatusResult, type RazorpayOrder, type VerifyPaymentResult } from "../api/payment";
 import { getErrorCode, getErrorMessage } from "./api-client";
 
 /**
@@ -186,6 +186,19 @@ export async function payWithRazorpay(
     if (getErrorCode(err) === "PAYMENT_CONFIRMING") throw new PaymentPendingConfirmation();
     throw err;
   }
+  return payWithCreatedOrder(created, prefill, onCreated, hooks);
+}
+
+/** Opens the checkout for an order the SERVER already made (Build Your Plan
+ *  creates its own, with the plan saved against it) and runs the same verify /
+ *  confirm / dismiss handling as every other payment. */
+export async function payWithCreatedOrder(
+  created: RazorpayOrder,
+  prefill?: { name?: string | null; email?: string | null; contact?: string | null },
+  onCreated?: (created: { auto_pay?: boolean; auto_pay_unavailable?: boolean; amount: number }) => void,
+  hooks?: PaymentHooks
+): Promise<VerifyPaymentResult> {
+  await loadCheckout();
   onCreated?.(created);
   // Impossible to confuse a sandbox payment with a real one: the checkout
   // itself is labelled, and the console says so for anyone watching.

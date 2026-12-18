@@ -8,6 +8,7 @@ from motor.motor_asyncio import AsyncIOMotorDatabase
 from pydantic import BaseModel, Field
 
 from app.core.dependencies import CurrentUser, get_current_user, get_db, require_admin
+from app.core.permissions import allow_section
 from app.core.exceptions import BadRequestException, NotFoundException
 from app.core.responses import success
 from app.services import report_cache
@@ -16,6 +17,10 @@ from app.schemas.notification_schema import WhatsAppSettingsUpdate
 from app.services.whatsapp_crm_service import DEFAULT_TAGS, WhatsAppCrmService, bootstrap_blussit_templates
 
 router = APIRouter(prefix="/whatsapp/crm", tags=["WhatsApp CRM"], dependencies=[Depends(require_admin)])
+# Reachable by a Supervisor with the matching section permission too (see
+# app.core.permissions) — conversations/contacts/media only, never
+# settings or template management, which stay admin-only below.
+whatsapp_section_router = APIRouter(prefix="/whatsapp/crm", tags=["WhatsApp CRM"])
 
 MAX_UPLOAD_BYTES = 16 * 1024 * 1024  # WhatsApp media cap for most types
 ALLOWED_UPLOAD_TYPES = {
@@ -62,6 +67,10 @@ class TagsRequest(BaseModel):
     tags: list[str]
 
 
+class CityRequest(BaseModel):
+    city: str | None = None
+
+
 class BotPausedRequest(BaseModel):
     paused: bool
 
@@ -75,22 +84,22 @@ class CreateTemplateRequest(BaseModel):
     button_url: str | None = None
 
 
-@router.get("/conversations")
+@whatsapp_section_router.get("/conversations", dependencies=[Depends(allow_section("whatsapp", "view"))])
 async def list_conversations(
-    filter: str = "all", search: str = "",
+    filter: str = "all", search: str = "", city: str | None = None,
     limit: int = Query(50, ge=1, le=100),
     before: str | None = Query(None, description="last_message_at of the last row already shown — returns the next, older page"),
     current_user: CurrentUser = Depends(get_current_user), db: AsyncIOMotorDatabase = Depends(get_db),
 ):
-    return success(await WhatsAppCrmService(db).list_conversations(filter, search, current_user.id, limit=limit, before=before))
+    return success(await WhatsAppCrmService(db).list_conversations(filter, search, current_user.id, limit=limit, before=before, city=city))
 
 
-@router.get("/conversations/{wa_id}/messages")
+@whatsapp_section_router.get("/conversations/{wa_id}/messages", dependencies=[Depends(allow_section("whatsapp", "view"))])
 async def get_thread(wa_id: str, db: AsyncIOMotorDatabase = Depends(get_db)):
     return success(await WhatsAppCrmService(db).get_thread(wa_id))
 
 
-@router.post("/conversations/{wa_id}/read")
+@whatsapp_section_router.post("/conversations/{wa_id}/read", dependencies=[Depends(allow_section("whatsapp", "edit"))])
 async def mark_read(wa_id: str, db: AsyncIOMotorDatabase = Depends(get_db)):
     if not await WhatsAppCrmService(db).mark_read(wa_id):
         raise NotFoundException("Conversation not found")
@@ -98,62 +107,69 @@ async def mark_read(wa_id: str, db: AsyncIOMotorDatabase = Depends(get_db)):
     return success({"read": True}, "Conversation marked as read")
 
 
-@router.post("/conversations/{wa_id}/send")
+@whatsapp_section_router.post("/conversations/{wa_id}/send", dependencies=[Depends(allow_section("whatsapp", "edit"))])
 async def send_text(wa_id: str, payload: SendTextRequest, current_user: CurrentUser = Depends(get_current_user), db: AsyncIOMotorDatabase = Depends(get_db)):
     return success(await WhatsAppCrmService(db).send_text(wa_id, payload.text, current_user.id))
 
 
-@router.post("/conversations/{wa_id}/send-template")
+@whatsapp_section_router.post("/conversations/{wa_id}/send-template", dependencies=[Depends(allow_section("whatsapp", "edit"))])
 async def send_template(wa_id: str, payload: SendTemplateRequest, current_user: CurrentUser = Depends(get_current_user), db: AsyncIOMotorDatabase = Depends(get_db)):
     return success(await WhatsAppCrmService(db).send_template_message(wa_id, payload.template_name, payload.params, current_user.id))
 
 
-@router.post("/conversations/{wa_id}/send-media")
+@whatsapp_section_router.post("/conversations/{wa_id}/send-media", dependencies=[Depends(allow_section("whatsapp", "edit"))])
 async def send_media(wa_id: str, payload: SendMediaRequest, current_user: CurrentUser = Depends(get_current_user), db: AsyncIOMotorDatabase = Depends(get_db)):
     return success(await WhatsAppCrmService(db).send_media_message(wa_id, payload.media_type, payload.media_id, payload.caption, payload.filename, current_user.id))
 
 
-@router.post("/conversations/start")
+@whatsapp_section_router.post("/conversations/start", dependencies=[Depends(allow_section("whatsapp", "edit"))])
 async def start_conversation(payload: StartConversationRequest, current_user: CurrentUser = Depends(get_current_user), db: AsyncIOMotorDatabase = Depends(get_db)):
     result = await WhatsAppCrmService(db).send_template_message(payload.phone, payload.template_name, payload.params, current_user.id)
     await AuditService(db).log_action(current_user.id, current_user.role, "WHATSAPP_START_CONVERSATION", "whatsapp", result.get("wa_id", payload.phone), {"template": payload.template_name})
     return success(result)
 
 
-@router.post("/conversations/{wa_id}/assign")
+@whatsapp_section_router.post("/conversations/{wa_id}/assign", dependencies=[Depends(allow_section("whatsapp", "edit"))])
 async def assign(wa_id: str, payload: AssignRequest, current_user: CurrentUser = Depends(get_current_user), db: AsyncIOMotorDatabase = Depends(get_db)):
     result = await WhatsAppCrmService(db).assign(wa_id, payload.user_id)
     await AuditService(db).log_action(current_user.id, current_user.role, "WHATSAPP_ASSIGN_CONVERSATION", "whatsapp", wa_id, result)
     return success(result)
 
 
-@router.post("/conversations/{wa_id}/status")
+@whatsapp_section_router.post("/conversations/{wa_id}/status", dependencies=[Depends(allow_section("whatsapp", "edit"))])
 async def set_status(wa_id: str, payload: StatusRequest, current_user: CurrentUser = Depends(get_current_user), db: AsyncIOMotorDatabase = Depends(get_db)):
     result = await WhatsAppCrmService(db).set_status(wa_id, payload.status)
     await AuditService(db).log_action(current_user.id, current_user.role, "WHATSAPP_SET_STATUS", "whatsapp", wa_id, result)
     return success(result)
 
 
-@router.post("/conversations/{wa_id}/tags")
+@whatsapp_section_router.post("/conversations/{wa_id}/tags", dependencies=[Depends(allow_section("whatsapp", "edit"))])
 async def set_tags(wa_id: str, payload: TagsRequest, current_user: CurrentUser = Depends(get_current_user), db: AsyncIOMotorDatabase = Depends(get_db)):
     result = await WhatsAppCrmService(db).set_tags(wa_id, payload.tags)
     await AuditService(db).log_action(current_user.id, current_user.role, "WHATSAPP_SET_TAGS", "whatsapp", wa_id, result)
     return success(result)
 
 
-@router.post("/conversations/{wa_id}/bot")
+@whatsapp_section_router.post("/conversations/{wa_id}/city", dependencies=[Depends(allow_section("whatsapp", "edit"))])
+async def set_city(wa_id: str, payload: CityRequest, current_user: CurrentUser = Depends(get_current_user), db: AsyncIOMotorDatabase = Depends(get_db)):
+    result = await WhatsAppCrmService(db).set_city(wa_id, payload.city)
+    await AuditService(db).log_action(current_user.id, current_user.role, "WHATSAPP_SET_CITY", "whatsapp", wa_id, result)
+    return success(result)
+
+
+@whatsapp_section_router.post("/conversations/{wa_id}/bot", dependencies=[Depends(allow_section("whatsapp", "edit"))])
 async def set_bot_paused(wa_id: str, payload: BotPausedRequest, current_user: CurrentUser = Depends(get_current_user), db: AsyncIOMotorDatabase = Depends(get_db)):
     result = await WhatsAppCrmService(db).set_bot_paused(wa_id, payload.paused)
     await AuditService(db).log_action(current_user.id, current_user.role, "WHATSAPP_BOT_TOGGLE", "whatsapp", wa_id, result)
     return success(result)
 
 
-@router.get("/contacts/{wa_id}")
+@whatsapp_section_router.get("/contacts/{wa_id}", dependencies=[Depends(allow_section("whatsapp", "view"))])
 async def contact_profile(wa_id: str, db: AsyncIOMotorDatabase = Depends(get_db)):
     return success(await WhatsAppCrmService(db).contact_profile(wa_id))
 
 
-@router.get("/contacts")
+@whatsapp_section_router.get("/contacts", dependencies=[Depends(allow_section("whatsapp", "view"))])
 async def contacts(
     search: str = "", limit: int = Query(50, ge=1, le=100), before: str | None = None,
     db: AsyncIOMotorDatabase = Depends(get_db),
@@ -161,12 +177,12 @@ async def contacts(
     return success(await WhatsAppCrmService(db).contacts(search, limit=limit, before=before))
 
 
-@router.get("/agents")
+@whatsapp_section_router.get("/agents", dependencies=[Depends(allow_section("whatsapp", "view"))])
 async def agents(db: AsyncIOMotorDatabase = Depends(get_db)):
     return success(await WhatsAppCrmService(db).assignable_agents())
 
 
-@router.get("/badge")
+@whatsapp_section_router.get("/badge", dependencies=[Depends(allow_section("whatsapp", "view"))])
 async def badge(db: AsyncIOMotorDatabase = Depends(get_db)):
     """Polled by every open admin console tab — one shared count per
     instance every 15 s instead of one per tab per poll."""
@@ -178,12 +194,12 @@ async def default_tags():
     return success({"tags": DEFAULT_TAGS})
 
 
-@router.get("/analytics")
+@whatsapp_section_router.get("/analytics", dependencies=[Depends(allow_section("whatsapp", "view"))])
 async def analytics(days: int = Query(30, ge=1, le=365), db: AsyncIOMotorDatabase = Depends(get_db)):
     return success(await report_cache.cached(("wa_analytics", days), 60, lambda: WhatsAppCrmService(db).analytics(days)))
 
 
-@router.get("/delivery-health")
+@whatsapp_section_router.get("/delivery-health", dependencies=[Depends(allow_section("whatsapp", "view"))])
 async def delivery_health(days: int = Query(7, ge=1, le=90), fresh: bool = False, db: AsyncIOMotorDatabase = Depends(get_db)):
     """What did NOT reach people on WhatsApp: queued sends by status
     (incl. "undelivered" — accepted by Meta, then reported failed),
@@ -218,7 +234,7 @@ async def update_settings(payload: WhatsAppSettingsUpdate, current_user: Current
 
 # ---- media -----------------------------------------------------------------
 
-@router.post("/media")
+@whatsapp_section_router.post("/media", dependencies=[Depends(allow_section("whatsapp", "edit"))])
 async def upload_media(file: UploadFile = File(...), db: AsyncIOMotorDatabase = Depends(get_db)):
     mime = file.content_type or "application/octet-stream"
     media_type = ALLOWED_UPLOAD_TYPES.get(mime)
@@ -233,7 +249,7 @@ async def upload_media(file: UploadFile = File(...), db: AsyncIOMotorDatabase = 
     return success({"media_id": media_id, "media_type": media_type, "filename": file.filename, "size": len(content)})
 
 
-@router.get("/media/{media_id}")
+@whatsapp_section_router.get("/media/{media_id}", dependencies=[Depends(allow_section("whatsapp", "view"))])
 async def fetch_media(media_id: str, db: AsyncIOMotorDatabase = Depends(get_db)):
     result = await WhatsAppCrmService(db).wa.fetch_media(media_id)
     if not result:

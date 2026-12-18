@@ -36,7 +36,7 @@ const COLUMNS = [
   {
     title: "Plans",
     links: [
-      { label: "Monthly Plans", href: "/plans" },
+      { label: "Build Your Plan", href: "/plans/monthly" },
       { label: "Society Plans", href: "/plans#society" },
       { label: "Custom Plan", href: "/plans#custom-plan" },
     ],

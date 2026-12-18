@@ -13,10 +13,10 @@ from app.core.dependencies import (
     get_db,
     get_optional_user,
     is_catalogue_editor,
-    require_admin,
     require_customer,
     require_manager_or_admin,
 )
+from app.core.permissions import allow_section
 from app.core.responses import success
 from app.schemas.subscription_schema import (
     AutoPayRequest,
@@ -41,6 +41,12 @@ async def list_plans(
 ):
     # Discontinued plans are for admin/manager screens only — the public
     # list never shows them, whatever the query string asks for.
+    # Fixed plans are no longer sold unless the admin reopens them
+    # (plan_builder_settings): the public list is empty, the admin's is not.
+    from app.services.plan_builder_settings import fixed_plans_open
+
+    if not is_catalogue_editor(viewer) and not await fixed_plans_open(db):
+        return success([])
     return await SubscriptionPlanController(db).list(active_only or not is_catalogue_editor(viewer))
 
 
@@ -49,22 +55,22 @@ async def get_plan(plan_id: str, db: AsyncIOMotorDatabase = Depends(get_db)):
     return await SubscriptionPlanController(db).get(plan_id)
 
 
-@plan_router.post("", dependencies=[Depends(require_admin)])
+@plan_router.post("", dependencies=[Depends(allow_section("plans_societies", "edit"))])
 async def create_plan(payload: SubscriptionPlanCreateRequest, current_user: CurrentUser = Depends(get_current_user), db: AsyncIOMotorDatabase = Depends(get_db)):
     return await SubscriptionPlanController(db).create(current_user, payload)
 
 
-@plan_router.put("/{plan_id}", dependencies=[Depends(require_admin)])
+@plan_router.put("/{plan_id}", dependencies=[Depends(allow_section("plans_societies", "edit"))])
 async def update_plan(plan_id: str, payload: SubscriptionPlanUpdateRequest, current_user: CurrentUser = Depends(get_current_user), db: AsyncIOMotorDatabase = Depends(get_db)):
     return await SubscriptionPlanController(db).update(current_user, plan_id, payload)
 
 
-@plan_router.delete("/{plan_id}", dependencies=[Depends(require_admin)])
+@plan_router.delete("/{plan_id}", dependencies=[Depends(allow_section("plans_societies", "edit"))])
 async def delete_plan(plan_id: str, current_user: CurrentUser = Depends(get_current_user), db: AsyncIOMotorDatabase = Depends(get_db)):
     return await SubscriptionPlanController(db).delete(current_user, plan_id)
 
 
-@plan_router.post("/{plan_id}/discontinue", dependencies=[Depends(require_admin)])
+@plan_router.post("/{plan_id}/discontinue", dependencies=[Depends(allow_section("plans_societies", "edit"))])
 async def discontinue_plan(plan_id: str, current_user: CurrentUser = Depends(get_current_user), db: AsyncIOMotorDatabase = Depends(get_db)):
     """Stop selling a plan — is_active only, never price or contents;
     existing subscribers keep their plan exactly as bought. ADMIN-only: a
@@ -89,12 +95,12 @@ async def submit_plan_enquiry(payload: PlanEnquiryRequest, current_user: Current
     return await UserSubscriptionController(db).submit_enquiry(current_user, payload)
 
 
-@subscription_router.get("/enquiries", dependencies=[Depends(require_admin)])
+@subscription_router.get("/enquiries", dependencies=[Depends(allow_section("plans_societies", "view"))])
 async def list_plan_enquiries(pagination: PaginationParams = Depends(), db: AsyncIOMotorDatabase = Depends(get_db)):
     return await UserSubscriptionController(db).list_enquiries(pagination)
 
 
-@subscription_router.post("/enquiries/{enquiry_id}/status", dependencies=[Depends(require_admin)])
+@subscription_router.post("/enquiries/{enquiry_id}/status", dependencies=[Depends(allow_section("plans_societies", "edit"))])
 async def set_plan_enquiry_status(enquiry_id: str, status: str, current_user: CurrentUser = Depends(get_current_user), db: AsyncIOMotorDatabase = Depends(get_db)):
     return await UserSubscriptionController(db).set_enquiry_status(current_user, enquiry_id, status)
 
@@ -219,7 +225,7 @@ async def upgrade_subscription(subscription_id: str, payload: UpgradeSubscriptio
     return await UserSubscriptionController(db).upgrade(current_user, subscription_id, payload)
 
 
-@subscription_router.get("/admin/overview", dependencies=[Depends(require_admin)])
+@subscription_router.get("/admin/overview", dependencies=[Depends(allow_section("plans_societies", "view"))])
 async def subscriptions_admin_overview(
     status: Optional[str] = Query(None, description="active | expiring | expired | cancelled | scheduled"),
     plan_id: Optional[str] = None,
@@ -236,7 +242,7 @@ async def subscriptions_admin_overview(
     ))
 
 
-@subscription_router.get("/admin/plan-purchases", dependencies=[Depends(require_admin)])
+@subscription_router.get("/admin/plan-purchases", dependencies=[Depends(allow_section("plans_societies", "view"))])
 async def subscriptions_admin_plan_purchases(
     period: Optional[str] = None,
     start: Optional[str] = None,

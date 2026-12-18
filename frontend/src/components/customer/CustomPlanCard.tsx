@@ -258,6 +258,8 @@ export function CustomPlanCard({ cart, renewal = null, className }: { cart: Cust
             <p className="mt-0.5 text-xs text-[#5F6878]">
               {washes(totals.washes)}
               {cart.total_amount ? ` · ${paidRefundedText(cart.total_amount, totals.refunded)}` : ""}
+              {cart.service_city ? ` · ${cart.service_city}` : ""}
+              {cart.discount_percent ? ` · ${cart.discount_percent}% Off` : ""}
             </p>
           </div>
         </div>

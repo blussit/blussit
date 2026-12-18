@@ -5,7 +5,8 @@ from motor.motor_asyncio import AsyncIOMotorDatabase
 from pydantic import BaseModel, Field
 
 from app.core.authz import ensure_own_center, manager_center_or_raise
-from app.core.dependencies import CurrentUser, get_current_user, get_db, require_admin, require_manager_or_admin
+from app.core.dependencies import CurrentUser, get_current_user, get_db, require_manager_or_admin
+from app.core.permissions import allow_section
 from app.core.responses import success
 from app.services import report_cache
 from app.services.analytics_service import AnalyticsService
@@ -25,7 +26,7 @@ async def record_site_visit(payload: SiteVisitRequest, db: AsyncIOMotorDatabase 
     return success({"counted": await SiteVisitService(db).record(payload.device_id)})
 
 
-@router.get("/visitors", dependencies=[Depends(require_admin)])
+@router.get("/visitors", dependencies=[Depends(allow_section("reports", "view"))])
 async def site_visitors(period: str | None = None, start: str | None = None, end: str | None = None, db: AsyncIOMotorDatabase = Depends(get_db)):
     """Website visitors for the same periods as /kpis/* — unique
     device-days in range, today's devices, previous period, daily series."""
@@ -76,7 +77,7 @@ async def manager_dashboard(
 _REPORT_TTL = 60
 
 
-@router.get("/service-centers", dependencies=[Depends(require_admin)])
+@router.get("/service-centers", dependencies=[Depends(allow_section("reports", "view"))])
 async def service_center_summaries(db: AsyncIOMotorDatabase = Depends(get_db)):
     """The admin bookings drill-down's entry point (Section 10) — one row
     per center, not every booking loaded up front."""
@@ -121,7 +122,7 @@ _KPI_SECTIONS = ("overview", "business", "customers", "captains", "financial", "
 _OBJECT_ID = r"^[0-9a-fA-F]{24}$"
 
 
-@router.get("/kpis-explorer", dependencies=[Depends(require_admin)])
+@router.get("/kpis-explorer", dependencies=[Depends(allow_section("reports", "view"))])
 async def kpi_explorer(
     period: Literal["today", "yesterday", "7d", "30d", "this_month", "last_month"] | None = None,
     start: str | None = Query(None, pattern=r"^\d{4}-\d{2}-\d{2}$"),
@@ -145,7 +146,7 @@ async def kpi_explorer(
     )))
 
 
-@router.get("/kpis/{section}", dependencies=[Depends(require_admin)])
+@router.get("/kpis/{section}", dependencies=[Depends(allow_section("reports", "view"))])
 async def kpi_section(
     section: str,
     period: str | None = None,
@@ -162,23 +163,19 @@ async def kpi_section(
         ("kpi", section, s, e), _REPORT_TTL, lambda: getattr(KpiService(db), section)(s, e, ps, pe)))
 
 
-@router.get("/business-settings", dependencies=[Depends(require_admin)])
+@router.get("/business-settings", dependencies=[Depends(allow_section("reports", "view"))])
 async def get_business_settings(db: AsyncIOMotorDatabase = Depends(get_db)):
     return success(await KpiService(db).get_settings())
 
 
-@router.put("/business-settings")
+@router.put("/business-settings", dependencies=[Depends(allow_section("reports", "edit"))])
 async def update_business_settings(
     payload: dict,
     current_user: CurrentUser = Depends(get_current_user),
     db: AsyncIOMotorDatabase = Depends(get_db),
 ):
-    from app.core.dependencies import require_admin as _  # role enforced below
-    from app.core.exceptions import ForbiddenException
     from app.services.audit_service import AuditService
 
-    if current_user.role != "admin":
-        raise ForbiddenException("Admin only")
     updated = await KpiService(db).update_settings(payload)
     report_cache.invalidate("kpi")  # cost/target inputs feed the financial & overview sections
     await AuditService(db).log_action(

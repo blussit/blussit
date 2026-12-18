@@ -1,6 +1,6 @@
 import { apiClient, UPLOAD_TIMEOUT_MS, type ApiPaginated, type ApiSuccess } from "../lib/api-client";
 import type { AttendanceRecord } from "./staffOps";
-import type { CaptainPayManagedBy, ServiceCenterOperationType, BookingPolicy, CapacityPolicyChange, CapacityPolicyOverview, Category, ComboOffer, ContactMessage, Coupon, CouponStatus, DailyCapacitySummary, HomepageConfig, InventoryItem, PlanEnquiry, PricingConfig, Service, ServiceCenter, ServiceIncludeItem, SlotCapacityDetail, SubscriptionPlan, User, VehicleTypeOption, VisitorStats } from "../types";
+import type { CaptainPayManagedBy, ServiceCenterOperationType, BookingPolicy, CapacityPolicyChange, CapacityPolicyOverview, Category, ComboOffer, ContactMessage, Coupon, CouponStatus, DailyCapacitySummary, HomepageConfig, InventoryItem, PlanEnquiry, PricingConfig, Service, ServiceCenter, ServiceIncludeItem, SlotCapacityDetail, SubscriptionPlan, SupervisorPermissions, User, VehicleTypeOption, VisitorStats } from "../types";
 
 export const adminPricingApi = {
   get: () => apiClient.get<ApiSuccess<PricingConfig>>("/pricing-config").then((r) => r.data.data),
@@ -73,7 +73,7 @@ export const adminUserApi = {
   update: (id: string, payload: Partial<User>) => apiClient.put<ApiSuccess<User>>(`/users/${id}`, payload).then((r) => r.data.data),
   suspend: (id: string) => apiClient.post<ApiSuccess<User>>(`/users/${id}/suspend`).then((r) => r.data.data),
   remove: (id: string) => apiClient.delete(`/users/${id}`).then((r) => r.data),
-  createStaff: (payload: { full_name: string; email?: string; phone?: string; password: string; role: string; service_center_id?: string; photo_url?: string }) =>
+  createStaff: (payload: { full_name: string; email?: string; phone?: string; password: string; role: string; service_center_id?: string; photo_url?: string; permissions?: SupervisorPermissions; center_scope?: string[] }) =>
     apiClient.post<ApiSuccess<User>>("/auth/staff", payload).then((r) => r.data.data),
 };
 
@@ -501,6 +501,8 @@ export type WaConversation = {
   unread_count: number; crm_status: "open" | "pending" | "resolved";
   assigned_to: string | null; assigned_to_name: string | null;
   tags: string[]; bot_paused: boolean;
+  /** The bot's first-ever question (or an agent's override) — see WhatsAppBotService._send_lead_city_ask. Null until answered. */
+  city: string | null;
   window: { active: boolean; expires_at: string | null };
   has_active_booking: boolean;
 };
@@ -591,9 +593,9 @@ export interface WaDeliveryHealth {
 
 export const whatsappCrmApi = {
   /** Newest first; pass the last row's `last_message_at` as `before` for the next (older) page. */
-  conversations: (filter = "all", search = "", before?: string | null, limit?: number) =>
+  conversations: (filter = "all", search = "", before?: string | null, limit?: number, city?: string | null) =>
     apiClient
-      .get<ApiSuccess<WaConversation[]>>("/whatsapp/crm/conversations", { params: { filter, search, before: before || undefined, limit } })
+      .get<ApiSuccess<WaConversation[]>>("/whatsapp/crm/conversations", { params: { filter, search, before: before || undefined, limit, city: city || undefined } })
       .then((r) => r.data.data),
   thread: (waId: string) =>
     apiClient.get<ApiSuccess<{ conversation: WaConversation; messages: WaMessage[] }>>(`/whatsapp/crm/conversations/${waId}/messages`).then((r) => r.data.data),
@@ -608,6 +610,7 @@ export const whatsappCrmApi = {
   assign: (waId: string, user_id: string | null) => apiClient.post(`/whatsapp/crm/conversations/${waId}/assign`, { user_id }),
   setStatus: (waId: string, status: string) => apiClient.post(`/whatsapp/crm/conversations/${waId}/status`, { status }),
   setTags: (waId: string, tags: string[]) => apiClient.post(`/whatsapp/crm/conversations/${waId}/tags`, { tags }),
+  setCity: (waId: string, city: string | null) => apiClient.post(`/whatsapp/crm/conversations/${waId}/city`, { city }),
   setBotPaused: (waId: string, paused: boolean) => apiClient.post(`/whatsapp/crm/conversations/${waId}/bot`, { paused }),
   contactProfile: (waId: string) => apiClient.get<ApiSuccess<WaContactProfile>>(`/whatsapp/crm/contacts/${waId}`).then((r) => r.data.data),
   contacts: (search = "", before?: string | null, limit?: number) =>

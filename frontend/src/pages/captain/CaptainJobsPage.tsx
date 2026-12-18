@@ -9,7 +9,6 @@ import { useCaptainTranslation } from "../../context/i18n/CaptainI18nContext";
 import { toSlabs } from "../../lib/bookingGroups";
 import { useActiveJobs } from "../../components/captain/CaptainShell";
 import { JobListItem } from "../../components/captain/JobListItem";
-import { currentCar, needsManager } from "../../components/captain/jobState";
 import { Btn, LoadError, PageTitle, Panel } from "../../components/captain/ui";
 import { cn } from "../../lib/cn";
 
@@ -28,14 +27,12 @@ export default function CaptainJobsPage() {
   });
 
   const upcoming = toSlabs(active.data?.data ?? []);
-  // Missed-window jobs have no captain action — they wait at the bottom.
-  const ordered = [...upcoming.filter((s) => !needsManager(currentCar(s))), ...upcoming.filter((s) => needsManager(currentCar(s)))];
   const done = toSlabs(history.data?.pages.flatMap((p) => p.data) ?? []);
   const loading = tab === "upcoming" ? active.isLoading : history.isLoading;
   // A failed read with nothing cached — an error card, never "No jobs".
   const failedQuery = tab === "upcoming" ? active : history;
   const failed = failedQuery.isError && !failedQuery.data;
-  const list = tab === "upcoming" ? ordered : done;
+  const list = tab === "upcoming" ? upcoming : done;
 
   return (
     <div className="space-y-4">

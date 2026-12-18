@@ -129,11 +129,13 @@ function DeliveryInfo({ s, p }: { s?: ShopPublicSettings; p: ShopProduct }) {
   const where = !s ? "" : s.delivery_states.length === 0 || s.delivery_states.length >= INDIAN_STATES.length ? "We deliver across India." : `We deliver within ${s.delivery_states.length > 3 ? `${s.delivery_states.length} states` : s.delivery_states.join(", ")}.`;
   const fee = !s ? "" : s.shipping_fee <= 0 ? "Delivery is free." : s.free_shipping_above > 0 ? `Delivery is ${INR(s.shipping_fee)}, free on orders above ${INR(s.free_shipping_above)}.` : `Delivery is ${INR(s.shipping_fee)}.`;
   const days = (n: number) => `${n} day${n === 1 ? "" : "s"}`;
+  const returnable = (p.return_days ?? 0) > 0;
   const returns = [
-    p.return_days == null ? "" : p.return_days > 0 ? `You can return this within ${days(p.return_days)} of delivery.` : "This product cannot be returned.",
+    returnable ? `You can return this within ${days(p.return_days!)} of delivery. Defective products and empty bottles are not accepted for return.` : "",
     p.replace_days ? `A replacement can be asked for within ${days(p.replace_days)} of delivery.` : "",
+    !returnable && !p.replace_days ? "No returns or replacements once delivered." : "",
     s?.returns_note ?? "",
-    p.return_days || p.replace_days ? "Ask from the order in My Orders." : "",
+    returnable || p.replace_days ? "Ask from the order in My Orders." : "",
   ].filter(Boolean).join(" ");
   const rows = [
     { icon: Truck, title: "Delivery", text: [where, fee].filter(Boolean).join(" ") || "Delivery charges are shown at checkout." },

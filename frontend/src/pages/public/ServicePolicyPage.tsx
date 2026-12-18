@@ -33,7 +33,7 @@ export default function ServicePolicyPage() {
       path="/service-policy"
       title="Service Policy"
       intro="What each wash includes, what to keep ready, and what a wash can't fix."
-      updated="7 October 2026"
+      updated="18 December 2026"
     >
       {mains.length > 0 && (
         <PolicyCard icon={Wrench} title="What Each Service Includes">
@@ -91,6 +91,7 @@ export default function ServicePolicyPage() {
           items={[
             "Remove scratches, dents or paint damage.",
             "Clean the inner wheel area in a waterless wash — book a water-based wash for that.",
+            "Remove mud in a Waterless Wash — mud can't be removed without water. If you ask for it, our captain uses up to 10 litres of water to clean it.",
             "Clean the parking floor around the vehicle.",
           ]}
         />

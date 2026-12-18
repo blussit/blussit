@@ -9,10 +9,10 @@ from app.core.dependencies import (
     PaginationParams,
     get_current_user,
     get_db,
-    require_admin,
     require_customer,
     require_manager_or_admin,
 )
+from app.core.permissions import allow_section
 from app.models.enums import ComplaintStatus
 from app.schemas.complaint_schema import ComplaintCreateRequest, ComplaintReplyRequest, ComplaintUpdateRequest
 
@@ -61,7 +61,7 @@ def _category_filter(category: Optional[str], society_id: Optional[str]) -> dict
     return {}
 
 
-@router.get("", dependencies=[Depends(require_admin)])
+@router.get("", dependencies=[Depends(allow_section("customer_care", "view"))])
 async def list_all(
     status: Optional[str] = None,
     service_center_id: Optional[str] = None,

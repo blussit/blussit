@@ -20,6 +20,7 @@ from pymongo.errors import DuplicateKeyError
 
 from app.core.authz import account_switched_off
 from app.core.config import settings
+from app.core.permissions import clean_center_scope, clean_permissions
 from app.core.exceptions import (
     BadRequestException,
     ConflictException,
@@ -310,6 +311,18 @@ class AuthService:
             # Validated before the employee id is taken (a refusal burns no number).
             user_doc["pay"] = await self._new_captain_pay(payload, require_pay)
             user_doc["employee_id"] = await next_captain_employee_id(self.db)
+        if payload.role == UserRole.SUPERVISOR:
+            # Starts with nothing switched on — admin ticks sections on
+            # afterwards (or the create form sends them straight away).
+            user_doc["permissions"] = clean_permissions(payload.permissions)
+            scope = clean_center_scope(payload.center_scope)
+            if scope:
+                found = await self.db.service_centers.count_documents(
+                    {"_id": {"$in": [ObjectId(c) for c in scope if ObjectId.is_valid(c)]}, "is_deleted": {"$ne": True}}
+                )
+                if found != len(scope):
+                    raise BadRequestException("That service center doesn't exist.")
+            user_doc["center_scope"] = scope
         try:
             created = await self.users.create(user_doc)
         except DuplicateKeyError:

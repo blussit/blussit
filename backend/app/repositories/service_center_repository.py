@@ -33,10 +33,19 @@ def center_label(center: dict | None) -> str:
 class ServiceCenterRepository(BaseRepository):
     collection_name = "service_centers"
 
-    async def search(self, search: str | None, page: int, page_size: int, active_only: bool = False, include_archived: bool = False):
+    async def search(
+        self, search: str | None, page: int, page_size: int, active_only: bool = False, include_archived: bool = False,
+        center_ids: list[str] | None = None,
+    ):
+        from bson import ObjectId
+
         filters: dict = dict(ACTIVE_CENTER) if active_only else {}
         if search:
             filters.update(build_search_filter(search, ["name", "code", "location.city", "location.pincode"]))
+        if center_ids is not None:
+            # A center-scoped supervisor (app.core.permissions) — restrict
+            # to exactly their allowed centers, never a client-supplied list.
+            filters["_id"] = {"$in": [ObjectId(c) for c in center_ids if ObjectId.is_valid(c)]}
         return await self.find_many(filters, page=page, page_size=page_size, include_deleted=include_archived)
 
     async def find_by_ids(self, ids: list[str]) -> list[dict]:

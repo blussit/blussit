@@ -1,4 +1,21 @@
-export type UserRole = "customer" | "captain" | "manager" | "admin";
+export type UserRole = "customer" | "captain" | "manager" | "admin" | "supervisor";
+
+/** The sections a Supervisor's account can be switched on for — keys must
+ *  match backend app.core.permissions.SUPERVISOR_SECTIONS exactly. */
+export type SupervisorSection =
+  | "bookings"
+  | "shop_orders"
+  | "shop_inventory"
+  | "whatsapp"
+  | "service_centers"
+  | "service_zones"
+  | "services"
+  | "plans_societies"
+  | "finance"
+  | "customer_care"
+  | "website"
+  | "reports";
+export type SupervisorPermissions = Record<SupervisorSection, { view: boolean; edit: boolean }>;
 export type UserStatus = "active" | "inactive" | "suspended" | "pending";
 // An id referencing a VehicleTypeOption — admin-managed (Hatchback/Sedan/SUV/...),
 // not a fixed set, so a plain string rather than a union of literal values.
@@ -64,6 +81,11 @@ export interface User {
   // Roster photo (KYC photo first, profile image fallback) — same
   // staff-directory-only enrichment as kyc_status above.
   photo_url?: string | null;
+  /** Supervisors only — which sections they can view/edit. */
+  permissions?: SupervisorPermissions | null;
+  /** Supervisors only — null/absent = every service center; a list narrows
+   *  bookings/service_centers/service_zones to exactly those centers. */
+  center_scope?: string[] | null;
 }
 
 /** The captain's public card on an enriched booking — deliberately shared

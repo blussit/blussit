@@ -57,7 +57,6 @@ import {
   headOutOpensAt,
   isFinished,
   mapsUrl,
-  needsManager,
   paymentOf,
   pickNext,
   rupees,
@@ -286,7 +285,6 @@ function JobScreen({ id }: { id: string }) {
   const pay = paymentOf(cars);
   // A previous late-cancellation charge riding on this visit (in the total to collect).
   const carriedCharge = cars.filter((c) => c.status !== "cancelled").reduce((sum, c) => sum + (Number(c.cancellation_charge) || 0), 0);
-  const stuck = needsManager(car);
   const flagged = blockedByFlag(car);
   const reached = cars.some((c) => c.vehicle_verified || c.service_started_at || c.status === "completed");
   const url = mapsUrl(car);
@@ -294,7 +292,7 @@ function JobScreen({ id }: { id: string }) {
   const opensAt = step === "start" ? headOutOpensAt(cars) : null;
   const tooEarly = opensAt != null && opensAt > now;
   const canRisk = step === "start" && !(car.issue_flag && !car.issue_resolved);
-  const canRelease = (step === "start" || step === "arrive") && !stuck;
+  const canRelease = step === "start" || step === "arrive";
   const allDone = openCars.length === 0;
   const lastOpen = openCars.length === 1 && openCars[0].id === car.id;
   const words = { today: t("captain.v2.today"), tomorrow: t("captain.v2.tomorrow") };
@@ -302,8 +300,7 @@ function JobScreen({ id }: { id: string }) {
   // On-site add-ons (spec 1.4): after arrival is verified, during the wash,
   // and after completion while the visit still owes money.
   const canAdd =
-    !stuck &&
-    ((car.status === "captain_on_the_way" && !!car.vehicle_verified) || car.status === "service_started" || (car.status === "completed" && pay.due > 0.004));
+    (car.status === "captain_on_the_way" && !!car.vehicle_verified) || car.status === "service_started" || (car.status === "completed" && pay.due > 0.004);
   const addButton = canAdd ? (
     <Btn
       variant="outline"
@@ -518,9 +515,8 @@ function JobScreen({ id }: { id: string }) {
             </div>
           )}
 
-          {!summary && stuck && <Notice tone="amber" icon={<TriangleAlert className="h-4 w-4" />}>{t("captain.jobs.waiting.desc")}</Notice>}
-          {!summary && !stuck && flagged && <Notice tone="amber" icon={<TriangleAlert className="h-4 w-4" />}>{t("captain.v2.flagged")}</Notice>}
-          {!summary && step === "start" && tooEarly && !stuck && (
+          {!summary && flagged && <Notice tone="amber" icon={<TriangleAlert className="h-4 w-4" />}>{t("captain.v2.flagged")}</Notice>}
+          {!summary && step === "start" && tooEarly && (
             <Notice tone="amber" icon={<Clock className="h-4 w-4" />}>
               {t("captain.v2.opensAt").replace("{time}", clock(new Date(opensAt!).toISOString()))}
             </Notice>
@@ -635,7 +631,7 @@ function JobScreen({ id }: { id: string }) {
               )}
             </p>
           )}
-          {(step === "start" || step === "arrive") && !stuck && (
+          {(step === "start" || step === "arrive") && (
             <div className="grid grid-cols-2 gap-2">
               {canNavigate && url ? (
                 <a href={url} target="_blank" rel="noreferrer" className="inline-flex min-h-[52px] items-center justify-center gap-2 rounded-2xl bg-[#E8F0FE] text-[15px] font-bold text-[#0A66F0]">
@@ -693,7 +689,7 @@ function JobScreen({ id }: { id: string }) {
               </Btn>
             </div>
           )}
-          {(stuck || step === "closed") && (
+          {step === "closed" && (
             <Btn variant="outline" className="w-full" onClick={() => navigate("/captain")}>
               {t("captain.v2.tab.today")}
             </Btn>

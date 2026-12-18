@@ -8,13 +8,17 @@ from fastapi import APIRouter, Depends
 from motor.motor_asyncio import AsyncIOMotorDatabase
 
 from app.core.dependencies import get_db, require_admin
+from app.core.permissions import allow_section
 from app.core.responses import success
 from app.repositories.content_repository import SettingRepository
 
+# Kept registered (now with zero routes) in case anything else imports it —
+# see finance_routes.router for the same reasoning.
 router = APIRouter(prefix="/settings-history", tags=["Settings"], dependencies=[Depends(require_admin)])
+settings_history_section_router = APIRouter(prefix="/settings-history", tags=["Settings"])
 
 
-@router.get("/{key}")
+@settings_history_section_router.get("/{key}", dependencies=[Depends(allow_section("finance", "view"))])
 async def settings_history(key: str, limit: int = 30, db: AsyncIOMotorDatabase = Depends(get_db)):
     rows = await SettingRepository(db).history(key, limit=min(max(limit, 1), 100))
     actor_ids = [ObjectId(r["changed_by"]) for r in rows if r.get("changed_by") and ObjectId.is_valid(r["changed_by"])]

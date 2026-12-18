@@ -14,6 +14,7 @@ import {
 import { Badge, Button, ErrorState, Select, Spinner } from "../../ui";
 import { MENU_ITEM, MENU_ITEM_IDLE, MENU_PANEL } from "../../ui/fieldStyles";
 import { whatsappCrmApi, type WaConversation, type WaMessage } from "../../../api/admin";
+import { serviceCenterApi } from "../../../api/catalog";
 import { getErrorMessage } from "../../../lib/api-client";
 import { NewConversationModal, SendTemplateModal } from "./modals";
 import { CustomerDetailDrawer } from "../../shared/CustomerDetailDrawer";
@@ -59,20 +60,22 @@ const conversationsSig = (rows: WaConversation[]) =>
 export function InboxView({ initialActive = null }: { initialActive?: string | null }) {
   const [filter, setFilter] = useState("all");
   const [search, setSearch] = useState("");
+  const [city, setCity] = useState("");
   const [active, setActive] = useState<string | null>(initialActive);
   const [showProfile, setShowProfile] = useState(false);
   const [newOpen, setNewOpen] = useState(false);
   const debouncedSearch = useDebouncedValue(search.trim(), 350);
+  const { data: cities } = useQuery({ queryKey: ["wa-cities"], queryFn: serviceCenterApi.cities, staleTime: 300000 });
 
   // Older pages load on demand through the cursor. An interval refetch of
   // an infinite query re-reads EVERY loaded page, so the list polls itself
   // only while a few pages are loaded; past that, one cheap probe of the
   // newest page polls instead and a full refresh runs only when it changed.
   const qc = useQueryClient();
-  const listKey = ["wa-conversations", filter, debouncedSearch];
+  const listKey = ["wa-conversations", filter, debouncedSearch, city];
   const { data, isLoading, isError: listFailed, isFetching: listFetching, refetch: refetchList, fetchNextPage, hasNextPage, isFetchingNextPage } = useInfiniteQuery({
     queryKey: listKey,
-    queryFn: ({ pageParam }) => whatsappCrmApi.conversations(filter, debouncedSearch, pageParam, PAGE_SIZE),
+    queryFn: ({ pageParam }) => whatsappCrmApi.conversations(filter, debouncedSearch, pageParam, PAGE_SIZE, city),
     initialPageParam: null as string | null,
     getNextPageParam: (last) => (last.length < PAGE_SIZE ? undefined : last[last.length - 1]?.last_message_at || undefined),
     refetchInterval: (query) => ((query.state.data?.pages.length ?? 0) > MAX_POLLED_PAGES ? false : 10000),
@@ -80,8 +83,8 @@ export function InboxView({ initialActive = null }: { initialActive?: string | n
   const conversations = useMemo(() => data?.pages.flat() || [], [data]);
   const deep = (data?.pages.length ?? 0) > MAX_POLLED_PAGES;
   const { data: head } = useQuery({
-    queryKey: ["wa-conversations-head", filter, debouncedSearch],
-    queryFn: () => whatsappCrmApi.conversations(filter, debouncedSearch, null, PAGE_SIZE),
+    queryKey: ["wa-conversations-head", filter, debouncedSearch, city],
+    queryFn: () => whatsappCrmApi.conversations(filter, debouncedSearch, null, PAGE_SIZE, city),
     enabled: deep,
     refetchInterval: deep ? 10000 : false,
   });
@@ -118,17 +121,23 @@ export function InboxView({ initialActive = null }: { initialActive?: string | n
               <MessageSquarePlus className="h-4 w-4" />
             </button>
           </div>
-          <div className="flex gap-1 overflow-x-auto pb-0.5">
-            {FILTERS.map((f) => (
-              <button
-                key={f.key}
-                type="button"
-                onClick={() => setFilter(f.key)}
-                className={`shrink-0 rounded-full px-2.5 py-1 text-[11px] font-semibold transition-colors ${filter === f.key ? "border border-[#0A66F0] bg-[#E8F0FE] text-[#0A66F0]" : "border border-[#E4E9F1] bg-white text-gray-600 hover:border-[#C9D6EA]"}`}
-              >
-                {f.label}
-              </button>
-            ))}
+          <div className="flex items-center gap-2">
+            <div className="flex flex-1 gap-1 overflow-x-auto pb-0.5">
+              {FILTERS.map((f) => (
+                <button
+                  key={f.key}
+                  type="button"
+                  onClick={() => setFilter(f.key)}
+                  className={`shrink-0 rounded-full px-2.5 py-1 text-[11px] font-semibold transition-colors ${filter === f.key ? "border border-[#0A66F0] bg-[#E8F0FE] text-[#0A66F0]" : "border border-[#E4E9F1] bg-white text-gray-600 hover:border-[#C9D6EA]"}`}
+                >
+                  {f.label}
+                </button>
+              ))}
+            </div>
+            <Select compact wrapperClassName="w-28 shrink-0" className="!h-7 !text-[11px]" aria-label="Filter by city" value={city} onChange={(e) => setCity(e.target.value)}>
+              <option value="">All Cities</option>
+              {(cities || []).map((c) => <option key={c} value={c}>{c}</option>)}
+            </Select>
           </div>
         </div>
         <div className="min-h-0 flex-1 overflow-y-auto">
@@ -165,6 +174,11 @@ export function InboxView({ initialActive = null }: { initialActive?: string | n
                 <StatusBadge status={c.crm_status} />
                 {c.has_active_booking && <span className="rounded-full bg-sky-50 px-1.5 py-0.5 text-[9px] font-semibold text-sky-700">BOOKING</span>}
                 {c.bot_paused && <span className="rounded-full bg-violet-50 px-1.5 py-0.5 text-[9px] font-semibold text-violet-700">AGENT</span>}
+                {c.city && (
+                  <span className="inline-flex items-center gap-0.5 rounded-full bg-amber-50 px-1.5 py-0.5 text-[9px] font-semibold text-amber-700">
+                    <MapPin className="h-2.5 w-2.5" /> {c.city}
+                  </span>
+                )}
                 {c.tags.slice(0, 2).map((t) => (
                   <span key={t} className="rounded-full bg-gray-100 px-1.5 py-0.5 text-[9px] font-medium text-gray-600">{toTitle(t)}</span>
                 ))}
@@ -561,8 +575,13 @@ function CustomerPanel({ waId, onClose }: { waId: string; onClose: () => void })
   const [customer360, setCustomer360] = useState<string | null>(null);
   const { data, isLoading, isError: profileFailed, isFetching: profileFetching, refetch: refetchProfile } = useQuery({ queryKey: ["wa-profile", waId], queryFn: () => whatsappCrmApi.contactProfile(waId) });
   const { data: defaultTags } = useQuery({ queryKey: ["wa-default-tags"], queryFn: whatsappCrmApi.defaultTags, staleTime: 600000 });
+  const { data: cities } = useQuery({ queryKey: ["wa-cities"], queryFn: serviceCenterApi.cities, staleTime: 300000 });
   const setTags = useMutation({
     mutationFn: (tags: string[]) => whatsappCrmApi.setTags(waId, tags),
+    onSuccess: () => { qc.invalidateQueries({ queryKey: ["wa-profile", waId] }); qc.invalidateQueries({ queryKey: ["wa-conversations"] }); },
+  });
+  const setCity = useMutation({
+    mutationFn: (value: string) => whatsappCrmApi.setCity(waId, value || null),
     onSuccess: () => { qc.invalidateQueries({ queryKey: ["wa-profile", waId] }); qc.invalidateQueries({ queryKey: ["wa-conversations"] }); },
   });
 
@@ -626,6 +645,23 @@ function CustomerPanel({ waId, onClose }: { waId: string; onClose: () => void })
             </div>
           </PanelSection>
         )}
+
+        <PanelSection title="City">
+          <Select
+            compact
+            wrapperClassName="w-full"
+            className="!h-8 !text-xs"
+            aria-label="Lead's city"
+            value={data.conversation.city || ""}
+            onChange={(e) => setCity.mutate(e.target.value)}
+          >
+            <option value="">Not set yet</option>
+            {(cities || []).map((c) => <option key={c} value={c}>{c}</option>)}
+            {data.conversation.city && !(cities || []).includes(data.conversation.city) && (
+              <option value={data.conversation.city}>{data.conversation.city} (not served yet)</option>
+            )}
+          </Select>
+        </PanelSection>
 
         <PanelSection title="Tags">
           <div className="flex flex-wrap gap-1">
