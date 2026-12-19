@@ -60,6 +60,6 @@ async def test_an_unlisted_city_is_noted_and_told_we_are_coming(two_cities, db, 
     await bot.handle_webhook(wa_payload(WA, reply="city:other"))
     assert "city name" in (await last_out(db, PHONE))["message"]
     await bot.handle_webhook(wa_payload(WA, text="nashik"))
-    assert "coming to your city soon" in (await last_out(db, PHONE))["message"]
+    assert "coming soon" in (await last_out(db, PHONE))["message"]
     lead = await db.coverage_leads.find_one({"phone": PHONE})
     assert lead["city_area"] == "Nashik" and lead["name"] == "Meena Jain"

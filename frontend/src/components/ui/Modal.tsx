@@ -42,6 +42,7 @@ export function Modal({
   children,
   maxWidth = "max-w-lg",
   dismissible = true,
+  layer = "z-50",
 }: {
   open: boolean;
   onClose: () => void;
@@ -51,6 +52,8 @@ export function Modal({
   /** false = a blocking dialog (its onClose is a no-op): no close ✕ that
    *  looks like it should work but doesn't. */
   dismissible?: boolean;
+  /** Stacking class — raise it to open above another overlay (e.g. a bottom sheet). */
+  layer?: string;
 }) {
   const titleId = useId();
   useDialogStack(open, onClose, titleId);
@@ -63,12 +66,12 @@ export function Modal({
   return createPortal(
     <AnimatePresence>
       {open && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4" role="dialog" aria-modal="true" aria-labelledby={titleId}>
+        <div className={`fixed inset-0 ${layer} flex items-center justify-center p-4`} role="dialog" aria-modal="true" aria-labelledby={titleId}>
           <motion.div
             initial={{ opacity: 0 }}
             animate={{ opacity: 1 }}
             exit={{ opacity: 0 }}
-            className="absolute inset-0 bg-gray-900/40 backdrop-blur-[2px]"
+            className="absolute inset-0 bg-gray-900/45"
             onClick={onClose}
           />
           <motion.div

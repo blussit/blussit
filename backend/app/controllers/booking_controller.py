@@ -213,7 +213,7 @@ class BookingController:
         if not center_id:
             raise BadRequestException("Choose a service center")
         result = await self.service.create_manager_logged_visit(
-            payload, manager_id=current_user.id, manager_center_id=center_id
+            payload, manager_id=current_user.id, manager_center_id=center_id, actor_role=current_user.role
         )
         for b in result.get("bookings") or []:
             # The manager's discount and tip on the job, before/after
@@ -643,11 +643,14 @@ class BookingController:
         before = await self.service.repo.find_by_id(booking_id)
         result = await self.service.set_tip(
             booking_id, payload.tip_amount, current_user.id, current_user.role, current_user.service_center_id, tip_method=payload.tip_method,
+            tip_captain_share=payload.tip_captain_share,
         )
         await self.audit.log_action(
             current_user.id, current_user.role, "SET_BOOKING_TIP", "bookings", booking_id,
             {
                 "tip_amount": payload.tip_amount, "tip_method": payload.tip_method,
+                "tip_captain_share": float(result.get("tip_captain_share") or 0),
+                "previous_captain_share": float((before or {}).get("tip_captain_share") or 0),
                 "previous": float((before or {}).get("tip_amount") or 0),
                 "previous_method": (before or {}).get("tip_method") or ("cash" if float((before or {}).get("tip_amount") or 0) else None),
                 "before": {"tip_amount": float((before or {}).get("tip_amount") or 0), "total_amount": float((before or {}).get("total_amount") or 0)},

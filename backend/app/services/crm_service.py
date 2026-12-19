@@ -1,3 +1,4 @@
+from bson import ObjectId
 from motor.motor_asyncio import AsyncIOMotorDatabase
 
 from app.core.authz import customers_known_to_center, ensure_customer_in_scope
@@ -232,6 +233,16 @@ class CRMService:
             }
             for s in subscriptions
         ]
+        # Who gave a plan its extra discount (staff-only detail — this view is staff-only).
+        giver_ids = [ObjectId(g) for g in {s.get("discount_by") for s in subscriptions} if g and ObjectId.is_valid(g)]
+        if giver_ids:
+            givers = {
+                str(u["_id"]): u.get("full_name")
+                for u in await self.user_repo.collection.find({"_id": {"$in": giver_ids}}, {"full_name": 1}).to_list(length=len(giver_ids))
+            }
+            for row in enriched_subscriptions:
+                if row.get("discount_by"):
+                    row["discount_by_name"] = givers.get(row["discount_by"])
 
         from app.services.customer_location_service import attach_center_names, location_view
 

@@ -1,3 +1,4 @@
+import { DiscountsGivenPanel } from "../../components/shared/DiscountsGivenPanel";
 import { useMemo, useState, type ReactNode } from "react";
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { Link, useNavigate } from "react-router-dom";
@@ -307,6 +308,7 @@ export default function ManagerDashboardPage() {
       />
 
       {quality && <QualityStrip q={quality} />}
+      {centerId && <DiscountsGivenPanel scope="center" centerId={centerId} />}
 
       <RevenueDrillModal
         open={drillOpen}

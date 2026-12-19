@@ -6,6 +6,7 @@ import { Badge, DataTable, Input, Modal, Panel, StatCard, type Column } from "..
 import { ExtendPassDialog, ExtensionHistory, extensionLine, type ExtendTarget } from "../../components/society/PassExtension";
 import type { StaffPassExtras } from "../../api/customPlans";
 import type { PassExtension } from "../../types";
+import { PlanDiscountLine } from "../../components/shared/PlanDiscountLine";
 import { CustomerDetailDrawer } from "../../components/shared/CustomerDetailDrawer";
 import { normalisePhoneSearch, Pager, useDebouncedValue } from "../../components/shared/ListControls";
 import { PlanUsageModal } from "../../components/shared/PlanUsageModal";
@@ -151,6 +152,15 @@ export default function AdminPurchasedPlansPage() {
         <div className="font-mono-num">
           {r.amount_paid != null ? `₹${r.amount_paid}` : "—"}
           {r.discount_amount ? <span className="ml-1 text-xs text-gray-400">(−₹{r.discount_amount})</span> : null}
+          <PlanDiscountLine
+            list_price={r.list_price ?? r.purchased_price}
+            paid={r.amount_paid}
+            tier_discount={r.tier_discount_share}
+            extra_discount={r.extra_discount_share}
+            extra_percent={r.extra_discount_percent}
+            by_name={r.discount_by_name}
+            by_role={r.discount_by_role}
+          />
         </div>
       ),
     },

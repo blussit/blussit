@@ -1,7 +1,7 @@
 import { useCanEdit } from "../../hooks/useCanEdit";
 import { useRef, useState, type ReactNode } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { ImagePlus, MoreHorizontal, Pencil, Plus, Power, Star, Trash2 } from "lucide-react";
+import { ArrowDown, ArrowUp, ImagePlus, MoreHorizontal, Pencil, Plus, Power, Star, Trash2 } from "lucide-react";
 import { catalogApi, cityAdminApi, vehicleTypeApi } from "../../api/catalog";
 import { adminCatalogApi, analyticsApi } from "../../api/admin";
 import { Badge, Button, DataTable, ErrorState, Input, Modal, Select, Spinner, Switch } from "../../components/ui";
@@ -156,8 +156,9 @@ export default function AdminServicesPage() {
     is_waterless: form.is_waterless,
     variant_group: form.variant_group.trim() || null,
     variant_label: form.variant_label.trim() || null,
-    prepaid_only: form.prepaid_only,
-    charges_travel: form.charges_travel,
+    // An add-on never carries either: the visit's wash decides both.
+    prepaid_only: form.is_addon ? false : form.prepaid_only,
+    charges_travel: form.is_addon ? false : form.charges_travel,
     // "" (not null) so clearing the tag sticks — the update endpoint drops null fields.
     offer_tag: form.offer_tag.trim(),
   });
@@ -188,6 +189,43 @@ export default function AdminServicesPage() {
     },
     onError: (err) => pushToast({ tone: "error", title: getErrorMessage(err) }),
   });
+
+  // Washes and add-ons are edited and ordered as two separate lists.
+  const [group, setGroup] = useState<"washes" | "addons">("washes");
+  const all = services?.data || [];
+  const inGroup = (s: Service, g: "washes" | "addons") => (g === "addons" ? !!s.is_addon : !s.is_addon);
+  const washCount = all.filter((s) => inGroup(s, "washes")).length;
+  const addonCount = all.filter((s) => inGroup(s, "addons")).length;
+  const groupList = all.filter((s) => inGroup(s, group)); // already in the order customers see (the API sorts it)
+
+  const reorderMutation = useMutation({
+    mutationFn: (ids: string[]) => adminCatalogApi.reorderServices(ids),
+    onMutate: async (ids) => {
+      await queryClient.cancelQueries({ queryKey: ["admin-services"] });
+      const before = queryClient.getQueryData<typeof services>(["admin-services"]);
+      if (before) {
+        const pos = new Map(ids.map((id, i) => [id, i + 1]));
+        const next = before.data.map((s) => (pos.has(s.id) ? { ...s, display_order: pos.get(s.id)! } : s));
+        // Same order the server will serve: admin rank, then creation.
+        next.sort((a, b) => (a.display_order ?? 0) - (b.display_order ?? 0));
+        queryClient.setQueryData(["admin-services"], { ...before, data: next });
+      }
+      return { before };
+    },
+    onError: (err, _ids, ctx) => {
+      if (ctx?.before) queryClient.setQueryData(["admin-services"], ctx.before);
+      pushToast({ tone: "error", title: getErrorMessage(err) });
+    },
+    onSettled: invalidate,
+  });
+  const move = (s: Service, by: -1 | 1) => {
+    const ids = groupList.map((x) => x.id);
+    const i = ids.indexOf(s.id);
+    const j = i + by;
+    if (i < 0 || j < 0 || j >= ids.length) return;
+    [ids[i], ids[j]] = [ids[j], ids[i]];
+    reorderMutation.mutate(ids);
+  };
 
   const deleteMutation = useMutation({
     mutationFn: (id: string) => adminCatalogApi.deleteService(id),
@@ -296,8 +334,8 @@ export default function AdminServicesPage() {
               <Button variant="outline" className="whitespace-nowrap" onClick={() => setCatOpen(true)}>
                 <Plus className="h-4 w-4" /> Add Category
               </Button>
-              <Button className="whitespace-nowrap" onClick={() => setOpen(true)}>
-                <Plus className="h-4 w-4" /> Add Service{city ? ` In ${toTitle(city)}` : ""}
+              <Button className="whitespace-nowrap" onClick={() => { setForm({ ...emptyForm, is_addon: group === "addons" }); setOpen(true); }}>
+                <Plus className="h-4 w-4" /> {group === "addons" ? "Add Add-On" : "Add Service"}{city ? ` In ${toTitle(city)}` : ""}
               </Button>
             </>
           )}
@@ -305,6 +343,21 @@ export default function AdminServicesPage() {
       </div>
 
       <CitySwitcher city={city} cities={cities} onChange={setCity} />
+
+      <div role="tablist" aria-label="Washes or add-ons" className="inline-grid grid-cols-2 gap-1 rounded-xl bg-gray-100 p-1">
+        {(["washes", "addons"] as const).map((g) => (
+          <button
+            key={g}
+            type="button"
+            role="tab"
+            aria-selected={group === g}
+            onClick={() => setGroup(g)}
+            className={`min-h-10 rounded-lg px-5 text-sm font-semibold transition-colors ${group === g ? "bg-white text-black shadow-sm" : "text-gray-500"}`}
+          >
+            {g === "washes" ? "Washes" : "Add-Ons"} <span className="font-mono-num font-medium opacity-70">{g === "washes" ? washCount : addonCount}</span>
+          </button>
+        ))}
+      </div>
 
       {city ? (
         <div className="space-y-5">
@@ -314,7 +367,7 @@ export default function AdminServicesPage() {
             <ErrorState message="Couldn't load services." onRetry={() => void refetchServices()} />
           ) : (
             <CityCatalogueList<Service>
-              items={services?.data || []}
+              items={groupList}
               city={city}
               cities={cities}
               typeIds={activeTypes.map((t) => t.id)}
@@ -323,6 +376,7 @@ export default function AdminServicesPage() {
               onToggle={(s, offered) => citySwitch.mutate({ s, change: { available: offered }, done: offered ? "is offered" : "is no longer offered" })}
               onToggleCash={(s, allowed) => citySwitch.mutate({ s, change: { prepaid_only: !allowed }, done: allowed ? "takes cash on service" : "is paid online only" })}
               onEditPrice={setPricing}
+              editLabel="Edit"
               // A service only this city added has its name and photo edited here; shared ones are edited in Primary.
               extraActions={(s) =>
                 s.primary_listed === false ? (
@@ -338,23 +392,44 @@ export default function AdminServicesPage() {
       ) : (
       <DataTable<Service>
         isLoading={isLoading}
-        data={[...(services?.data || [])].sort((a, b) => Number(a.primary_listed === false) - Number(b.primary_listed === false))}
+        data={groupList}
         error={servicesError}
         onRetry={() => void refetchServices()}
-        emptyTitle="No Services Yet"
+        emptyTitle={group === "addons" ? "No Add-Ons Yet" : "No Washes Yet"}
         onRowClick={(s) => setStatsFor(s)}
         columns={[
+          ...(canEdit
+            ? [
+                {
+                  header: "Order",
+                  accessor: (s: Service) => {
+                    const i = groupList.findIndex((x) => x.id === s.id);
+                    return (
+                      <div className="flex items-center gap-1" onClick={(e) => e.stopPropagation()}>
+                        <span className="w-5 text-center font-mono-num text-xs text-[var(--color-text-secondary)]">{i + 1}</span>
+                        <Button size="sm" variant="ghost" aria-label={`Move ${toTitle(s.name)} up`} title="Move Up" disabled={i <= 0 || reorderMutation.isPending} onClick={() => move(s, -1)}>
+                          <ArrowUp className="h-3.5 w-3.5" />
+                        </Button>
+                        <Button size="sm" variant="ghost" aria-label={`Move ${toTitle(s.name)} down`} title="Move Down" disabled={i < 0 || i >= groupList.length - 1 || reorderMutation.isPending} onClick={() => move(s, 1)}>
+                          <ArrowDown className="h-3.5 w-3.5" />
+                        </Button>
+                      </div>
+                    );
+                  },
+                },
+              ]
+            : []),
           {
             header: "Name",
             accessor: (s) => (
               <span>
                 {toTitle(s.name)}
-                {(s.offer_tag || s.prepaid_only || s.charges_travel || s.primary_listed === false) && (
+                {(s.offer_tag || (!s.is_addon && (s.prepaid_only || s.charges_travel)) || s.primary_listed === false) && (
                   <span className="mt-1 flex flex-wrap gap-1">
                     {s.primary_listed === false && <Badge tone="info" className="px-2 py-0.5 text-[10px]">Only In {citiesSelling(s, cities).map(toTitle).join(", ") || "No City"}</Badge>}
                     {s.offer_tag && <Badge tone="info" className="px-2 py-0.5 text-[10px]">{toTitle(s.offer_tag)}</Badge>}
-                    {s.prepaid_only && <Badge className="px-2 py-0.5 text-[10px]">Online Payment Only</Badge>}
-                    {s.charges_travel && <Badge className="px-2 py-0.5 text-[10px]">Distance Charge</Badge>}
+                    {!s.is_addon && s.prepaid_only && <Badge className="px-2 py-0.5 text-[10px]">Online Payment Only</Badge>}
+                    {!s.is_addon && s.charges_travel && <Badge className="px-2 py-0.5 text-[10px]">Distance Charge</Badge>}
                   </span>
                 )}
               </span>
@@ -420,11 +495,12 @@ export default function AdminServicesPage() {
           city={city}
           types={activeTypes.filter((t) => !pricing.vehicle_types.length || pricing.vehicle_types.includes(t.id))}
           typeName={vehicleTypeName}
+          includes={pricing.is_addon ? undefined : { library }}
           save={(sheet) => cityAdminApi.setServiceCity(pricing.id, city, sheet)}
           onSaved={() => {
             invalidate();
             setPricing(null);
-            pushToast({ tone: "success", title: `Price saved for ${toTitle(city)}` });
+            pushToast({ tone: "success", title: `Saved for ${toTitle(city)}` });
           }}
           onClose={() => setPricing(null)}
         />
@@ -666,6 +742,8 @@ export default function AdminServicesPage() {
                 </span>
               </span>
             </label>
+            {!form.is_addon && (
+              <>
             {/* Drives what the customer is told to prepare at booking —
                 water and power for a water-based wash, shade for a
                 waterless one. Getting this wrong sends a captain to a
@@ -700,14 +778,17 @@ export default function AdminServicesPage() {
                 onChange={(e) => setForm({ ...form, variant_label: e.target.value })}
               />
             </div>
+                        </>
+            )}
           </div>
+          {!form.is_addon && (
           <div className="rounded-xl border border-dashed border-gray-300 p-4">
             <Switch
-              label="Cash On Service"
-              description={form.prepaid_only ? "Off: a booking with this is paid online before it is confirmed." : "Customers can pay after the wash."}
-              checked={!form.prepaid_only}
-              onChange={(on) => setForm((f) => ({ ...f, prepaid_only: !on }))}
-            />
+                label="Cash On Service"
+                description={form.prepaid_only ? "Off: a booking with this is paid online before it is confirmed." : "Customers can pay after the wash."}
+                checked={!form.prepaid_only}
+                onChange={(on) => setForm((f) => ({ ...f, prepaid_only: !on }))}
+              />
             <label className="mt-3 flex cursor-pointer items-start gap-3 border-t border-gray-100 pt-3">
               <input
                 type="checkbox"
@@ -733,6 +814,7 @@ export default function AdminServicesPage() {
               />
             </div>
           </div>
+          )}
           <div>
             <p className="mb-1.5 text-sm font-medium text-[var(--color-text-primary)]">Applicable Vehicle Types</p>
             {vehicleTypesQuery.isError && !vehicleTypes && (

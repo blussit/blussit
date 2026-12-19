@@ -80,10 +80,30 @@ export const adminUserApi = {
 /** What the center form sends; `operation` is the §7.13 block (money in paise). */
 export type ServiceCenterPayload = Omit<
   { [K in keyof ServiceCenter]?: ServiceCenter[K] | null },
-  "operation" | "operation_history" | "kits_assigned" | "captains_count" | "kits_warning"
+  "operation" | "operation_history" | "kits_assigned" | "captains_count" | "kits_warning" | "manager"
 > & {
   operation?: ServiceCenterOperationInput;
+  /** Create only: make the center's manager account in the same step. */
+  manager?: CenterManagerInput;
 };
+
+export interface CenterManagerInput {
+  full_name: string;
+  phone: string;
+  email?: string;
+}
+
+/** What the admin gets back when a manager account is made (or its password reset) — the password is shown ONCE. */
+export interface CenterManagerCredentials {
+  manager: { id: string; full_name: string | null; phone?: string | null; email?: string | null };
+  temp_password: string;
+  login_id: string;
+  /** Only on create/add: did the WhatsApp with the password go out. */
+  whatsapp_sent?: boolean;
+}
+
+/** Create only: the center is saved either way; `ok: false` says why the manager wasn't. */
+export type CenterManagerSetup = ({ ok: true } & CenterManagerCredentials) | { ok: false; error: string };
 
 /** Mirrors backend OperationInput (extra fields are refused). Send only what
  *  applies to the chosen type — the server clears the other type's fields. */
@@ -106,11 +126,17 @@ export interface ServiceCenterOperationInput {
 export const adminServiceCenterApi = {
   /** `active_only`: pickers for NEW work (paused / archived left out).
    *  `include_archived`: history views (archived too; every row has `status`). */
-  list: (params?: { page?: number; page_size?: number; search?: string; active_only?: boolean; include_archived?: boolean }) =>
+  list: (params?: { page?: number; page_size?: number; search?: string; active_only?: boolean; include_archived?: boolean; city?: string }) =>
     apiClient.get<ApiPaginated<ServiceCenter>>("/service-centers", { params }).then((r) => r.data),
   get: (id: string) => apiClient.get<ApiSuccess<ServiceCenter>>(`/service-centers/${id}`).then((r) => r.data.data),
   create: (payload: ServiceCenterPayload) =>
-    apiClient.post<ApiSuccess<ServiceCenter>>("/service-centers", payload).then((r) => r.data.data),
+    apiClient.post<ApiSuccess<ServiceCenter & { manager_setup?: CenterManagerSetup }>>("/service-centers", payload).then((r) => r.data.data),
+  /** Admin only. A center with no manager gets one; the password comes back once. */
+  addManager: (id: string, payload: CenterManagerInput) =>
+    apiClient.post<ApiSuccess<CenterManagerCredentials>>(`/service-centers/${id}/manager`, payload).then((r) => r.data.data),
+  /** Admin only. A new temporary password for the center's manager, shown once. */
+  resetManagerPassword: (id: string) =>
+    apiClient.post<ApiSuccess<CenterManagerCredentials>>(`/service-centers/${id}/manager/reset-password`).then((r) => r.data.data),
   update: (id: string, payload: ServiceCenterPayload) =>
     apiClient.put<ApiSuccess<ServiceCenter>>(`/service-centers/${id}`, payload).then((r) => r.data.data),
   /** Archive (the DELETE route): nothing is deleted, every record stays. */
@@ -164,6 +190,8 @@ export const adminCatalogApi = {
   updateService: (id: string, payload: ServicePayload) =>
     apiClient.put<ApiSuccess<Service>>(`/services/${id}`, payload).then((r) => r.data.data),
   deleteService: (id: string) => apiClient.delete(`/services/${id}`).then((r) => r.data),
+  /** The washes (or the add-ons) in the order to keep — send the whole group. */
+  reorderServices: (ids: string[]) => apiClient.put<ApiSuccess<{ ids: string[] }>>("/services/reorder", { ids }).then((r) => r.data.data),
 
   /** A service photo or a tile picture (JPG / PNG / WebP up to 5 MB) -> the URL to store on it. */
   /** Pictures already uploaded for the catalogue, newest first. */

@@ -55,6 +55,22 @@ async def list_entries(
     return paginated(items, page, page_size, total)
 
 
+@finance_section_router.get("/discounts", dependencies=[Depends(allow_section("finance", "view"))])
+async def discounts_given(
+    date_from: str | None = Query(None, alias="from", pattern=_DAY),
+    date_to: str | None = Query(None, alias="to", pattern=_DAY),
+    service_center_id: str | None = Query(None, pattern=r"^[0-9a-fA-F]{24}$"),
+    staff_id: str | None = Query(None, pattern=r"^[0-9a-fA-F]{24}$"),
+    db: AsyncIOMotorDatabase = Depends(get_db),
+):
+    """Discounts Given for the Finance page: plans (city tier + staff extra)
+    and booking discounts by period, center and staff. Revenue/finance
+    already count what was actually charged — this shows what was waived."""
+    from app.services.discount_report_service import report_for_days
+
+    return success(await report_for_days(db, date_from, date_to, service_center_id=service_center_id, staff_id=staff_id))
+
+
 @finance_section_router.get("/entries.csv")
 async def export_entries(filters: dict = Depends(_filters), current_user: CurrentUser = Depends(allow_section("finance", "view")), db: AsyncIOMotorDatabase = Depends(get_db)):
     body = await FinanceService(db).export_csv(current_user.id, current_user.role, **filters)

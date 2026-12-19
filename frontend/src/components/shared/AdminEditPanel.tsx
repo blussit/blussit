@@ -15,10 +15,20 @@ import { toTitle } from "../../lib/titleCase";
 import { addonAllowed } from "../../lib/serviceMix";
 import { refreshBookings } from "../../lib/bookingActions";
 
-const SECTIONS = ["Customer & Location", "Services & Prices", "Schedule & Captain", "Money", "Status"] as const;
+const SECTIONS = ["Customer & Location", "Services & Prices", "Captain", "Money", "Status"] as const;
 type Section = (typeof SECTIONS)[number];
 // Cancelling has its own button (with the charge and plan-wash choices).
 const STATUSES = ["awaiting_payment", "pending", "assigned", "rescheduled", "captain_on_the_way", "service_started", "completed"] as const;
+// What each status does when an admin sets it (the server records skipped steps as "forced").
+const STATUS_NOTE: Record<string, string> = {
+  awaiting_payment: "Waits For The Customer's Payment.",
+  pending: "No Captain — Ready To Be Assigned.",
+  assigned: "A Captain Is On The Job, Not Started.",
+  rescheduled: "Needs A New Time And A Captain.",
+  captain_on_the_way: "The Captain Is Heading Out. Needs A Captain.",
+  service_started: "The Wash Is In Progress. Needs A Captain.",
+  completed: "Completes The Job And Settles The Captain.",
+};
 const rupees = (n: unknown) => `₹${(Number(n) || 0).toLocaleString("en-IN", { maximumFractionDigits: 2 })}`;
 
 interface Adj {
@@ -50,14 +60,17 @@ interface Draft {
   slot: string;
   captain_id: string;
   clear_captain: boolean;
+  commission: string;
   completed_at: string;
   tip: string;
   tip_method: "cash" | "online";
   adjustments: Adj[];
   status: string;
-  force_status: boolean;
   reason: string;
 }
+
+/** Who is on the job now: its captain — or, for a job the manager / admin did personally, its washer. */
+const currentCaptainId = (car: StaffBooking) => (car.completed_by_role === "manager" ? car.washer?.id || car.commission_captain_id || "" : car.captain_id || "");
 
 function initial(car: StaffBooking): Draft {
   const a = car.address_snapshot;
@@ -80,14 +93,14 @@ function initial(car: StaffBooking): Draft {
     remove_added: [],
     date: "",
     slot: "",
-    captain_id: car.captain_id || "",
+    captain_id: currentCaptainId(car),
     clear_captain: false,
+    commission: "",
     completed_at: "",
     tip: String(Number(car.tip_amount) || 0),
     tip_method: car.tip_method === "online" ? "online" : "cash",
     adjustments: [],
     status: car.status,
-    force_status: false,
     reason: "",
   };
 }
@@ -125,7 +138,8 @@ function buildPayload(d: Draft, car: StaffBooking): Record<string, unknown> {
     p.scheduled_slot = d.slot;
   }
   if (d.clear_captain) p.clear_captain = true;
-  else if (d.captain_id && d.captain_id !== (car.captain_id || "")) p.captain_id = d.captain_id;
+  else if (d.captain_id && d.captain_id !== currentCaptainId(car)) p.captain_id = d.captain_id;
+  if (car.completed_by_role === "manager" && d.commission.trim() !== "" && Number(d.commission) >= 0) p.commission_amount_paise = Math.round(Number(d.commission) * 100);
   if (d.completed_at) p.completed_at = new Date(d.completed_at).toISOString();
   if (d.tip !== "" && (Number(d.tip) !== (Number(car.tip_amount) || 0) || (Number(d.tip) > 0 && d.tip_method !== (car.tip_method === "online" ? "online" : "cash")))) {
     p.tip_amount = Math.round(Number(d.tip));
@@ -138,8 +152,11 @@ function buildPayload(d: Draft, car: StaffBooking): Record<string, unknown> {
       affects_captain_cash: x.affects_captain_cash || undefined,
     }));
   if (adjustments.length) p.payment_adjustments = adjustments;
-  if (d.status !== car.status) p.status = d.status;
-  if (d.force_status) p.force_status = true;
+  // An admin may set any status; the server records skipped steps as "forced" in the history.
+  if (d.status !== car.status) {
+    p.status = d.status;
+    p.force_status = true;
+  }
   return p;
 }
 
@@ -285,9 +302,11 @@ export function AdminEditPanel({ car, cars, open, onClose }: { car: StaffBooking
   // cancelled or on-the-job booking).
   const closed = car.status === "completed" || cancelled;
   const onJob = ["captain_on_the_way", "service_started"].includes(car.status);
-  const sections = SECTIONS.filter((s) => s !== "Schedule & Captain" || closed || onJob);
-  // A job the manager did has its own Add / Edit Tip button.
-  const tipHere = car.completed_by_role !== "manager";
+  const washerJob = car.completed_by_role === "manager"; // done personally by the manager / admin: no captain of its own, a washer
+  const nowName = washerJob ? car.washer?.full_name || null : car.captain_profile?.full_name || null;
+  const sections = SECTIONS.filter((s) => s !== "Captain" || !cancelled);
+  // A finished job has its own Add / Edit Tip button.
+  const tipHere = car.status !== "completed";
   const m = preview?.money;
   const payments = (car as unknown as { payment_keys?: string[] }).payment_keys || [];
 
@@ -395,31 +414,59 @@ export function AdminEditPanel({ car, cars, open, onClose }: { car: StaffBooking
           </div>
         )}
 
-        {section === "Schedule & Captain" && (
+        {section === "Captain" && (
           <div className="space-y-3">
-            <p className="text-sm text-[var(--color-text-secondary)]">
-              Now: <span className="font-semibold">{new Date(car.scheduled_date).toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric" })} · {formatSlot(car.scheduled_slot)}</span>
-            </p>
-            {closed ? (
-              <SlotPicker serviceCenterId={car.service_center_id} date={draft.date} onDateChange={(v) => set("date", v)} value={draft.slot} onChange={(v) => set("slot", v)} />
-            ) : (
-              <p className="text-sm text-[var(--color-text-secondary)]">The captain is on the job — the time can&apos;t move now.</p>
-            )}
+            <div className="rounded-xl bg-gray-50 px-3 py-2.5 text-sm">
+              <p className="text-xs text-[var(--color-text-secondary)]">{washerJob ? "Washed By" : "Captain Now"}</p>
+              <p className="font-semibold">
+                {nowName || (washerJob ? "Done Personally" : "Not Assigned")}
+                {washerJob && car.washer?.employee_id ? <span className="ml-2 font-normal text-[var(--color-text-secondary)]">{car.washer.employee_id}</span> : null}
+              </p>
+              <p className="text-xs text-[var(--color-text-secondary)]">
+                {washerJob ? `Done By ${car.done_by?.role === "admin" ? "Admin" : "Manager"}${car.done_by?.name ? ` · ${car.done_by.name}` : ""}` : toTitle(car.status.replace(/_/g, " "))}
+              </p>
+            </div>
             <Select
-              label="Captain"
+              label={washerJob ? "Who Washed It" : "New Captain"}
               value={draft.clear_captain ? "" : draft.captain_id}
               onChange={(ev) => {
                 set("clear_captain", ev.target.value === "");
                 set("captain_id", ev.target.value);
               }}
             >
-              <option value="">No Captain</option>
-              {(captains?.data || []).filter((c) => c.status === "active" || c.id === car.captain_id).map((c) => (
+              {(washerJob || !(onJob || car.status === "completed")) && <option value="">{washerJob ? "Done Personally (No Captain)" : "No Captain"}</option>}
+              {(captains?.data || []).filter((c) => c.status === "active" || c.id === currentCaptainId(car)).map((c) => (
                 <option key={c.id} value={c.id}>
                   {c.full_name}
                 </option>
               ))}
             </Select>
+            {washerJob && (
+              <Input
+                label="Commission (₹)"
+                inputMode="decimal"
+                value={draft.commission}
+                onChange={(e) => set("commission", e.target.value.replace(/[^\d.]/g, "").slice(0, 8))}
+                hint="Leave empty to keep the same amount. Only for a captain paid by commission."
+              />
+            )}
+            <p className="text-xs text-[var(--color-text-secondary)]">
+              {washerJob
+                ? "The Old Captain's Commission Is Reversed And The New One Is Credited. If It Was Already Paid, It Comes Back As A Deduction On His Next Pay."
+                : car.status === "completed"
+                  ? "The Earning Moves To The New Captain. If It Was Already Paid, The Old Captain's Paid Amount Comes Back As A Deduction On His Next Pay. Cash He Took Stays With Him."
+                  : onJob
+                    ? "The Job Continues With The New Captain — Photos And Times Stay."
+                    : "The Job Moves To The New Captain."}
+            </p>
+            {closed && !cancelled && (
+              <>
+                <p className="text-sm text-[var(--color-text-secondary)]">
+                  Time: <span className="font-semibold">{new Date(car.scheduled_date).toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric" })} · {formatSlot(car.scheduled_slot)}</span>
+                </p>
+                <SlotPicker serviceCenterId={car.service_center_id} date={draft.date} onDateChange={(v) => set("date", v)} value={draft.slot} onChange={(v) => set("slot", v)} />
+              </>
+            )}
             {completed && (
               <div>
                 <DateTimeField label="Completed At" value={draft.completed_at} onChange={(v) => set("completed_at", v)} />
@@ -503,11 +550,19 @@ export function AdminEditPanel({ car, cars, open, onClose }: { car: StaffBooking
                 </button>
               ))}
             </div>
-            <Check checked={draft.force_status} onChange={(v) => set("force_status", v)}>
-              Override The Status Rules (Allow Any Step)
-            </Check>
+            {STATUS_NOTE[draft.status] && <p className="text-xs font-medium text-[var(--color-text-primary)]">{STATUS_NOTE[draft.status]}</p>}
+            {draft.status !== car.status && ["pending", "rescheduled", "awaiting_payment"].includes(draft.status) && ["assigned", "captain_on_the_way", "service_started", "completed"].includes(car.status) && (
+              <p className="text-xs font-medium text-[var(--color-text-primary)]">
+                The Captain Is Released And Its Progress Is Saved In The History — Assign A New Captain Afterwards.
+              </p>
+            )}
+            {draft.status === "assigned" && ["captain_on_the_way", "service_started", "completed"].includes(car.status) && (
+              <p className="text-xs font-medium text-[var(--color-text-primary)]">
+                The Same Captain Keeps The Job And Starts It Again From The Beginning.
+              </p>
+            )}
             <p className="text-xs text-[var(--color-text-secondary)]">
-              {cancelled ? "A cancelled booking can't be re-opened." : "Only to correct a wrong status — this records no payment. To finish or cancel a job use Mark As Done, Complete For Captain or Cancel."}
+              {cancelled ? "A cancelled booking can't be re-opened." : "An admin can set any status. Skipped steps are saved in the history as forced. This records no payment. To cancel use Cancel."}
             </p>
           </div>
         )}

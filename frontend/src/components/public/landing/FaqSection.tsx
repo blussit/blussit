@@ -1,7 +1,7 @@
 import { Helmet } from "react-helmet-async";
 import { useQuery } from "@tanstack/react-query";
 import { contentApi } from "../../../api/catalog";
-import { FAQS } from "../../../data/faqs";
+import { FAQS, withPolicyAnswers } from "../../../data/faqs";
 import { SectionShell, headingCase } from "./shared";
 
 /**
@@ -14,7 +14,7 @@ import { SectionShell, headingCase } from "./shared";
 
 export function FaqSection({ id = "faq" }: { id?: string }) {
   const { data } = useQuery({ queryKey: ["public-faqs"], queryFn: contentApi.faqs });
-  const faqs = data?.length ? data : FAQS;
+  const faqs = withPolicyAnswers(data?.length ? data : FAQS);
 
   const jsonLd = {
     "@context": "https://schema.org",

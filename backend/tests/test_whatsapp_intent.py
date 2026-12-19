@@ -387,7 +387,9 @@ async def test_typed_address_instead_of_a_pin_is_explained_then_handed_to_a_huma
     assert (await last(db, s))["interactive_kind"] == "location_request"
     await say(s, text="Flat 12, Vijay Nagar, Indore")
     assert "attach" in (await last(db, s))["message"] and "Send Location" in (await last(db, s))["message"]
-    await say(s, text="Flat 12, Vijay Nagar, Indore 452010")
+    # (A typed address WITH a 6-digit pincode is checked against coverage since 2026-12-19 — see test_city_no_repeat.py;
+    # one still without any pin or pincode, twice, is out of the bot's depth.)
+    await say(s, text="Flat 12, Vijay Nagar, Indore, near the park")
     assert (await db.whatsapp_conversations.find_one({"wa_id": s["wa_id"]})).get("bot_paused") is True
 
 
@@ -486,10 +488,13 @@ async def test_a_sentence_after_a_price_question_from_a_new_number_is_never_save
     s = await _rig(db, clean)
     await db.users.delete_one({"_id": ObjectId(s["cu"]["id"])})
     await db.whatsapp_conversations.delete_many({"wa_id": s["wa_id"]})
+    # The city question is answered already (it has its own tests) — this is about the NAME step.
+    await db.whatsapp_conversations.insert_one({"wa_id": s["wa_id"], "state": None, "data": {}, "city_asked": True, "city": "Indore"})
     await say(s, text="price")
     await say(s, text="Inter cleaning bhi krwana h")  # the exact line from the field report
     assert await db.users.count_documents({"phone": s["phone"]}) == 0
     assert "tell us your name" in (await last(db, s))["message"]  # now (and only now) the name is asked
+    await db.whatsapp_conversations.delete_many({"wa_id": s["wa_id"]})
 
 
 def test_only_something_that_looks_like_a_name_is_accepted_as_one():

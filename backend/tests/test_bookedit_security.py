@@ -161,6 +161,9 @@ async def test_discount_cannot_waive_a_carried_wallet_debt_or_the_tip(db, monkey
     await svc.manager_mark_done(b2["id"], s2["mgr"]["id"], "manager", s2["center_id"], send_whatsapp=False)
     adm = await h.admin(db)
     await svc.set_tip(b2["id"], 40, adm["id"], "admin", None)
+    # The shared seeded admin may already be at the 60-changes-per-5-minutes price-change throttle after the many
+    # admin tests that run before this one in a full suite; this test is about the discount limit, not the throttle.
+    await db.booking_adjustments.delete_many({"actor_id": adm["id"]})
     doc2 = await fb.doc(db, b2["id"])
     bill = bm.total_of(doc2) - 40
     out = await BookingAdjustService(db).set_discount(

@@ -2,7 +2,7 @@ import { MONTHLY_STEPS, PlanOptions, PlanSteps } from "../../../components/publi
 import { PLANS_FAQS } from "../../../seo/content";
 import { FaqList, PageHero, SeoPage, Section } from "./SeoKit";
 
-/** /plans — the three kinds of plan side by side, each opening its own page. */
+/** /plans — the two plans side by side: build your own, or request one for a society. */
 export default function PlansPage() {
   return (
     <SeoPage path="/plans" crumbs={[{ label: "Plans", path: "/plans" }]}>

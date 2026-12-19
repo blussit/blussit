@@ -10,8 +10,15 @@ import { bookingPolicyApi, catalogApi, contentApi, vehicleTypeApi } from "../api
 import { subscriptionApi } from "../api/engagement";
 import { societyLeadApi } from "../api/society";
 import LandingPage from "../pages/public/LandingPage";
+import { withPolicyAnswers } from "../data/faqs";
 import PlansPage from "../pages/public/seo/PlansPage";
-import ProductsPage from "../pages/public/ProductsPage";
+import { Link } from "react-router-dom";
+import { Helmet } from "react-helmet-async";
+import { PublicNavbar } from "../components/layout/PublicNavbar";
+import { PublicFooter } from "../components/layout/PublicFooter";
+import { BookHero } from "../components/booking/BookHero";
+import { BookIntro } from "../components/booking/BookIntro";
+import OffersPublicPage from "../pages/public/OffersPublicPage";
 import MonthlyPlansPage from "../pages/public/seo/MonthlyPlansPage";
 import SocietyPlansPage from "../pages/public/seo/SocietyPlansPage";
 import ServicePolicyPage from "../pages/public/ServicePolicyPage";
@@ -52,18 +59,67 @@ const FULL_ROUTES: { pattern: RegExp; data: QueryName[] }[] = [
   { pattern: /^\/plans$/, data: ["societyPitch"] },
   { pattern: /^\/plans\/monthly$/, data: [] },
   { pattern: /^\/plans\/society$/, data: ["societyPitch"] },
+  // Crawlable intro + heading only: the wizard / coupon list / product grid fill in once the app starts.
+  { pattern: /^\/(book|offers|products)$/, data: [] },
   // The policies are trust content people (and Google) read in full.
   { pattern: /^\/service-policy$/, data: SERVICES_DATA },
   { pattern: /^\/cancellation-policy$/, data: ["policy"] },
   { pattern: /^\/(privacy-policy|terms)$/, data: [] },
 ];
 
+/** /book as a crawler sees it: the page's real heading and intro (the wizard itself needs the app). */
+function BookPrerender() {
+  return (
+    <div className="min-h-screen bg-[#F6F8FC]">
+      <PageSeo path="/book" />
+      <PublicNavbar />
+      <main className="w-full">
+        <BookHero variant="page" />
+        <BookIntro />
+      </main>
+      <PublicFooter />
+    </div>
+  );
+}
+
+/** /products while the shop is offline says so honestly (and is noindex, like the runtime Coming Soon page);
+ *  built with SITEMAP_SHOP_LIVE=true it becomes the plain intro. One flag flips this, the sitemap entry and
+ *  the noindex together — see scripts/generate-sitemap.mjs. */
+function ProductsPrerender() {
+  const live = (globalThis as { __SHOP_LIVE__?: boolean }).__SHOP_LIVE__ === true;
+  return (
+    <div className="min-h-screen bg-white">
+      <PageSeo path="/products" />
+      {!live && (
+        <Helmet>
+          <meta name="robots" content="noindex, follow" />
+        </Helmet>
+      )}
+      <PublicNavbar />
+      <main className="container-page flex min-h-[50vh] flex-col items-center justify-center py-16 text-center">
+        <h1 className="font-display text-2xl font-bold text-[#0E1A33]">{live ? "Car Care Products" : "Shop Coming Soon"}</h1>
+        <p className="mt-1.5 max-w-md text-[15px] text-[#5F6878]">
+          {live
+            ? "Car shampoo, quick detailer, tyre shine, interior cleaner and microfibre towels from Blussit — delivered anywhere in India, not just Indore."
+            : "Our car care products are almost here."}
+        </p>
+        <Link to="/book" className="mt-5 inline-flex h-12 items-center rounded-full bg-[#FFDA05] px-7 text-[15px] font-bold text-[#0E1A33]">
+          Book A Wash
+        </Link>
+      </main>
+      <PublicFooter />
+    </div>
+  );
+}
+
 function PublicPages() {
   return (
     <Routes>
       <Route path="/" element={<LandingPage />} />
       <Route path="/plans" element={<PlansPage />} />
-      <Route path="/products" element={<ProductsPage />} />
+      <Route path="/products" element={<ProductsPrerender />} />
+      <Route path="/book" element={<BookPrerender />} />
+      <Route path="/offers" element={<OffersPublicPage />} />
       <Route path="/plans/monthly" element={<MonthlyPlansPage />} />
       <Route path="/plans/society" element={<SocietyPlansPage />} />
       <Route path="/service-policy" element={<ServicePolicyPage />} />
@@ -100,7 +156,9 @@ export async function render(path: string): Promise<Rendered> {
   const missing: string[] = [];
   for (const name of route?.data ?? []) {
     try {
-      client.setQueryData(QUERIES[name].queryKey, await load(name));
+      const data = await load(name);
+      // The cancellation FAQ always carries the policy page's wording, here too (the page state shipped with the HTML).
+      client.setQueryData(QUERIES[name].queryKey, name === "faqs" && Array.isArray(data) ? withPolicyAnswers(data) : data);
     } catch (err) {
       missing.push(`${name} (${err instanceof Error ? err.message : String(err)})`);
     }

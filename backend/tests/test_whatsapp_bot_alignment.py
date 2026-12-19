@@ -35,6 +35,8 @@ async def _rig(db, clean) -> dict:
     cu = await h.customer(db, pin)
     user = await db.users.find_one({"_id": ObjectId(cu["id"])})
     phone = user["phone"]
+    # These tests are about booking behaviour, not the first "which city" question (that has its own tests).
+    await db.whatsapp_conversations.update_one({"wa_id": f"91{phone}"}, {"$set": {"city_asked": True}}, upsert=True)
     return {
         "center_id": cid, "pin": pin, "mgr": mgr, "cu": cu, "customer": user, "phone": phone, "wa_id": f"91{phone}",
         "hatch": await get_hatchback_type_id(db), "star": await get_star_wash_service_id(db),

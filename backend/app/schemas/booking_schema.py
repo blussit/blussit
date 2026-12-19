@@ -425,8 +425,17 @@ class BookingTipRequest(BaseModel):
     was paid; it decides which money bucket the tip is counted in."""
     tip_amount: float = Field(ge=0, le=100000)
     tip_method: Literal["cash", "online"] = "cash"
+    # Rupees of the tip that go to the captain of the job (0 = not shared,
+    # the whole tip = share all of it). Chosen when the tip is added or
+    # corrected. Omitted = keep whatever share the tip already has.
+    tip_captain_share: Optional[float] = Field(default=None, ge=0, le=100000)
 
     _tip = field_validator("tip_amount")(_whole_rupee_tip)
+
+    @field_validator("tip_captain_share")
+    @classmethod
+    def _whole_share(cls, v: Optional[float]) -> Optional[float]:
+        return None if v is None else _whole_rupee_tip(v)
 
 
 class ManagerBookingCreateRequest(BaseModel):

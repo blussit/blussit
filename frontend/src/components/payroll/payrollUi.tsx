@@ -52,6 +52,12 @@ export const LEDGER_LABEL: Record<LedgerKind, string> = {
   cash_offset: "Cash Settled",
 };
 
+/** A ledger row's title — a captain's share of a tip reads "Tip", not "Bonus". */
+export function ledgerLabel(e: { kind: LedgerKind; adjustment_kind?: string | null }): string {
+  if (e.adjustment_kind === "tip_share") return e.kind === "deduction" ? "Tip Reduced" : "Tip";
+  return LEDGER_LABEL[e.kind] || e.kind;
+}
+
 export const ATTENDANCE_LABEL: Record<AttendanceStatus, string> = {
   present: "Present",
   half_day: "Half Day",

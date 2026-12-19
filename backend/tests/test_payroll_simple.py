@@ -41,7 +41,11 @@ async def test_a_deduction_comes_off_the_commission_payment(db):
 async def test_an_advance_comes_off_the_salary_month_and_the_month_reads_paid(db):
     s = await rig(db)
     async with h.client() as c:
-        await make_payroll(c, s, "salary", salary_monthly_paise=1_500_000)
+        # A weekly-off day earns nothing, so on a Saturday/Sunday "this month so far" (a captain who only
+        # started today) would be 0 — keep today a working day whatever day the suite runs on.
+        from datetime import date as _date
+        off_day = (_date.fromisoformat(today()).weekday() + 3) % 7
+        await make_payroll(c, s, "salary", salary_monthly_paise=1_500_000, weekly_off_days=[off_day])
         month = last_month()
         first = (await preview(c, s, kind="salary", month=month)).json()["data"]
         if first["due_paise"] <= 0:  # the captain only started this month

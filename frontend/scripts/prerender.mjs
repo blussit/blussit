@@ -38,6 +38,9 @@ const memoryStorage = () => {
 globalThis.localStorage ??= memoryStorage();
 globalThis.sessionStorage ??= memoryStorage();
 
+// Same switch as the sitemap (scripts/generate-sitemap.mjs): the shop page's intro and its noindex follow it.
+globalThis.__SHOP_LIVE__ = process.env.SITEMAP_SHOP_LIVE === "true";
+
 const { render } = await import(pathToFileURL(entry).href);
 
 const shell = await fs.readFile(path.join(dist, "index.html"), "utf8");

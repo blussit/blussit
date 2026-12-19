@@ -205,9 +205,10 @@ async def test_center_resolved_from_address_and_customer_cannot_pick(db, rig):
     # A center id sent by a customer is ignored — the address decides.
     sneaky = await _quote(rig, _customer(rig), _body(rig, 1, address=indore_pin, service_center_id=rig["mumbai"]))
     assert sneaky.json()["data"]["service_center_id"] == rig["indore"]
-    # No address, no center: asked for it, never guessed.
+    # No address, no center, no city: primary prices — never a guessed center.
     none = await _quote(rig, _customer(rig), _body(rig, 1))
-    assert none.status_code == 400 and "address" in none.json()["message"].lower()
+    assert none.status_code == 200 and none.json()["data"]["service_center_id"] is None
+    assert none.json()["data"]["city"] == "" and none.json()["data"]["lines"][0]["unit_price"] == 400
     # A saved address of the customer's own works; someone else's doesn't.
     saved = await db.addresses.insert_one({"owner_id": rig["customer"], "line1": "x", "city": "Mumbai", "pincode": "722002", "latitude": 19.0001, "longitude": 72.8001, "is_deleted": False})
     ok = await _quote(rig, _customer(rig), _body(rig, 1, address_id=str(saved.inserted_id)))
@@ -418,3 +419,336 @@ async def test_fixed_plans_are_closed_until_the_admin_reopens_them(db, rig, gate
     # The plan builder itself is never gated by that switch.
     await plan_builder_settings.save(db, fixed_open=False, actor_id=rig["admin"])
     assert (await _quote(rig, _admin(rig), _body(rig, 1, service_center_id=rig["indore"]))).status_code == 200
+
+
+# ------------------------------------------------ the visitor's city (no address yet)
+
+
+async def _visitor_quote(body: dict):
+    async with client() as c:
+        return await c.post(f"{API}/plans/build/quote", json=body)
+
+
+async def test_visitor_is_quoted_by_city_before_any_address(db, rig):
+    m = await _visitor_quote(_body(rig, 4, city="Mumbai"))
+    data = m.json()["data"]
+    assert m.status_code == 200 and data["city"] == "Mumbai" and data["service_center_id"] is None and data["center_name"] is None
+    assert data["lines"][0]["unit_price"] == 700 and data["discount_percent"] == 5 and data["tiers"] == plan_builder_settings.DEFAULT_TIERS
+    i = (await _visitor_quote(_body(rig, 4, city="  indore "))).json()["data"]
+    assert i["city"] == "Indore" and i["lines"][0]["unit_price"] == 400
+    # A city we don't serve: primary prices, no city.
+    d = (await _visitor_quote(_body(rig, 1, city="Atlantis"))).json()["data"]
+    assert d["city"] == "" and d["lines"][0]["unit_price"] == 400
+    # A service a city doesn't sell is refused by name there.
+    res = await _visitor_quote(_body(rig, 1, service=rig["indore_only"], city="Mumbai"))
+    assert res.status_code == 400 and "Mumbai" in res.json()["message"]
+    # An address, when given, decides — the city the visitor saw is only the first guess.
+    addr = await _visitor_quote(_body(rig, 1, city="Indore", address={"latitude": 19.0001, "longitude": 72.8001, "pincode": "722002"}))
+    assert addr.json()["data"]["city"] == "Mumbai" and addr.json()["data"]["lines"][0]["unit_price"] == 700
+
+
+async def test_discount_tiers_are_per_city_with_default_fallback(db, rig):
+    async with client() as c:
+        h = auth(*_admin(rig))
+        res = await c.put(f"{API}/plans/build/settings", json={"plan_discount_tiers_by_city": {"Mumbai": [{"min_washes": 2, "percent": 20}]}}, headers=h)
+        assert res.status_code == 200 and res.json()["data"]["plan_discount_tiers_by_city"] == {"mumbai": [{"min_washes": 2, "percent": 20}]}
+        assert res.json()["data"]["plan_discount_tiers"] == plan_builder_settings.DEFAULT_TIERS  # default untouched
+        bad = await c.put(f"{API}/plans/build/settings", json={"plan_discount_tiers_by_city": {"Mumbai": [{"min_washes": 4, "percent": 10}, {"min_washes": 2, "percent": 20}]}}, headers=h)
+        assert bad.status_code == 400
+        denied = await c.put(f"{API}/plans/build/settings", json={"plan_discount_tiers_by_city": {"Mumbai": None}}, headers=auth(*_customer(rig)))
+        assert denied.status_code == 403
+        cfg = await c.get(f"{API}/plans/build/config", params={"city": "mumbai"})
+        assert cfg.json()["data"]["tiers"] == [{"min_washes": 2, "percent": 20}]
+        assert (await c.get(f"{API}/plans/build/config", params={"city": "Indore"})).json()["data"]["tiers"] == plan_builder_settings.DEFAULT_TIERS
+        got = await c.get(f"{API}/plans/build/settings", headers=h)
+        assert got.json()["data"]["plan_discount_tiers_by_city"] == {"mumbai": [{"min_washes": 2, "percent": 20}]}
+    m = (await _visitor_quote(_body(rig, 2, city="Mumbai"))).json()["data"]
+    assert m["discount_percent"] == 20 and m["tiers"] == [{"min_washes": 2, "percent": 20}] and m["next_tier"] is None
+    i = (await _visitor_quote(_body(rig, 2, city="Indore"))).json()["data"]
+    assert i["discount_percent"] == 0 and i["next_tier"]["min_washes"] == 4  # Indore follows the default
+    # Centers resolved from an address use their city's tiers too.
+    a = await _quote(rig, _customer(rig), _body(rig, 2, address={"latitude": 19.0001, "longitude": 72.8001, "pincode": "722002"}))
+    assert a.json()["data"]["discount_percent"] == 20
+    # Back to the default: {city: null}.
+    async with client() as c:
+        res = await c.put(f"{API}/plans/build/settings", json={"plan_discount_tiers_by_city": {"Mumbai": None}}, headers=auth(*_admin(rig)))
+        assert res.json()["data"]["plan_discount_tiers_by_city"] == {}
+    assert (await _visitor_quote(_body(rig, 2, city="Mumbai"))).json()["data"]["discount_percent"] == 0
+    await db.settings.update_one({"key": plan_builder_settings.SETTING_KEY}, {"$unset": {"value.plan_discount_tiers_by_city": ""}})
+    plan_builder_settings.reset_cache()
+
+
+# ------------------------------------------------- a visitor buys (OTP + payment link)
+
+
+async def _otp(db, phone: str) -> str:
+    from app.services.auth_service import AuthService
+
+    await AuthService(db).request_phone_otp(phone)
+    return (await db.otp_requests.find_one({"identifier": phone}))["otp"]
+
+
+def _guest_body(rig, phone: str, count: int = 4, **extra) -> dict:
+    return {
+        **_body(rig, count, address={"latitude": 19.0001, "longitude": 72.8001, "pincode": "722002"}),
+        "registration_number": _plate(), "customer_name": "Walk In", "customer_phone": phone, **extra,
+    }
+
+
+async def _guest_post(body: dict, headers: dict | None = None):
+    async with client() as c:
+        return await c.post(f"{API}/plans/build", json=body, headers=headers or {})
+
+
+async def test_visitor_buys_with_otp_and_pays_through_a_link(db, rig, gateway):
+    phone = f"97{next(_seq):08d}"
+    body = _guest_body(rig, phone)
+    total = (await _visitor_quote({k: body[k] for k in ("vehicle_type_id", "items", "address")})).json()["data"]["total"]
+    assert total == 4 * 700 - 140
+    # No proof at all: asked to verify the number, nothing created.
+    res = await _guest_post({**body, "expected_total": total})
+    assert res.status_code == 400 and "verify" in res.json()["message"].lower()
+    assert await db.users.find_one({"phone": phone}) is None
+    # A wrong code: refused, nothing created.
+    code = await _otp(db, phone)
+    wrong = "000000" if code != "000000" else "111111"
+    res = await _guest_post({**body, "expected_total": total, "phone_otp": wrong})
+    assert res.status_code == 400 and await db.users.find_one({"phone": phone}) is None
+    # The right code: the account is made and proven, the plan saved, a payment link returned.
+    res = await _guest_post({**body, "expected_total": total, "phone_otp": code})
+    assert res.status_code == 200, res.text
+    out = res.json()["data"]
+    assert out["payment_link"].startswith("https://rzp.io/l/pb") and out["amount"] == total and "customer_id" not in out
+    user = await db.users.find_one({"phone": phone})
+    assert user["role"] == "customer" and user["phone_verified"] is True and user["full_name"] == "Walk In"
+    cart = await db.custom_plans.find_one({"_id": ObjectId(out["custom_plan_id"])})
+    assert cart["status"] == "awaiting_payment" and cart["customer_id"] == str(user["_id"]) and cart["service_city"] == "Mumbai"
+    assert cart["service_center_id"] == rig["mumbai"] and cart["total_amount"] == total and cart["source"] == "plan_builder"
+    link = await db.payment_orders.find_one({"kind": "link", "custom_plan_id": out["custom_plan_id"]})
+    assert link["purpose"] == "custom_plan" and link["amount_paise"] == total * 100 and link["status"] == "created"
+    # Paying the link activates the plan, priced at Mumbai and locked.
+    settled = await PaymentService(db)._apply_link_paid(link["razorpay_link_id"], "pay_pb_guest1")
+    assert settled["status"] == "paid" and settled["purpose"] == "custom_plan"
+    sub = await db.user_subscriptions.find_one({"custom_plan_id": out["custom_plan_id"]})
+    assert sub["customer_id"] == str(user["_id"]) and sub["service_city"] == "Mumbai" and sub["unit_prices"] == {rig["wash"]: 700.0}
+    # The code was single use.
+    again = await _guest_post({**body, "registration_number": _plate(), "expected_total": total, "phone_otp": code})
+    assert again.status_code == 400
+
+
+async def test_visitor_purchase_guards(db, rig, gateway):
+    from app.core.config import settings
+
+    phone = f"97{next(_seq):08d}"
+    body = _guest_body(rig, phone)
+    total = 4 * 700 - 140
+    # A changed price is refused BEFORE the code is checked: the same code still works afterwards.
+    code = await _otp(db, phone)
+    res = await _guest_post({**body, "expected_total": total - 1, "phone_otp": code})
+    assert res.status_code == 409 and res.json()["error_code"] == "PRICE_CHANGED" and await db.users.find_one({"phone": phone}) is None
+    ok = await _guest_post({**body, "expected_total": total, "phone_otp": code})
+    assert ok.status_code == 200, ok.text
+    # Name, plate and a visitor's "saved car" are all required / refused.
+    for missing in ({"customer_name": None}, {"registration_number": None, "vehicle_id": str(ObjectId())}):
+        res = await _guest_post({**body, "expected_total": total, "phone_otp": "123456", **missing})
+        assert res.status_code in (400, 422)
+    # The business WhatsApp number is never a customer's.
+    biz = settings.WHATSAPP_BUSINESS_NUMBER
+    if biz:
+        res = await _guest_post({**body, "customer_phone": biz, "expected_total": total, "phone_otp": "123456"})
+        assert res.status_code == 400
+    # A staff phone can't be taken over by a plan purchase.
+    staff_phone = (await db.users.find_one({"_id": ObjectId(rig["manager_i"])}))["phone"]
+    code = await _otp(db, staff_phone)
+    res = await _guest_post({**body, "customer_phone": staff_phone, "expected_total": total, "phone_otp": code})
+    assert res.status_code == 400 and await db.custom_plans.count_documents({"customer_id": rig["manager_i"]}) == 0
+    # A switched-off account is refused with its reason.
+    off = await make_customer(db)
+    await db.users.update_one({"_id": ObjectId(off)}, {"$set": {"status": "suspended"}})
+    off_phone = (await db.users.find_one({"_id": ObjectId(off)}))["phone"]
+    code = await _otp(db, off_phone)
+    res = await _guest_post({**body, "customer_phone": off_phone, "expected_total": total, "phone_otp": code})
+    assert res.status_code == 400 and res.json()["error_code"] == "ACCOUNT_INACTIVE"
+    await db.users.delete_one({"_id": ObjectId(off)})
+    # Staff can't use the customer checkout.
+    res = await _guest_post({**body, "expected_total": total}, auth(*_admin(rig)))
+    assert res.status_code == 403
+
+
+async def test_visitor_sees_new_total_when_the_address_is_in_another_city(db, rig, gateway):
+    phone = f"97{next(_seq):08d}"
+    indore_total = (await _visitor_quote(_body(rig, 4, city="Indore"))).json()["data"]["total"]
+    assert indore_total == 4 * 400 - 80
+    body = _guest_body(rig, phone)  # the address is in Mumbai
+    code = await _otp(db, phone)
+    res = await _guest_post({**body, "expected_total": indore_total, "phone_otp": code})
+    assert res.status_code == 409 and res.json()["error_code"] == "PRICE_CHANGED"
+    assert res.json()["details"]["total"] == 4 * 700 - 140 and res.json()["details"]["quote"]["city"] == "Mumbai"
+    assert await db.users.find_one({"phone": phone}) is None
+
+
+# ------------------------------------------------- staff's extra discount (12-18)
+# Maths: subtotal -> city tier % -> extra % of what remains -> minus the extra rupees.
+# Indore, 4 washes at ₹400: subtotal 1600, tier 5% = 80, left 1520.
+
+
+def _extra_quote(rig, who, **extra):
+    return _quote(rig, who, _body(rig, 4, service_center_id=rig["indore"], **extra))
+
+
+async def test_extra_discount_percent_rupees_and_both_in_order(db, rig):
+    admin = _admin(rig)
+    base = (await _extra_quote(rig, admin)).json()["data"]
+    assert (base["subtotal"], base["tier_discount_amount"], base["extra_discount_total"], base["total"]) == (1600, 80, 0, 1520)
+    pct = (await _extra_quote(rig, admin, extra_discount_percent=10)).json()["data"]
+    # 10% of what the tier LEFT (1520), not of the subtotal.
+    assert pct["extra_discount_percent_amount"] == 152 and pct["extra_discount_amount"] == 0 and pct["total"] == 1368
+    rupees = (await _extra_quote(rig, admin, extra_discount_amount=100)).json()["data"]
+    assert rupees["extra_discount_amount"] == 100 and rupees["extra_discount_percent_amount"] == 0 and rupees["total"] == 1420
+    both = (await _extra_quote(rig, admin, extra_discount_percent=10, extra_discount_amount=100)).json()["data"]
+    assert both["tier_discount_amount"] == 80 and both["extra_discount_percent_amount"] == 152 and both["extra_discount_amount"] == 100
+    assert both["extra_discount_total"] == 252 and both["discount_amount"] == 80 + 252 and both["total"] == 1600 - 80 - 252
+    assert both["per_wash_effective"] == round(both["total"] / 4) and isinstance(both["total"], int)
+    # Whole rupees: 7% of 1520 = 106.4 -> 106.
+    odd = (await _extra_quote(rig, admin, extra_discount_percent=7)).json()["data"]
+    assert odd["extra_discount_percent_amount"] == 106 and odd["total"] == 1414
+
+
+async def test_extra_discount_floor_manager_cap_and_validation(db, rig):
+    admin, mgr = _admin(rig), (rig["manager_i"], "manager", rig["indore"])
+    # Never below ₹1 (the floor online payment already has), never negative.
+    res = await _extra_quote(rig, admin, extra_discount_amount=1520)
+    assert res.status_code == 400 and "₹1" in res.json()["message"]
+    res = await _extra_quote(rig, admin, extra_discount_percent=100)
+    assert res.status_code == 400
+    assert (await _extra_quote(rig, admin, extra_discount_amount=1519)).json()["data"]["total"] == 1
+    assert (await _extra_quote(rig, admin, extra_discount_amount=800)).json()["data"]["total"] == 1600 - 80 - 800
+    # A manager keeps the plan-discount cap that already existed (50% of what the tier left = 760).
+    res = await _extra_quote(rig, mgr, extra_discount_amount=800)
+    assert res.status_code == 400 and "at most 50%" in res.json()["message"]
+    res = await _extra_quote(rig, mgr, extra_discount_percent=50, extra_discount_amount=1)
+    assert res.status_code == 400  # 760 + 1 > 760
+    ok = await _extra_quote(rig, mgr, extra_discount_percent=50)
+    assert ok.status_code == 200 and ok.json()["data"]["total"] == 1600 - 80 - 760
+    # Percent 0..100 and rupees >= 0 are validated at the door.
+    assert (await _extra_quote(rig, admin, extra_discount_percent=101)).status_code == 422
+    assert (await _extra_quote(rig, admin, extra_discount_percent=-1)).status_code == 422
+    assert (await _extra_quote(rig, admin, extra_discount_amount=-5)).status_code == 422
+
+
+async def test_customers_and_visitors_cannot_send_an_extra_discount(db, rig, gateway):
+    body = _body(rig, 4, address={"pincode": "711001"})
+    for extra in ({"extra_discount_percent": 10}, {"extra_discount_amount": 50}):
+        res = await _quote(rig, _customer(rig), {**body, **extra})
+        assert res.status_code == 403
+        async with client() as c:  # a visitor, not signed in
+            assert (await c.post(f"{API}/plans/build/quote", json={**body, **extra})).status_code == 403
+        async with client() as c:  # the customer checkout refuses it too, before anything is saved
+            res = await c.post(
+                f"{API}/plans/build", json={**body, **extra, "registration_number": _plate(), "expected_total": 1520},
+                headers=auth(*_customer(rig)),
+            )
+        assert res.status_code == 403
+    assert await db.custom_plans.count_documents({"customer_id": rig["customer"]}) == 0
+    # Without them the same body is the plain city price.
+    assert (await _quote(rig, _customer(rig), body)).json()["data"]["extra_discount_total"] == 0
+
+
+async def test_staff_sale_with_extra_discount_pays_what_was_quoted(db, rig, gateway):
+    mgr = (rig["manager_i"], "manager", rig["indore"])
+    extra = {"extra_discount_percent": 10, "extra_discount_amount": 100}
+    # Cash: the money taken, the plan and the activated pass all equal the quote.
+    body = _staff_body(rig, payment="cash", **extra)
+    quote = (await _quote(rig, mgr, body)).json()["data"]
+    assert quote["total"] == 1268
+    res = await _staff_post({**body, "expected_total": quote["total"]}, mgr)
+    assert res.status_code == 200, res.text
+    plan = res.json()["data"]["custom_plan"]
+    assert plan["total_amount"] == 1268 and plan["payment"]["amount"] == 1268 and plan["discount_amount"] == 80 + 252
+    assert (plan["tier_discount_amount"], plan["extra_discount_percent"], plan["extra_discount_amount"], plan["extra_discount_total"]) == (80, 10, 100, 252)
+    assert plan["discount_by"] == rig["manager_i"] and plan["discount_by_role"] == "manager"
+    sub = await db.user_subscriptions.find_one({"custom_plan_id": plan["id"]})
+    assert sub["extra_discount_total"] == 252 and sub["discount_by"] == rig["manager_i"]
+    # The audit row carries every step.
+    audit = await db.audit_logs.find_one({"action": "BUILD_PLAN_SALE", "target_id": plan["id"]})
+    assert audit and audit["details"]["extra_discount_percent"] == 10 and audit["details"]["extra_discount_total"] == 252
+    assert audit["details"]["tier_discount_amount"] == 80 and audit["details"]["total"] == 1268
+    # Link: the payment link is for exactly the discounted total, and a wrong client total is refused.
+    body = _staff_body(rig, payment="link", **extra)
+    bad = await _staff_post({**body, "expected_total": 1520}, mgr)
+    assert bad.status_code == 409 and bad.json()["error_code"] == "PRICE_CHANGED"
+    res = await _staff_post({**body, "expected_total": 1268}, mgr)
+    assert res.status_code == 200, res.text
+    data = res.json()["data"]
+    assert data["amount"] == 1268 and data["custom_plan"]["total_amount"] == 1268
+    link = await db.payment_orders.find_one({"custom_plan_id": data["custom_plan"]["id"]}) or await db.payment_orders.find_one(
+        {"reference.custom_plan_id": data["custom_plan"]["id"]},
+    )
+    assert link and int(link["amount_paise"]) == 126800
+    # No extra: the discount is the city's tier alone and nobody is credited with one.
+    plain = await _staff_post({**_staff_body(rig, payment="cash"), "expected_total": 1520}, mgr)
+    assert plain.json()["data"]["custom_plan"]["discount_by"] is None
+
+
+async def test_revise_and_renew_keep_the_extra_discount_without_doubling(db, rig, gateway):
+    mgr_ctx = {"actor_id": rig["manager_i"], "actor_role": "manager", "actor_center_id": rig["indore"]}
+    mgr = (rig["manager_i"], "manager", rig["indore"])
+    body = _staff_body(rig, payment="link", extra_discount_percent=10, extra_discount_amount=100)
+    res = await _staff_post({**body, "expected_total": 1268}, mgr)
+    assert res.status_code == 200, res.text
+    plan = res.json()["data"]["custom_plan"]
+    car = plan["cars"][0]
+    cars = [{"vehicle_id": car["vehicle_id"], "items": [{"service_id": rig["wash"], "count": 4}]}]
+    from app.schemas.custom_plan_schema import CustomPlanCar, CustomPlanRenewRequest, CustomPlanReviseRequest
+
+    service = CustomPlanService(db)
+    # A revise that resends the discount (the staff screen prefills it from the cart) keeps it — twice, never doubled.
+    for rev in (1, 2):
+        revised = await service.revise(
+            plan["id"],
+            CustomPlanReviseRequest(expected_revision=rev, cars=[CustomPlanCar(**cars[0])], discount_amount=100, extra_discount_percent=10),
+            **mgr_ctx,
+        )
+        assert (revised["extra_discount_percent"], revised["extra_discount_amount"], revised["total_amount"]) == (10, 100, 1268)
+        assert revised["revision"] == rev + 1 and revised["discount_by"] == rig["manager_i"]
+    # More washes: the CITY tier follows the new count (8 -> 10%), the extra stays.
+    cars8 = [{"vehicle_id": car["vehicle_id"], "items": [{"service_id": rig["wash"], "count": 8}]}]
+    r8 = await service.revise(
+        plan["id"],
+        CustomPlanReviseRequest(expected_revision=3, cars=[CustomPlanCar(**cars8[0])], discount_amount=100, extra_discount_percent=10),
+        **mgr_ctx,
+    )
+    assert r8["discount_percent"] == 10 and r8["tier_discount_amount"] == 320  # 10% of 3200
+    assert r8["extra_discount_percent_amount"] == 288 and r8["extra_discount_amount"] == 100 and r8["total_amount"] == 3200 - 320 - 288 - 100
+    # Omitted = none (the rule preview uses too, so they always agree); the tier stays.
+    r0 = await service.revise(plan["id"], CustomPlanReviseRequest(expected_revision=4, cars=[CustomPlanCar(**cars8[0])]), **mgr_ctx)
+    assert r0["extra_discount_total"] == 0 and r0["discount_by"] is None and r0["total_amount"] == 3200 - 320
+    # Renewal of a paid builder plan: the city tier is carried, the extra only when given again.
+    cash = await _staff_post({**_staff_body(rig, payment="cash", extra_discount_percent=10), "expected_total": 1368}, mgr)
+    paid = cash.json()["data"]["custom_plan"]
+    assert paid["status"] == "active" and paid["total_amount"] == 1368
+    fresh = await service.renew(paid["id"], CustomPlanRenewRequest(), **mgr_ctx)
+    assert fresh["discount_percent"] == 5 and fresh["extra_discount_total"] == 0 and fresh["total_amount"] == 1520
+    await service.cancel(fresh["id"], reason="test", **mgr_ctx)
+    with_extra = await service.renew(paid["id"], CustomPlanRenewRequest(extra_discount_percent=10, discount_amount=50), **mgr_ctx)
+    assert with_extra["extra_discount_total"] == 152 + 50 and with_extra["total_amount"] == 1520 - 202 and with_extra["discount_by"] == rig["manager_i"]
+
+
+async def test_hand_built_custom_plan_takes_both_extras_and_keeps_the_old_rupee_rule(db, rig, gateway):
+    cars = [{"vehicle_type": rig["hatch"], "items": [{"service_id": rig["wash"], "count": 2}]}]  # Indore: 2 x 400 = 800
+    service = CustomPlanService(db)
+    ctx = {"actor_role": "manager", "actor_center_id": rig["indore"]}
+    old = await service.preview(CustomPlanPreviewRequest(cars=cars, discount_amount=100), **ctx)  # the existing single rupee field
+    assert old["discount_amount"] == 100 and old["total_amount"] == 700 and old["extra_discount_amount"] == 100 and old["tier_discount_amount"] == 0
+    both = await service.preview(CustomPlanPreviewRequest(cars=cars, discount_amount=100, extra_discount_percent=10), **ctx)
+    assert both["extra_discount_percent_amount"] == 80 and both["discount_amount"] == 180 and both["total_amount"] == 620
+    with pytest.raises(BadRequestException, match="at most 50%"):
+        await service.preview(CustomPlanPreviewRequest(cars=cars, discount_amount=400, extra_discount_percent=10), **ctx)
+    created = await service.create(
+        CustomPlanCreateRequest(
+            customer_phone=f"97{next(_seq):08d}", customer_name="Walk In", cars=[{**cars[0], "registration_number": _plate()}],
+            discount_amount=100, extra_discount_percent=10,
+        ),
+        actor_id=rig["manager_i"], **ctx,
+    )
+    assert created["total_amount"] == 620 and created["discount_by"] == rig["manager_i"] and created["discount_by_role"] == "manager"

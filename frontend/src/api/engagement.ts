@@ -20,6 +20,14 @@ export interface CenterSubscriptionRow {
   /** What was actually charged (after any discount/coupon) — always prefer this for display. */
   amount_paid?: number | null;
   discount_amount?: number | null;
+  /** The sale: list price, the city's automatic discount, the staff's extra and who gave it (staff reports only). */
+  list_price?: number | null;
+  discount_percent?: number | null;
+  tier_discount_share?: number | null;
+  extra_discount_share?: number | null;
+  extra_discount_percent?: number | null;
+  discount_by_name?: string | null;
+  discount_by_role?: string | null;
   coupon_code?: string | null;
   payment_method?: "online" | "cash" | null;
   remaining_service_count?: number | null;
@@ -70,6 +78,15 @@ export interface AdminSubscriptionRow {
   service_name?: string | null;
   amount_paid?: number | null;
   discount_amount?: number | null;
+  purchased_price?: number | null;
+  /** The sale: list price, the city's automatic discount, the staff's extra and who gave it (staff reports only). */
+  list_price?: number | null;
+  discount_percent?: number | null;
+  tier_discount_share?: number | null;
+  extra_discount_share?: number | null;
+  extra_discount_percent?: number | null;
+  discount_by_name?: string | null;
+  discount_by_role?: string | null;
   coupon_code?: string | null;
   payment_method?: "online" | "cash" | null;
   auto_renew: boolean;
@@ -122,6 +139,12 @@ export interface PlanPurchaseRow {
   service_name?: string | null;
   amount: number;
   discount?: number | null;
+  /** A custom/builder plan's sale: list price, city discount, staff extra and who gave it. */
+  list_price?: number | null;
+  tier_discount?: number | null;
+  extra_discount?: number | null;
+  extra_discount_percent?: number | null;
+  discount_by_name?: string | null;
   coupon_code?: string | null;
   payment_method?: string | null;
   subscription_id?: string | null;

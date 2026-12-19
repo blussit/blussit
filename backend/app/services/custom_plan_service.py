@@ -71,6 +71,7 @@ from app.services.city_pricing import center_city, localized, offered_in, primar
 logger = logging.getLogger(__name__)
 
 COLLECTION = "custom_plans"
+MIN_PLAN_TOTAL = 1  # rupees — the same ₹1 floor online payment already enforces
 PERIOD_DAYS = 30
 OPEN_STATUSES = ("draft", "awaiting_payment")
 # A claimed activation that never finished (the instance died) is taken over
@@ -193,7 +194,7 @@ class CustomPlanService:
 
     async def _price(
         self, cars, discount_amount: int, actor_role: str, customer_id: str | None, *, resolve: bool, saved_cars: bool = True,
-        city: str = "", percent: int | None = None,
+        city: str = "", percent: int | None = None, extra_percent: int = 0,
     ) -> dict:
         """The cart priced exactly as it will be charged. `resolve`: find or
         save each plate on the customer's account (create / revise); the
@@ -204,9 +205,14 @@ class CustomPlanService:
         `city`: whose prices apply — the city of the cart's service center
         (city_pricing: a service not offered there is refused, one with its
         own sheet is priced from it). "" = primary prices.
-        `percent`: the plan builder's tier discount — a whole-rupee share of
-        the subtotal instead of a manager's rupee `discount_amount` (a
-        system rule, so no manager cap applies)."""
+        `percent`: the city's standard tier discount (the plan builder) — a
+        whole-rupee share of the subtotal; a system rule, so no manager cap.
+        `extra_percent` / `discount_amount`: staff's EXTRA discount on top —
+        a percent off what the tier left, and/or rupees off (both may be
+        given). Order: subtotal → tier % → extra % of what remains → minus
+        the rupees. Checked as one manual discount (never more than what is
+        left, a manager at most MANAGER_MAX_PLAN_DISCOUNT_PERCENT of it) and
+        the plan never costs less than MIN_PLAN_TOTAL."""
         from app.services.payment_service import manual_plan_discount
         from app.services.subscription_service import service_price_for_type
 
@@ -277,10 +283,19 @@ class CustomPlanService:
                 "price": round(sum(i["line_total"] for i in items), 2),
             })
         subtotal = round(sum(c["price"] for c in priced), 2)
-        if percent is not None:
-            discount = int(round_rupees(subtotal * int(percent) / 100)) if percent else 0
-        else:
-            discount = int(round_rupees(manual_plan_discount(discount_amount, subtotal, actor_role))) if discount_amount else 0
+        tier_discount = int(round_rupees(subtotal * int(percent) / 100)) if percent else 0
+        after_tier = subtotal - tier_discount
+        extra_pct = int(extra_percent or 0)
+        if not 0 <= extra_pct <= 100:
+            raise BadRequestException("The extra discount percent must be between 0 and 100.")
+        extra_pct_amount = int(round_rupees(after_tier * extra_pct / 100)) if extra_pct else 0
+        extra_amount = int(discount_amount or 0)
+        extras = extra_pct_amount + extra_amount
+        if extras:
+            manual_plan_discount(extras, after_tier, actor_role)
+            if after_tier - extras < MIN_PLAN_TOTAL:
+                raise BadRequestException(f"A plan can't cost less than ₹{MIN_PLAN_TOTAL} — lower the extra discount.")
+        discount = tier_discount + extras
         shares = split_whole_rupees(discount, [c["price"] for c in priced], [c["price"] for c in priced]) if discount else [0] * len(priced)
         for car, share in zip(priced, shares):
             car["discount_share"] = int(share)
@@ -289,7 +304,29 @@ class CustomPlanService:
             "cars": priced, "subtotal": subtotal, "discount_amount": discount,
             "total_amount": round(subtotal - discount, 2), "period_days": PERIOD_DAYS,
             "service_city": city or None, "discount_percent": percent,
+            # The steps behind `discount_amount` (= tier + extras): the staff's
+            # extra is a percent of what the tier left AND/OR typed rupees.
+            "tier_discount_amount": tier_discount,
+            "extra_discount_percent": extra_pct, "extra_discount_percent_amount": extra_pct_amount,
+            "extra_discount_amount": extra_amount, "extra_discount_total": extras,
         }
+
+    async def _tier_percent(self, cart: dict, cars, city: str) -> int | None:
+        """A plan the builder made carries the city's tier %; when staff edit or
+        renew it, the tier follows the NEW wash count (never stale, never
+        dropped). A hand-built cart has none (None)."""
+        if cart.get("discount_percent") is None:
+            return None
+        from app.services import plan_builder_settings as store
+
+        washes = sum(int(i.count) for c in cars for i in c.items)
+        return store.discount_for(await store.get_tiers(self.db, city), washes)[0]
+
+    @staticmethod
+    def _stamp(priced: dict, actor_id: str, actor_role: str) -> dict:
+        """Who gave the extra discount (None when there is none)."""
+        given = int(priced.get("extra_discount_total") or 0) > 0
+        return {"discount_by": actor_id if given else None, "discount_by_role": actor_role if given else None}
 
     async def preview(self, payload, *, actor_role: str, actor_center_id: str | None) -> dict:
         """Read-only: what create would charge for this cart, refused exactly
@@ -303,7 +340,10 @@ class CustomPlanService:
         customer_id = str(customer["_id"]) if customer else None
         # Whose prices: a manager's own center's city; an admin names the center.
         city = await self.city_of_center(actor_center_id if actor_role == "manager" else getattr(payload, "service_center_id", None))
-        priced = await self._price(payload.cars, payload.discount_amount, actor_role, customer_id, resolve=False, saved_cars=saved_cars, city=city)
+        priced = await self._price(
+            payload.cars, payload.discount_amount, actor_role, customer_id, resolve=False, saved_cars=saved_cars, city=city,
+            extra_percent=payload.extra_discount_percent,
+        )
         if customer_id:
             await self._refuse_cars_on_live_pass(customer_id, priced["cars"])
         return priced
@@ -326,9 +366,10 @@ class CustomPlanService:
         customer_id = cart["customer_id"]
         if payload.customer_id and payload.customer_id != customer_id:
             raise BadRequestException("This renewal is for the plan's own customer.")
+        city = await self.city_of_center(cart.get("service_center_id"))
         priced = await self._price(
-            payload.cars, payload.discount_amount, actor_role, customer_id, resolve=False,
-            city=await self.city_of_center(cart.get("service_center_id")),
+            payload.cars, payload.discount_amount, actor_role, customer_id, resolve=False, city=city,
+            percent=await self._tier_percent(cart, payload.cars, city), extra_percent=payload.extra_discount_percent,
         )
         cars = [{**c, "renews_subscription_id": links.get(c.get("vehicle_id") or "")} for c in priced["cars"]]
         await self._refuse_cars_on_live_pass(customer_id, cars, cart_id=cart_id)
@@ -405,7 +446,7 @@ class CustomPlanService:
         customer_id = str(customer["_id"])
         priced = await self._price(
             payload.cars, payload.discount_amount, actor_role, customer_id, resolve=True, saved_cars=saved_cars,
-            city=await self.city_of_center(center_id),
+            city=await self.city_of_center(center_id), extra_percent=payload.extra_discount_percent,
         )
         await self._refuse_cars_on_live_pass(customer_id, priced["cars"])
         return await self.view(await self.save_priced_cart(
@@ -429,6 +470,7 @@ class CustomPlanService:
             "status": "draft",
             "revision": 1,
             **priced,
+            **self._stamp(priced, actor_id, actor_role),
             "cars": [{**c, "status": "pending", "subscription_id": None} for c in priced["cars"]],
             "note": (note or "").strip() or None,
             "link_order_ids": [],
@@ -461,9 +503,10 @@ class CustomPlanService:
         activate this cart — it is parked for a refund)."""
         cart = await self.for_actor(cart_id, actor_role, actor_center_id)
         self._ensure_open(cart)
+        city = await self.city_of_center(cart.get("service_center_id"))
         priced = await self._price(
-            payload.cars, payload.discount_amount, actor_role, cart["customer_id"], resolve=True,
-            city=await self.city_of_center(cart.get("service_center_id")),
+            payload.cars, payload.discount_amount, actor_role, cart["customer_id"], resolve=True, city=city,
+            percent=await self._tier_percent(cart, payload.cars, city), extra_percent=payload.extra_discount_percent,
         )
         links = await self._renewal_links(cart.get("renewal_of"))
         new_cars = [{**c, "status": "pending", "subscription_id": None, "renews_subscription_id": links.get(c.get("vehicle_id") or "")}
@@ -471,6 +514,7 @@ class CustomPlanService:
         await self._refuse_cars_on_live_pass(cart["customer_id"], new_cars, cart_id=str(cart["_id"]))
         fields = {
             **priced,
+            **self._stamp(priced, actor_id, actor_role),
             "cars": new_cars,
             "status": "draft",
             "revised_by": actor_id,
@@ -560,9 +604,10 @@ class CustomPlanService:
             ]
             if not car_inputs:
                 raise BadRequestException("No car on this plan can be renewed as it is — list the cars to renew.")
+        city = await self.city_of_center(old.get("service_center_id"))
         priced = await self._price(
-            car_inputs, payload.discount_amount or 0, actor_role, old["customer_id"], resolve=True,
-            city=await self.city_of_center(old.get("service_center_id")),
+            car_inputs, payload.discount_amount or 0, actor_role, old["customer_id"], resolve=True, city=city,
+            percent=await self._tier_percent(old, car_inputs, city), extra_percent=payload.extra_discount_percent or 0,
         )
         new_id = ObjectId()
         cars = [{**c, "status": "pending", "subscription_id": None, "renews_subscription_id": links.get(c.get("vehicle_id") or "")}
@@ -584,6 +629,7 @@ class CustomPlanService:
             "status": "draft",
             "revision": 1,
             **priced,
+            **self._stamp(priced, actor_id, actor_role),
             "cars": cars,
             "renewal_of": str(old["_id"]),
             "note": (payload.note or "").strip() or None,
@@ -1124,6 +1170,14 @@ class CustomPlanService:
 
         quotas = {i["service_id"]: int(i["count"]) for i in car.get("items") or []}
         share = int(car.get("discount_share") or 0)
+        # This car's slice of the discount, split the way the cart split it:
+        # the city's tier % (automatic) and the staff's extra (% and/or ₹).
+        # A hand-built cart from before the split has no tier figure — all of
+        # its discount was the staff's.
+        cart_discount = int(cart.get("discount_amount") or 0)
+        cart_tier = int(cart.get("tier_discount_amount") or 0) if cart.get("tier_discount_amount") is not None else 0
+        tier_share = int(round(share * cart_tier / cart_discount)) if share and cart_discount and cart_tier else 0
+        tier_share = min(tier_share, share)
         return {
             "customer_id": cart["customer_id"],
             "plan_id": TEMPLATE_PLAN_ID,
@@ -1156,6 +1210,15 @@ class CustomPlanService:
             # builder's discount percent.
             "service_city": cart.get("service_city") or None,
             "discount_percent": cart.get("discount_percent"),
+            "extra_discount_total": cart.get("extra_discount_total") or 0,
+            "discount_by": cart.get("discount_by"),
+            # Staff-only report columns (never sent to the customer — see
+            # STAFF_ONLY_PASS_FIELDS): this car's tier / extra shares of the
+            # discount, the extra's percent and who gave it.
+            "tier_discount_share": tier_share or None,
+            "extra_discount_share": (share - tier_share) or None,
+            "extra_discount_percent": cart.get("extra_discount_percent") or None,
+            "discount_by_role": cart.get("discount_by_role"),
             "unit_prices": {str(i["service_id"]): float(i.get("unit_price") or 0) for i in car.get("items") or []},
             "assigned_by": cart.get("created_by"),
             "granted_by": actor_id,
@@ -1338,6 +1401,12 @@ class CustomPlanService:
             str(u["_id"]): u
             for u in await self.db.users.find({"_id": {"$in": customer_ids}}, {"full_name": 1, "phone": 1}).to_list(length=len(customer_ids))
         } if customer_ids else {}
+        # Who gave a discount is staff detail (never in the customer's view).
+        giver_ids = [ObjectId(g) for g in {c.get("discount_by") or c.get("created_by") for c in carts} if g and ObjectId.is_valid(g)] if staff else []
+        givers = {
+            str(u["_id"]): u.get("full_name")
+            for u in await self.db.users.find({"_id": {"$in": giver_ids}}, {"full_name": 1}).to_list(length=len(giver_ids))
+        } if giver_ids else {}
         link_ids = [ObjectId(i) for c in carts for i in c.get("link_order_ids") or [] if ObjectId.is_valid(i)]
         links = await self.orders.find(
             {"_id": {"$in": link_ids}, "status": "created"}, {"short_url": 1, "amount_paise": 1, "custom_plan_revision": 1, "created_at": 1}
@@ -1442,6 +1511,13 @@ class CustomPlanService:
                 "washes": sum(int(c.get("washes") or 0) for c in cars),
                 "subtotal": cart.get("subtotal"),
                 "discount_amount": cart.get("discount_amount"),
+                # The steps behind the discount: the city's tier, then staff's
+                # extra (a % of what the tier left and/or rupees), and who gave it.
+                "tier_discount_amount": cart.get("tier_discount_amount"),
+                "extra_discount_percent": cart.get("extra_discount_percent"),
+                "extra_discount_percent_amount": cart.get("extra_discount_percent_amount"),
+                "extra_discount_amount": cart.get("extra_discount_amount"),
+                "extra_discount_total": cart.get("extra_discount_total"),
                 "total_amount": total,
                 "period_days": cart.get("period_days") or PERIOD_DAYS,
                 "period_start": _iso(cart.get("period_start")),
@@ -1473,7 +1549,11 @@ class CustomPlanService:
                 "cancelled_at": _iso(cart.get("cancelled_at")),
             }
             if staff:
+                giver = cart.get("discount_by") or (cart.get("created_by") if int(cart.get("extra_discount_total") or 0) > 0 else None)
                 view.update({
+                    "discount_by": cart.get("discount_by"),
+                    "discount_by_role": cart.get("discount_by_role") or (cart.get("created_by_role") if giver and not cart.get("discount_by") else None),
+                    "discount_by_name": givers.get(giver or ""),
                     "created_by": cart.get("created_by"),
                     "created_by_role": cart.get("created_by_role"),
                     "review": cart.get("review"),

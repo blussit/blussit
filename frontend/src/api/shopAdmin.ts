@@ -300,6 +300,10 @@ export interface ShopOrder {
   admin_notes?: { text: string; by?: string; at: string }[];
   has_invoice?: boolean;
   needs_attention?: string;
+  /** A shipped order was cancelled while the parcel is on the road: it has to come back. */
+  needs_rto?: boolean;
+  stock_pending_return?: boolean;
+  courier_cancel?: "cancelled" | "failed" | "none";
   cancel_reason?: string;
   created_at: string;
 }
@@ -398,7 +402,9 @@ export const shopAdminApi = {
   exportProducts: async (): Promise<Blob> => (await apiClient.get("/admin/shop/products/export", { responseType: "blob" })).data as Blob,
   duplicateProduct: (id: string) => apiClient.post<ApiSuccess<ShopProductAdmin>>(`/admin/shop/products/${id}/duplicate`).then((r) => r.data.data),
   bulkProducts: (ids: string[], action: "show" | "hide" | "delete") => apiClient.post<ApiSuccess<{ changed: number }>>("/admin/shop/products/bulk", { ids, action }).then((r) => r.data.data),
-  cancelOrder: (id: string, reason: string) => apiClient.post<ApiSuccess<ShopOrder>>(`/admin/shop/orders/${id}/cancel`, { reason }).then((r) => r.data.data),
+  /** `cancellation_fee` (whole rupees Blussit keeps) is for paid online orders only; leave it out for a full refund. */
+  cancelOrder: (id: string, reason: string, cancellation_fee?: number) => apiClient.post<ApiSuccess<ShopOrder>>(`/admin/shop/orders/${id}/cancel`, { reason, ...(cancellation_fee !== undefined ? { cancellation_fee } : {}) }).then((r) => r.data.data),
+  returnStock: (id: string) => apiClient.post<ApiSuccess<ShopOrder>>(`/admin/shop/orders/${id}/return-stock`).then((r) => r.data.data),
   refundOrder: (id: string) => apiClient.post<ApiSuccess<ShopOrder>>(`/admin/shop/orders/${id}/refund`).then((r) => r.data.data),
   sales: (days = 30) => get<ShopSales>("/admin/shop/sales", { days }),
 

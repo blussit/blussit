@@ -64,6 +64,16 @@ _OPEN = frozenset({
     BookingStatus.AWAITING_PAYMENT.value, BookingStatus.PENDING.value, BookingStatus.ASSIGNED.value, BookingStatus.RESCHEDULED.value,
 })
 _ON_SITE = frozenset({BookingStatus.CAPTAIN_ON_THE_WAY.value, BookingStatus.SERVICE_STARTED.value})
+# Sent back to one of these = nobody is on the job any more (the captain is released).
+_UNASSIGNED = frozenset({BookingStatus.AWAITING_PAYMENT.value, BookingStatus.PENDING.value, BookingStatus.RESCHEDULED.value})
+# Cars that carry a captain's progress and move with the lead when it is sent back.
+_IN_PROGRESS = frozenset({BookingStatus.ASSIGNED.value, BookingStatus.CAPTAIN_ON_THE_WAY.value, BookingStatus.SERVICE_STARTED.value})
+# Evidence kept on the booking (progress_archive) when a job is sent back.
+_ARCHIVE_KEYS = (
+    "captain_id", "assigned_at", "estimated_start_at", "heading_at", "heading_location", "vehicle_verified", "vehicle_verified_at",
+    "arrival_location", "arrival_flagged", "arrival_distance_m", "service_started_at", "before_photo", "after_photo",
+    "completed_at", "captain_start_stage", "late_penalty_pct", "late_penalty_amount", "equipment_used",
+)
 _STATUS_LABELS = {
     "awaiting_payment": "Awaiting Payment", "pending": "Pending", "assigned": "Assigned", "rescheduled": "Rescheduled",
     "captain_on_the_way": "Captain On The Way", "service_started": "Service Started", "completed": "Completed", "cancelled": "Cancelled",
@@ -249,6 +259,11 @@ class BookingAdminEditService:
         # -- captain
         if p.captain_id or p.clear_captain:
             await self._plan_captain(plan, booking, visit, p, status)
+        elif p.commission_amount_paise is not None:
+            if status == BookingStatus.COMPLETED.value and booking.get("completed_by_role") == "manager":
+                await self._plan_washer(plan, booking, visit, p)
+            else:
+                raise BadRequestException("A commission amount only applies to a job the manager or admin did personally.")
 
         # -- money inputs
         if p.manager_discount is not None:
@@ -266,6 +281,8 @@ class BookingAdminEditService:
         # -- status
         if p.status and p.status != status:
             self._plan_status(plan, booking, p, status)
+            if plan.status:
+                await self._plan_revert(plan, booking, p, status)
         if p.completed_at is not None and (p.status == "completed" or status == BookingStatus.COMPLETED.value):
             if p.completed_at.replace(tzinfo=None) > datetime.utcnow() + timedelta(days=1):
                 raise BadRequestException("The completion time can't be in the future.")
@@ -408,11 +425,13 @@ class BookingAdminEditService:
             split = await svc.pricing_service.calculate_split(
                 subtotal, float(car.get("distance_km") or 0), cplan["services"][0] if cplan["services"] else None,
             )
+            # A tip's share already given to the captain stays in his earning.
+            tip_share = float(car.get("tip_captain_share") or 0) if car.get("completed_by_role") != "manager" else 0.0
             fields.update({
                 "captain_travel_pay": split["captain_travel_pay"], "captain_service_pay": split["captain_service_pay"],
-                "captain_earning": split["captain_earning"],
+                "captain_earning": round(float(split["captain_earning"] or 0) + tip_share, 2),
             })
-            earning = float(split["captain_earning"] or 0)
+            earning = float(split["captain_earning"] or 0) + tip_share
             names = [s.get("name") for s in cplan["services"]]
             old_names = [s.get("name") for s in [await svc.service_repo.find_by_id(i) for i in (car.get("service_ids") or [])] if s]
             plan.changes_text.append(_change(car, "services", "Services", ", ".join(map(str, old_names)), ", ".join(map(str, names))))
@@ -442,8 +461,19 @@ class BookingAdminEditService:
         plan.earning_new = earning
 
     async def _plan_captain(self, plan, booking, visit, p, status) -> None:
-        if status in _ON_SITE and not p.force_status:
-            raise BadRequestException("The captain is already on the way or working — tick 'Override The Status Rules' to change who is on the job.")
+        """Change who is on the job — at ANY status (admin only). A job still in progress keeps all
+        its progress (it is the same job continuing); a finished one is re-attributed, with the
+        old captain's money reversed and the new one credited."""
+        if status == BookingStatus.CANCELLED.value:
+            raise BadRequestException("A cancelled booking has no captain to change.")
+        if status == BookingStatus.COMPLETED.value and booking.get("completed_by_role") == "manager":
+            await self._plan_washer(plan, booking, visit, p)
+            return
+        releasing = p.status in _UNASSIGNED
+        if p.clear_captain and (status in _ON_SITE or status == BookingStatus.COMPLETED.value) and not releasing:
+            raise BadRequestException(
+                "Pick the new captain — or send the booking back to Pending on the Status tab to release the captain."
+            )
         if p.captain_id:
             captain = await self.db.users.find_one({"_id": ObjectId(p.captain_id), "role": "captain", "is_deleted": {"$ne": True}})
             if not captain or captain.get("status") != "active":
@@ -451,12 +481,96 @@ class BookingAdminEditService:
             if captain.get("service_center_id") != (plan.new_center and str(plan.new_center["_id"]) or booking["service_center_id"]):
                 raise BadRequestException("That captain belongs to a different service center than the booking.")
             plan.captain = {"id": p.captain_id, "name": captain.get("full_name")}
+            await self._ensure_captain_change_allowed(visit, p.captain_id)
         else:
             plan.captain = {"id": None, "name": None}
         # The history reads names, not ids.
         old_id = booking.get("captain_id")
         old = await self.db.users.find_one({"_id": ObjectId(old_id)}, {"full_name": 1}) if old_id and ObjectId.is_valid(old_id) else None
         plan.captain["old_name"] = (old or {}).get("full_name")
+
+    async def _ensure_captain_change_allowed(self, visit: list[dict], new_id: str) -> None:
+        """A finished job's captain money is rewritten by a change. What was already paid out for it
+        is NOT refused: the commission engine reverses the old captain's posting (his next pay shows a
+        deduction line, his dues go negative) and the new captain starts from zero. Only a tip shared
+        with the old captain blocks it (remove that share first)."""
+        for car in visit:
+            old = car.get("captain_id")
+            if car.get("status") != BookingStatus.COMPLETED.value or not old or old == new_id:
+                continue
+            if float(car.get("tip_captain_share") or 0) > 0:
+                raise BadRequestException(
+                    f"{car.get('booking_number')} has a tip shared with its captain — remove the share first (Edit Tip), change the captain, then share the tip again."
+                )
+
+    async def _plan_washer(self, plan, booking, visit, p) -> None:
+        """A job the manager / admin did personally has no `captain_id`; who washed it is its
+        commission captain. Set, change or clear him (and the commission amount) at any time."""
+        from app.services.payroll_service import PayrollService
+
+        cars = [c for c in visit if c.get("completed_by_role") == "manager" and c.get("status") == BookingStatus.COMPLETED.value]
+        old_id = booking.get("commission_captain_id") or None
+        new_id = None if p.clear_captain else (p.captain_id or old_id)
+        changing = new_id != old_id
+        if not changing and p.commission_amount_paise is None:
+            return
+        if not new_id and p.commission_amount_paise is not None:
+            raise BadRequestException("Pick the captain who did this job to record their commission.")
+        for car in cars:
+            if changing and float(car.get("tip_captain_share") or 0) > 0:
+                raise BadRequestException(
+                    f"{car.get('booking_number')} has a tip shared with its captain — remove the share first (Edit Tip), change the captain, then share the tip again."
+                )
+        amount = p.commission_amount_paise
+        if amount is None and changing and new_id:
+            carried = sum(int(c.get("commission_override_paise") or 0) for c in cars)
+            amount = carried or None
+        payroll = PayrollService(self.db)
+        center_id = booking["service_center_id"]
+        spec = None
+        if new_id:
+            try:
+                spec = await payroll.validate_done_job_commission(center_id, new_id, amount)
+            except BadRequestException:
+                if p.commission_amount_paise is not None or amount is None:
+                    raise
+                amount = None  # the carried amount doesn't suit this captain (not paid by commission) — record him without one
+                spec = await payroll.validate_done_job_commission(center_id, new_id, None)
+        if spec:
+            fields = payroll.done_job_fields(spec, cars)
+        else:
+            fields = {str(c["_id"]): {"commission_captain_id": new_id} for c in cars}
+        if changing or amount is None:
+            for cid_, f in fields.items():
+                if amount is None:
+                    f.update({"commission_override_paise": None, "commission_override_percent": None, "commission_override_reason": None, "commission_plan_wash_paise": None})
+        names = {}
+        for uid in {old_id, new_id} - {None}:
+            row = await self.db.users.find_one({"_id": ObjectId(uid)}, {"full_name": 1}) if ObjectId.is_valid(str(uid)) else None
+            names[uid] = (row or {}).get("full_name")
+        plan.washer = {
+            "old_id": old_id, "new_id": new_id, "old_name": names.get(old_id), "new_name": names.get(new_id),
+            "fields": fields, "changing": changing, "amount": amount,
+        }
+
+    async def _plan_revert(self, plan, booking, p, status) -> None:
+        """Sending a booking BACK (in progress / assigned / done → Pending or Assigned):
+        the admin found something wrong, so the old captain must not stay fixed on it.
+        Pending releases the captain; Assigned keeps him but starts the job over."""
+        target = plan.status
+        went_back = status in _ON_SITE or status == BookingStatus.COMPLETED.value or (
+            status == BookingStatus.ASSIGNED.value and target in _UNASSIGNED
+        )
+        if not went_back or target not in (_UNASSIGNED | {BookingStatus.ASSIGNED.value}):
+            return
+        release = target in _UNASSIGNED
+        if release and p.captain_id:
+            raise BadRequestException("Pending means no captain — pick the Assigned status to put a captain on it.")
+        plan.revert = {"from": status, "to": target, "release": release}
+        if release and plan.captain is None:
+            old_id = booking.get("captain_id")
+            old = await self.db.users.find_one({"_id": ObjectId(old_id)}, {"full_name": 1}) if old_id and ObjectId.is_valid(old_id) else None
+            plan.captain = {"id": None, "name": None, "old_name": (old or {}).get("full_name")}
 
     def _plan_status(self, plan, booking, p, status) -> None:
         new = p.status
@@ -466,10 +580,12 @@ class BookingAdminEditService:
             plan.cancel = True
             plan.changes_text.append(_change(booking, "status", "Status", _label(status), _label(new)))
             return
-        if not p.force_status and new not in _ALLOWED_TRANSITIONS.get(status, set()) and not (new == BookingStatus.PENDING.value and status == BookingStatus.RESCHEDULED.value):
+        normal = new in _ALLOWED_TRANSITIONS.get(status, set()) or (new == BookingStatus.PENDING.value and status == BookingStatus.RESCHEDULED.value)
+        if not p.force_status and not normal:
             raise BadRequestException(
                 f"{_label(status)} → {_label(new)} isn't a normal step. Tick 'Override The Status Rules' if you really mean it."
             )
+        plan.forced = not normal
         plan.status = new
         plan.changes_text.append(_change(booking, "status", "Status", _label(status), _label(new)))
 
@@ -570,24 +686,82 @@ class BookingAdminEditService:
                     sets[cid].update({"service_center_id": center_id, **({"service_city": center_city(plan.new_center)} if plan.new_center else {})})
 
         # -- captain
-        wallet_move = None
         if plan.captain is not None:
             new_captain = plan.captain["id"]
             if new_captain:
                 await svc._ensure_captain_assignable(new_captain, center_id, session)
             for cid, car in fresh.items():
-                if car.get("status") in (BookingStatus.CANCELLED.value, BookingStatus.COMPLETED.value) and cid != booking_id:
+                st = car.get("status")
+                if st == BookingStatus.CANCELLED.value:
                     continue
-                s = sets[cid]
-                s["captain_id"] = new_captain
-                if new_captain and car.get("status") in (BookingStatus.PENDING.value, BookingStatus.RESCHEDULED.value) and not plan.status:
-                    s.update({"status": BookingStatus.ASSIGNED.value, "assigned_at": now_ist()})
-                if not new_captain and car.get("status") == BookingStatus.ASSIGNED.value and not plan.status:
-                    s.update({"status": BookingStatus.PENDING.value, "assigned_at": None, "estimated_start_at": None})
+                # Clearing the captain only ever touches cars that haven't been worked or finished.
+                if not new_captain and st == BookingStatus.COMPLETED.value and cid != booking_id:
+                    continue
+                old_c = car.get("captain_id")
+                s_ = sets[cid]
+                s_["captain_id"] = new_captain
+                if new_captain and st in (BookingStatus.PENDING.value, BookingStatus.RESCHEDULED.value) and not plan.status:
+                    s_.update({"status": BookingStatus.ASSIGNED.value, "assigned_at": now_ist()})
+                if not new_captain and st == BookingStatus.ASSIGNED.value and not plan.status:
+                    s_.update({"status": BookingStatus.PENDING.value, "assigned_at": None, "estimated_start_at": None})
+                if new_captain != old_c and old_c:
+                    # Same job, different person: progress stays, the money and the evidence follow the change.
+                    plan.captain_moves.append({"cid": cid, "old": old_c, "new": new_captain})
+                    if new_captain:
+                        s_["self_assigned"] = False
+                    if not plan.revert and st in (*_IN_PROGRESS, BookingStatus.COMPLETED.value):
+                        penalty = float(car.get("late_penalty_amount") or 0)
+                        if penalty > 0:
+                            # The late-start penalty was his, for his start — it doesn't pass to the next captain.
+                            s_.update({
+                                "captain_service_pay": round(float(car.get("captain_service_pay") or 0) + penalty, 2),
+                                "captain_earning": round(float(car.get("captain_earning") or 0) + penalty, 2),
+                            })
+                            if cid != booking_id:
+                                s_["platform_earning"] = round(float(car.get("platform_earning") or 0) - penalty, 2)
+                        s_.update({"late_penalty_pct": 0, "late_penalty_amount": 0, "captain_start_stage": None})
+                    # A release (sent back to Pending) keeps its own `previous_captain_ids` and archive.
+                    if not (plan.revert and plan.revert["release"]):
+                        plan.pushes.setdefault(cid, {})["previous_captain_ids"] = old_c
+                    plan.pushes.setdefault(cid, {})["captain_change_log"] = {
+                        "at": when, "by": who.get("id"), "by_name": who.get("name"), "from": old_c, "to": new_captain,
+                        "from_name": plan.captain.get("old_name"), "to_name": plan.captain.get("name"), "status": st, "reason": p.reason,
+                    }
             if new_captain != captain_before:
                 changes.append(_change(lead, "captain_id", "Captain", plan.captain.get("old_name"), plan.captain.get("name")))
-                if bm.captain_wallet_posted(lead) != 0 and captain_before:
-                    wallet_move = captain_before
+
+        # -- washer: who did a job the manager / admin did personally (its commission captain)
+        if plan.washer is not None:
+            from app.services.payroll_service import PayrollService
+
+            W = plan.washer
+            for cid, fields in W["fields"].items():
+                car = fresh.get(cid)
+                if not car:
+                    continue
+                fields = dict(fields)
+                if W["changing"]:
+                    # The commission engine follows ONE captain per booking: the old captain's posting is
+                    # reversed here (a ledger row against HIS balance) before the booking points at the next.
+                    rev0 = int(car.get("commission_rev") or 0)
+                    posted = int(car.get("commission_posted_paise") or 0)
+                    old = car.get("commission_captain_id")
+                    if old and posted != 0:
+                        await PayrollService(self.db).post({
+                            "captain_id": old, "service_center_id": car.get("service_center_id"), "kind": "commission", "amount_paise": -posted,
+                            "booking_id": cid, "booking_number": car.get("booking_number"), "key": f"cm:{cid}:{rev0 + 1}",
+                            "note": f"Commission reversed — booking {car.get('booking_number')} (captain changed by an admin)",
+                            "actor_id": who.get("id"), "actor_name": who.get("name"), "actor_role": "admin",
+                        }, session=session)
+                        rev0 += 1
+                    fields.update({
+                        "commission_posted_paise": 0, "commission_rev": rev0, "commission_mode_snapshot": None,
+                        "commission_rate_snapshot": None, "commission_state": "none",
+                    })
+                sets[cid].update(fields)
+            changes.append(_change(lead, "washer", "Washed By", W["old_name"] or "Done Personally", W["new_name"] or "Done Personally"))
+            if W["amount"] is not None:
+                changes.append(_change(lead, "commission_amount_paise", "Commission (₹)", None, round(int(W["amount"]) / 100, 2)))
 
         # -- status
         if plan.status:
@@ -597,13 +771,35 @@ class BookingAdminEditService:
                 target_set.update({"completed_at": done_at, "closed_at": done_at, "completed_by_role": lead.get("completed_by_role") or "admin"})
             elif status_before == BookingStatus.COMPLETED.value:
                 target_set.update({"completed_at": None, "closed_at": None})
-            if plan.status in (BookingStatus.CAPTAIN_ON_THE_WAY.value, BookingStatus.SERVICE_STARTED.value, BookingStatus.ASSIGNED.value):
+            if plan.status in (BookingStatus.CAPTAIN_ON_THE_WAY.value, BookingStatus.SERVICE_STARTED.value, BookingStatus.ASSIGNED.value, BookingStatus.COMPLETED.value):
                 effective_captain = (plan.captain or {}).get("id", lead.get("captain_id")) if plan.captain is not None else lead.get("captain_id")
                 if not effective_captain:
                     raise BadRequestException("Pick a captain for that status.")
+            # A forward move skips steps the captain never took: give the job the times the rest of the
+            # system (payroll month, KPIs, the customer timeline) reads, without photos or GPS (an admin's
+            # correction), and mark it so the history says it was forced.
+            order = {
+                BookingStatus.CAPTAIN_ON_THE_WAY.value: 2, BookingStatus.SERVICE_STARTED.value: 3, BookingStatus.COMPLETED.value: 4,
+            }
+            rank_new, rank_old = order.get(plan.status, 0), order.get(status_before, 0)
+            if rank_new > rank_old and rank_new >= 2:
+                if rank_new >= 2 and not lead.get("heading_at"):
+                    target_set["heading_at"] = when
+                if rank_new >= 3:
+                    if not lead.get("vehicle_verified"):
+                        target_set.update({"vehicle_verified": True, "vehicle_verified_at": when})
+                    if not lead.get("service_started_at"):
+                        target_set["service_started_at"] = plan.completed_at or when
+                target_set.update({"admin_forced": True, "admin_forced_at": when})
+            elif plan.status == BookingStatus.ASSIGNED.value and not lead.get("assigned_at") and not plan.revert:
+                target_set["assigned_at"] = when
         elif plan.completed_at is not None:
             target_set.update({"completed_at": plan.completed_at, "closed_at": plan.completed_at})
             changes.append(_change(lead, "completed_at", "Completed At", str(lead.get("completed_at")), str(plan.completed_at)))
+
+        # -- sent back: reset the progress, archive the evidence, give the stock back
+        if plan.revert:
+            await self._apply_revert(plan, fresh, booking_id, target_set, sets, when, who, changes, captain_before, session)
 
         # -- money (only for a booking that is still live)
         money_result = None
@@ -630,6 +826,8 @@ class BookingAdminEditService:
                 update["$inc"] = {"admin_edit_rev": 1}
                 if plan.payment_rows:
                     update["$push"] = {"payment_adjustments": {"$each": plan.payment_rows}}
+            if cid in plan.pushes:
+                update.setdefault("$push", {}).update(plan.pushes[cid])
             done = await self.repo.collection.find_one_and_update(guard, update, session=session, return_document=ReturnDocument.AFTER)
             if done is None:
                 raise StaleBooking("This booking changed while you were editing it — refresh and try again.")
@@ -646,27 +844,50 @@ class BookingAdminEditService:
             if not plan.move:
                 key = svc._seat_key_of(old_lead)
                 await svc._take_seat(session, plan.new_center, booking_id, key["date"], old_lead["scheduled_slot"])
-        # -- captain wallet: reverse the old captain's posting, then settle as the booking now stands
-        if wallet_move:
-            posted = bm.captain_wallet_posted(lead)
-            from app.services.wallet_service import WalletService
+        # -- captain wallet: take the old captain's EARNING back, then settle as the booking now stands.
+        # The cash a captain physically took from the customer stays his to hand over (it is not moved
+        # to the next captain): only the earning part of his posting is reversed, and his cash is
+        # remembered on the booking (`prev_cash_holders`) so changing back never counts it twice.
+        captain_moved: list[str] = []
+        for mv in plan.captain_moves:
+            car = fresh[mv["cid"]]
+            captain_moved.append(mv["cid"])
+            if bm.captain_wallet_exempt(car):
+                continue
+            posted = bm.captain_wallet_posted(car)
+            cash = bm.captain_cash_held(car)
+            earning_part = r2(posted + cash)
+            rev = int(car.get("captain_wallet_rev") or 0) + 1
+            if abs(earning_part) > EPSILON:
+                from app.services.wallet_service import WalletService
 
-            await WalletService(self.db).post_delta(
-                wallet_move, -posted, booking_id, f"Reversed — {lead.get('booking_number')} edited by an admin",
-                session=session, key=f"cwmove:{booking_id}:r{int(lead.get('admin_edit_rev') or 0) + 1}",
-            )
-            await self.repo.collection.update_one({"_id": lead["_id"]}, {"$set": {"captain_wallet_posted": 0.0}}, session=session)
+                await WalletService(self.db).post_delta(
+                    mv["old"], -earning_part, mv["cid"], f"Reversed — {car.get('booking_number')} reassigned by an admin",
+                    session=session, key=f"cwmove:{mv['cid']}:r{rev}",
+                )
+            holders = [h for h in (car.get("prev_cash_holders") or []) if isinstance(h, dict)]
+            back = next((h for h in holders if h.get("captain_id") == mv["new"]), None)
+            if abs(earning_part) <= EPSILON and cash <= EPSILON and back is None:
+                continue
+            fields = {
+                "captain_wallet_posted": -float(back["amount"]) if back else 0.0,
+                "captain_cash_collected": float(back["amount"]) if back else 0.0,
+                "captain_wallet_rev": rev,
+            }
+            keep = [h for h in holders if h is not back]
+            if cash > EPSILON:
+                keep.append({"captain_id": mv["old"], "amount": cash, "at": when})
+            fields["prev_cash_holders"] = keep
+            await self.repo.collection.update_one({"_id": car["_id"]}, {"$set": fields}, session=session)
         captain_delta = 0.0
         after_doc = await self.repo.find_by_id(booking_id, session=session)
         if lead.get("status") != BookingStatus.CANCELLED.value and not plan.cancel:
             pay_mode, _stamp = await self.money._pay_mode(after_doc, session) if after_doc.get("captain_id") else ("legacy", {})
             target = bm.captain_wallet_target(after_doc, pays_earning=pay_mode != "payroll")
             posted_now = bm.captain_wallet_posted(after_doc)
-            captain_delta = r2(target - posted_now) if not wallet_move else r2(target)
-            if p.dry_run:
-                pass
-            else:
-                await self.money.settle_captain_wallet([booking_id], session=session)
+            captain_delta = r2(target - posted_now)
+            if not p.dry_run:
+                await self.money.settle_captain_wallet([booking_id, *[c for c in captain_moved if c != booking_id]], session=session)
         if not p.dry_run:
             # Commission and franchise share follow the booking as it now stands (status
             # away from completed, a new captain, a discount …) — same transaction.
@@ -697,6 +918,72 @@ class BookingAdminEditService:
         plan.after_doc = after_doc
         plan.written = written
         return result
+
+    async def _apply_revert(self, plan, fresh, booking_id, target_set, sets, when, who, changes, captain_before, session) -> None:
+        """What "send it back" really does to the car(s) of the visit that were in
+        progress with the captain: the same clean slate `captain_cancel` leaves
+        (heading/arrival/geo reset, late-start penalty handed back, issue flags
+        cleared), plus the photos and times, which are archived — never lost — on
+        `progress_archive`. A released job also loses its assignment and times; a
+        job kept on its captain (Assigned) keeps both and simply starts over."""
+        rev = plan.revert
+        release = rev["release"]
+        to_status = rev["to"]
+        for cid, car in fresh.items():
+            lead_car = cid == booking_id
+            if not lead_car and (car.get("status") not in _IN_PROGRESS or car.get("status") == to_status):
+                continue
+            if lead_car and car.get("status") == to_status:
+                continue
+            fields = {
+                "heading_at": None, "heading_location": None, "geo_checks": {}, "geo_last_fix_at": None, "geo_override": False,
+                "location_warning": None, "vehicle_verified": False, "vehicle_verified_at": None,
+                "arrival_location": None, "arrival_flagged": False, "arrival_distance_m": None, "arrival_no_gps": False,
+                "arrival_code_failures": 0, "arrival_code_locked": False, "arrival_code_locked_at": None, "start_lockout_lifted": None,
+                "service_started_at": None, "before_photo": None, "before_photo_flagged": False, "before_photo_distance_m": None,
+                "after_photo": None, "after_photo_flagged": False, "after_photo_distance_m": None,
+                "actual_duration_minutes": None, "delay_minutes": None, "quick_completion_flagged": False, "equipment_used": [],
+                "captain_start_stage": None, "late_penalty_pct": 0, "late_penalty_amount": 0,
+                "issue_flag": None, "issue_resolved": True, "resolved_issue_flag": None, "issue_notes": None,
+                "admin_reopened_at": when,
+            }
+            if release:
+                previous = list(car.get("previous_captain_ids", []))
+                if car.get("captain_id") and car["captain_id"] not in previous:
+                    previous.append(car["captain_id"])
+                fields.update({
+                    "captain_id": None, "assigned_at": None, "estimated_start_at": None, "self_assigned": False,
+                    "previous_captain_ids": previous,
+                })
+            if not lead_car:
+                fields["status"] = to_status
+            penalty = float(car.get("late_penalty_amount") or 0)
+            if penalty:
+                # His late-start penalty leaves with the start it was charged for (as captain_cancel does).
+                fields["captain_service_pay"] = round(float(car.get("captain_service_pay") or 0) + penalty, 2)
+                fields["captain_earning"] = round(float(car.get("captain_earning") or 0) + penalty, 2)
+                fields["platform_earning"] = round(float(car.get("platform_earning") or 0) - penalty, 2)
+            # The stock he took out at "heading out" goes back into the center's store.
+            for item in car.get("equipment_used") or []:
+                qty = int(item.get("quantity") or 0)
+                if qty > 0 and ObjectId.is_valid(str(item.get("inventory_item_id") or "")):
+                    await self.svc.inventory_repo.collection.update_one(
+                        {"_id": ObjectId(item["inventory_item_id"]), "service_center_id": car["service_center_id"]},
+                        {"$inc": {"quantity_available": qty}}, session=session,
+                    )
+            archive = {k: car.get(k) for k in _ARCHIVE_KEYS if car.get(k) not in (None, False, {}, [], 0)}
+            archive.update({
+                "reverted_at": when, "reverted_by": who.get("id"), "reverted_by_name": who.get("name"),
+                "from_status": car.get("status"), "to_status": to_status, "released": release,
+            })
+            plan.pushes.setdefault(cid, {})["progress_archive"] = archive
+            (target_set if lead_car else sets[cid]).update(fields)
+            if not lead_car:
+                plan.released.append(cid)
+        if release and captain_before:
+            changes.append(_change(fresh[booking_id], "captain_released", "Captain Released", plan.captain.get("old_name"), None))
+        elif not release:
+            changes.append(_change(fresh[booking_id], "progress_reset", "Job Progress Reset", _label(rev["from"]), _label(to_status)))
 
     async def _money(self, plan, p, lead, merged, target_set, who, when, session, changes) -> dict | None:
         old_md = r2(lead.get("manager_discount"))
@@ -730,7 +1017,8 @@ class BookingAdminEditService:
                 md = float(plan.md_target)
         discount_total = round(coupon_part + md, 2) if reprice else total_disc_old
         earning_old = r2(lead.get("captain_earning"))
-        earning_new = plan.earning_new if plan.earning_new is not None else earning_old
+        # (a job sent back hands the late-start penalty back — that earning is already in target_set)
+        earning_new = plan.earning_new if plan.earning_new is not None else r2(target_set.get("captain_earning", earning_old))
         total_new = r2(undiscounted - md)
         if total_new < -EPSILON:
             raise BadRequestException("That would make the total negative.")
@@ -753,6 +1041,8 @@ class BookingAdminEditService:
             target_set["tip_method"] = method
         if tip_new <= 0 and plan.tip_target is not None:
             target_set["tip_method"] = None
+            if lead.get("tip_received"):
+                target_set["tip_received"] = False
         target_set.update({
             "total_amount": total_new,
             "platform_earning": r2(r2(lead.get("platform_earning")) + (total_new - total_old) - (earning_new - earning_old)),
@@ -761,7 +1051,8 @@ class BookingAdminEditService:
             changes.append(_change(lead, "total_amount", "Total", total_old, total_new))
         # money received: the tip handed over with a manager's bill, then the admin's corrections
         cash, online = received_by_method(lead)
-        manager_done = lead.get("completed_by_role") == "manager"
+        # a tip a manager recorded on a captain job (set_tip) is received money too
+        manager_done = lead.get("completed_by_role") == "manager" or bool(lead.get("tip_received"))
         paid_adjust = 0.0
         if manager_done and abs(d_tip) > EPSILON:
             old_bucket = "paid_online" if (lead.get("tip_method") == "online") else "paid_cash"
@@ -854,10 +1145,19 @@ class BookingAdminEditService:
         ))
         credit = r2(result["money"]["wallet_credit"])
         line = f"Edited by admin {who.get('name') or ''} — {payload.reason}".strip() + (f" · ₹{credit:g} back to the wallet" if credit > EPSILON else "")
+        if plan.forced:
+            line += " · status forced by admin (steps skipped)"
         await post("history row", lead, svc._record_history(
             bid, BookingStatus(lead["status"]), actor["id"], line,
             changes=[{k: c[k] for k in ("booking_id", "booking_number", "field", "from", "to") if k in c} for c in result["changes"]][:30],
         ))
+        for sid in plan.released:
+            sib = (plan.written or {}).get(sid)
+            if sib:
+                await post("history row", lead, svc._record_history(
+                    sid, BookingStatus(sib["status"]), actor["id"],
+                    f"Sent back with {booking.get('booking_number')} by admin {who.get('name') or ''} — {payload.reason}".strip(),
+                ))
         await post("admin edit notices", lead, self._tell(booking, lead, plan, result, who))
         for doc in (plan.written or {}).values():
             await svc._broadcast_booking_changed(doc)
@@ -870,7 +1170,15 @@ class BookingAdminEditService:
         number = booking.get("booking_number")
         center = await svc.center_repo.find_by_id(booking["service_center_id"])
         fields = ", ".join(sorted({c["label"] for c in result["changes"]})) or "details"
+        sent_back = bool(plan.revert and plan.revert["release"])
         for manager_id in await svc._manager_recipients(booking.get("service_center_id"), (center or {}).get("manager_id")):
+            if sent_back:
+                await svc.notifications.notify(
+                    manager_id, f"Needs A New Captain — {number}",
+                    f"{who.get('name') or 'An admin'} sent {number} back to {_label(lead.get('status'))}. Its captain was released — assign a new one.",
+                    NotificationType.BOOKING, str(booking["_id"]), send_whatsapp=False, background=True,
+                )
+                continue
             await svc.notifications.notify(
                 manager_id, f"Admin Edited Booking — {number}", f"{who.get('name') or 'An admin'} changed {fields} on {number}.",
                 NotificationType.BOOKING, str(booking["_id"]), send_whatsapp=False, background=True,
@@ -905,16 +1213,34 @@ class BookingAdminEditService:
             await svc.notifications.notify(
                 lead["customer_id"], "Booking Updated", line, NotificationType.BOOKING, str(booking["_id"]), send_whatsapp=False, background=True,
             )
+        if plan.washer and plan.washer["changing"]:
+            if plan.washer["old_id"]:
+                await svc.notifications.notify(
+                    plan.washer["old_id"], "Job Changed", f"{number} is no longer credited to you — an admin changed who did it.",
+                    NotificationType.BOOKING, str(booking["_id"]), send_whatsapp=False, background=True,
+                )
+            if plan.washer["new_id"]:
+                await svc.notifications.notify(
+                    plan.washer["new_id"], "Job Credited To You", f"{number} was credited to you by an admin.",
+                    NotificationType.BOOKING, str(booking["_id"]), send_whatsapp=False, background=True,
+                )
         old_captain = booking.get("captain_id")
         if old_captain and old_captain != lead.get("captain_id"):
             await svc.notifications.notify(
                 old_captain, "Job Changed", f"{number} is no longer yours — an admin changed it.", NotificationType.BOOKING,
                 str(booking["_id"]), send_whatsapp=False, background=True,
             )
-        if lead.get("captain_id") and lead.get("captain_id") != old_captain:
+        if plan.revert and not plan.revert["release"] and lead.get("captain_id") and lead.get("captain_id") == old_captain:
             await svc.notifications.notify(
-                lead["captain_id"], "New Job", f"{number} was assigned to you by an admin.", NotificationType.BOOKING,
-                str(booking["_id"]), send_whatsapp=False, background=True,
+                old_captain, "Job Sent Back", f"{number} was moved back to {_label(lead.get('status'))} by an admin — start it again from the beginning.",
+                NotificationType.BOOKING, str(booking["_id"]), send_whatsapp=False, background=True,
+            )
+        if lead.get("captain_id") and lead.get("captain_id") != old_captain:
+            done = lead.get("status") == BookingStatus.COMPLETED.value
+            await svc.notifications.notify(
+                lead["captain_id"], "Job Credited To You" if done else "New Job",
+                f"{number} was credited to you by an admin — it now shows in your completed jobs and earnings." if done else f"{number} was assigned to you by an admin.",
+                NotificationType.BOOKING, str(booking["_id"]), send_whatsapp=False, background=True,
             )
 
     # ------------------------------------------------------------------
@@ -948,6 +1274,12 @@ class _Plan:
         self.move: dict | None = None
         self.captain: dict | None = None
         self.status: str | None = None
+        self.revert: dict | None = None
+        self.forced = False
+        self.captain_moves: list[dict] = []
+        self.washer: dict | None = None
+        self.pushes: dict[str, dict] = {}
+        self.released: list[str] = []
         self.cancel = False
         self.completed_at = None
         self.md_target: int | None = None
@@ -967,6 +1299,9 @@ class _Plan:
     def reset(self) -> None:
         """A retried transaction starts clean (the plan itself is read-only)."""
         self.payment_rows = []
+        self.pushes = {}
+        self.released = []
+        self.captain_moves = []
         self.money_result = None
         self.after_doc = None
         self.written = None

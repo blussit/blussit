@@ -9,6 +9,17 @@ export interface Faq {
   answer: string;
 }
 
+/** The one cancellation sentence, worded like /cancellation-policy (free up to 4 hours before the slot, then ₹50–100). */
+export const CANCEL_ANSWER =
+  "Yes. You can change the date or time from your account until the captain is on the way. Cancelling is free up to 4 hours before your slot. After that, a small amount is deducted (₹50 to ₹100) — see our Cancellation Policy.";
+
+/** FAQs edited in the admin (or seeded long ago) can carry an older cancellation rule; the policy page is the
+ *  source of truth, so any cancellation question always shows the policy's wording — in the visible answer
+ *  and in the FAQPage JSON-LD, which read the same list. */
+export function withPolicyAnswers<T extends { question: string; answer: string }>(faqs: T[]): T[] {
+  return faqs.map((f) => (/cancel/i.test(f.question) ? { ...f, answer: CANCEL_ANSWER } : f));
+}
+
 export const FAQS: Faq[] = [
   {
     id: "how-it-works",
@@ -37,8 +48,7 @@ export const FAQS: Faq[] = [
   {
     id: "cancel",
     question: "Can I Cancel Or Change My Booking?",
-    answer:
-      "Yes. You can change the date or time from your account until the captain is on the way. Cancelling is free up to 4 hours before your slot. After that, a small amount is deducted (₹50 to ₹100) — see our Cancellation Policy.",
+    answer: CANCEL_ANSWER,
   },
   {
     id: "monthly-pass",
@@ -62,6 +72,6 @@ export const FAQS: Faq[] = [
     id: "custom",
     question: "I Have Many Cars Or A Fleet. Can You Help?",
     answer:
-      "Yes. Tap \"Request Custom Plan\", tell us how many vehicles you have and how often you want them washed, and we'll call you back with a price that fits.",
+      "Yes. Build a plan with as many washes as you need, one car at a time. For a housing society, request a Society Plan and we'll call you back with a price that fits.",
   },
 ];

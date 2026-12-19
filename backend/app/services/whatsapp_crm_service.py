@@ -65,12 +65,19 @@ DEFAULT_TAGS = [
 # Meta-approved, so these fall back to the generic template until then.
 EVENT_TEMPLATES = {
     "welcome": "blussit_account_created",
-    "booking_confirmed": "blussit_booking_confirmed_v7",
-    "captain_assigned": "blussit_captain_assigned_v5",
-    "captain_on_the_way": "blussit_captain_on_the_way_v6",
-    # No call site yet (NTF-03): the arrival step should send it with
-    # wa_params=[services, reference, date, slot, vehicle].
-    "captain_arrived": "blussit_captain_arrived_v1",
+    # v8 = v6's text with the "keep water and electricity ready" line moved into the FOOTER (as a body line Meta filed
+    # v7 as INCORRECT_CATEGORY, so v7 is a burned name). Same 7 parameters as v6.
+    "booking_confirmed": "blussit_booking_confirmed_v8",
+    # Captain messages carry the 4-digit service code as the LAST parameter. Always send the full list: the sender
+    # trims it to however many the approved version declares (NotificationService._send_event_template), so an
+    # older version without the code simply uses the first few.
+    "captain_assigned": "blussit_captain_assigned_v6",
+    # v8 is in review at Meta (2026-12-18): until it is approved the v6 fallback carries the event; the moment a sync
+    # sees v8 APPROVED event_template_if_ready prefers it (newest approved version of the mapped name).
+    "captain_on_the_way": "blussit_captain_on_the_way_v8",
+    # Sent from the arrival step (BookingService._notify_captain_arrived) with
+    # wa_params=[services, reference, date, slot, vehicle, service code].
+    "captain_arrived": "blussit_captain_arrived_v3",
     "service_started": "blussit_service_started_v5",
     "service_completed": "blussit_service_completed_v5",
     "review_request": "blussit_review_request",
@@ -79,7 +86,7 @@ EVENT_TEMPLATES = {
     "payment_confirmation": "blussit_payment_confirmation_v4",
     "booking_cancelled": "blussit_booking_cancelled_v4",
     "payment_pending": "blussit_payment_pending_v4",
-    "captain_released": "blussit_captain_released_v5",
+    "captain_released": "blussit_captain_released_v6",
     # Staff alert (to the center's managers) — v2 has an "Open Bookings"
     # button; v1 (no button) keeps working until v2 is approved.
     "manager_new_booking": "blussit_manager_new_booking_v2",
@@ -133,9 +140,13 @@ EVENT_TEMPLATES = {
 # order (booking_cancelled_v5's wallet line must never land in v4's
 # "vehicle" slot, so it has none).
 EVENT_TEMPLATE_FALLBACKS: dict[str, tuple[str, ...]] = {
-    # v7 adds "keep water and electricity ready" to v6 (same parameters); until Meta approves it v6 keeps going out,
-    # and v5 (no code / total) behind that.
+    # v8 = v6 + the water/electricity footer (same parameters); v6 behind it, and v5 (no code / total) behind that.
     "booking_confirmed": ("blussit_booking_confirmed_v6", "blussit_booking_confirmed_v5"),
+    # Newer captain versions add the service code as the last parameter; the older ones are a strict prefix of it.
+    "captain_assigned": ("blussit_captain_assigned_v5",),
+    "captain_on_the_way": ("blussit_captain_on_the_way_v6",),
+    "captain_arrived": ("blussit_captain_arrived_v1",),
+    "captain_released": ("blussit_captain_released_v5",),
     "manager_new_booking": ("blussit_manager_new_booking_v1",),
     "manager_new_booking_v2": ("blussit_manager_new_booking_v1",),
     "subscription_expiring": ("blussit_subscription_expiring",),
@@ -904,7 +915,7 @@ class WhatsAppCrmService:
 
     async def create_template(
         self, name: str, category: str, language: str, body: str, button_text: str | None, button_url: str | None,
-        examples: list[str] | None = None,
+        examples: list[str] | None = None, footer: str | None = None,
     ) -> dict:
         """`examples`: one realistic value per {{n}} — Meta reviews the
         template WITH them, and "Sample 1" placeholders get rejected."""
@@ -916,6 +927,8 @@ class WhatsAppCrmService:
             values = [str(e) for e in (examples or [])][:n]
             values += [f"Sample {i + 1}" for i in range(len(values), n)]
             components[0]["example"] = {"body_text": [values]}
+        if footer:
+            components.append({"type": "FOOTER", "text": footer})
         # A URL button with its own {{1}} (e.g. ".../app/bookings/{{1}}")
         # needs its own example too, or Meta rejects the submission — the
         # static ones (no "{{") don't take one at all.
@@ -931,7 +944,7 @@ class WhatsAppCrmService:
         await self.db.whatsapp_templates.update_one(
             {"name": name},
             {"$set": {"name": name, "status": result.get("status", "PENDING"), "category": result.get("category", category),
-                      "language": language or "en_US", "body": body, "param_count": n, "disabled": False,
+                      "language": language or "en_US", "body": body, "footer": footer, "param_count": n, "disabled": False,
                       "has_url_param": has_url_param, "button_url": button_url if button_text else None,
                       "synced_at": datetime.now(timezone.utc)},
              "$setOnInsert": {"created_at": datetime.now(timezone.utc)}},
@@ -1058,6 +1071,7 @@ class WhatsAppCrmService:
                 "submit_name": plan["name"] if plan["action"] == "submit" else None,
                 "category": d["category"],
                 "body": d["body"],
+                "footer": d.get("footer"),
                 "examples": d["examples"],
                 "button_text": d.get("button_text"),
                 "button_url": review_url if d.get("button_url") == GOOGLE_REVIEW_URL_SETTING else d.get("button_url"),
@@ -1199,9 +1213,9 @@ _ORDER_EXAMPLE = ["ORD-00123", "999"]  # order_no, total (no ₹ — the templat
 
 
 def _def(name: str, category: str, body: str, examples: list[str], button_text: str | None = None,
-         button_url: str | None = None, note: str = "") -> dict:
+         button_url: str | None = None, note: str = "", footer: str | None = None) -> dict:
     return {"name": name, "category": category, "body": body, "examples": examples,
-            "button_text": button_text, "button_url": button_url, "note": note}
+            "button_text": button_text, "button_url": button_url, "note": note, "footer": footer}
 
 
 # Marker for a button whose URL is an admin setting, resolved at submit time.
@@ -1214,26 +1228,32 @@ CURRENT_TEMPLATE_DEFS: list[dict] = [
          ["Asha"]),
     # Staff password reset (WHATSAPP_TEMP_PASSWORD_TEMPLATE_NAME): one {{1}}
     # = the temporary password. Reaches staff outside the 24 h chat window.
-    # Staff temp-password template: Meta REJECTED both wordings tried
-    # (blussit_staff_password_v1/_v2 — it treats a password in a UTILITY
-    # message as an authentication message). Not re-submitted; staff resets
-    # use free text inside an open 24 h chat (see send_temp_password_outcome).
+    # Staff temp-password template: Meta REJECTED every UTILITY wording tried
+    # (blussit_staff_password_v1/_v2, onetime_password, staff_otp… — a password or
+    # code in a UTILITY message is an authentication message to Meta). The one
+    # that works is the AUTHENTICATION template `blussit_staff_login_code_v1`
+    # (fixed "{{1}} is your verification code" body + Copy Code button, code ≤ 15
+    # letters/digits — created on Meta directly, so it is not a _def here). Set
+    # WHATSAPP_TEMP_PASSWORD_TEMPLATE_NAME to it; send_temp_password_outcome
+    # sends the button too, and falls back to free text inside an open 24 h chat
+    # for a password that doesn't fit.
     # -- booking lifecycle (button deep-links to the booking) -------------
-    _def("blussit_booking_confirmed_v6", "UTILITY",
+    _def("blussit_booking_confirmed_v8", "UTILITY",
          "✅ Booking confirmed\n🚗 {{1}} ({{2}})\n📅 {{3}} · {{4}}\n🚙 {{5}}\n🔑 Service code: {{6}}\n💰 Total: ₹{{7}}\nCall us for any query.",
-         [*_BOOKING_EXAMPLE, "4821", "799"], "View Booking", BOOKING_LINK),
-    _def("blussit_booking_confirmed_v7", "UTILITY",
-         "✅ Booking confirmed\n🚗 {{1}} ({{2}})\n📅 {{3}} · {{4}}\n🚙 {{5}}\n🔑 Service code: {{6}}\n💰 Total: ₹{{7}}\n💧 Please keep water and electricity ready for the wash.\nCall us for any query.",
-         [*_BOOKING_EXAMPLE, "4821", "799"], "View Booking", BOOKING_LINK),
-    _def("blussit_captain_assigned_v5", "UTILITY",
-         "🧑‍🔧 Captain assigned\n👤 {{1}}\n🚗 {{2}} ({{3}})\n📅 {{4}} · {{5}}\n🚙 {{6}}\nCall us for any query.",
-         ["Ravi", *_BOOKING_EXAMPLE], "View Booking", BOOKING_LINK),
-    _def("blussit_captain_on_the_way_v6", "UTILITY",
-         "🚗 Your captain is on the way\n🚗 {{1}} ({{2}})\n📅 {{3}} · {{4}}\n🚙 {{5}}\nCall us for any query.",
-         _BOOKING_EXAMPLE, "Track Booking", BOOKING_LINK),
-    _def("blussit_captain_arrived_v1", "UTILITY",
-         "📍 Your captain has arrived\n🚗 {{1}} ({{2}})\n📅 {{3}} · {{4}}\n🚙 {{5}}\nCall us for any query.",
-         _BOOKING_EXAMPLE, "View Booking", BOOKING_LINK),
+         [*_BOOKING_EXAMPLE, "4821", "799"], "View Booking", BOOKING_LINK,
+         footer="Please keep water and electricity ready."),
+    _def("blussit_captain_assigned_v6", "UTILITY",
+         "🧑‍🔧 Captain assigned\n👤 {{1}}\n🚗 {{2}} ({{3}})\n📅 {{4}} · {{5}}\n🚙 {{6}}\n🔑 Service code: {{7}}\nCall us for any query.",
+         ["Ravi", *_BOOKING_EXAMPLE, "4821"], "View Booking", BOOKING_LINK),
+    # The code goes in a SENTENCE, not a bare "Service code: ####" line: Meta read the bare line as OTP-style content
+    # and rejected on_the_way_v7 and arrived_v2 as INCORRECT_CATEGORY.
+    _def("blussit_captain_on_the_way_v8", "UTILITY",
+         "🚗 Your captain is on the way\n🚗 {{1}} ({{2}})\n📅 {{3}} · {{4}}\n🚙 {{5}}\nYour service code for this booking is {{6}}.\nCall us for any query.",
+         [*_BOOKING_EXAMPLE, "4821"], "Track Booking", BOOKING_LINK),
+    _def("blussit_captain_arrived_v3", "UTILITY",
+         "📍 Your captain has arrived\n🚗 {{1}} ({{2}})\n📅 {{3}} · {{4}}\n🚙 {{5}}\nYour service code for this booking is {{6}}.\nCall us for any query.",
+         [*_BOOKING_EXAMPLE, "4821"], "View Booking", BOOKING_LINK,
+         "v4 (code inside the booking line) is also at Meta; the newest approved version of this name is what goes out"),
     _def("blussit_service_started_v5", "UTILITY",
          "🧽 Service started\n🚗 {{1}} ({{2}})\n📅 {{3}} · {{4}}\n🚙 {{5}}\nCall us for any query.",
          _BOOKING_EXAMPLE, "Track Booking", BOOKING_LINK),
@@ -1256,8 +1276,8 @@ CURRENT_TEMPLATE_DEFS: list[dict] = [
          "❌ Booking Cancelled\n🚗 {{1}} ({{2}})\n📅 {{3}} · {{4}}\n💳 {{5}}\nCall us for any query.",
          [*_BOOKING_EXAMPLE[:4], "Cancelled by you. ₹299 added to your wallet."], "View Booking", BOOKING_LINK,
          "{{5}} = who cancelled + the wallet line"),
-    _def("blussit_captain_released_v5", "UTILITY",
-         "🧑‍🔧 Captain unavailable\n🚗 {{1}} ({{2}})\n📅 {{3}} · {{4}}\n🚙 {{5}}\nA replacement captain will be assigned.\nCall us for any query.",
+    _def("blussit_captain_released_v6", "UTILITY",
+         "🧑‍🔧 Captain unavailable\n🚗 {{1}} ({{2}})\n📅 {{3}} · {{4}}\n🚙 {{5}}\nA replacement captain will be assigned.",
          _BOOKING_EXAMPLE, "View Booking", BOOKING_LINK),
     # -- money -----------------------------------------------------------
     _def("blussit_payment_confirmation_v4", "UTILITY",
@@ -1364,6 +1384,12 @@ SUPERSEDED_TEMPLATE_NAMES = (
     "blussit_payment_pending",
     "blussit_captain_released",
     "blussit_manager_new_booking_v1",
+    # Burned at Meta: submitted and REJECTED (INCORRECT_CATEGORY) — a rejected name can't be reused. v7 had the
+    # water/electricity line in the body (v8 moves it to the footer); the code-line captain versions used a bare
+    # "Service code: ####" line (the sentence form in on_the_way_v8 / arrived_v3 passes).
+    "blussit_booking_confirmed_v7",
+    "blussit_captain_on_the_way_v7",
+    "blussit_captain_arrived_v2",
 )
 
 _VERSION = re.compile(r"^(?P<base>.+?)_v(?P<n>\d+)$")
@@ -1441,6 +1467,7 @@ async def submit_template_def(db: AsyncIOMotorDatabase, d: dict) -> dict:
     try:
         result = await WhatsAppCrmService(db).create_template(
             plan["name"], d["category"], "en_US", d["body"], d.get("button_text"), button_url, examples=d["examples"],
+            footer=d.get("footer"),
         )
     except BadRequestException as exc:
         return {"name": plan["name"], "status": "ERROR", "note": exc.message}

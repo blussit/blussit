@@ -225,7 +225,7 @@ export function ContactUsModal({
           <motion.button
             type="button"
             aria-label="Close contact form"
-            className="fixed inset-0 cursor-default bg-[#0E1A33]/45 backdrop-blur-[4px]"
+            className="fixed inset-0 cursor-default bg-[#0E1A33]/55"
             initial={{ opacity: 0 }}
             animate={{ opacity: 1 }}
             exit={{ opacity: 0 }}

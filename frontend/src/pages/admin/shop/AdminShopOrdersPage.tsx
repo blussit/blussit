@@ -7,9 +7,10 @@ import { Badge, Button, DataTable, Input, Modal, Select } from "../../../compone
 import { SegmentedTabs } from "../../../components/ui/SegmentedTabs";
 import { getErrorMessage } from "../../../lib/api-client";
 import { useConfirm } from "../../../context/ConfirmContext";
+import { useAuth } from "../../../context/AuthContext";
 import { useToast } from "../../../context/ToastContext";
 import { Thumb } from "../../../components/admin/shop/Thumb";
-import { saveBlob } from "../../../api/shop";
+import { saveBlob, shopApi } from "../../../api/shop";
 import { asUtcInstant } from "../../../lib/date";
 import { printPackingSlip } from "./packingSlip";
 import { shopAdminApi, type OrderStatus, type ShopOrder } from "../../../api/shopAdmin";
@@ -80,6 +81,7 @@ function HelpItem({ orderId, h, onDone }: { orderId: string; h: OrderHelp; onDon
 function Detail({ id, onClose }: { id: string; onClose: () => void }) {
   const qc = useQueryClient();
   const confirm = useConfirm();
+  const { user } = useAuth();
   const { data: o } = useQuery({ queryKey: ["shop-order", id], queryFn: () => shopAdminApi.order(id), refetchInterval: (q) => (["queued", "booking"].includes(q.state.data?.courier_booking?.state ?? "") ? 8000 : false) });
   const [err, setErr] = useState("");
   const [note, setNote] = useState("");
@@ -98,7 +100,11 @@ function Detail({ id, onClose }: { id: string; onClose: () => void }) {
   const move = useMutation({ mutationFn: (status: string) => shopAdminApi.setOrderStatus(id, { status, note: note.trim(), restock: status === "returned" ? restock : false }), onSuccess: () => { setNote(""); done(); }, onError: (e) => setErr(getErrorMessage(e)) });
   const moveToShipped = (v: ShipmentValues) => shopAdminApi.setOrderStatus(id, { status: "shipped", note: v.note, courier: v.courier, tracking_no: v.tracking_no, tracking_url: v.tracking_url, ...(v.expected_delivery ? { expected_delivery: v.expected_delivery } : {}) }).then(() => { setShip(null); setNote(""); done(); });
   const saveShipment = (v: ShipmentValues) => shopAdminApi.setShipment(id, { courier: v.courier, tracking_no: v.tracking_no, tracking_url: v.tracking_url, expected_delivery: v.expected_delivery || null }).then(() => { setShip(null); done(); });
-  const cancel = useMutation({ mutationFn: (reason: string) => shopAdminApi.cancelOrder(id, reason), onSuccess: done, onError: (e) => setErr(getErrorMessage(e)) });
+  const [feeOpen, setFeeOpen] = useState<null | { reason: string }>(null);
+  const [fee, setFee] = useState("");
+  const { data: shopCfg } = useQuery({ queryKey: ["shop-settings"], queryFn: shopApi.settings, staleTime: 5 * 60_000 });
+  const cancel = useMutation({ mutationFn: (v: { reason: string; fee?: number }) => shopAdminApi.cancelOrder(id, v.reason, v.fee), onSuccess: () => { setFeeOpen(null); setFee(""); done(); }, onError: (e) => setErr(getErrorMessage(e)) });
+  const returnStock = useMutation({ mutationFn: () => shopAdminApi.returnStock(id), onSuccess: done, onError: (e) => setErr(getErrorMessage(e)) });
   const refund = useMutation({ mutationFn: () => shopAdminApi.refundOrder(id), onSuccess: done, onError: (e) => setErr(getErrorMessage(e)) });
   return (
     <Modal open onClose={onClose} title={o ? `Order ${o.order_no}` : "Order"} maxWidth="max-w-2xl">
@@ -114,6 +120,7 @@ function Detail({ id, onClose }: { id: string; onClose: () => void }) {
             </span>
           </div>
           {o.needs_attention && !(o.courier_booking?.state === "failed" && o.needs_attention.startsWith("Courier booking failed")) && <p className="flex items-start gap-2 rounded-lg bg-amber-50 px-3 py-2 text-sm text-amber-800"><AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />{o.needs_attention}</p>}
+          {o.needs_rto && <p className="flex items-start gap-2 rounded-lg bg-amber-50 px-3 py-2 text-sm text-amber-800"><AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />Return To Origin Needed — the parcel is already with the courier. When it is back, use Return Stock.</p>}
           {!!o.help?.length && (
             <section>
               <h3 className="mb-2 flex items-center gap-1.5 text-sm font-bold"><LifeBuoy className="h-4 w-4" />Help Requests{(o.help_open ?? 0) > 0 && <Badge tone="warning">{`${o.help_open} Open`}</Badge>}</h3>
@@ -188,23 +195,54 @@ function Detail({ id, onClose }: { id: string; onClose: () => void }) {
             </ol>
           </section>
           {err && <p className="rounded-lg bg-red-50 px-3 py-2 text-sm text-[var(--color-error)]" role="alert">{err}</p>}
-          {(NEXT[o.status] || ["pending_payment", "confirmed", "packed"].includes(o.status) || (["returned", "cancelled"].includes(o.status) && o.payment.status === "paid")) && (
+          {(NEXT[o.status] || ["pending_payment", "confirmed", "packed"].includes(o.status) || o.stock_pending_return || (["returned", "cancelled"].includes(o.status) && o.payment.status === "paid")) && (
             <section className="space-y-3 border-t border-[#E4E9F1] pt-4">
               {(o.status === "shipped" || o.status === "delivered") && (
                 <label className="flex cursor-pointer items-center gap-2 text-sm"><input type="checkbox" checked={restock} onChange={(e) => setRestock(e.target.checked)} /> If returned, put the units back into stock</label>
               )}
-              {NEXT[o.status] && <Input aria-label="Note" placeholder="Note (optional): courier, tracking number, reason" value={note} onChange={(e) => setNote(e.target.value)} maxLength={300} />}
+              {NEXT[o.status] && <Input aria-label="Note" placeholder="Note: courier, tracking number — or the reason when cancelling a packed or shipped order" value={note} onChange={(e) => setNote(e.target.value)} maxLength={300} />}
               <div className="flex flex-wrap gap-2">
                 {(NEXT[o.status] ?? []).map((n) => <Button key={n.status} size="sm" variant={n.status === "returned" ? "outline" : "primary"} isLoading={move.isPending && move.variables === n.status} onClick={() => (n.status === "shipped" ? setShip("ship") : move.mutate(n.status))}>{n.label}</Button>)}
-                {["pending_payment", "confirmed", "packed"].includes(o.status) && (
-                  <Button size="sm" variant="danger" onClick={async () => (await confirm({ title: "Cancel this order?", message: o.payment.status === "paid" ? "The stock goes back and the customer is refunded the full amount." : "The stock goes back.", confirmLabel: "Cancel Order", tone: "danger" })) && cancel.mutate("Cancelled by Blussit")}>Cancel Order</Button>
+                {(["pending_payment", "confirmed", "packed"].includes(o.status) || (o.status === "shipped" && user?.role === "admin")) && (
+                  <Button size="sm" variant="danger" onClick={async () => {
+                    const late = o.status === "packed" || o.status === "shipped";
+                    if (late && note.trim().length < 3) { setErr("Type the reason for cancelling in the note box first."); return; }
+                    const reason = late ? note.trim() : "Cancelled by Blussit";
+                    if (o.payment.method === "online" && o.payment.status === "paid" && user?.role === "admin") { setFee(""); setErr(""); setFeeOpen({ reason }); return; }
+                    const ok = await confirm({ title: "Cancel this order?", message: o.status === "shipped" ? "The parcel is already on the road. Stock only goes back once you press Return Stock after it is back." : o.payment.status === "paid" ? "The stock goes back and the customer is refunded the full amount." : "The stock goes back.", confirmLabel: "Cancel Order", tone: "danger" });
+                    if (ok) cancel.mutate({ reason });
+                  }}>Cancel Order</Button>
                 )}
+                {o.stock_pending_return && <Button size="sm" variant="outline" isLoading={returnStock.isPending} onClick={async () => (await confirm({ title: "Parcel is back?", message: "The items go back into stock. This can only be done once.", confirmLabel: "Return Stock" })) && returnStock.mutate()}>Return Stock</Button>}
                 {["returned", "cancelled"].includes(o.status) && o.payment.status === "paid" && <Button size="sm" isLoading={refund.isPending} onClick={async () => (await confirm({ title: `Refund ${INR(o.total)}?`, message: "The full amount goes back to the customer's payment method.", confirmLabel: "Refund" })) && refund.mutate()}>Refund {INR(o.total)}</Button>}
               </div>
             </section>
           )}
         </div>
       )}
+      {feeOpen && o && (() => {
+        const paid = Math.round(o.total);
+        const n = fee.trim() === "" ? 0 : Number(fee);
+        const bad = !Number.isInteger(n) || n < 0 || n > paid;
+        const standard = Math.min(Math.round(shopCfg?.cancel_fee ?? 100), paid);
+        return (
+          <Modal open onClose={() => setFeeOpen(null)} title="Cancel And Refund" maxWidth="max-w-md">
+            <div className="space-y-4">
+              <p className="text-sm text-[var(--color-text-secondary)]">The customer paid {INR(paid)} online. Choose what Blussit keeps; the rest goes back to their payment method.{o.status === "shipped" ? " The parcel is on the road: stock returns only when you press Return Stock." : ""}</p>
+              <Input label="Cancellation Fee (₹)" inputMode="numeric" placeholder="0" value={fee} onChange={(e) => setFee(e.target.value.replace(/[^\d]/g, ""))} error={bad ? `Enter 0 to ${paid}` : undefined} />
+              <div className="flex flex-wrap items-center gap-2">
+                <Button size="sm" variant="outline" onClick={() => setFee(String(standard))}>Apply Standard {INR(standard)}</Button>
+                <Button size="sm" variant="outline" onClick={() => setFee("")}>No Fee</Button>
+              </div>
+              <p className="rounded-lg bg-[#F7FAFF] px-3 py-2 text-sm font-semibold text-[#0E1A33]">{bad ? "—" : `Refund ${INR(paid - n)} · Blussit Keeps ${INR(n)}`}</p>
+              <div className="flex justify-end gap-2">
+                <Button variant="outline" onClick={() => setFeeOpen(null)}>Keep Order</Button>
+                <Button variant="danger" disabled={bad} isLoading={cancel.isPending} onClick={() => cancel.mutate({ reason: feeOpen.reason, fee: n })}>Cancel Order</Button>
+              </div>
+            </div>
+          </Modal>
+        );
+      })()}
       {o && ship && <ShipmentDialog mode={ship} initial={o.shipment} initialNote={note} onSubmit={ship === "ship" ? moveToShipped : saveShipment} onClose={() => setShip(null)} />}
     </Modal>
   );

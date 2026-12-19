@@ -28,6 +28,11 @@ export interface PlanBuildWhere {
 export interface PlanBuildQuoteBody extends PlanBuildWhere {
   vehicle_type_id: string;
   items: PlanBuildItem[];
+  /** The visitor's chosen city — prices the quote until an address decides the center. */
+  city?: string;
+  /** Staff only: an extra discount on top of the city's tier % — a percent off what the tier left and/or rupees off. */
+  extra_discount_percent?: number;
+  extra_discount_amount?: number;
 }
 
 export interface PlanBuildLine {
@@ -40,16 +45,26 @@ export interface PlanBuildLine {
 }
 
 export interface PlanBuildQuote {
-  service_center_id: string;
+  /** null while the visitor is priced by city only (no address yet). */
+  service_center_id: string | null;
   center_name?: string | null;
+  /** "" = primary prices (no served city chosen). */
   city: string;
+  /** The discount tiers of this city. */
+  tiers: PlanTier[];
   vehicle_type_id: string;
   vehicle_type_name?: string | null;
   lines: PlanBuildLine[];
   total_washes: number;
   discount_percent: number;
   subtotal: number;
+  /** Everything taken off: the city tier + staff's extra. */
   discount_amount: number;
+  tier_discount_amount: number;
+  extra_discount_percent: number;
+  extra_discount_percent_amount: number;
+  extra_discount_amount: number;
+  extra_discount_total: number;
   total: number;
   per_wash_effective: number;
   next_tier: { min_washes: number; percent: number; more_washes: number } | null;
@@ -90,16 +105,26 @@ export interface PlanBuildStaffResult {
 
 export interface PlanBuildSettings {
   plan_discount_tiers: PlanTier[];
+  /** A city's OWN tiers, keyed by lowercase city; a city missing here follows the default. */
+  plan_discount_tiers_by_city: Record<string, PlanTier[]>;
   fixed_plans_open: boolean;
 }
 
+export interface PlanBuildSettingsChange {
+  plan_discount_tiers?: PlanTier[];
+  /** {city: tiers} sets a city's own tiers, {city: null} puts it back on the default. */
+  plan_discount_tiers_by_city?: Record<string, PlanTier[] | null>;
+  fixed_plans_open?: boolean;
+}
+
 export const planBuilderApi = {
-  config: () => apiClient.get<ApiSuccess<PlanBuildConfig>>("/plans/build/config").then((r) => r.data.data),
+  config: (city?: string) => apiClient.get<ApiSuccess<PlanBuildConfig>>("/plans/build/config", { params: { city: city || undefined } }).then((r) => r.data.data),
   quote: (body: PlanBuildQuoteBody) => apiClient.post<ApiSuccess<PlanBuildQuote>>("/plans/build/quote", body).then((r) => r.data.data),
   create: (body: PlanBuildCreateBody) => apiClient.post<ApiSuccess<PlanBuildCheckout>>("/plans/build", body).then((r) => r.data.data),
   staff: (body: PlanBuildStaffBody) => apiClient.post<ApiSuccess<PlanBuildStaffResult>>("/plans/build/staff", body).then((r) => r.data.data),
   settings: () => apiClient.get<ApiSuccess<PlanBuildSettings>>("/plans/build/settings").then((r) => r.data.data),
-  saveSettings: (body: Partial<PlanBuildSettings>) => apiClient.put<ApiSuccess<PlanBuildSettings>>("/plans/build/settings", body).then((r) => r.data.data),
+  saveSettings: (body: PlanBuildSettingsChange) => apiClient.put<ApiSuccess<PlanBuildSettings>>("/plans/build/settings", body).then((r) => r.data.data),
 };
 
 export const PLAN_BUILD_CONFIG_KEY = ["plan-build-config"] as const;
+export const PLAN_BUILD_SETTINGS_KEY = ["plan-build-settings"] as const;

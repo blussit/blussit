@@ -151,13 +151,13 @@ export function PublicNavbar({ overlay = false }: { overlay?: boolean }) {
       id="top"
       className={`
         ${overlay ? "fixed inset-x-0 top-0" : "sticky top-0"} z-50
-        transition-all duration-500
+        transition-[background-color,box-shadow,border-color] duration-300
         ${
           scrolled
-            ? "bg-white/90 backdrop-blur-xl shadow-[0_8px_30px_rgba(15,30,60,0.08)] border-b border-[#E4E9F1] py-2.5 lg:py-3"
+            ? "bg-white/97 shadow-[0_8px_30px_rgba(15,30,60,0.08)] border-b border-[#E4E9F1] py-2.5 lg:py-3"
             : overlay
               ? "bg-transparent border-b border-transparent py-2.5 lg:py-3.5"
-              : "bg-white/95 backdrop-blur-md border-b border-black/5 py-2.5 lg:py-3.5"
+              : "bg-white border-b border-black/5 py-2.5 lg:py-3.5"
         }
       `}
     >
@@ -257,8 +257,8 @@ export function PublicNavbar({ overlay = false }: { overlay?: boolean }) {
                 {authLabel}
               </button>
 
-              <a
-                href={bookHref}
+              <Link
+                to={bookHref}
                 className="group inline-flex cursor-pointer items-center gap-2 rounded-xl btn-gold px-5 py-2.5 text-sm font-bold text-[#0E1A33] shadow-sm transition-all duration-200 hover:-translate-y-0.5"
               >
                 Book A Wash
@@ -270,7 +270,7 @@ export function PublicNavbar({ overlay = false }: { overlay?: boolean }) {
                     group-hover:translate-x-0.5
                   "
                 />
-              </a>
+              </Link>
             </>
           )}
         </div>
@@ -299,7 +299,6 @@ export function PublicNavbar({ overlay = false }: { overlay?: boolean }) {
         rounded-2xl
         border border-[#D9E8FF]/70
         bg-white
-        backdrop-blur-xl
         shadow-[0_20px_50px_rgba(49,45,38,0.14)]
         p-3
       "
@@ -385,8 +384,8 @@ export function PublicNavbar({ overlay = false }: { overlay?: boolean }) {
                 {authLabel}
               </button>
 
-              <a
-                href={bookHref}
+              <Link
+                to={bookHref}
                 onClick={() => setOpen(false)}
                 className="
                   flex
@@ -409,7 +408,7 @@ export function PublicNavbar({ overlay = false }: { overlay?: boolean }) {
               >
                 Book A Wash
                 <ArrowRight className="h-4 w-4" />
-              </a>
+              </Link>
             </>
           )}
         </div>

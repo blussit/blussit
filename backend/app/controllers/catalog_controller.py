@@ -11,6 +11,7 @@ from app.schemas.catalog_schema import (
     IncludeItemCreateRequest,
     IncludeItemUpdateRequest,
     ServiceCreateRequest,
+    ServiceReorderRequest,
     ServiceUpdateRequest,
 )
 from app.core.exceptions import NotFoundException
@@ -69,6 +70,11 @@ class ServiceController:
         result = await self.service.create(payload)
         await self.audit.log_action(current_user.id, current_user.role, "CREATE_SERVICE", "services", result["id"])
         return success(result, "Service created successfully")
+
+    async def reorder(self, current_user: CurrentUser, payload: ServiceReorderRequest):
+        ids = await self.service.reorder(payload.ids)
+        await self.audit.log_action(current_user.id, current_user.role, "REORDER_SERVICES", "services", ids[0], {"order": ids})
+        return success({"ids": ids}, "Order saved")
 
     async def update(self, current_user: CurrentUser, service_id: str, payload: ServiceUpdateRequest):
         before = await self.service.repo.find_by_id(service_id)

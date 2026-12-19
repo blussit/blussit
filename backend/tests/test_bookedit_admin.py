@@ -392,17 +392,16 @@ async def test_visit_level_fields_apply_to_every_car_money_to_the_one(db):
     assert (await h.seat(db, s["center_id"], s["when"], s["keys"][0]))["booked_count"] == 0
 
 
-async def test_captain_on_the_way_cannot_be_swapped_or_moved_without_override(db):
+async def test_captain_on_the_way_can_be_swapped_by_the_admin_but_not_the_time_moved(db):
+    """Since 2026-12-18 the admin can change the captain at ANY status without an override;
+    the time of a job the captain is already on still can't move."""
     s = await fb.rig(db)
     b = await fb.book(db, s["cu"], s["when"], s["keys"][0])
     await fb.assign(db, b["id"], s)
     await db.bookings.update_one({"_id": ObjectId(b["id"])}, {"$set": {"status": "captain_on_the_way"}})
     other = await h.captain(db, s["center_id"], wallet=500.0)
     with pytest.raises(Exception) as exc:
-        await edit(db, b["id"], captain_id=other["id"])
-    assert "Override" in str(exc.value)
-    with pytest.raises(Exception) as exc:
         await edit(db, b["id"], scheduled_date=s["when"], scheduled_slot=s["keys"][1])
     assert "on the way" in str(exc.value)
-    await edit(db, b["id"], captain_id=other["id"], force_status=True)
+    await edit(db, b["id"], captain_id=other["id"])
     assert (await fb.doc(db, b["id"]))["captain_id"] == other["id"]

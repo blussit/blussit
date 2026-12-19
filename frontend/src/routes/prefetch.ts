@@ -9,6 +9,7 @@
  */
 import type { QueryClient } from "@tanstack/react-query";
 import { bookingPolicyApi, catalogApi, vehicleTypeApi } from "../api/catalog";
+import { preloadVehicleImages } from "../lib/bookingImages";
 
 export const loadBookPage = () => import("../pages/public/BookPage");
 export const loadLoginPage = () => import("../pages/auth/LoginPage");
@@ -23,8 +24,11 @@ export function prefetchBooking(queryClient: QueryClient): void {
   warmed = true;
   const run = () => {
     void loadBookPage();
-    void queryClient.prefetchQuery({ queryKey: ["vehicle-types"], queryFn: () => vehicleTypeApi.list() });
-    void queryClient.prefetchQuery({ queryKey: ["public-services"], queryFn: () => catalogApi.services({ page_size: 100 }) });
+    // The four car-type pictures (~70 KB in all) are in the cache before the picker ever opens.
+    preloadVehicleImages();
+    // Kept fresh for 5 minutes, matching the booking page's own queries, so opening /book never refetches them.
+    void queryClient.prefetchQuery({ queryKey: ["vehicle-types"], queryFn: () => vehicleTypeApi.list(), staleTime: 5 * 60 * 1000 });
+    void queryClient.prefetchQuery({ queryKey: ["public-services"], queryFn: () => catalogApi.services({ page_size: 100 }), staleTime: 5 * 60 * 1000 });
     void queryClient.prefetchQuery({ queryKey: ["booking-policy"], queryFn: bookingPolicyApi.get, staleTime: 5 * 60 * 1000 });
   };
   const idle = (window as Window & { requestIdleCallback?: (cb: () => void, o?: { timeout: number }) => number }).requestIdleCallback;

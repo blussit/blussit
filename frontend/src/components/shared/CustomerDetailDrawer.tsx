@@ -1,3 +1,4 @@
+import { PlanDiscountLine } from "./PlanDiscountLine";
 import { useId, useState } from "react";
 import { createPortal } from "react-dom";
 import { useQuery } from "@tanstack/react-query";
@@ -53,7 +54,7 @@ export function CustomerDetailDrawer({ customerId, onClose }: { customerId: stri
 
   return createPortal(
     <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4" role="dialog" aria-modal="true">
-      <div className="absolute inset-0 bg-gray-900/40 backdrop-blur-[2px]" onClick={onClose} />
+      <div className="absolute inset-0 bg-gray-900/45" onClick={onClose} />
       <div className="relative z-10 max-h-[88dvh] w-full max-w-3xl overflow-y-auto rounded-2xl border border-[#F3E5B5] bg-white p-4 shadow-[0_24px_60px_-16px_rgba(0,0,0,0.28)] sm:p-6">
         {isError ? (
           <div className="space-y-3 py-6 text-center">
@@ -158,6 +159,17 @@ export function CustomerDetailDrawer({ customerId, onClose }: { customerId: stri
                             {s.remaining_service_count}/{s.total_service_count} washes left
                             {s.amount_paid != null ? ` · ₹${s.amount_paid} paid` : ""}
                           </p>
+                          {isStaff && (
+                            <PlanDiscountLine
+                              list_price={s.purchased_price}
+                              paid={s.amount_paid}
+                              tier_discount={s.tier_discount_share}
+                              extra_discount={s.extra_discount_share}
+                              extra_percent={s.extra_discount_percent}
+                              by_name={s.discount_by_name}
+                              by_role={s.discount_by_role}
+                            />
+                          )}
                           {ext && <p className="text-xs font-semibold text-black" data-testid="pass-extension-line">{ext}</p>}
                           {String(s.effective_status) === "scheduled" && s.start_date && (
                             <p className="text-xs font-semibold text-black">Starts {format(s.start_date)}</p>

@@ -97,6 +97,20 @@ _GREETING_WORDS = {"hi", "hello", "hey", "menu", "start", "namaste"}
 _OPT_OUT_WORDS = {"stop", "unsubscribe", "opt out", "optout", "stop offers", "stop promotions"}
 _OPT_IN_WORDS = {"subscribe", "start offers", "resume offers"}
 
+# Typed at a city step, these are never a city: greetings, service words and
+# question words go back to the city list, never into booking or the menu.
+_CITY_FILLER = {
+    "in", "at", "from", "i", "am", "im", "i'm", "my", "city", "is", "the", "main", "mai", "me", "mein", "mei", "se", "ka", "ki",
+    "ke", "hu", "hoon", "hun", "to", "near", "town", "please", "pls", "sir", "bhai", "mp", "india", "location", "live", "living",
+}
+_NOT_A_CITY = {
+    "hi", "hii", "hiii", "hello", "hey", "namaste", "menu", "start", "back", "wash", "washing", "car", "cars", "bike", "bikes",
+    "book", "booking", "bookings", "price", "prices", "rate", "rates", "cost", "help", "yes", "no", "ok", "okay", "thanks", "thank",
+    "service", "services", "plan", "plans", "offer", "offers", "where", "what", "how", "why", "when", "who", "which", "can", "do",
+    "does", "are", "want", "need", "agent", "human", "support", "clean", "cleaning", "interior", "exterior", "polish", "chahiye",
+    "karna", "karwana", "krwana", "hai", "kitna", "kya", "nahi", "bhi", "pls", "thanks",
+}
+
 # A staff member's own phone messaging the business number (AUTH-05): told
 # once per this many hours that the booking assistant is for customers;
 # every message still lands in the CRM inbox for a human.
@@ -479,7 +493,7 @@ class WhatsAppBotService:
     @staticmethod
     def _extract_input(message: dict) -> tuple[str, object]:
         """Returns (kind, value): ("text", str) | ("reply", row-or-button
-        id) | ("location", (lat, lng)) | ("ignore", "") | ("unsupported", "")."""
+        id) | ("location", (lat, lng, label)) | ("ignore", "") | ("unsupported", "")."""
         mtype = message.get("type")
         if mtype == "text":
             return "text", (message.get("text") or {}).get("body", "").strip()
@@ -489,7 +503,8 @@ class WhatsAppBotService:
             return "reply", reply.get("id", "")
         if mtype == "location":
             loc = message.get("location") or {}
-            return "location", (loc.get("latitude"), loc.get("longitude"))
+            label = " ".join(str(x) for x in (loc.get("name"), loc.get("address")) if x)  # a pin shared "with a place" carries its name/address
+            return "location", (loc.get("latitude"), loc.get("longitude"), " ".join(label.split())[:120])
         if mtype == "button":
             # A template's quick-reply button arrives as its own message type.
             button = message.get("button") or {}
@@ -524,9 +539,18 @@ class WhatsAppBotService:
         if kind == "reply" and str(value).startswith("city:") and convo.get("state") not in ("q_city", "await_city"):
             await self._on_lead_city(wa_id, phone, profile_name, convo, str(value))
             return
-        if convo.get("state") == "await_lead_city":
-            await self._on_lead_city_text(wa_id, phone, profile_name, convo, kind, value)
-            return
+        # Until a served city is confirmed, anything typed (or tapped from a
+        # stale menu) is an answer to "which city?" — never a booking, a menu
+        # request or a free-text intent. Only the global escape words (cancel,
+        # stop, reset, restart, offers on/off) still go through.
+        city_open = convo.get("state") == "await_lead_city" or (
+            bool(convo.get("city_pending")) and not convo.get("city") and convo.get("state") not in ("q_city", "await_city")
+        )
+        if city_open:
+            word = " ".join(str(value).lower().split()) if kind == "text" else ""
+            if not (word in _RESET_WORDS or word in _OPT_OUT_WORDS or word in _OPT_IN_WORDS):
+                await self._on_lead_city_text(wa_id, phone, profile_name, convo, kind, value)
+                return
         if not convo.get("city_asked"):
             # An already-registered phone (booked on the website, never
             # messaged us before) must still be linked to this conversation
@@ -544,68 +568,115 @@ class WhatsAppBotService:
 
         await self._dispatch(wa_id, phone, profile_name, convo, kind, value, message)
 
-    async def _send_lead_city_ask(self, wa_id: str, phone: str) -> None:
+    async def _send_lead_city_ask(self, wa_id: str, phone: str, keep_open: bool = False) -> None:
+        """The city list. keep_open=True also parks the chat on the city step,
+        so typed text keeps being read as a city until one is chosen."""
         served = await served_cities(self.db)
         rows = [{"id": f"city:{c}", "title": _short(c)} for c in served[:9]]
         rows.append({"id": "city:other", "title": "My City Isn't Listed"})
         await self.wa.send_list(phone, "Welcome to Blussit! 👋\nWhich city are you in? 📍", "Choose City", rows)
-        await self.conversations.update_one({"wa_id": wa_id}, {"$set": {"city_asked": True}, "$setOnInsert": {"wa_id": wa_id}}, upsert=True)
+        await self.conversations.update_one({"wa_id": wa_id}, {"$set": {"city_asked": True, "city_pending": True}, "$setOnInsert": {"wa_id": wa_id}}, upsert=True)
+        if keep_open:
+            await self._set_state(wa_id, "await_lead_city", {})
+
+    @staticmethod
+    def _city_candidate(kind: str, value) -> tuple[str, bool]:
+        """What a typed message says about the city: (cleaned name, usable).
+        'in indore city', 'Indore 452001' and 'indore mein' all clean to
+        'indore'. usable=False means it is not a plausible NEW city (a
+        greeting, a service word, a question, digits, a long sentence) — the
+        name is still returned so a served city inside a sentence can match."""
+        if kind != "text":
+            return "", False
+        raw = str(value or "")
+        text = re.sub(r"\b\d{5,6}\b", " ", raw.lower())
+        text = " ".join(re.sub(r"[^\w\s.'&-]", " ", text).split())
+        tokens = [t for t in text.split() if t.strip(".") not in _CITY_FILLER]
+        name = " ".join(tokens)[:60]
+        usable = (
+            bool(tokens) and len(tokens) <= 3 and "?" not in raw and len(raw.split()) <= 6
+            and not any(t in _NOT_A_CITY for t in tokens)
+            and len(name) >= 2 and not any(ch.isdigit() for ch in name) and any(ch.isalpha() for ch in name)
+        )
+        return name, usable
+
+    @staticmethod
+    def _match_served(name: str, served: list[str]) -> str | None:
+        """A served city for the typed name — spacing/case/typos tolerated; a
+        longer phrase also matches on any one word of it."""
+        keys = {city_key(c): c for c in served}
+        key = city_key(name)
+        if key in keys:
+            return keys[key]
+        close = difflib.get_close_matches(key, list(keys), n=1, cutoff=0.8)
+        if close:
+            return keys[close[0]]
+        for token in name.split():
+            if len(token) < 4:
+                continue
+            tkey = city_key(token)
+            if tkey in keys:
+                return keys[tkey]
+            close = difflib.get_close_matches(tkey, list(keys), n=1, cutoff=0.85)
+            if close:
+                return keys[close[0]]
+        return None
+
+    async def _save_city_lead(self, phone: str, name: str | None, city: str) -> None:
+        """One coverage lead per phone, showing the latest city asked for."""
+        digits = "".join(ch for ch in str(phone) if ch.isdigit())[-10:]
+        known = await self.db["coverage_leads"].find_one({"phone": digits, "pincode": "", "is_deleted": {"$ne": True}}, {"city_area": 1})
+        if not known or city_key(known.get("city_area")) != city_key(city):
+            await CoverageLeadService(self.db).capture(name or "WhatsApp customer", digits, "", city, "Asked on WhatsApp")
+
+    async def _send_coming_soon(self, phone: str, city: str) -> None:
+        await self.wa.send_buttons(
+            phone,
+            f"We're not in {_short(city, 40)} yet — but we're coming soon! 🎉 We'll message you the day we launch.",
+            [{"id": "city:change", "title": "Choose Another City"}],
+        )
 
     async def _on_lead_city(self, wa_id: str, phone: str, profile_name: str | None, convo: dict, value: str) -> None:
         typed = value.split(":", 1)[1]
         if typed == "change":
-            if convo.get("state") == "await_lead_city":
-                await self._set_state(wa_id, None, {})
-            await self._send_lead_city_ask(wa_id, phone)
+            await self._send_lead_city_ask(wa_id, phone, keep_open=True)
             return
         if typed == "other":
             await self.wa.send_text(phone, "Which city are you in?")
             await self._set_state(wa_id, "await_lead_city", {})
             return
         served = await served_cities(self.db)
-        match = next((c for c in served if city_key(c) == city_key(typed)), None) or typed
-        await self.conversations.update_one({"wa_id": wa_id}, {"$set": {"city": match, "city_asked": True}}, upsert=True)
+        match = next((c for c in served if city_key(c) == city_key(typed)), None)
+        if not match:  # a stale row for a city that isn't served (any more): read it like typed text
+            await self._on_lead_city_text(wa_id, phone, profile_name, convo, "text", typed)
+            return
+        await self.conversations.update_one({"wa_id": wa_id}, {"$set": {"city": match, "city_asked": True, "city_pending": False}}, upsert=True)
         if convo.get("state") == "await_lead_city":
             await self._set_state(wa_id, None, {})
             convo = {**convo, "state": None, "data": {}}
+        convo = {**convo, "city": match}
         # Picked a real city: carry straight on to booking — a brand-new
         # number is asked its name next, an existing one sees the menu.
         await self._dispatch(wa_id, phone, profile_name, convo, "text", "hi", {"type": "text", "text": {"body": "hi"}})
 
     async def _on_lead_city_text(self, wa_id: str, phone: str, profile_name: str | None, convo: dict, kind: str, value) -> None:
-        """The typed answer to "Which city are you in?" after "My City Isn't
-        Listed": a served city (typos tolerated) carries on as if picked from
-        the list; anything else is saved as a coverage lead for admin."""
-        data = convo.get("data") or {}
-        name = " ".join(re.sub(r"[^\w\s.'&-]", " ", str(value) if kind == "text" else "").split())[:60]
-        if len(name) < 2 or not any(ch.isalpha() for ch in name):
-            if data.get("tries"):
-                await self._set_state(wa_id, None, {})
-                await self._send_lead_city_ask(wa_id, phone)
-            else:
-                await self.wa.send_text(phone, "Please type your city name, like Bhopal.")
-                await self._set_state(wa_id, "await_lead_city", {"tries": 1})
+        """Anything typed while no served city is confirmed: a served city
+        (typos tolerated) carries on as if picked from the list; another
+        plausible city is saved as a coverage lead and answered with the
+        coming-soon message; everything else gets the city list again."""
+        name, usable = self._city_candidate(kind, value)
+        match = self._match_served(name, await served_cities(self.db)) if name else None
+        if match:
+            await self._on_lead_city(wa_id, phone, profile_name, convo, f"city:{match}")
             return
-        served = await served_cities(self.db)
-        keys = {city_key(c): c for c in served}
-        close = difflib.get_close_matches(city_key(name), list(keys), n=1, cutoff=0.8)
-        if close:
-            await self._on_lead_city(wa_id, phone, profile_name, convo, f"city:{keys[close[0]]}")
+        if usable:
+            city = name.title()
+            await self._save_city_lead(phone, profile_name, city)
+            await self.conversations.update_one({"wa_id": wa_id}, {"$set": {"lead_city": city, "city_asked": True, "city_pending": True}}, upsert=True)
+            await self._set_state(wa_id, "await_lead_city", {"coming_soon": True})
+            await self._send_coming_soon(phone, city)
             return
-        digits = "".join(ch for ch in str(phone) if ch.isdigit())[-10:]
-        city = name.title()
-        leads = self.db["coverage_leads"]
-        known = await leads.find_one({"phone": digits, "pincode": "", "is_deleted": {"$ne": True}}, {"city_area": 1})
-        if not known or city_key(known.get("city_area")) != city_key(city):
-            lead_name = profile_name or "WhatsApp customer"
-            await CoverageLeadService(self.db).capture(lead_name, digits, "", city, "Asked on WhatsApp")
-        await self.conversations.update_one({"wa_id": wa_id}, {"$set": {"lead_city": city, "city_asked": True}}, upsert=True)
-        await self._set_state(wa_id, None, {})
-        await self.wa.send_buttons(
-            phone,
-            f"We're not in {_short(city, 40)} yet — but we're coming soon! 🎉 We'll message you the day we launch.",
-            [{"id": "city:change", "title": "Choose Another City"}],
-        )
+        await self._send_lead_city_ask(wa_id, phone, keep_open=True)
 
     async def _dispatch(self, wa_id: str, phone: str, profile_name: str | None, convo: dict, kind: str, value, message: dict) -> None:
         text_lower = " ".join(value.lower().split()) if kind == "text" else ""
@@ -710,7 +781,7 @@ class WhatsAppBotService:
 
         state = convo.get("state")
         data = convo.get("data") or {}
-        self.services.city = await self._city_for(data, customer_id)
+        self.services.city = await self._city_for(data, customer_id, convo.get("city"))
 
         # Stateless payment buttons ("pay:online:<id>" / "pay:cash:<id>") —
         # sent right after a booking confirms, but honored whenever tapped,
@@ -731,6 +802,18 @@ class WhatsAppBotService:
         if kind == "text" and (text_lower in _GREETING_WORDS or intent.is_greeting(str(value))):
             await self._release_draft_hold(convo)
             await self._send_menu(wa_id, phone)
+            return
+
+        # "Change City": a row on the vehicle list, a button on the menu, or the word itself — any time before the
+        # booking is placed, and never while a city question is already open (there it is just the answer).
+        if self._is_change_city(kind, value) and state not in ("q_city", "await_city", "await_lead_city", "q_coupon", "bookings_list", "booking_detail", "resched_date", "resched_slot", "cancel_confirm"):
+            await self._change_city(wa_id, phone, customer_id, state, data)
+            return
+
+        # A location that arrives where no address is expected (a late/live-location update, an early share): never a
+        # strike and never a reason to ask the city again. Before the address step it is kept for that step.
+        if kind == "location" and state not in ("q_address", "await_location", "await_addr_pincode"):
+            await self._on_stray_location(wa_id, phone, state, data, value)
             return
 
         # A photo, voice note, sticker or file: say what the bot can read,
@@ -1415,7 +1498,7 @@ class WhatsAppBotService:
                 await self._send_menu(wa_id, phone)
             elif state in ("q_city", "await_city"):
                 data.pop("city", None)
-                await self._ask_city(wa_id, phone, data, data.get("then") or "type")
+                await self._ask_city(wa_id, phone, data, data.get("then") or "type", force=True)
             elif state == "q_type":
                 await self._start_type_step(wa_id, phone, customer_id, data)
             elif state == "q_service":
@@ -1462,6 +1545,8 @@ class WhatsAppBotService:
         convo = await self.conversations.find_one({"wa_id": wa_id}) or {}
         if convo.get("customer_id") and await self._last_visit(convo["customer_id"]):
             buttons.insert(0, {"id": "menu:again", "title": "🔁 Book Again"})
+        if len(buttons) < 3 and len(await served_cities(self.db)) >= 2:
+            buttons.append({"id": "menu:city", "title": "🔄 Change City"})
         await self.wa.send_buttons(phone, "What would you like to do?", buttons)
         await self._set_state(wa_id, "menu", {})
 
@@ -1780,22 +1865,61 @@ class WhatsAppBotService:
 
     # -- which city: asked first, once washes are offered in more than one --
 
-    async def _city_for(self, data: dict, customer_id: str | None) -> str:
-        """The chat's chosen city; the only served city; else the one saved on the account."""
+    async def _city_for(self, data: dict, customer_id: str | None, convo_city: str | None = None) -> str:
+        """The chat's chosen city; the only served city; the one picked at first contact; else the one saved on the account."""
         if data.get("city"):
             return data["city"]
         served = await served_cities(self.db)
         if len(served) == 1:
             return served[0]
-        user = await self.users.find_by_id(customer_id) if customer_id else None
-        saved = city_key((user or {}).get("preferred_city"))
-        return next((c for c in served if city_key(c) == saved), "")
+        for candidate in (convo_city, await self._saved_city(customer_id)):
+            match = next((c for c in served if candidate and city_key(c) == city_key(candidate)), None)
+            if match:
+                return match
+        return ""
 
-    async def _ask_city(self, wa_id, phone, data, then: str) -> bool:
-        """True = the question went out and the caller stops here. With one served city there is nothing to choose."""
+    async def _saved_city(self, customer_id: str | None) -> str:
+        user = await self.users.find_by_id(customer_id) if customer_id else None
+        return str((user or {}).get("preferred_city") or "")
+
+    async def _known_city(self, wa_id: str, data: dict) -> str:
+        """A SERVED city this chat or customer already confirmed — in the draft, at first contact, or saved on the
+        account. "" only when it is truly unknown: that is the one time the bot asks."""
+        if data.get("city"):
+            return data["city"]
         served = await served_cities(self.db)
-        if data.get("city") or len(served) < 2:
+        convo = await self.conversations.find_one({"wa_id": wa_id}) or {}
+        for candidate in (convo.get("city"), await self._saved_city(convo.get("customer_id"))):
+            match = next((c for c in served if candidate and city_key(c) == city_key(candidate)), None)
+            if match:
+                return match
+        return ""
+
+    async def _tag_city(self, wa_id: str, city: str, customer_id: str | None = None) -> None:
+        """Keep every city tag on this chat and customer in step with the city the booking really is in (inbox badge,
+        CRM filters, the next booking's default)."""
+        if not city:
+            return
+        await self.conversations.update_one(
+            {"wa_id": wa_id}, {"$set": {"city": city, "city_asked": True, "city_pending": False}, "$setOnInsert": {"wa_id": wa_id}}, upsert=True,
+        )
+        if not customer_id:
+            customer_id = ((await self.conversations.find_one({"wa_id": wa_id}, {"customer_id": 1})) or {}).get("customer_id")
+        if customer_id:
+            await self.users.update_by_id(customer_id, {"preferred_city": city})
+
+    async def _ask_city(self, wa_id, phone, data, then: str, force: bool = False) -> bool:
+        """True = the question went out and the caller stops here. With one served city there is nothing to choose, and a
+        city already confirmed (draft, first contact, account) is never asked again — `force` is only for the customer
+        explicitly changing it, or a typed non-answer to the question that is already open."""
+        served = await served_cities(self.db)
+        if len(served) < 2:
             return False
+        if not force:
+            known = await self._known_city(wa_id, data)
+            if known:
+                data["city"] = self.services.city = known
+                return False
         data["then"] = then
         rows = [{"id": f"city:{c}", "title": _short(c)} for c in served[:9]]
         rows.append({"id": "city:other", "title": "My City Isn't Listed"})
@@ -1805,31 +1929,85 @@ class WhatsAppBotService:
 
     async def _on_city(self, wa_id, phone, customer_id, data, kind, value):
         typed = str(value).split(":", 1)[1] if kind == "reply" and str(value).startswith("city:") else str(value)
+        then = data.get("then") or "type"
+        if kind == "reply" and typed == "change":  # "Choose Another City" under the coming-soon message
+            data.pop("city", None)
+            if not await self._ask_city(wa_id, phone, data, then, force=True):
+                await self._start_type_step(wa_id, phone, customer_id, data)
+            return
         if typed == "other":
             await self.wa.send_text(phone, "Please type your city name.")
             await self._set_state(wa_id, "await_city", data)
             return
         served = await served_cities(self.db)
-        match = next((c for c in served if city_key(c) == city_key(typed)), None)
+        name, usable = self._city_candidate("text" if kind in ("text", "reply") else kind, typed)
+        match = next((c for c in served if city_key(c) == city_key(typed)), None) or (self._match_served(name, served) if name else None)
         if match:
             data["city"] = self.services.city = match
-            if customer_id:
-                await self.users.update_by_id(customer_id, {"preferred_city": match})
-            if data.pop("then", "type") == "service":
+            await self._tag_city(wa_id, match, customer_id)
+            then = data.pop("then", "type")
+            if then == "resume":
+                await self._resume_after_city(wa_id, phone, customer_id, data, match)
+            elif then == "service":
                 await self._start_service_step(wa_id, phone, data)
             else:
                 await self._start_type_step(wa_id, phone, customer_id, data)
             return
-        name = " ".join(typed.split())[:60]
-        if kind != "text" or len(name) < 2:
+        if not usable:  # a greeting, a service word, an emoji…: the same city list again, never the booking
             data.pop("city", None)
-            await self._ask_city(wa_id, phone, data, data.get("then") or "type")
+            if not await self._ask_city(wa_id, phone, data, then, force=True):
+                await self._start_type_step(wa_id, phone, customer_id, data)
             return
         user = await self.users.find_by_id(customer_id) if customer_id else None
-        digits = "".join(ch for ch in str(phone) if ch.isdigit())[-10:]
-        await CoverageLeadService(self.db).capture((user or {}).get("full_name") or "WhatsApp customer", digits, "", name.title(), "Asked on WhatsApp")
-        await self.wa.send_text(phone, "Thank you! We're expanding and coming to your city soon. 🎉")
-        await self._set_state(wa_id, None, {})
+        city = name.title()
+        await self._save_city_lead(phone, (user or {}).get("full_name"), city)
+        data["then"] = then
+        await self._set_state(wa_id, "await_city", data)
+        await self._send_coming_soon(phone, city)
+
+    _CHANGE_CITY_WORDS = {"city", "change city", "change my city", "city change", "choose city", "change the city"}
+
+    @classmethod
+    def _is_change_city(cls, kind: str, value) -> bool:
+        if kind == "reply":
+            return str(value) in ("bk:city", "menu:city")
+        return kind == "text" and " ".join(str(value).lower().split()) in cls._CHANGE_CITY_WORDS
+
+    async def _change_city(self, wa_id, phone, customer_id, state, data) -> None:
+        """Re-opens the served-city list; the answer resumes this same booking (see _resume_after_city)."""
+        served = await served_cities(self.db)
+        if len(served) < 2:
+            await self.wa.send_text(phone, f"We only serve {served[0] if served else 'one city'} right now — you're all set. 👍")
+            await self._reoffer(wa_id, phone, customer_id, state, data)
+            return
+        if data.get("center_id") and data.get("date") and data.get("slot") and customer_id:
+            await self.booking_service.release_hold(customer_id, data["center_id"], data["date"], data["slot"])
+            data.pop("date", None), data.pop("slot", None)
+        data["resume"] = state if state in _DRAFT_STATES else None
+        data.pop("city", None)
+        await self._ask_city(wa_id, phone, data, "resume", force=True)
+
+    async def _resume_after_city(self, wa_id, phone, customer_id, data, city: str) -> None:
+        """Back to the booking where it was. Anything already priced is re-priced: the vehicle stays, the service is
+        picked again from the new city's list, and the address (it decides the team) is asked again."""
+        resume = data.pop("resume", None)
+        lines = data.get("lines") or []
+        if resume in (None, "menu", "q_type", "q_service") or not (lines or data.get("cur")):
+            if resume == "q_service" and data.get("cur"):
+                await self._start_service_step(wa_id, phone, data)
+            else:
+                await self._start_type_step(wa_id, phone, customer_id, data)
+            return
+        first = lines[0] if lines else (data.get("cur") or {})
+        keep = {"vehicle_type": first.get("vehicle_type"), "type_name": first.get("type_name"), "count": first.get("count") or 1}
+        for key in ("lines", "date", "slot", "center_id", "center_name", "address_id", "address_label", "coupon_code", "latitude", "longitude", "addr_line1"):
+            data.pop(key, None)
+        data["cur"] = keep if keep["vehicle_type"] else {}
+        await self.wa.send_text(phone, f"Booking for {city} ✅ Prices are {city} prices — please pick your service again.")
+        if data["cur"]:
+            await self._start_service_step(wa_id, phone, data)
+        else:
+            await self._start_type_step(wa_id, phone, customer_id, data)
 
     async def _start_type_step(self, wa_id, phone, customer_id, data):
         data.pop("strikes", None)
@@ -1837,8 +2015,14 @@ class WhatsAppBotService:
         if await self._ask_city(wa_id, phone, data, "type"):
             return
         types = await self.vehicle_types.find_all_no_paginate({"is_active": True}, sort_by="display_order", sort_order=1)
-        rows = [{"id": f"vt:{t['_id']}", "title": _short(t.get("name", "Type"))} for t in types[:10]]
         prompt = "What are we washing? Pick the vehicle type:"
+        # The city is never asked again once known — it is shown, with a way to change it.
+        if len(await served_cities(self.db)) >= 2 and data.get("city"):
+            rows = [{"id": f"vt:{t['_id']}", "title": _short(t.get("name", "Type"))} for t in types[:9]]
+            rows.append({"id": "bk:city", "title": "🔄 Change City", "description": _short(f"Now: {data['city']}", 72)})
+            prompt += f"\n📍 Booking for {_short(data['city'], 40)}"
+        else:
+            rows = [{"id": f"vt:{t['_id']}", "title": _short(t.get("name", "Type"))} for t in types[:10]]
         await self.wa.send_list(phone, prompt, "Vehicle Type", rows)
         await self._set_state(wa_id, "q_type", data)
 
@@ -2202,7 +2386,7 @@ class WhatsAppBotService:
         for a in options:
             view = BookingService.price_view(a, vt, False)
             qty = self._extra_qty(line, a)
-            note = f"₹{view['price']:g}" + (f" per bike × {qty}" if qty > 1 else "") + (" · pay online" if a.get("prepaid_only") else "")
+            note = f"₹{view['price']:g}" + (f" per bike × {qty}" if qty > 1 else "")
             rows.append({"id": f"ext:{a['_id']}", "title": _short(a.get("name") or "Extra"), "description": _short(note, 72)})
         rows.append({"id": "ext:done", "title": "Done, Continue", "description": "No more extras"})
         body = header or "Pick an extra to add (paid separately from your plan):"
@@ -2320,6 +2504,10 @@ class WhatsAppBotService:
 
     async def _start_address_step(self, wa_id, phone, customer_id, data):
         data.pop("strikes", None)
+        pin = data.pop("pin", None)
+        if pin:  # shared earlier in this same booking: that is the address
+            await self._on_await_location(wa_id, phone, customer_id, data, "location", (pin["lat"], pin["lng"], pin.get("label") or ""))
+            return
         addresses = await self.addresses.find_all_no_paginate({"owner_id": customer_id})
         if not addresses:
             await self._request_location(wa_id, phone, data)
@@ -2336,6 +2524,8 @@ class WhatsAppBotService:
         if kind == "location":
             # Customer skipped the list and just shared a pin — accept it.
             await self._on_await_location(wa_id, phone, customer_id, data, kind, value)
+            return
+        if kind == "text" and await self._on_typed_address(wa_id, phone, customer_id, data, str(value)):
             return
         if kind != "reply" or not value.startswith("addr:"):
             await self._nudge(wa_id, phone, "q_address", data, "Please pick an address from the list above 👆", str(value))
@@ -2355,11 +2545,20 @@ class WhatsAppBotService:
             return
         await self._hold_and_confirm(wa_id, phone, customer_id, data)
 
+    async def _on_stray_location(self, wa_id, phone, state, data, value) -> None:
+        if value[0] is None or state not in ("q_type", "q_service", "q_plan", "q_extras_ask", "q_extras"):
+            return  # idle, menu, city step, when/confirm…: nothing to do, nothing to say
+        data["pin"] = {"lat": float(value[0]), "lng": float(value[1]), "label": value[2] if len(value) > 2 else ""}
+        await self.wa.send_text(phone, "Got your location 📍 — we'll use it for this booking.")
+        await self._set_state(wa_id, state, data)
+
     async def _request_location(self, wa_id, phone, data):
         await self.wa.send_location_request(phone, "Please share your location 📍 so we can send the captain to your doorstep.")
         await self._set_state(wa_id, "await_location", data)
 
     async def _on_await_location(self, wa_id, phone, customer_id, data, kind, value):
+        if kind == "text" and await self._on_typed_address(wa_id, phone, customer_id, data, str(value)):
+            return
         if kind != "location" or value[0] is None:
             # A typed address can't be checked against our service area — the
             # pin is needed. Explain how, once; a second miss goes to a human.
@@ -2371,7 +2570,7 @@ class WhatsAppBotService:
             )
             return
         data["latitude"], data["longitude"] = float(value[0]), float(value[1])
-        data["addr_line1"] = "Shared WhatsApp location"
+        data["addr_line1"] = (value[2] if len(value) > 2 and value[2] else "") or "Shared WhatsApp location"
         probe = {"latitude": data.get("latitude"), "longitude": data.get("longitude")}
         try:
             center, _ = await self.booking_service._resolve_service_center(probe)
@@ -2381,7 +2580,34 @@ class WhatsAppBotService:
             return
         await self._save_new_address(wa_id, phone, customer_id, data, center, "")
 
+    async def _on_typed_address(self, wa_id, phone, customer_id, data, text: str) -> bool:
+        """An address typed at the address step. With its 6-digit pincode it is checked against the service area like
+        any pin-less address (when drawn zones exist a pin is still required, as everywhere); True = handled."""
+        match = re.search(r"(?<!\d)(\d{6})(?!\d)", text)
+        if not match:
+            return False
+        pincode = match.group(1)
+        line = " ".join(text.split())[:200]
+        if len(line.replace(pincode, "").strip(" ,.-")) < 3:
+            line = f"Area pincode {pincode}"
+        try:
+            center, _ = await self.booking_service._resolve_service_center({"pincode": pincode})
+        except AppException as exc:
+            if "PIN_REQUIRED" in (exc.message or "") or "not yet available at this exact location" in (exc.message or ""):
+                await self.wa.send_text(phone, "I need your location pin to confirm your area 📍 Tap the 📎 attach icon → *Location* → *Send your current location*.")
+                await self._set_state(wa_id, "await_location", data)
+            else:
+                await self._outside_coverage(wa_id, phone, customer_id, data, pincode)
+            return True
+        data.pop("latitude", None), data.pop("longitude", None)
+        data["addr_line1"] = line
+        await self._save_new_address(wa_id, phone, customer_id, data, center, pincode)
+        return True
+
     async def _on_await_addr_pincode(self, wa_id, phone, customer_id, data, kind, value):
+        if kind == "location" and value[0] is not None:  # a (new) pin while a pincode was awaited: the pin wins
+            await self._on_await_location(wa_id, phone, customer_id, data, kind, value)
+            return
         pincode = str(value).strip() if kind == "text" else ""
         if not (pincode.isascii() and pincode.isdigit() and len(pincode) == 6):  # the address record needs exactly 6 digits
             await self._nudge(wa_id, phone, "await_addr_pincode", data, "That doesn't look like a pincode — please type the 6-digit area pincode.", str(value))
@@ -2390,8 +2616,7 @@ class WhatsAppBotService:
         try:
             center, _ = await self.booking_service._resolve_service_center(probe)
         except AppException:
-            await self.wa.send_text(phone, "Sorry — doorstep service isn't available in your area yet. 😔 Type *hi* to start over.")
-            await self._set_state(wa_id, None, {})
+            await self._outside_coverage(wa_id, phone, customer_id, data, pincode)
             return
         await self._save_new_address(wa_id, phone, customer_id, data, center, pincode)
 
@@ -2399,9 +2624,10 @@ class WhatsAppBotService:
         location = center.get("location") or {}
         # The same pin (~60 m) as an address the customer already has is
         # that address — sharing the location again never adds a copy.
-        same, _ = await self.address_service.find_same_place(
-            customer_id, {"latitude": data.get("latitude"), "longitude": data.get("longitude"), "pincode": pincode or None}
-        )
+        incoming = {"latitude": data.get("latitude"), "longitude": data.get("longitude"), "pincode": pincode or None}
+        if data.get("latitude") is None:
+            incoming["line1"] = data.get("addr_line1")  # a typed address matches a saved one by its line, never a pin share
+        same, _ = await self.address_service.find_same_place(customer_id, incoming)
         address = {"id": str(same["_id"])} if same else await self.address_service.create(
             customer_id,
             AddressCreateRequest(
@@ -2419,28 +2645,49 @@ class WhatsAppBotService:
         data["address_label"] = _short(data.get("addr_line1") or "your location", 60)
         data["center_id"] = str(center["_id"])
         data["center_name"] = center.get("name")
-        await self._follow_center_city(phone, data, center)
+        await self._follow_center_city(phone, data, center, wa_id, customer_id)
         for key in ("addr_line1", "latitude", "longitude"):
             data.pop(key, None)
         await self._hold_and_confirm(wa_id, phone, customer_id, data)
 
-    async def _follow_center_city(self, phone, data, center: dict) -> None:
+    async def _follow_center_city(self, phone, data, center: dict, wa_id: str | None = None, customer_id: str | None = None) -> None:
+        """The location beats the city that was picked: the team that serves the address does the job, at THAT city's
+        prices (the confirmation re-quotes and names the center before anything is confirmed), and every city tag follows."""
         city = center_city(center)
-        if city and data.get("city") and city_key(city) != city_key(data["city"]):
-            await self.wa.send_text(phone, f"Your address is served by our {city} team, so the prices below are {city} prices.")
-        if city:
-            data["city"] = self.services.city = city
+        if not city:
+            return
+        # Silent: the confirmation below names the serving center and shows its prices, which is where the customer
+        # reads it — no separate notice.
+        data["city"] = self.services.city = city
+        if wa_id:
+            await self._tag_city(wa_id, city, customer_id)
+
+    async def _outside_coverage(self, wa_id, phone, customer_id, data, pincode: str = "") -> None:
+        """A location no served city covers: nothing is booked, the request is kept as a coverage lead, the chosen city
+        stays as it was, and the chat is reset."""
+        user = await self.users.find_by_id(customer_id) if customer_id else None
+        digits = "".join(ch for ch in str(phone) if ch.isdigit())[-10:]
+        try:
+            await CoverageLeadService(self.db).capture(
+                (user or {}).get("full_name") or "WhatsApp customer", digits, pincode or "", None, "Asked on WhatsApp",
+                latitude=data.get("latitude"), longitude=data.get("longitude"),
+            )
+        except Exception:  # noqa: BLE001 — the lead is a bonus; the customer still gets the answer
+            logger.exception("Could not save the out-of-coverage lead")
+        if data.get("center_id") and data.get("date") and data.get("slot") and customer_id:
+            await self.booking_service.release_hold(customer_id, data["center_id"], data["date"], data["slot"])
+        await self.wa.send_text(phone, "We're not at that location yet — but we're coming soon! 🎉 We'll message you the day we launch. Type *hi* to start over.")
+        await self._set_state(wa_id, None, {})
 
     async def _resolve_center_for(self, wa_id, phone, data, address: dict) -> bool:
         try:
             center, _ = await self.booking_service._resolve_service_center(address, allow_pinless=True)
         except AppException:
-            await self.wa.send_text(phone, "Sorry — doorstep service isn't available at that address yet. 😔 Type *hi* to start over.")
-            await self._set_state(wa_id, None, {})
+            await self._outside_coverage(wa_id, phone, address.get("owner_id"), data, str(address.get("pincode") or ""))
             return False
         data["center_id"] = str(center["_id"])
         data["center_name"] = center.get("name")
-        await self._follow_center_city(phone, data, center)
+        await self._follow_center_city(phone, data, center, wa_id, address.get("owner_id"))
         return True
 
     # -- when: day + slot in ONE pick -----------------------------------
@@ -2656,6 +2903,7 @@ class WhatsAppBotService:
             f"{header}\n\n"
             f"{self._lines_summary(lines)}\n\n"
             f"📍 {data.get('address_label') or 'your address'}\n"
+            f"{self._center_line(data)}"
             f"📅 {self._day_label(data.get('date'))} · {format_slot_12h(data.get('slot'))}\n"
             f"{self._bill_extras(quote)}"
             f"💰 ₹{self._quote_total(lines, quote):g}"
@@ -2668,6 +2916,15 @@ class WhatsAppBotService:
         )
         data.pop("strikes", None)
         await self._set_state(wa_id, "confirm", data)
+
+    @staticmethod
+    def _center_line(data: dict) -> str:
+        """"Center: Indore" — the team that will do the job, named where the customer confirms (and sees the prices)."""
+        city, name = data.get("city") or "", data.get("center_name") or ""
+        if not (city or name):
+            return ""
+        label = city if (not name or city_key(city) in city_key(name)) else f"{name} ({city})" if city else name
+        return f"🏢 Center: {label}\n"
 
     @staticmethod
     def _quote_total(lines: list[dict], quote: dict) -> float:

@@ -13,7 +13,7 @@
     {
       "path": "/plans",
       "title": "Monthly Car Wash Plans in Indore | Blussit",
-      "description": "Monthly car wash plans in Indore: build your own plan with the washes you need, Society Plans with daily car cleaning, and custom plans for fleets.",
+      "description": "Monthly car wash plans in Indore: build your own plan with the washes you need, or request a Society Plan for daily car cleaning in your housing society.",
       "changefreq": "weekly",
       "priority": "0.8"
     },
@@ -23,6 +23,13 @@
       "description": "Book a doorstep car or bike wash in Indore in under two minutes. Pick your wash and a time slot — a verified Blussit captain comes to you.",
       "changefreq": "weekly",
       "priority": "0.9"
+    },
+    {
+      "path": "/offers",
+      "title": "Offers And Coupon Codes | Blussit",
+      "description": "Current Blussit offers and coupon codes for doorstep car and bike washes in Indore. See every live offer in one place and copy a code when you book.",
+      "changefreq": "weekly",
+      "priority": "0.6"
     },
     {
       "path": "/service-policy",
@@ -57,7 +64,8 @@
       "title": "Car Care Products Online, Pan India | Blussit",
       "description": "Car shampoo, quick detailer, tyre shine, interior cleaner and microfibre towels from Blussit — delivered anywhere in India, not just Indore.",
       "changefreq": "monthly",
-      "priority": "0.8"
+      "priority": "0.8",
+      "requiresShop": true
     },
     {
       "path": "/plans/monthly",

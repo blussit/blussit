@@ -37,6 +37,15 @@ async def _audit(db, user: CurrentUser, action: str, cart_id: str, details: dict
     await AuditService(db).log_action(user.id, user.role, action, "custom_plans", cart_id, details)
 
 
+def _discount_detail(result: dict) -> dict:
+    """The discount steps for the audit row: city tier, then staff's extra."""
+    return {
+        "discount_amount": result.get("discount_amount"), "tier_discount_amount": result.get("tier_discount_amount"),
+        "extra_discount_percent": result.get("extra_discount_percent"), "extra_discount_amount": result.get("extra_discount_amount"),
+        "extra_discount_total": result.get("extra_discount_total"),
+    }
+
+
 def _actor(user: CurrentUser) -> dict:
     return {"actor_id": user.id, "actor_role": user.role, "actor_center_id": user.service_center_id}
 
@@ -53,7 +62,7 @@ async def preview_custom_plan(payload: CustomPlanPreviewRequest, current_user: C
 async def create_custom_plan(payload: CustomPlanCreateRequest, current_user: CurrentUser = Depends(get_current_user), db: AsyncIOMotorDatabase = Depends(get_db)):
     result = await CustomPlanService(db).create(payload, **_actor(current_user))
     await _audit(db, current_user, "CREATE_CUSTOM_PLAN", result["id"], {"customer_id": result["customer_id"], "total_amount": result["total_amount"],
-                                                                      "discount_amount": result["discount_amount"], "cars": result["car_count"]})
+                                                                      **_discount_detail(result), "cars": result["car_count"]})
     return success(result, "Custom plan saved")
 
 
@@ -93,7 +102,7 @@ async def revise_custom_plan(cart_id: str, payload: CustomPlanReviseRequest, cur
     409 if it changed meanwhile. Any link already sent is voided."""
     result = await CustomPlanService(db).revise(cart_id, payload, **_actor(current_user))
     await _audit(db, current_user, "REVISE_CUSTOM_PLAN", cart_id, {"revision": result["revision"], "total_amount": result["total_amount"],
-                                                                   "discount_amount": result["discount_amount"]})
+                                                                   **_discount_detail(result)})
     return success(result, "Custom plan updated")
 
 
@@ -136,7 +145,7 @@ async def renew_custom_plan(cart_id: str, payload: CustomPlanRenewRequest, curre
     can't renew here — they pay the renewal link."""
     result = await CustomPlanService(db).renew(cart_id, payload, **_actor(current_user))
     await _audit(db, current_user, "RENEW_CUSTOM_PLAN", result["id"], {"renewal_of": cart_id, "total_amount": result["total_amount"],
-                                                                       "discount_amount": result["discount_amount"], "cars": result["car_count"]})
+                                                                       **_discount_detail(result), "cars": result["car_count"]})
     return success(result, "Renewal saved — send the link or take cash")
 
 

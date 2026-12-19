@@ -1,4 +1,5 @@
 import { useEffect, useRef } from "react";
+import { Link } from "react-router-dom";
 import { Mail, MapPin, Phone, MessageCircle, Store } from "lucide-react";
 import { BUSINESS } from "../../seo/content";
 
@@ -37,8 +38,7 @@ const COLUMNS = [
     title: "Plans",
     links: [
       { label: "Build Your Plan", href: "/plans/monthly" },
-      { label: "Society Plans", href: "/plans#society" },
-      { label: "Custom Plan", href: "/plans#custom-plan" },
+      { label: "Society Plans", href: "/plans/society" },
     ],
   },
   {
@@ -99,16 +99,16 @@ export function PublicFooter() {
       {/* The brand beside our car. Wide screens lay the words over the empty left of the picture; phones stack them. */}
       <div className="relative mx-auto max-w-[1440px]">
         <div className="relative z-10 px-5 pt-10 sm:px-8 lg:absolute lg:left-0 lg:top-0 lg:w-[31%] lg:min-w-[300px] lg:px-10 lg:pt-12 xl:pt-16">
-          <a href="/" className="-my-2.5 inline-flex min-h-11 items-center" aria-label="BLUSSIT Home">
-            <img src="/img/logo-white.png" width={936} height={122} alt="Blussit" className="h-[28px] w-auto object-contain xl:h-[34px]" />
-          </a>
+          <Link to="/" className="-my-2.5 inline-flex min-h-11 items-center" aria-label="BLUSSIT Home">
+            <img src="/img/logo-white-480.webp" width={480} height={63} loading="lazy" decoding="async" alt="Blussit" className="h-[28px] w-auto object-contain xl:h-[34px]" />
+          </Link>
           <p className="mt-4 max-w-[320px] text-[15px] leading-[1.6] text-[#B9C4D9]">
             Doorstep car and bike wash in every colony of Indore.
             <span className="block whitespace-nowrap">Open {BUSINESS.hours}.</span>
           </p>
-          <a href="/products" className="btn-gold mt-5 inline-flex h-12 items-center gap-2 rounded-full px-6 text-[15px] font-bold text-[#0E1A33]">
+          <Link to="/products" className="btn-gold mt-5 inline-flex h-12 items-center gap-2 rounded-full px-6 text-[15px] font-bold text-[#0E1A33]">
             <Store className="h-[18px] w-[18px]" aria-hidden="true" /> Shop Products
-          </a>
+          </Link>
           <div className="mt-5 flex items-center gap-2.5">
             {SOCIALS.map((social) => (
               <a
@@ -154,9 +154,9 @@ export function PublicFooter() {
               <ul className="space-y-2.5">
                 {column.links.map((link) => (
                   <li key={link.label}>
-                    <a href={link.href} className="text-[14px] leading-5 text-[#AEBBD4] transition-colors hover:text-white">
+                    <Link to={link.href} className="text-[14px] leading-5 text-[#AEBBD4] transition-colors hover:text-white">
                       {link.label}
-                    </a>
+                    </Link>
                   </li>
                 ))}
               </ul>

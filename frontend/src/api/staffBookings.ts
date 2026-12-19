@@ -85,6 +85,7 @@ export interface BookingMoneyFields {
   status_history?: StatusHistoryRow[];
   /** How the tip itself was handed over (MONEY-2); a tip without it is cash. */
   tip_method?: TipMethod | null;
+  tip_captain_share?: number | null;
   /** Money a manager paid back for this booking, and the running total. */
   manager_paybacks?: ManagerPayback[] | null;
   paid_back_total?: number | null;
@@ -142,11 +143,15 @@ export const staffBookingApi = {
   get: (bookingId: string) => apiClient.get<ApiSuccess<StaffBooking>>(`/bookings/${bookingId}`).then((r) => r.data.data),
   cancel: (bookingId: string, input: StaffCancelInput) =>
     apiClient.post<ApiSuccess<StaffCancelResult>>(`/bookings/${bookingId}/cancel`, input).then((r) => r.data.data),
-  /** Add / correct the tip on a manager-done job (0 removes it), with how
+  /** Add / correct the tip on a completed job (0 removes it), with how
    *  the tip itself was handed over. */
-  setTip: (bookingId: string, tipAmount: number, tipMethod: TipMethod) =>
+  setTip: (bookingId: string, tipAmount: number, tipMethod: TipMethod, captainShare?: number) =>
     apiClient
-      .patch<ApiSuccess<StaffBooking>>(`/bookings/${bookingId}/tip`, { tip_amount: tipAmount, tip_method: tipMethod })
+      .patch<ApiSuccess<StaffBooking>>(`/bookings/${bookingId}/tip`, {
+        tip_amount: tipAmount,
+        tip_method: tipMethod,
+        ...(captainShare !== undefined ? { tip_captain_share: captainShare } : {}),
+      })
       .then((r) => r.data.data),
   cancelGroup: (groupId: string, input: StaffCancelInput) =>
     apiClient.post<ApiSuccess<StaffCancelResult & { cancelled_count?: number }>>(`/bookings/group/${groupId}/cancel`, input).then((r) => r.data.data),

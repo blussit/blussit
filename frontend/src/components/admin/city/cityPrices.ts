@@ -22,6 +22,9 @@ export interface CityItem {
   is_active: boolean;
   is_addon?: boolean;
   prepaid_only?: boolean;
+  description?: string | null;
+  include_item_ids?: string[] | null;
+  exclude_item_ids?: string[] | null;
 }
 
 export const cityKey = (name: string) => name.replace(/\./g, " ").trim().replace(/\s+/g, " ").toLowerCase();
@@ -39,6 +42,12 @@ export function offeredIn(item: CityItem, city: string): boolean {
 export const cashAllowedIn = (item: CityItem, city: string): boolean => !((city ? sheetOf(item, city)?.prepaid_only : undefined) ?? item.prepaid_only);
 
 export const hasOwnPrice = (item: CityItem, city: string) => sheetOf(item, city)?.price != null;
+
+/** Does this city keep its own "What's Included" / "Not Included" list (either one)? */
+export const hasOwnIncludes = (item: CityItem, city: string) => {
+  const sheet = city ? sheetOf(item, city) : undefined;
+  return sheet?.include_item_ids != null || sheet?.exclude_item_ids != null;
+};
 
 /** The price fields that apply in a city: its own sheet, else the item's. */
 export function pricesIn(item: CityItem, city: string): CityPrice {

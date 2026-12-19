@@ -5,9 +5,11 @@ import "./index.css";
 import App from "./App";
 import { reloadOnStaleChunks } from "./lib/staleChunkReload";
 import { installContactTracking } from "./lib/metaPixel";
+import { installLinkPrefetch } from "./routes/linkPrefetch";
 
 reloadOnStaleChunks();
 installContactTracking();
+installLinkPrefetch();
 
 // Pre-rendered pages carry their description/canonical/og tags in the HTML
 // for crawlers that don't run JavaScript. The app renders its own copies

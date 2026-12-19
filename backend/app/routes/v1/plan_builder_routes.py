@@ -1,16 +1,20 @@
 """Build Your Plan — /api/v1/plans/build (founder 2026-12-18).
 
-  GET  /config     public: the discount tiers (and the per-service cap)
-  POST /quote      read-only price (optional auth; a visitor is quoted too)
-  POST ""          customer: reprice, save the plan, open the Razorpay checkout
+  GET  /config     public: the discount tiers (a city's own when ?city= has them) and the per-service cap
+  POST /quote      read-only price (optional auth; a visitor is quoted by their city, or by their address)
+  POST ""          customer: reprice, save the plan, open the Razorpay checkout;
+                   a visitor (not signed in): name + mobile proven by OTP + plate + address -> a payment link
   POST /staff      manager / admin sell it: payment link or cash
-  GET/PUT /settings  admin: the discount tiers + the fixed-plans switch
+  GET/PUT /settings  admin: the discount tiers (default and per city) + the fixed-plans switch
 
 See PlanBuilderService — every price is computed there, never read from the client."""
-from fastapi import APIRouter, Depends
+from typing import Optional
+
+from fastapi import APIRouter, Depends, Query
 from motor.motor_asyncio import AsyncIOMotorDatabase
 
-from app.core.dependencies import CurrentUser, get_current_user, get_db, get_optional_user, require_customer, require_manager_or_admin
+from app.core.dependencies import CurrentUser, get_current_user, get_db, get_optional_user, require_manager_or_admin
+from app.core.exceptions import ForbiddenException
 from app.core.permissions import allow_section
 from app.core.responses import success
 from app.schemas.plan_builder_schema import (
@@ -27,8 +31,8 @@ router = APIRouter(prefix="/plans/build", tags=["Build Your Plan"])
 
 
 @router.get("/config")
-async def plan_build_config(db: AsyncIOMotorDatabase = Depends(get_db)):
-    return success(await PlanBuilderService(db).config())
+async def plan_build_config(city: Optional[str] = Query(default=None, max_length=60), db: AsyncIOMotorDatabase = Depends(get_db)):
+    return success(await PlanBuilderService(db).config(city))
 
 
 @router.post("/quote")
@@ -46,14 +50,26 @@ async def plan_build_quote(
     ))
 
 
-@router.post("", dependencies=[Depends(require_customer)])
+@router.post("")
 async def plan_build_create(
-    payload: PlanBuildCreateRequest, current_user: CurrentUser = Depends(get_current_user), db: AsyncIOMotorDatabase = Depends(get_db),
+    payload: PlanBuildCreateRequest,
+    current_user: CurrentUser | None = Depends(get_optional_user),
+    db: AsyncIOMotorDatabase = Depends(get_db),
 ):
-    result = await PlanBuilderService(db).create_for_customer(current_user.id, payload)
+    """A signed-in customer pays in the page (Razorpay checkout). A visitor
+    proves their mobile with the booking OTP and pays through a payment link."""
+    service = PlanBuilderService(db)
+    if current_user is None:
+        result = await service.create_for_guest(payload)
+        actor_id, actor_role = result.pop("customer_id"), "customer"
+    elif current_user.role != "customer":
+        raise ForbiddenException("Staff sell a plan from the Sell Plan screen.")
+    else:
+        result = await service.create_for_customer(current_user.id, payload)
+        actor_id, actor_role = current_user.id, current_user.role
     await AuditService(db).log_action(
-        current_user.id, current_user.role, "BUILD_PLAN_CHECKOUT", "custom_plans", result["custom_plan_id"],
-        {"total": result["quote"]["total"], "washes": result["quote"]["total_washes"], "city": result["quote"]["city"]},
+        actor_id, actor_role, "BUILD_PLAN_CHECKOUT", "custom_plans", result["custom_plan_id"],
+        {"total": result["quote"]["total"], "washes": result["quote"]["total_washes"], "city": result["quote"]["city"], "guest": current_user is None},
     )
     return success(result, "Plan ready — complete the payment")
 
@@ -68,21 +84,28 @@ async def plan_build_staff(
     plan = result["custom_plan"]
     await AuditService(db).log_action(
         current_user.id, current_user.role, "BUILD_PLAN_SALE", "custom_plans", plan["id"],
-        {"customer_id": plan["customer_id"], "payment": result["payment"], "total": result["quote"]["total"], "city": result["quote"]["city"]},
+        {
+            "customer_id": plan["customer_id"], "payment": result["payment"], "total": result["quote"]["total"], "city": result["quote"]["city"],
+            "tier_discount_amount": result["quote"]["tier_discount_amount"], "extra_discount_percent": result["quote"]["extra_discount_percent"],
+            "extra_discount_amount": result["quote"]["extra_discount_amount"], "extra_discount_total": result["quote"]["extra_discount_total"],
+        },
     )
     return success(result, "Plan active" if result["payment"] == "cash" else "Payment link ready")
 
 
 @router.get("/settings", dependencies=[Depends(allow_section("plans_societies", "view"))])
 async def plan_build_settings(db: AsyncIOMotorDatabase = Depends(get_db)):
-    return success({"plan_discount_tiers": await settings_store.get_tiers(db), "fixed_plans_open": await settings_store.fixed_plans_open(db)})
+    return success(await settings_store.read_all(db))
 
 
 @router.put("/settings", dependencies=[Depends(allow_section("plans_societies", "edit"))])
 async def plan_build_save_settings(
     payload: PlanBuildSettingsRequest, current_user: CurrentUser = Depends(get_current_user), db: AsyncIOMotorDatabase = Depends(get_db),
 ):
-    result = await settings_store.save(db, tiers=payload.plan_discount_tiers, fixed_open=payload.fixed_plans_open, actor_id=current_user.id)
+    result = await settings_store.save(
+        db, tiers=payload.plan_discount_tiers, tiers_by_city=payload.plan_discount_tiers_by_city,
+        fixed_open=payload.fixed_plans_open, actor_id=current_user.id,
+    )
     await AuditService(db).log_action(
         current_user.id, current_user.role, "UPDATE_PLAN_BUILDER_SETTINGS", "settings", settings_store.SETTING_KEY, result,
     )

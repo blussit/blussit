@@ -338,10 +338,11 @@ def _without_discount_tip_lines(out: dict) -> None:
     """Manager discounts and tips became visible lines (OPS, 2026-10-07,
     founder decision) after the legacy reference was frozen. They are
     already INSIDE revenue — pure additions, no total changes — so they're
-    dropped here; tests/test_fix_ops_misc.py pins the figures themselves."""
+    dropped here; tests/test_fix_ops_misc.py pins the figures themselves. The plan list-value / discount
+    figures (2026-12-18) are the same kind of pure addition, pinned by test_plan_discount_finance.py."""
     for block in (out.get("current"), out.get("previous"), out):
         if isinstance(block, dict):
-            for key in ("manager_discounts", "tips", "tips_included"):
+            for key in ("manager_discounts", "tips", "tips_included", "plan_list_value", "plan_discount_given", "plan_extra_discount_given"):
                 block.pop(key, None)
 
 
@@ -473,6 +474,13 @@ def _without_added_kpis(kpis: dict) -> dict:
     return {k: v for k, v in kpis.items() if k not in ADDED_KPI_KEYS}
 
 
+# Staff-discount display fields stamped on plan rows (2026-12-18) — pure additions, pinned by test_plan_discount_finance.py.
+DISCOUNT_DISPLAY_KEYS = {
+    "discount_by", "discount_by_role", "discount_percent", "extra_discount_percent",
+    "extra_discount_share", "tier_discount_share", "list_price",
+}
+
+
 def _legacy_shape(new_rows, legacy_rows):
     legacy_keys = set(legacy_rows[0]) if legacy_rows else set()
     out = []
@@ -482,6 +490,7 @@ def _legacy_shape(new_rows, legacy_rows):
             k: v for k, v in row.items()
             if (k in legacy_keys or k not in ADDED_DISPLAY_KEYS)
             and k not in EXTENSION_DISPLAY_KEYS
+            and (k in legacy_keys or k not in DISCOUNT_DISPLAY_KEYS)
             and (k in legacy_keys or k not in CUSTOM_PLAN_DISPLAY_KEYS)
         })
     return out

@@ -25,6 +25,8 @@ const isClosed = (b: Booking) => b.status === "completed" || b.status === "cance
 /** The slot (and its 30-minute grace) is over: the server refuses to assign a
  *  captain until the booking is moved. Slot times are IST. */
 export function slotOver(b: Booking): boolean {
+  // An admin sent it back on purpose: it needs a captain now, whatever its old slot says.
+  if (b.admin_reopened_at) return false;
   const end = b.scheduled_slot?.split("-")[1]?.trim();
   const at = end ? Date.parse(`${b.scheduled_date.slice(0, 10)}T${end.padStart(5, "0")}:00+05:30`) : NaN;
   return Number.isFinite(at) && Date.now() > at + 30 * 60_000;
@@ -51,7 +53,8 @@ export function visitActions<T extends Booking>(cars: T[]) {
     reschedule: started ? undefined : cars.find((c) => OPEN.includes(c.status)),
     cancel: cars.find((c) => !isClosed(c)),
     details: cars.find((c) => !isClosed(c)),
-    tip: cars.find((c) => c.status === "completed" && c.completed_by_role === "manager"),
+    // Any finished job — a manager's own or one a captain did — takes a tip afterwards.
+    tip: cars.find((c) => c.status === "completed"),
     unlock: cars.find(isArrivalLocked),
     issue: cars.find(isOpenIssue),
   };

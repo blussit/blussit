@@ -13,6 +13,7 @@ import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { RotateCcw, SlidersHorizontal, Table2, BarChart3 } from "lucide-react";
 import { kpiApi, type KpiExplorerBucket, type KpiExplorerFilters } from "../../../api/admin";
 import { bookingApi } from "../../../api/booking";
+import { PlanDiscountLine } from "../../shared/PlanDiscountLine";
 import { subscriptionApi, type PlanPurchaseRow } from "../../../api/engagement";
 import { ErrorState, Select, StatusBadge } from "../../ui";
 import { DatePicker } from "../../ui/DatePicker";
@@ -563,6 +564,14 @@ function ExplorerDrill({
                 <p className="truncate text-xs text-[#0E1A33]">{carAndService(row.vehicle_type_name, row.service_name)}</p>
               )}
               <p className="text-xs text-[#5F6878]">{format(row.created_at)}{row.payment_method ? ` · ${row.payment_method}` : ""}</p>
+              <PlanDiscountLine
+                list_price={row.list_price}
+                paid={row.amount}
+                tier_discount={row.tier_discount}
+                extra_discount={row.extra_discount}
+                extra_percent={row.extra_discount_percent}
+                by_name={row.discount_by_name}
+              />
             </div>
             <span className="font-mono-num shrink-0 text-sm text-[#0E1A33]">{formatRupees(row.amount)}</span>
           </button>

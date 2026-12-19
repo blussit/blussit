@@ -326,7 +326,7 @@ function VideoCard({
               "absolute left-1/2 top-1/2 flex -translate-x-1/2 -translate-y-1/2",
               "h-14 w-14 items-center justify-center rounded-full",
               "bg-white/95 text-[#1677FF] shadow-[0_8px_30px_rgba(0,0,0,0.18)]",
-              "backdrop-blur-sm transition-all duration-300",
+              "transition-all duration-300",
               highlighted ? "scale-110" : "group-hover:scale-110",
             ].join(" ")}
           >

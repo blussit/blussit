@@ -6,6 +6,9 @@ SettingRepository so `settings_history` records who changed what:
   plan_discount_tiers  [{min_washes, percent}] — the more washes a customer
                        puts in their plan, the bigger the discount. The
                        highest tier whose min_washes is reached applies.
+  plan_discount_tiers_by_city  {city_key: [tiers]} — a city's OWN tiers
+                       (founder 2026-12-18: the discount is set per city); a
+                       city with no entry follows plan_discount_tiers.
   fixed_plans_open     False (default) = the old fixed plans are not sold any
                        more: the public list is empty and new fixed-plan
                        purchases / manager offers are refused. Renewals,
@@ -21,6 +24,7 @@ from motor.motor_asyncio import AsyncIOMotorDatabase
 
 from app.core.exceptions import BadRequestException
 from app.repositories.content_repository import SettingRepository
+from app.services.city_pricing import city_key
 
 logger = logging.getLogger(__name__)
 
@@ -82,10 +86,25 @@ async def _value(db: AsyncIOMotorDatabase) -> dict:
     return value
 
 
-async def get_tiers(db: AsyncIOMotorDatabase) -> list[dict]:
-    value = await _value(db)
-    stored = value.get("plan_discount_tiers")
+async def get_default_tiers(db: AsyncIOMotorDatabase) -> list[dict]:
+    stored = (await _value(db)).get("plan_discount_tiers")
     return [dict(t) for t in DEFAULT_TIERS] if stored is None else clean_tiers(stored)
+
+
+async def get_tiers_by_city(db: AsyncIOMotorDatabase) -> dict[str, list[dict]]:
+    """Only the cities that have their own tiers, keyed by city_key."""
+    stored = (await _value(db)).get("plan_discount_tiers_by_city") or {}
+    return {key: clean_tiers(rows) for key, rows in stored.items() if isinstance(rows, list)}
+
+
+async def get_tiers(db: AsyncIOMotorDatabase, city: str | None = None) -> list[dict]:
+    """The tiers that apply in `city`: its own when it has them, else the default."""
+    key = city_key(city)
+    if key:
+        own = (await get_tiers_by_city(db)).get(key)
+        if own is not None:
+            return own
+    return await get_default_tiers(db)
 
 
 async def fixed_plans_open(db: AsyncIOMotorDatabase) -> bool:
@@ -101,16 +120,40 @@ async def require_fixed_plans_open(db: AsyncIOMotorDatabase) -> None:
         raise BadRequestException(FIXED_PLANS_CLOSED_MESSAGE)
 
 
-async def save(db: AsyncIOMotorDatabase, *, tiers=None, fixed_open: bool | None = None, actor_id: str | None = None) -> dict:
-    """Change one or both settings; the other stays as it was."""
+async def read_all(db: AsyncIOMotorDatabase) -> dict:
+    return {
+        "plan_discount_tiers": await get_default_tiers(db),
+        "plan_discount_tiers_by_city": await get_tiers_by_city(db),
+        "fixed_plans_open": await fixed_plans_open(db),
+    }
+
+
+async def save(
+    db: AsyncIOMotorDatabase, *, tiers=None, tiers_by_city: dict | None = None, fixed_open: bool | None = None,
+    actor_id: str | None = None,
+) -> dict:
+    """Change any of the settings; the others stay as they were.
+    `tiers_by_city`: {city: tiers} sets that city's own tiers, {city: None}
+    puts it back on the default. Cities not named are left alone."""
     value = dict((await db["settings"].find_one({"key": SETTING_KEY}, {"value": 1}) or {}).get("value") or {})
     if tiers is not None:
         value["plan_discount_tiers"] = clean_tiers(tiers)
+    if tiers_by_city is not None:
+        by_city = {k: v for k, v in dict(value.get("plan_discount_tiers_by_city") or {}).items() if isinstance(v, list)}
+        for name, rows in tiers_by_city.items():
+            key = city_key(name).replace("$", "")
+            if not key:
+                raise BadRequestException("Name the city these tiers are for.")
+            if rows is None:
+                by_city.pop(key, None)
+            else:
+                by_city[key] = clean_tiers(rows)
+        value["plan_discount_tiers_by_city"] = by_city
     if fixed_open is not None:
         value["fixed_plans_open"] = bool(fixed_open)
-    await SettingRepository(db).upsert(SETTING_KEY, value, "Plan builder: discount tiers and fixed-plan sales switch", updated_by=actor_id)
+    await SettingRepository(db).upsert(SETTING_KEY, value, "Plan builder: discount tiers (default and per city) and fixed-plan sales switch", updated_by=actor_id)
     reset_cache()
-    return {"plan_discount_tiers": await get_tiers(db), "fixed_plans_open": await fixed_plans_open(db)}
+    return await read_all(db)
 
 
 def discount_for(tiers: list[dict], washes: int) -> tuple[int, dict | None]:

@@ -3,6 +3,7 @@ import { PublicNavbar } from "../../components/layout/PublicNavbar";
 import { PublicFooter } from "../../components/layout/PublicFooter";
 import { PageSeo } from "../../components/shared/PageSeo";
 import { QuickBookFlow } from "../../components/booking/QuickBookFlow";
+import { BookIntro } from "../../components/booking/BookIntro";
 import { useAuth } from "../../context/AuthContext";
 import { trackViewContent } from "../../lib/metaPixel";
 
@@ -37,6 +38,7 @@ export default function BookPage() {
             the guest's (empty) draft and then overwrote the customer's. It
             remounts (key) if the person changes. */}
         {isLoading ? <BookSkeleton /> : <QuickBookFlow key={mode} mode={mode} layout="page" />}
+        <BookIntro />
       </main>
       <PublicFooter />
     </div>

@@ -6,7 +6,7 @@ import { payrollApi, type LedgerEntry, type LedgerKind, type PayrollCaptainDetai
 import { format, formatDateTime } from "../../lib/date";
 import { rupeesText } from "../../lib/paise";
 import { cn } from "../../lib/cn";
-import { Banner, FRANCHISE_BANNER, LEDGER_LABEL, SkeletonRows } from "./payrollUi";
+import { Banner, FRANCHISE_BANNER, ledgerLabel, SkeletonRows } from "./payrollUi";
 import { VoidPaymentModal } from "./PaymentModals";
 import { InvoiceLink } from "./InvoiceLink";
 import { EntryActions } from "./EntryActions";
@@ -69,7 +69,7 @@ export function PaymentsTab({ detail }: { detail: PayrollCaptainDetail }) {
               <li key={e.id} className={cn("flex flex-wrap items-center justify-between gap-2 px-3 py-2.5", e.voided && "opacity-60 [&_span.font-mono-num]:line-through")}>
                 <div className="min-w-0">
                   <p className="flex flex-wrap items-center gap-1.5 text-sm font-medium text-[var(--color-text-primary)]">
-                    {isPayout && e.payment_kind ? `${PAYMENT_FOR[e.payment_kind] || e.payment_kind} Payment` : LEDGER_LABEL[e.kind] || e.kind}
+                    {isPayout && e.payment_kind ? `${PAYMENT_FOR[e.payment_kind] || e.payment_kind} Payment` : ledgerLabel(e)}
                     {e.booking_number && <span className="font-mono-num text-xs text-[var(--color-text-secondary)]">{e.booking_number}</span>}
                     {e.method && <Badge tone="neutral">{e.method.toUpperCase() === "UPI" ? "UPI" : e.method.charAt(0).toUpperCase() + e.method.slice(1)}</Badge>}
                     {e.invoice_number && (

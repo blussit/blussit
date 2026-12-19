@@ -4,6 +4,7 @@ import { Download, Lock, Pencil, Plus, Wallet, Ban } from "lucide-react";
 import { adminServiceCenterApi } from "../../api/admin";
 import { financeApi, type FinanceEntry, type FinanceEntryInput, type FinanceType } from "../../api/finance";
 import { Badge, Button, Input, Modal, Panel, SegmentedTabs, Select, StatCard } from "../../components/ui";
+import { DiscountsGivenPanel } from "../../components/shared/DiscountsGivenPanel";
 import { Pager, SearchBox, useDebouncedValue } from "../../components/shared/ListControls";
 import { useAuth } from "../../context/AuthContext";
 import { useToast } from "../../context/ToastContext";
@@ -334,6 +335,8 @@ export default function AdminFinancePage() {
           )}
         </div>
       )}
+
+      {rangeOk && <DiscountsGivenPanel scope="finance" from={range.from} to={range.to} centerId={centerId || undefined} />}
 
       <Panel title="By Category" description="Credits and debits in the chosen period">
         {!s || s.by_category.length === 0 ? (

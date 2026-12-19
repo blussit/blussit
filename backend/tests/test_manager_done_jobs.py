@@ -1019,13 +1019,11 @@ async def test_tip_on_manager_jobs_is_part_of_total_and_revenue(rig, cleanup):
     assert sorted(float(c.get("tip_amount") or 0) for c in cars) == [0, 150]
     assert sum(float(c["total_amount"]) for c in cars) == before + 150
 
-    # 4. Never on a job that isn't done, a captain's job, or another center's.
+    # 4. Never on a job that isn't done, or another center's. (A captain's
+    # completed job takes a tip too since 2026-12-18 — see test_tip_on_captain_jobs.py.)
     phone3 = "9666600093"
     pending = await _create_open_booking(rig, cleanup, phone3)
     pending_id = pending["bookings"][0]["id"]
-    with pytest.raises(BadRequestException):
-        await bs.set_tip(pending_id, 20, mid, "manager", cid)
-    await db.bookings.update_one({"_id": ObjectId(pending_id)}, {"$set": {"status": "completed", "completed_by_role": "captain"}})
     with pytest.raises(BadRequestException):
         await bs.set_tip(pending_id, 20, mid, "manager", cid)
     with pytest.raises(ForbiddenException):

@@ -1,9 +1,12 @@
 import { useCanEdit } from "../../hooks/useCanEdit";
-import { useState } from "react";
+import { useAuth } from "../../context/AuthContext";
+import { validateIndianMobile } from "../../lib/validators";
+import { AddManagerDialog, ManagerCredentialsDialog } from "../../components/admin/CenterManagerDialogs";
+import { useMemo, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "react-router-dom";
-import { Archive, CalendarClock, LocateFixed, Pencil, Plus, Power, RotateCcw } from "lucide-react";
-import { adminServiceCenterApi, adminUserApi } from "../../api/admin";
+import { Archive, CalendarClock, KeyRound, LocateFixed, Pencil, Plus, Power, RotateCcw, UserPlus } from "lucide-react";
+import { adminServiceCenterApi, adminUserApi, type CenterManagerCredentials } from "../../api/admin";
 import { Badge, Button, DataTable, Input, Modal, Select } from "../../components/ui";
 import {
   CenterOperationFields,
@@ -43,18 +46,40 @@ const emptyForm = {
   slot_duration_minutes: "",
 };
 
+type ManagerMode = "new" | "existing" | "later";
+const emptyNewManager = { full_name: "", phone: "", email: "" };
+
 export default function AdminServiceCentersPage() {
   const canEdit = useCanEdit("service_centers");
+  // Creating a login is admin-only on the server (a supervisor never gets it).
+  const isAdmin = useAuth().user?.role === "admin";
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const { push: pushToast } = useToast();
   const confirm = useConfirm();
   // Archived centers are kept (every record stays) — hidden here unless asked for.
   const [showArchived, setShowArchived] = useState(false);
+  const [city, setCity] = useState("");
   const { data, isLoading, error: centersError, refetch: refetchCenters } = useQuery({
-    queryKey: ["admin-centers", showArchived],
-    queryFn: () => adminServiceCenterApi.list({ page: 1, page_size: 50, include_archived: showArchived }),
+    queryKey: ["admin-centers", showArchived, city],
+    queryFn: () => adminServiceCenterApi.list({ page: 1, page_size: 50, include_archived: showArchived, ...(city ? { city } : {}) }),
   });
+  // The dropdown lists every city the page can show (paused and, when shown, archived centers too), so it is
+  // built from the unfiltered list — narrowing to one city must not shrink the choices.
+  const { data: allCenters } = useQuery({
+    queryKey: ["admin-centers", "city-options", showArchived],
+    queryFn: () => adminServiceCenterApi.list({ page: 1, page_size: 100, include_archived: showArchived }),
+    staleTime: 60_000,
+  });
+  const cityOptions = useMemo(() => {
+    const seen = new Map<string, string>();
+    for (const c of allCenters?.data || []) {
+      const name = (c.location.city || "").replace(/\s+/g, " ").trim();
+      const key = name.replace(/\./g, " ").replace(/\s+/g, " ").trim().toLowerCase();
+      if (key && !seen.has(key)) seen.set(key, name);
+    }
+    return Array.from(seen.values()).sort((a, b) => a.localeCompare(b));
+  }, [allCenters]);
   const { data: managers } = useQuery({ queryKey: ["admin-managers"], queryFn: () => adminUserApi.list({ role: "manager", page: 1, page_size: 100 }) });
 
   const [open, setOpen] = useState(false);
@@ -63,6 +88,13 @@ export default function AdminServiceCentersPage() {
   const [op, setOp] = useState<OperationForm>(emptyOperation);
   const [error, setError] = useState("");
   const [locating, setLocating] = useState(false);
+  // A brand-new center gets its manager in the same step (or later, from its row).
+  const [managerMode, setManagerMode] = useState<ManagerMode>("new");
+  const [newManager, setNewManager] = useState(emptyNewManager);
+  // The login to hand over (shown once), and a center that was saved without the manager it was given.
+  const [credentials, setCredentials] = useState<{ data: CenterManagerCredentials; centerName: string; heading: string } | null>(null);
+  const [managerMissed, setManagerMissed] = useState<{ center: ServiceCenter; error: string } | null>(null);
+  const [addFor, setAddFor] = useState<ServiceCenter | null>(null);
   // A center in a city that has no prices of its own yet: offer to copy the catalogue for it.
   const [copyFor, setCopyFor] = useState<{ city: string; cities: string[] } | null>(null);
   const offerCopy = async (typed: string) => {
@@ -92,7 +124,16 @@ export default function AdminServiceCentersPage() {
     // unassigned manager actually clears on save.
     contact_phone: form.contact_phone.trim() || null,
     contact_email: form.contact_email.trim() || null,
-    manager_id: form.manager_id || null,
+    manager_id: editing || !isAdmin || managerMode === "existing" ? form.manager_id || null : null,
+    ...(!editing && isAdmin && managerMode === "new"
+      ? {
+          manager: {
+            full_name: newManager.full_name.trim(),
+            phone: validateIndianMobile(newManager.phone) || newManager.phone.trim(),
+            ...(newManager.email.trim() ? { email: newManager.email.trim() } : {}),
+          },
+        }
+      : {}),
     working_hours_start: form.working_hours_start,
     working_hours_end: form.working_hours_end,
     slot_duration_minutes: form.slot_duration_minutes ? Number(form.slot_duration_minutes) : null,
@@ -101,10 +142,14 @@ export default function AdminServiceCentersPage() {
 
   const createMutation = useMutation({
     mutationFn: () => adminServiceCenterApi.create(buildPayload()),
-    onSuccess: () => {
+    onSuccess: (created) => {
       queryClient.invalidateQueries({ queryKey: ["admin-centers"] });
       queryClient.invalidateQueries({ queryKey: ["franchise-centers"] });
+      queryClient.invalidateQueries({ queryKey: ["admin-managers"] });
       pushToast({ tone: "success", title: "Service Center Added" });
+      const setup = created.manager_setup;
+      if (setup?.ok) setCredentials({ data: setup, centerName: created.name, heading: "Center And Manager Created" });
+      else if (setup) setManagerMissed({ center: created, error: setup.error });
       void offerCopy(form.city);
       closeModal();
     },
@@ -155,7 +200,22 @@ export default function AdminServiceCentersPage() {
     setEditing(null);
     setForm(emptyForm);
     setOp(emptyOperation);
+    setManagerMode("new");
+    setNewManager(emptyNewManager);
     setError("");
+  };
+
+  const resetPasswordMutation = useMutation({
+    mutationFn: (center: ServiceCenter) => adminServiceCenterApi.resetManagerPassword(center.id),
+    onSuccess: (data, center) => setCredentials({ data, centerName: center.name, heading: "New Temporary Password" }),
+    onError: (err) => pushToast({ tone: "error", title: getErrorMessage(err) }),
+  });
+  const afterManagerAdded = (data: CenterManagerCredentials, center: ServiceCenter) => {
+    queryClient.invalidateQueries({ queryKey: ["admin-centers"] });
+    queryClient.invalidateQueries({ queryKey: ["admin-managers"] });
+    setAddFor(null);
+    setManagerMissed(null);
+    setCredentials({ data, centerName: center.name, heading: "Manager Created" });
   };
 
   const openEdit = (center: ServiceCenter) => {
@@ -215,21 +275,52 @@ export default function AdminServiceCentersPage() {
           </Button>
         )}
       </div>
-      <label className="flex w-fit cursor-pointer items-center gap-2 text-sm text-[var(--color-text-secondary)]">
-        <input type="checkbox" className="h-4 w-4 accent-[var(--color-primary)]" checked={showArchived} onChange={(e) => setShowArchived(e.target.checked)} />
-        Show Archived Centers
-      </label>
+      <div className="flex flex-wrap items-end gap-x-4 gap-y-3">
+        <div className="w-full sm:w-56">
+          <Select label="City" value={city} onChange={(e) => setCity(e.target.value)}>
+            <option value="">All Cities</option>
+            {cityOptions.map((name) => (
+              <option key={name} value={name}>
+                {toTitle(name)}
+              </option>
+            ))}
+          </Select>
+        </div>
+        <label className="flex w-fit cursor-pointer items-center gap-2 pb-2.5 text-sm text-[var(--color-text-secondary)]">
+          <input type="checkbox" className="h-4 w-4 accent-[var(--color-primary)]" checked={showArchived} onChange={(e) => setShowArchived(e.target.checked)} />
+          Show Archived Centers
+        </label>
+        {data?.meta && <p className="pb-2.5 text-sm text-[var(--color-text-secondary)]">{data.meta.total} {data.meta.total === 1 ? "Center" : "Centers"}{city ? ` In ${toTitle(city)}` : ""}</p>}
+      </div>
 
       <DataTable<ServiceCenter>
         isLoading={isLoading}
         error={centersError}
         onRetry={() => void refetchCenters()}
         data={data?.data || []}
-        emptyTitle="No Service Centers Yet"
+        emptyTitle={city ? `No Service Centers In ${toTitle(city)}` : "No Service Centers Yet"}
         columns={[
           { header: "Name", accessor: (c) => toTitle(c.name) },
           { header: "Code", accessor: (c) => <span className="font-mono-num">{c.code}</span> },
           { header: "City", accessor: (c) => toTitle(c.location.city) },
+          {
+            header: "Manager",
+            accessor: (c) =>
+              c.manager ? (
+                <span>{toTitle(c.manager.full_name || "Manager")}</span>
+              ) : (
+                <div className="space-y-1">
+                  <Badge tone="warning">No Manager Yet</Badge>
+                  {isAdmin && centerState(c) !== "archived" && (
+                    <div>
+                      <Button size="sm" variant="outline" onClick={() => setAddFor(c)}>
+                        <UserPlus className="h-3.5 w-3.5" /> Add Manager
+                      </Button>
+                    </div>
+                  )}
+                </div>
+              ),
+          },
           {
             header: "Coverage",
             accessor: (c) =>
@@ -290,6 +381,25 @@ export default function AdminServiceCentersPage() {
                 <Button size="sm" variant="outline" aria-label={`Edit ${c.name}`} title="Edit" onClick={() => openEdit(c)}>
                   <Pencil className="h-3.5 w-3.5" />
                 </Button>
+                {isAdmin && c.manager && (
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    aria-label={`Reset ${c.name} manager password`}
+                    title="Reset Manager Password"
+                    isLoading={resetPasswordMutation.isPending && resetPasswordMutation.variables?.id === c.id}
+                    onClick={async () => {
+                      const ok = await confirm({
+                        title: `Reset ${toTitle(c.manager?.full_name || "Manager")}'s Password?`,
+                        message: "Their current password stops working at once. You'll see the new temporary password once, to hand over.",
+                        confirmLabel: "Reset Password",
+                      });
+                      if (ok) resetPasswordMutation.mutate(c);
+                    }}
+                  >
+                    <KeyRound className="h-3.5 w-3.5" />
+                  </Button>
+                )}
                 <Button size="sm" variant="outline" onClick={() => navigate(`/admin/service-centers/${c.id}/capacity`)}>
                   <CalendarClock className="h-3.5 w-3.5" /> Capacity
                 </Button>
@@ -353,6 +463,36 @@ export default function AdminServiceCentersPage() {
         />
       )}
 
+      <ManagerCredentialsDialog
+        credentials={credentials?.data ?? null}
+        centerName={credentials?.centerName}
+        heading={credentials?.heading}
+        onClose={() => setCredentials(null)}
+      />
+      <AddManagerDialog center={addFor} onClose={() => setAddFor(null)} onCreated={afterManagerAdded} />
+      {managerMissed && (
+        <Modal open onClose={() => setManagerMissed(null)} title="Center Saved — Manager Not Created" maxWidth="max-w-md">
+          <div className="space-y-3">
+            <p className="text-sm text-[var(--color-text-primary)]">{managerMissed.error}</p>
+            <p className="text-sm text-[var(--color-text-secondary)]">{toTitle(managerMissed.center.name)} is saved. Add its manager again with a different number or email.</p>
+            <div className="grid grid-cols-2 gap-2">
+              <Button type="button" variant="outline" onClick={() => setManagerMissed(null)}>
+                Later
+              </Button>
+              <Button
+                type="button"
+                onClick={() => {
+                  setAddFor(managerMissed.center);
+                  setManagerMissed(null);
+                }}
+              >
+                Add Manager
+              </Button>
+            </div>
+          </div>
+        </Modal>
+      )}
+
       <Modal open={open} onClose={closeModal} title={editing ? "Edit Service Center" : "Add Service Center"} maxWidth="max-w-xl">
         <form
           className="space-y-4"
@@ -361,6 +501,10 @@ export default function AdminServiceCentersPage() {
             setError("");
             const problem = validateOperation(op, editing?.operation, !!editing);
             if (problem) return setError(problem);
+            if (!editing && isAdmin && managerMode === "new") {
+              if (newManager.full_name.trim().length < 2) return setError("Enter the manager's name, or choose Add Later.");
+              if (!validateIndianMobile(newManager.phone)) return setError("Enter the manager's 10-digit mobile number, or choose Add Later.");
+            }
             editing ? updateMutation.mutate() : createMutation.mutate();
           }}
         >
@@ -442,14 +586,57 @@ export default function AdminServiceCentersPage() {
             </p>
           </div>
 
-          <Select label="Manager" value={form.manager_id} onChange={(e) => setForm({ ...form, manager_id: e.target.value })}>
-            <option value="">Not Assigned</option>
-            {(managers?.data || []).map((m) => (
-              <option key={m.id} value={m.id}>
-                {m.full_name}
-              </option>
-            ))}
-          </Select>
+          {editing || !isAdmin ? (
+            <Select label="Manager" value={form.manager_id} onChange={(e) => setForm({ ...form, manager_id: e.target.value })}>
+              <option value="">Not Assigned</option>
+              {(managers?.data || []).map((m) => (
+                <option key={m.id} value={m.id}>
+                  {m.full_name}
+                </option>
+              ))}
+            </Select>
+          ) : (
+            <div className="space-y-3 rounded-xl border border-[#E4E9F1] p-3.5">
+              <div>
+                <p className="text-sm font-semibold text-[var(--color-text-primary)]">Center Manager</p>
+                <p className="text-xs text-[var(--color-text-secondary)]">The manager signs in with their mobile number and a temporary password you get after saving.</p>
+              </div>
+              <div className="grid grid-cols-3 gap-1 rounded-xl bg-[#EEF3FA] p-1" role="tablist">
+                {([["new", "New Manager"], ["existing", "Existing"], ["later", "Add Later"]] as const).map(([key, label]) => (
+                  <button
+                    key={key}
+                    type="button"
+                    role="tab"
+                    aria-selected={managerMode === key}
+                    onClick={() => setManagerMode(key)}
+                    className={`min-h-[40px] rounded-lg text-sm font-semibold ${managerMode === key ? "bg-white text-[var(--color-text-primary)] shadow-sm" : "text-[var(--color-text-secondary)]"}`}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
+              {managerMode === "new" && (
+                <div className="space-y-3">
+                  <Input label="Manager Name" value={newManager.full_name} onChange={(e) => setNewManager({ ...newManager, full_name: e.target.value })} />
+                  <div className="grid grid-cols-2 gap-3">
+                    <Input label="Mobile Number" inputMode="numeric" value={newManager.phone} onChange={(e) => setNewManager({ ...newManager, phone: e.target.value })} />
+                    <Input label="Email (Optional)" type="email" value={newManager.email} onChange={(e) => setNewManager({ ...newManager, email: e.target.value })} />
+                  </div>
+                </div>
+              )}
+              {managerMode === "existing" && (
+                <Select label="Manager" value={form.manager_id} onChange={(e) => setForm({ ...form, manager_id: e.target.value })}>
+                  <option value="">Not Assigned</option>
+                  {(managers?.data || []).map((m) => (
+                    <option key={m.id} value={m.id}>
+                      {m.full_name}
+                    </option>
+                  ))}
+                </Select>
+              )}
+              {managerMode === "later" && <p className="text-xs text-[var(--color-text-secondary)]">The center will show "No Manager Yet" with an Add Manager button until you add one.</p>}
+            </div>
+          )}
 
           <CenterOperationFields value={op} onChange={setOp} center={editing} />
 

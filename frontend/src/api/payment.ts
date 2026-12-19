@@ -137,7 +137,7 @@ export interface CollectionsRow {
   plan_washes_count: number;
   /** Rupees managers took off jobs they did (already out of the amounts). */
   manager_discount_amount?: number;
-  /** Tips on manager-done jobs (already inside the amounts). */
+  /** Tips on finished jobs (already inside the amounts). */
   tip_amount?: number;
 }
 

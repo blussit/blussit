@@ -147,6 +147,12 @@ export interface CityPrice {
   vehicle_type_prices?: Record<string, number>;
   vehicle_type_discounted_prices?: Record<string, number>;
   vehicle_type_original_prices?: Record<string, number>;
+  /** A city's own "What's Included" list; missing/null = follows the primary list, [] = nothing listed. */
+  include_item_ids?: string[] | null;
+  /** A city's own "Not Included" list; same rule. */
+  exclude_item_ids?: string[] | null;
+  /** Server-written: the included names as text for this city (read only). */
+  description?: string | null;
 }
 
 export interface AddonRule {
@@ -156,6 +162,8 @@ export interface AddonRule {
 
 export interface Service {
   city_pricing?: Record<string, CityPrice>;
+  /** Admin's order among washes (or among add-ons); lists are served already sorted by it. */
+  display_order?: number;
   id: string;
   category_id: string;
   name: string;
@@ -452,6 +460,8 @@ export interface Booking {
   booking_group_id?: string | null;
   /** City of the center doing the job: whose prices and services apply to it. */
   service_city?: string | null;
+  /** Set when an admin sent the job back (captain released / progress reset): it may be assigned even though its slot has passed. */
+  admin_reopened_at?: string | null;
   /** Minutes after the slot start this car begins — 0 for the first. */
   group_offset_minutes?: number;
   booking_number: string;
@@ -491,7 +501,7 @@ export interface Booking {
   payment_method: string;
   subtotal: number;
   discount_amount: number;
-  /** Tip the customer gave on a job the manager did — already INCLUDED in
+  /** Tip the customer gave on a finished job — already INCLUDED in
    *  total_amount. One per visit (sits on one of its cars). */
   tip_amount?: number | null;
   tax_amount: number;
@@ -515,6 +525,10 @@ export interface Booking {
   manager_discount_at?: string | null;
   tip_updated_by_name?: string | null;
   tip_updated_at?: string | null;
+  /** Rupees of the tip that went to the job's captain (staff + his own job reads). */
+  tip_captain_share?: number | null;
+  /** On a manager-done job: the captain whose commission was logged on it. */
+  commission_captain_id?: string | null;
   /** Online payment owed back / returned after a cancel (payment_status
    *  "refund_due" / "refunded"). */
   refunded_amount?: number | null;
@@ -572,8 +586,12 @@ export interface Booking {
   wallet_settled?: boolean;
   // Set when the MANAGER did the job himself (logged directly, or marked
   // done) — no captain and no photos, by design.
-  completed_by_role?: "manager" | null;
+  completed_by_role?: "manager" | "admin" | null;
   completed_by_id?: string | null;
+  // Staff only: for a job the manager / admin did personally — who marked it done (Admin or Manager)
+  // and who washed it (its commission captain; null = done personally).
+  done_by?: { role: "admin" | "manager"; name?: string | null } | null;
+  washer?: { id: string; full_name?: string | null; employee_id?: string | null } | null;
   logged_at?: string | null;
   coupon_code?: string | null;
   customer_notes?: string | null;
@@ -854,6 +872,8 @@ export interface ServiceCenter {
     radius_km: number;
   };
   manager_id?: string | null;
+  /** Who runs it (name only); null = "No Manager Yet". */
+  manager?: { id: string; full_name: string | null } | null;
   contact_phone?: string | null;
   contact_email?: string | null;
   working_hours_start?: string;

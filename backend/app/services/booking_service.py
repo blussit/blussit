@@ -465,10 +465,15 @@ _CUSTOMER_HIDDEN_FIELDS = (
     # captain_wallet_posted is his earning minus the cash he holds — the
     # captain's pay by another name (security review 2026-10-07).
     "captain_wallet_posted", "captain_cash_collected", "captain_wallet_captain_id", "captain_wallet_rev",
+    # How much of a tip went to the captain is between the staff and him.
+    "tip_captain_share", "tip_share_captain_id", "tip_shared_by", "tip_share_rev",
     # Who discounted / edited the booking and why, and the admin's notes and
     # payment corrections: between the staff and the books.
     "manager_discount_by", "manager_discount_reason", "manager_discount_by_name", "admin_notes", "admin_edit_rev",
     "admin_edited_at", "admin_edited_by", "payment_adjustments", "version",
+    # An admin sent the job back (captain released, progress archived with photos/GPS): staff only.
+    "admin_reopened_at", "progress_archive", "captain_change_log", "prev_cash_holders", "admin_forced", "admin_forced_at",
+    "done_by", "washer", "completed_by_actor_role", "completed_by_id",
     # The payment rows carry internal keys and who recorded each one.
     "payments", "payment_keys", "cash_collected_by",
     # Franchise partner share (FranchiseService): between Blussit and the partner.
@@ -483,6 +488,8 @@ _CAPTAIN_HIDDEN_FIELDS = (
     "location_warning",
     "manager_discount", "manager_discount_by", "manager_discount_reason", "manager_discount_by_name", "manager_discount_at",
     "admin_notes", "admin_edit_rev", "admin_edited_at", "admin_edited_by", "payment_adjustments", "version",
+    "progress_archive", "captain_change_log", "prev_cash_holders", "admin_forced", "admin_forced_at",
+    "done_by", "washer", "completed_by_actor_role", "completed_by_id",
     "payments", "payment_keys",
     # Money a manager paid BACK to the customer for this booking (MONEY-2):
     # between the center and the customer — the captain never sees it. The
@@ -530,6 +537,12 @@ def _ensure_schedulable(booking: dict, policy: dict) -> None:
     for pre-slot bookings), NOT duration_minutes alone — a booking is still
     perfectly assignable well after its ~40-minute service duration would
     have elapsed, as long as it's still within its 3-hour admin slot."""
+    if booking.get("admin_reopened_at"):
+        # An admin sent this job back on purpose (admin edit → Pending/Assigned):
+        # the slot is behind it, but it still needs a captain NOW — the
+        # captain's own lateness clock starts at the new assignment
+        # (_effective_start_anchor), not at the old slot.
+        return
     _, slot_end = _booking_window(booking)
     window_end = slot_end + timedelta(minutes=policy.get("late_start_grace_minutes", 30))
     if now_ist() > window_end:
@@ -846,14 +859,16 @@ class BookingService:
 
     @classmethod
     def _car_terms(cls, lines: list[dict], plan_covered: bool) -> dict:
-        """What one car's lines (services, add-ons, combo — as its city sells
-        them) impose on the visit. `prepaid_service` names every line with no
-        Cash On Service. A plan-covered car pays no distance charge and its
-        wash is already paid; only its paid add-ons can ask for online."""
-        paid = [s for s in lines if s.get("is_addon")] if plan_covered else lines
+        """What one car's WASH lines (services and combo — as its city sells
+        them) impose on the visit: `prepaid_service` names every wash with no
+        Cash On Service, `charges_travel` is the distance charge. Add-ons never
+        impose either — whatever their stored flags say (founder 2026-12-18):
+        the visit's wash decides. A plan-covered car pays no distance charge
+        and its wash is already paid, so it asks for nothing."""
+        washes = [s for s in lines if not s.get("is_addon")]
         return {
-            "charges_travel": not plan_covered and any(s.get("charges_travel") for s in lines),
-            "prepaid_service": cls._join_names(s.get("name") or "This service" for s in paid if s.get("prepaid_only")),
+            "charges_travel": not plan_covered and any(s.get("charges_travel") for s in washes),
+            "prepaid_service": None if plan_covered else cls._join_names(s.get("name") or "This service" for s in washes if s.get("prepaid_only")),
         }
 
     @staticmethod
@@ -1364,7 +1379,10 @@ class BookingService:
                 "closed_at": done_at,
                 "logged_at": now_ist(),
                 "completed_by_id": _completed_by["id"],
+                # "manager" is the MONEY marker (no captain wallet, the manager took the bill) whoever logged it;
+                # the display fact — Admin or Manager — is its own field.
                 "completed_by_role": "manager",
+                "completed_by_actor_role": _completed_by.get("role", "manager"),
                 "wallet_settled": True,
                 # The manager took the whole bill (spec 1.5 money fields).
                 "amount_paid": total_amount,
@@ -2530,7 +2548,7 @@ class BookingService:
     _MANAGER_DONE_FROM = frozenset({BookingStatus.PENDING.value, BookingStatus.RESCHEDULED.value, BookingStatus.ASSIGNED.value})
 
     async def create_manager_logged_visit(
-        self, payload: ManagerLogBookingRequest, *, manager_id: str, manager_center_id: str | None
+        self, payload: ManagerLogBookingRequest, *, manager_id: str, manager_center_id: str | None, actor_role: str = "manager",
     ) -> dict:
         if not manager_center_id:
             raise BadRequestException("Your account isn't linked to a service center yet — ask the admin to assign one.")
@@ -2584,7 +2602,7 @@ class BookingService:
                 {"_id": 1},
             ):
                 raise BadRequestException("This job is already logged for that customer at that time — check the booking queue.")
-            return await self._log_visit_for(customer_id, payload, center, service_at, slot, manager_id, commission_spec)
+            return await self._log_visit_for(customer_id, payload, center, service_at, slot, manager_id, commission_spec, actor_role)
         finally:
             await self.db.booking_locks.delete_one({"_id": lock_id})
 
@@ -2607,7 +2625,7 @@ class BookingService:
 
     async def _log_visit_for(
         self, customer_id: str, payload: ManagerLogBookingRequest, center: dict, service_at: datetime, slot: dict, manager_id: str,
-        commission_spec: dict | None = None,
+        commission_spec: dict | None = None, actor_role: str = "manager",
     ) -> dict:
         """create_manager_logged_visit's write half, run while it holds the
         (customer, minute) claim."""
@@ -2653,7 +2671,10 @@ class BookingService:
             customer_id, payload.lines, as_of=service_at, scheduled_date=payload.scheduled_date, log_center_id=str(center["_id"]),
         )
         scheduled_date = datetime.strptime(payload.scheduled_date, "%Y-%m-%d")
-        completed_by = {"id": manager_id, "service_center": center, "service_at": service_at, "payment_method": payload.payment_method}
+        completed_by = {
+            "id": manager_id, "role": "admin" if actor_role == "admin" else "manager", "service_center": center, "service_at": service_at,
+            "payment_method": payload.payment_method,
+        }
         group_id = str(ObjectId()) if len(cars) > 1 else None
         service_code = self.new_service_code()
         created: list[dict] = []
@@ -2895,14 +2916,17 @@ class BookingService:
         }.get(status, "This booking can't be marked done right now.")
 
     @staticmethod
-    def _manager_done_fields(car: dict, actor_id: str, now: datetime, extra: dict | None = None) -> dict:
+    def _manager_done_fields(car: dict, actor_id: str, now: datetime, extra: dict | None = None, actor_role: str = "manager") -> dict:
         total = round(float(car.get("total_amount") or 0), 2)
         fields: dict = {
             "status": BookingStatus.COMPLETED.value,
             "completed_at": now,
             "closed_at": now,
             "completed_by_id": actor_id,
+            # "manager" is the MONEY marker (nobody is paid through the captain wallet, the actor took the
+            # bill) even when an admin marked it done; who it really was is the display field below.
             "completed_by_role": "manager",
+            "completed_by_actor_role": "admin" if actor_role == "admin" else "manager",
             "awaiting_assignment_since": None,
             # The manager did the job: no captain is paid, and nothing must
             # ever settle a wallet for this booking later.
@@ -2959,7 +2983,7 @@ class BookingService:
             seen["car"] = fresh
             done = await self.repo.update_if(
                 car_id, {"status": fresh["status"], "captain_id": fresh.get("captain_id")},
-                self._manager_done_fields(fresh, actor_id, now, extra), session=session,
+                self._manager_done_fields(fresh, actor_id, now, extra, actor_role), session=session,
             )
             if done is None:
                 return None
@@ -4819,7 +4843,7 @@ class BookingService:
             if match:
                 return match
 
-        centers = await self.center_repo.find_by_pincode(address["pincode"])
+        centers = await self.center_repo.find_by_pincode(address.get("pincode") or "")  # a bare pin outside every radius has none yet
         if centers:
             # A pin matched only by pincode (outside the center's radius) still
             # has a real distance — the distance charge and captain travel pay need it.
@@ -4996,7 +5020,7 @@ class BookingService:
         address_ids = {b.get("address_id") for b in bookings if not b.get("address_snapshot")}
         captain_ids = {b.get("captain_id") for b in bookings if b.get("captain_id")}
         # Who put a tip / a manager discount on a job (admin visibility).
-        staff_ids = {b.get(f) for b in bookings for f in ("tip_updated_by", "manager_discount_by") if b.get(f)}
+        staff_ids = {b.get(f) for b in bookings for f in ("tip_updated_by", "manager_discount_by", "completed_by_id", "commission_captain_id") if b.get(f)}
         service_ids: set[str] = set()
         combo_ids: set[str] = set()
         for b in bookings:
@@ -5059,6 +5083,16 @@ class BookingService:
                 if captain
                 else None
             )
+            # A job the manager / admin did personally: who marked it done (Admin or Manager — the role
+            # stored at that moment, else the person's own role) and who washed it (its commission captain).
+            if booking.get("completed_by_role") == "manager":
+                doer = captains.get(booking.get("completed_by_id") or "")
+                kind = booking.get("completed_by_actor_role") or (doer or {}).get("role") or "manager"
+                doc["done_by"] = {"role": "admin" if kind == "admin" else "manager", "name": (doer or {}).get("full_name")}
+                washer = captains.get(booking.get("commission_captain_id") or "")
+                doc["washer"] = (
+                    {"id": str(washer["_id"]), "full_name": washer.get("full_name"), "employee_id": washer.get("employee_id")} if washer else None
+                )
             # A saved vehicle record when the booking has one; otherwise the
             # type the booking itself carries (quick-booking model) — the
             # label ("SUV") is what every screen should show.
@@ -6506,12 +6540,13 @@ class BookingService:
         return serialize_doc(updated)
 
     async def _notify_captain_arrived(self, booking: dict, visit: list[dict]) -> None:
-        wa_services, wa_reference, wa_date, wa_slot, wa_vehicle, _wa_code = await self._wa_details(booking, visit)
+        wa_services, wa_reference, wa_date, wa_slot, wa_vehicle, wa_code = await self._wa_details(booking, visit)
         await self.notifications.notify(
             booking["customer_id"], "Captain arrived", f"Your captain has arrived for {wa_reference}.",
             NotificationType.BOOKING, str(booking["_id"]),
             wa_event="captain_arrived",
-            wa_params=[wa_services, wa_reference, wa_date, wa_slot, wa_vehicle],
+            # The service code is the last parameter (arrived_v3+); the sender trims it for an older v1 template.
+            wa_params=[wa_services, wa_reference, wa_date, wa_slot, wa_vehicle, wa_code],
             background=True,  # the captain's app must not wait on Meta
         )
 
@@ -8402,11 +8437,14 @@ class BookingService:
                     subtotal, float(distance_km or car.get("distance_km") or 0) if index == 0 else 0.0,
                     services_for_split[0] if services_for_split else None,
                 )
+                # A tip's share already given to the captain stays in his earning.
+                tip_share = float(car.get("tip_captain_share") or 0) if car.get("completed_by_role") != "manager" else 0.0
+                earning_now = round(float(split["captain_earning"] or 0) + tip_share, 2)
                 fields.update({
                     "distance_km": split["distance_km"], "captain_travel_pay": split["captain_travel_pay"],
-                    "captain_service_pay": split["captain_service_pay"], "captain_earning": split["captain_earning"],
+                    "captain_service_pay": split["captain_service_pay"], "captain_earning": earning_now,
                     "total_amount": total,
-                    "platform_earning": round(total - float(split["captain_earning"] or 0), 2),
+                    "platform_earning": round(total - earning_now, 2),
                 })
             planned[cid] = fields
 
@@ -8832,7 +8870,8 @@ class BookingService:
         ensure_addons_allowed(merged_services, vehicle_type, exempt=set(merged_qty) - set(wanted))
         # Something added that has no Cash On Service: the car can't be settled
         # in cash any more — what is due is collected online (QR / pay link).
-        added_no_cash = self._join_names(s.get("name") for s in new_services if s.get("prepaid_only"))
+        # Only a WASH can be prepaid-only; an add-on never takes cash away.
+        added_no_cash = self._join_names(s.get("name") for s in new_services if s.get("prepaid_only") and not s.get("is_addon"))
         if payment == "cash" and (added_no_cash or booking.get("cash_blocked")):
             raise BadRequestException(f"{added_no_cash or 'This booking'} can't be paid in cash — the amount is paid online.")
         try:
@@ -9086,9 +9125,10 @@ class BookingService:
         return conflict
 
     # -- Tips ----------------------------------------------------------
-    # A tip on a job the MANAGER did (Log A Done Job): what the customer
-    # handed over on top of the bill. Founder: it counts — it's added to the
-    # job's total_amount and (a manager-done job's earning being its total)
+    # A tip on a COMPLETED job — one the manager did (Log A Done Job) or one a
+    # captain did and a manager/admin records afterwards (12-18). What the
+    # customer handed over on top of the bill. Founder: it counts — it's added
+    # to the job's total_amount and (a manager-done job's earning being its total)
     # platform_earning, so revenue and the cash/online ledgers include it.
     # One tip per VISIT, kept on a single car so it's never counted twice.
     # MONEY-2: the tip has its OWN method (`tip_method`, cash | online,
@@ -9106,48 +9146,102 @@ class BookingService:
 
     async def _record_tip(
         self, primary_id: str, visit_ids: list[str], amount: float, actor_id: str, tip_method: str = "cash",
+        share: float | None = None, share_captain_id: str | None = None, session=None,
     ) -> dict | None:
+        """`share` = rupees of the tip that belong to the job's captain
+        (None = keep the share the tip already has, 0 = none). Only the car
+        holding the tip carries it. For a job a captain completed the share
+        moves from platform_earning to captain_earning in the SAME write
+        (total = captain + platform still holds); a manager-done job has no
+        captain_earning, its platform_earning stays the gross and the share
+        is paid through the payroll ledger (see _apply_tip_share)."""
         from app.services.money_service import received_by_method
 
         tip_method = "online" if tip_method == "online" else "cash"
         now = now_ist()
         updated = None
         for vid in dict.fromkeys([*visit_ids, primary_id]):
-            car = await self.repo.find_by_id(vid)
+            car = await self.repo.find_by_id(vid, session=session)
             if not car:
                 continue
             old = float(car.get("tip_amount") or 0)
             target = float(amount) if vid == primary_id else 0.0
             new_method = tip_method if target > 0 else None
-            if old == target and vid != primary_id:
+            old_share = float(car.get("tip_captain_share") or 0)
+            if vid == primary_id:
+                new_share = old_share if share is None else float(share)
+                if target <= 0:
+                    new_share = 0.0
+                if new_share > target + 1e-9:
+                    raise BadRequestException("The captain's share can't be more than the tip.")
+                if new_share > 0 and not share_captain_id:
+                    raise BadRequestException("There is no captain on this job to share the tip with.")
+            else:
+                new_share = 0.0  # a tip never sits on a second car
+            share_delta = round(new_share - old_share, 2)
+            if old == target and vid != primary_id and share_delta == 0:
                 continue
             delta = round(target - old, 2)
             inc = {"total_amount": delta}
             fields = {"tip_amount": target, "tip_method": new_method, "tip_updated_by": actor_id, "tip_updated_at": now, "updated_at": now}
-            guard = {"_id": car["_id"], "tip_amount": car.get("tip_amount"), "tip_method": car.get("tip_method")}
-            if car.get("completed_by_role") == "manager":
+            guard = {"_id": car["_id"], "tip_amount": car.get("tip_amount"), "tip_method": car.get("tip_method"),
+                     "tip_captain_share": car.get("tip_captain_share")}
+            if share_delta != 0 or new_share != old_share:
+                fields["tip_captain_share"] = new_share
+                fields["tip_share_captain_id"] = share_captain_id if new_share > 0 else None
+                fields["tip_shared_by"] = actor_id
+                inc["tip_share_rev"] = 1
+            # The tip is business revenue on EVERY completed job: it is added
+            # to the total and to platform_earning together, so
+            # total = captain earning + platform earning still holds. It is
+            # never the captain's money: his earning, his commission base
+            # (bm.commission_base_paise excludes the tip) and his cash-in-hand
+            # (captain_cash_collected) stay exactly as they were. OPEN
+            # FOUNDER QUESTION: does the captain get the tip?
+            # The captain's share moves from the platform's part to his
+            # (captain jobs only — a manager-done job's platform_earning is
+            # the gross, his pay is an expense posted through payroll).
+            if car.get("completed_by_role") != "manager":
+                inc["platform_earning"] = round(delta - share_delta, 2)
+                if share_delta:
+                    inc["captain_earning"] = share_delta
+            else:
                 inc["platform_earning"] = delta
-                # The tip was handed over with the bill: it is money received
-                # — in the bucket of ITS method, not the job's.
-                if car.get("amount_paid") is not None:
-                    inc["amount_paid"] = delta
-                    cash, online = received_by_method(car)
-                    if car.get("paid_cash") is None and car.get("paid_online") is None:
-                        # Written before the per-method fields: all it
-                        # received sits under its payment method.
-                        received = bm.amount_paid_of(car)
-                        cash, online = (received, 0.0) if car.get("payment_method") == PaymentMethod.CASH.value else (0.0, received)
-                    buckets = {"paid_cash": cash, "paid_online": online}
-                    buckets[self._tip_bucket(car)] = round(buckets[self._tip_bucket(car)] - old, 2)
-                    buckets["paid_online" if tip_method == "online" else "paid_cash"] += target
-                    fields.update({k: max(0.0, round(v, 2)) for k, v in buckets.items()})
-                    # Guarded on the buckets we read: a payment landing in
-                    # between makes this edit retry, never lose its money.
-                    guard.update({"paid_cash": car.get("paid_cash"), "paid_online": car.get("paid_online")})
+            if car.get("completed_by_role") != "manager":
+                fields["tip_received"] = target > 0
+                if car.get("captain_id") and car.get("captain_cash_collected") is None:
+                    # Freeze the captain's cash at its pre-tip value: the
+                    # legacy fallback (bm.captain_cash_held) reads the whole
+                    # total, which would otherwise pull the tip into his
+                    # wallet debt on the next settlement.
+                    fields["captain_cash_collected"] = bm.captain_cash_held(car)
+            # The tip was handed over: it is money received — in the bucket
+            # of ITS method, not the job's — so nothing is due because of it.
+            received_before = bm.amount_paid_of(car)
+            if car.get("amount_paid") is not None:
+                inc["amount_paid"] = delta
+            else:
+                fields["amount_paid"] = max(0.0, round(received_before + delta, 2))
+            cash, online = received_by_method(car)
+            if car.get("paid_cash") is None and car.get("paid_online") is None:
+                # Written before the per-method fields: all it
+                # received sits under its payment method.
+                cash, online = (received_before, 0.0) if car.get("payment_method") == PaymentMethod.CASH.value else (0.0, received_before)
+            buckets = {"paid_cash": cash, "paid_online": online}
+            buckets[self._tip_bucket(car)] = round(buckets[self._tip_bucket(car)] - old, 2)
+            buckets["paid_online" if tip_method == "online" else "paid_cash"] += target
+            fields.update({k: max(0.0, round(v, 2)) for k, v in buckets.items()})
+            # Guarded on the buckets we read: a payment landing in
+            # between makes this edit retry, never lose its money.
+            guard.update({"paid_cash": car.get("paid_cash"), "paid_online": car.get("paid_online")})
+            if abs(delta) > bm.EPSILON and car.get("payment_status") not in (bm.REFUND_DUE, bm.REFUNDED):
+                fields["payment_status"] = bm.status_for(
+                    bm.total_of(car) + delta, bm.wallet_applied_of(car), received_before + delta,
+                )
             # Guarded on the tip we read: two quick edits can't both add
             # their difference to the total.
             result = await self.repo.collection.find_one_and_update(
-                guard, {"$set": fields, "$inc": inc}, return_document=ReturnDocument.AFTER,
+                guard, {"$set": fields, "$inc": inc}, return_document=ReturnDocument.AFTER, session=session,
             )
             if result is None:
                 raise BadRequestException("This job's tip just changed — refresh and try again.")
@@ -9155,19 +9249,92 @@ class BookingService:
                 updated = result
         return updated
 
+    @staticmethod
+    def _tip_captain_of(car: dict) -> str | None:
+        """The captain a tip on this job can be shared with: the one who
+        washed it — or, on a job the manager did and logged a captain's
+        commission on, that captain. A manager who self-assigned the job is
+        not a captain (nothing to share)."""
+        if car.get("self_assigned"):
+            return None
+        if car.get("completed_by_role") == "manager":
+            return car.get("commission_captain_id") or None
+        return car.get("captain_id") or None
+
+    async def _ensure_tip_share_editable(self, booking_id: str, captain_id: str) -> None:
+        """A share already counted in a PAID payroll invoice is not rewritten
+        (that would change a paid invoice's total) — the change is refused
+        with a clear message instead."""
+        rows = await self.db.payroll_ledger.find(
+            {"booking_id": booking_id, "adjustment_kind": "tip_share", "captain_id": captain_id}, {"_id": 1},
+        ).to_list(length=50)
+        ids = [str(r["_id"]) for r in rows]
+        if ids and await self.db.payroll_invoices.find_one({"lines.ledger_id": {"$in": ids}, "status": "paid"}, {"_id": 1}):
+            raise BadRequestException(
+                "This tip share is already on a paid invoice for the captain, so it can't be changed here. "
+                "Add a bonus or deduction for the difference on the captain's pay page instead."
+            )
+
+    async def _apply_tip_share(self, car: dict, share_delta: float, captain_id: str, actor_id: str, session) -> None:
+        """The captain-side money for a change of `share_delta` rupees in the
+        tip's share, in the SAME transaction as the booking write.
+
+        * A legacy (per-job wallet) captain: his captain_earning already rose
+          by the delta, so settle_captain_wallet posts it. Cash reasoning: the
+          tip is recorded as received by the business (the manager took it, or
+          it was paid online) and `captain_cash_collected` is frozen at its
+          pre-tip value (see _record_tip), so the tip is never in the cash he
+          holds — his share is a plain credit, never netted against cash.
+        * A salary/commission (payroll) captain, and any manager-done job: paid
+          from the payroll ledger — one append-only `bonus` row (or a
+          `deduction` when the share is reduced), keyed per revision, labelled
+          \"Tip — booking …\" on his pay page and monthly invoice. The booking's
+          commission rows are never touched (commission_base excludes the tip).
+        """
+        from app.services.money_service import MoneyService
+        from app.services.payroll_service import PayrollService
+
+        booking_id = str(car["_id"])
+        number = car.get("booking_number")
+        if car.get("completed_by_role") == "manager":
+            mode = "payroll"
+        else:
+            mode, _stamp = await MoneyService(self.db)._pay_mode(car, session)
+        if mode == "payroll":
+            paise = bm.paise(abs(share_delta))
+            who = await self._staff_name(actor_id)
+            await PayrollService(self.db).post({
+                "captain_id": captain_id, "service_center_id": car.get("service_center_id"),
+                "kind": "bonus" if share_delta > 0 else "deduction", "amount_paise": paise if share_delta > 0 else -paise,
+                "adjustment_kind": "tip_share", "booking_id": booking_id, "booking_number": number,
+                "note": f"Tip — booking {number}" if share_delta > 0 else f"Tip reduced — booking {number}",
+                "key": f"tip:{booking_id}:{int(car.get('tip_share_rev') or 1)}",
+                "actor_id": actor_id, "actor_name": who, "actor_role": "manager",
+            }, session=session)
+        else:
+            await MoneyService(self.db).settle_captain_wallet(
+                [booking_id], session=session,
+                description="Tip on booking {number}" if share_delta > 0 else "Tip reduced on booking {number}",
+            )
+
     async def set_tip(
         self, booking_id: str, amount: float, actor_id: str, actor_role: str, actor_center_id: str | None, tip_method: str = "cash",
+        tip_captain_share: float | None = None,
     ) -> dict:
-        """Add or correct the tip on a job the manager did (0 removes it),
-        and how it was handed over (`tip_method`, cash by default). Captain
-        jobs never carry one — that side has nothing to do with tips."""
+        """Add or correct the tip on a completed job (0 removes it), how it
+        was handed over (`tip_method`, cash by default) and how much of it
+        goes to the job's captain (`tip_captain_share` rupees: 0 = none, the
+        whole tip = all; None = keep the share it has). A job a captain did
+        takes one too, recorded afterwards by its manager or an admin. The
+        tip is business revenue; only the share is ever the captain's money
+        (see _record_tip / _apply_tip_share)."""
         booking = await self.repo.find_by_id(booking_id)
         if not booking:
             raise NotFoundException("Booking not found")
         if actor_role == "manager":
             ensure_own_center(actor_role, actor_center_id, booking["service_center_id"])
-        if booking["status"] != BookingStatus.COMPLETED.value or booking.get("completed_by_role") != "manager":
-            raise BadRequestException("Tips are recorded only on jobs done by the manager.")
+        if booking["status"] != BookingStatus.COMPLETED.value:
+            raise BadRequestException("A tip can only be recorded on a completed booking.")
         cars = await self._visit_cars(booking)
         # The visit's tip stays on whichever car already holds it.
         holder = next((c for c in cars if float(c.get("tip_amount") or 0) > 0), None)
@@ -9175,17 +9342,64 @@ class BookingService:
         tip_before = round(sum(float(c.get("tip_amount") or 0) for c in cars), 2)
         total_before = float((holder or booking).get("total_amount") or 0)
         method_before = (holder or {}).get("tip_method") or "cash"
-        updated = await self._record_tip(primary, [str(c["_id"]) for c in cars], amount, actor_id, tip_method)
+        share_before = float((holder or {}).get("tip_captain_share") or 0)
+        stored_captain = (holder or {}).get("tip_share_captain_id")
+        captain_id = self._tip_captain_of(holder or booking)
+        share_after = share_before if tip_captain_share is None else float(tip_captain_share)
+        if float(amount) <= 0:
+            share_after = 0.0
+        if share_after > float(amount) + 1e-9:
+            raise BadRequestException("The captain's share can't be more than the tip.")
+        if share_after > 0 and not captain_id:
+            raise BadRequestException("There is no captain on this job to share the tip with.")
+        effect_captain = captain_id
+        if abs(share_after - share_before) > 1e-9 and share_before > 0:
+            effect_captain = stored_captain or captain_id
+            if captain_id and stored_captain and stored_captain != captain_id:
+                raise BadRequestException("This tip was shared with a different captain — ask an admin to correct it.")
+            await self._ensure_tip_share_editable(primary, effect_captain)
+        share_delta = round(share_after - share_before, 2)
+
+        async def _do(s):
+            row = await self._record_tip(
+                primary, [str(c["_id"]) for c in cars], amount, actor_id, tip_method, share=share_after, share_captain_id=captain_id, session=s,
+            )
+            if row is not None and share_delta:
+                await self._apply_tip_share(row, share_delta, effect_captain, actor_id, s)
+            return row
+
+        async with await self.db.client.start_session() as session:
+            updated = await session.with_transaction(_do)
         method = "online" if tip_method == "online" else "cash"
-        if updated is not None and (abs(float(amount) - tip_before) > 0.004 or (amount > 0 and method != method_before)):
+        changed_method = amount > 0 and method != method_before
+        if updated is not None and (abs(float(amount) - tip_before) > 0.004 or changed_method or share_delta):
             name = await self._staff_name(actor_id)
             line = f"{name} set the tip to ₹{float(amount):g} ({method})" if amount > 0 else f"{name} removed the tip"
+            if share_after > 0:
+                line += f", ₹{share_after:g} to the captain"
+            elif share_before > 0:
+                line += ", captain's share removed"
             changes = [
                 {"booking_id": primary, "booking_number": updated.get("booking_number"), "field": field, "from": old, "to": new}
-                for field, old, new in (("tip_amount", tip_before, float(amount)), ("total", total_before, float(updated.get("total_amount") or 0)))
+                for field, old, new in (
+                    ("tip_amount", tip_before, float(amount)),
+                    ("tip_captain_share", share_before, share_after),
+                    ("total", total_before, float(updated.get("total_amount") or 0)),
+                )
                 if old != new
             ]
             await self._record_history(primary, BookingStatus(updated["status"]), actor_id, line, changes=changes or None)
+        if updated is not None and share_delta and effect_captain:
+            number = updated.get("booking_number")
+            if share_after > share_before:
+                title, text = "You Received A Tip", f"₹{share_after:g} tip on booking {number}."
+            elif share_after > 0:
+                title, text = "Your Tip Changed", f"Your tip share on booking {number} is now ₹{share_after:g}."
+            else:
+                title, text = "Your Tip Was Removed", f"The tip share on booking {number} was removed."
+            await self._post_commit("tip-share notice", updated, self.notifications.notify(
+                effect_captain, title, text, NotificationType.BOOKING, primary, send_whatsapp=False,
+            ))
         await self._broadcast_booking_changed(updated or booking)
         return serialize_doc(updated) if updated else serialize_doc(booking)
 
@@ -9866,6 +10080,8 @@ class BookingService:
             {
                 "status": {"$in": [BookingStatus.PENDING.value, BookingStatus.RESCHEDULED.value]},
                 "issue_flag": None,
+                # An admin re-opened it on purpose — it is waiting for a captain, not "forgotten".
+                "admin_reopened_at": None,
                 "scheduled_date": {"$gte": now_naive - timedelta(days=7), "$lte": now_naive + timedelta(days=1)},
             },
             is_overdue,

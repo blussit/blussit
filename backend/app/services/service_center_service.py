@@ -32,9 +32,22 @@ class ServiceCenterService:
         only, never a block (H17)."""
         ids = [str(c["_id"]) for c in centers]
         kits = await fr.kits_assigned_map(self.db, ids)
+        # Who runs each center (name only): the manager it points to, else any
+        # manager account attached to it. `manager: None` = "No Manager Yet".
+        pointed = [ObjectId(str(c["manager_id"])) for c in centers if c.get("manager_id") and ObjectId.is_valid(str(c["manager_id"]))]
+        found = await self.db.users.find(
+            {"role": "manager", "is_deleted": {"$ne": True}, "$or": [{"_id": {"$in": pointed}}, {"service_center_id": {"$in": ids}}]},
+            {"full_name": 1, "service_center_id": 1},
+        ).to_list(None)
+        by_id = {str(u["_id"]): u for u in found}
+        by_center: dict[str, dict] = {}
+        for u in found:
+            by_center.setdefault(str(u.get("service_center_id") or ""), u)
         out = []
         for c in centers:
             row = serialize_doc(c)
+            who = by_id.get(str(c.get("manager_id") or "")) or by_center.get(str(c["_id"]))
+            row["manager"] = {"id": str(who["_id"]), "full_name": who.get("full_name")} if who else None
             row["status"] = center_status(c)
             row["status_label"] = STATUS_LABEL[row["status"]]
             op = fr.operation_of(c)
@@ -48,14 +61,14 @@ class ServiceCenterService:
 
     async def list_centers(
         self, page: int, page_size: int, search: str | None, active_only: bool = False, include_archived: bool = False,
-        center_ids: list[str] | None = None,
+        center_ids: list[str] | None = None, city: str | None = None,
     ):
         """`include_archived` (admin history views): archived centers too —
         their records stay readable, each row says active / paused / archived.
         `active_only` (pickers for new work) wins: paused and archived are out.
         `center_ids`: a center-scoped supervisor's allowed centers (None =
         unrestricted — admin, or a supervisor never narrowed)."""
-        items, total = await self.repo.search(search, page, page_size, active_only, include_archived and not active_only, center_ids=center_ids)
+        items, total = await self.repo.search(search, page, page_size, active_only, include_archived and not active_only, center_ids=center_ids, city=city)
         return await self._decorate(items), total
 
     async def get(self, center_id: str, redact: bool = False) -> dict:
@@ -83,7 +96,7 @@ class ServiceCenterService:
         ]
 
     async def create(self, payload: ServiceCenterCreateRequest, actor=None) -> dict:
-        doc = payload.model_dump(exclude={"operation"})
+        doc = payload.model_dump(exclude={"operation", "manager"})
         # Stored explicitly: every lookup (nearest, pincode, bot, KPIs)
         # filters on it (QA 2026-10-07 — a new center was invisible).
         doc["is_active"] = True

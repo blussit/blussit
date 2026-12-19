@@ -130,6 +130,12 @@ async def payment_link_callback(request: Request, db: AsyncIOMotorDatabase = Dep
                 pixel="", icon="🕒", title="Payment received — under review",
                 detail="We got your payment but couldn't apply it automatically. Our team will fix or refund it — no need to pay again.",
             ))
+        if result.get("purpose") == "custom_plan":
+            return HTMLResponse(_RESULT_PAGE.format(
+                pixel=await _purchase_pixel(db, request.query_params.get("razorpay_payment_link_id")),
+                icon="✅", title="Plan active!",
+                detail="Your plan is paid and ready. Log in with your mobile number to book your washes.",
+            ))
         return HTMLResponse(_RESULT_PAGE.format(
             pixel=await _purchase_pixel(db, request.query_params.get("razorpay_payment_link_id")),
             icon="✅", title="Payment received!",

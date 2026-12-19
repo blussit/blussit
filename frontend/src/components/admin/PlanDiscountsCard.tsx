@@ -1,13 +1,16 @@
 import { useEffect, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Plus, X } from "lucide-react";
-import { planBuilderApi, PLAN_BUILD_CONFIG_KEY, type PlanTier } from "../../api/planBuilder";
+import { planBuilderApi, PLAN_BUILD_CONFIG_KEY, PLAN_BUILD_SETTINGS_KEY, type PlanTier } from "../../api/planBuilder";
+import { serviceCenterApi } from "../../api/catalog";
 import { Button, Input, Switch } from "../ui";
 import { useToast } from "../../context/ToastContext";
 import { getErrorMessage } from "../../lib/api-client";
 import { useCanEdit } from "../../hooks/useCanEdit";
 
-const SETTINGS_KEY = ["plan-build-settings"] as const;
+const SETTINGS_KEY = PLAN_BUILD_SETTINGS_KEY;
+/** The key the server stores a city under: spacing and case ignored. */
+const cityKey = (name: string) => name.replace(/\./g, " ").split(/\s+/).filter(Boolean).join(" ").toLowerCase();
 type Row = { min_washes: string; percent: string };
 
 const toRows = (tiers: PlanTier[]): Row[] => tiers.map((t) => ({ min_washes: String(t.min_washes), percent: String(t.percent) }));
@@ -28,17 +31,27 @@ function problem(rows: Row[]): string {
   return "";
 }
 
-/** Admin: the discount a plan earns by its number of washes, and the switch for the old fixed plans. */
+const toTiers = (rows: Row[]): PlanTier[] => rows.map((r) => ({ min_washes: Number(r.min_washes), percent: Number(r.percent) }));
+
+/** Admin: the discount a plan earns by its number of washes — one default, and each city may have its own — and the switch for the old fixed plans. */
 export function PlanDiscountsCard() {
   const canEdit = useCanEdit("plans_societies");
   const queryClient = useQueryClient();
   const { push: pushToast } = useToast();
   const { data, isError } = useQuery({ queryKey: SETTINGS_KEY, queryFn: planBuilderApi.settings });
+  const { data: cities } = useQuery({ queryKey: ["plan-card-cities"], queryFn: serviceCenterApi.cities, staleTime: 10 * 60_000 });
   const [rows, setRows] = useState<Row[]>([]);
+  // "" = the default tiers; otherwise one city, which either follows the default or has its own.
+  const [scope, setScope] = useState("");
+  const [same, setSame] = useState(false);
+  const stored = data ? (scope ? data.plan_discount_tiers_by_city?.[cityKey(scope)] : data.plan_discount_tiers) : undefined;
 
   useEffect(() => {
-    if (data) setRows(toRows(data.plan_discount_tiers));
-  }, [data]);
+    if (!data) return;
+    setSame(!!scope && !stored);
+    setRows(toRows(stored ?? data.plan_discount_tiers));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [data, scope]);
 
   const save = useMutation({
     mutationFn: (body: Parameters<typeof planBuilderApi.saveSettings>[0]) => planBuilderApi.saveSettings(body),
@@ -52,8 +65,15 @@ export function PlanDiscountsCard() {
   });
 
   if (isError || !data) return null;
-  const issue = problem(rows);
-  const dirty = JSON.stringify(rows) !== JSON.stringify(toRows(data.plan_discount_tiers));
+  const issue = same ? "" : problem(rows);
+  const dirty = scope
+    ? same
+      ? !!stored
+      : !stored || JSON.stringify(rows) !== JSON.stringify(toRows(stored))
+    : JSON.stringify(rows) !== JSON.stringify(toRows(data.plan_discount_tiers));
+  const saveTiers = () =>
+    save.mutate(scope ? { plan_discount_tiers_by_city: { [scope]: same ? null : toTiers(rows) } } : { plan_discount_tiers: toTiers(rows) });
+  const editable = canEdit && !same;
   const set = (i: number, key: keyof Row, value: string) => setRows((rs) => rs.map((r, j) => (j === i ? { ...r, [key]: value.replace(/\D/g, "").slice(0, 3) } : r)));
 
   return (
@@ -61,16 +81,41 @@ export function PlanDiscountsCard() {
       <h2 className="text-lg font-bold text-[var(--color-text-primary)]">Plan Discounts</h2>
       <p className="mt-0.5 text-sm text-[var(--color-text-secondary)]">The more washes a customer builds into a plan, the bigger the discount.</p>
 
+      <div className="mt-4 flex flex-wrap gap-2" role="group" aria-label="Discounts for">
+        {["", ...(cities ?? [])].map((c) => {
+          const on = scope === c;
+          const own = !!c && !!data.plan_discount_tiers_by_city?.[cityKey(c)];
+          return (
+            <button
+              key={c || "default"}
+              type="button"
+              aria-pressed={on}
+              onClick={() => setScope(c)}
+              className={`h-9 rounded-full border px-4 text-sm font-semibold transition-colors ${on ? "border-[#0E1A33] bg-[#EEF4FF] text-[#0E1A33]" : "border-[#D6DEEA] bg-white text-[#3A4660] hover:border-[#0E1A33]"}`}
+            >
+              {c || "Default"}
+              {own && <span className="ml-1.5 inline-block h-1.5 w-1.5 rounded-full bg-[#0A66F0] align-middle" aria-label="Has its own discounts" />}
+            </button>
+          );
+        })}
+      </div>
+
+      {scope && (
+        <div className="mt-3">
+          <Switch checked={same} disabled={!canEdit || save.isPending} onChange={setSame} label="Same As Default" description={`Off: ${scope} gets its own discounts below.`} />
+        </div>
+      )}
+
       <div className="mt-4 space-y-2">
         {rows.map((r, i) => (
           <div key={i} className="flex items-end gap-2">
             <div className="w-32">
-              <Input label={i === 0 ? "Washes From" : undefined} aria-label="Washes from" inputMode="numeric" value={r.min_washes} disabled={!canEdit} onChange={(e) => set(i, "min_washes", e.target.value)} />
+              <Input label={i === 0 ? "Washes From" : undefined} aria-label="Washes from" inputMode="numeric" value={r.min_washes} disabled={!editable} onChange={(e) => set(i, "min_washes", e.target.value)} />
             </div>
             <div className="w-32">
-              <Input label={i === 0 ? "Discount %" : undefined} aria-label="Discount percent" inputMode="numeric" value={r.percent} disabled={!canEdit} onChange={(e) => set(i, "percent", e.target.value)} />
+              <Input label={i === 0 ? "Discount %" : undefined} aria-label="Discount percent" inputMode="numeric" value={r.percent} disabled={!editable} onChange={(e) => set(i, "percent", e.target.value)} />
             </div>
-            {canEdit && (
+            {editable && (
               <button type="button" aria-label="Remove this row" onClick={() => setRows((rs) => rs.filter((_, j) => j !== i))} className="mb-1 flex h-10 w-10 items-center justify-center rounded-full text-gray-500 hover:bg-gray-100">
                 <X className="h-4 w-4" />
               </button>
@@ -84,11 +129,13 @@ export function PlanDiscountsCard() {
 
       {canEdit && (
         <div className="mt-4 flex flex-wrap gap-2">
-          <Button variant="outline" size="sm" disabled={rows.length >= 10} onClick={() => setRows((rs) => [...rs, { min_washes: "", percent: "" }])}>
-            <Plus className="h-4 w-4" /> Add Row
-          </Button>
-          <Button size="sm" disabled={!dirty || !!issue} isLoading={save.isPending} onClick={() => save.mutate({ plan_discount_tiers: rows.map((r) => ({ min_washes: Number(r.min_washes), percent: Number(r.percent) })) })}>
-            Save Discounts
+          {!same && (
+            <Button variant="outline" size="sm" disabled={rows.length >= 10} onClick={() => setRows((rs) => [...rs, { min_washes: "", percent: "" }])}>
+              <Plus className="h-4 w-4" /> Add Row
+            </Button>
+          )}
+          <Button size="sm" disabled={!dirty || !!issue} isLoading={save.isPending} onClick={saveTiers}>
+            {scope ? `Save ${scope} Discounts` : "Save Discounts"}
           </Button>
         </div>
       )}

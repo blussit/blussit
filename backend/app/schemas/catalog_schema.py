@@ -37,6 +37,10 @@ class CityPrice(BaseModel):
     vehicle_type_discounted_prices: dict[str, float] = Field(default_factory=dict)
     vehicle_type_original_prices: dict[str, float] = Field(default_factory=dict)
     prepaid_only: Optional[bool] = Field(default=None, description="True = no Cash On Service in this city; empty = as the item says")
+    # A city's own "What's Included" / "Not Included" lists (services only). Unsent = left as stored; null = follow the
+    # primary list; a list (even an empty one) = this city's own.
+    include_item_ids: Optional[list[str]] = Field(default=None, max_length=24)
+    exclude_item_ids: Optional[list[str]] = Field(default=None, max_length=24)
 
     @field_validator("vehicle_type_prices", "vehicle_type_discounted_prices", "vehicle_type_original_prices")
     @classmethod
@@ -122,6 +126,11 @@ class ServiceUpdateRequest(BaseModel):
     display_order: Optional[int] = None
 
     _offer_tag = field_validator("offer_tag", mode="before")(_clean_offer_tag)
+
+
+class ServiceReorderRequest(BaseModel):
+    """The washes (or the add-ons) in the order the admin wants them — send the whole group."""
+    ids: list[str] = Field(min_length=1, max_length=500)
 
 
 class IncludeItemCreateRequest(BaseModel):

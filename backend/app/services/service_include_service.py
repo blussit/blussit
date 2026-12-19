@@ -100,6 +100,15 @@ class ServiceIncludeItemService:
         used = await self.db.services.find(
             {"is_deleted": {"$ne": True}, "$or": [{"include_item_ids": item_id}, {"exclude_item_ids": item_id}]}, {"name": 1}
         ).to_list(length=20)
+        # A city's own lists count too (they live inside that city's price sheet).
+        with_cities = await self.db.services.find(
+            {"is_deleted": {"$ne": True}, "city_pricing": {"$exists": True, "$nin": [None, {}]}}, {"name": 1, "city_pricing": 1}
+        ).to_list(length=1000)
+        known = {str(u["_id"]) for u in used}
+        for svc in with_cities:
+            sheets = (svc.get("city_pricing") or {}).values()
+            if str(svc["_id"]) not in known and any(item_id in (sh.get("include_item_ids") or []) or item_id in (sh.get("exclude_item_ids") or []) for sh in sheets if isinstance(sh, dict)):
+                used.append(svc)
         if used:
             raise in_use_refusal("item", [f"service(s) {', '.join(str(s.get('name')) for s in used[:6])} - take it off them first"])
         if not await self.repo.soft_delete(item_id):
@@ -128,6 +137,49 @@ class ServiceIncludeItemService:
         if inc and exc and set(inc) & set(exc):
             raise BadRequestException("An item can be either included or not included, not both")
         return inc, exc
+
+
+    async def clean_city_lists(
+        self, include: list[str] | None, exclude: list[str] | None, primary_include: list[str] | None = None, primary_exclude: list[str] | None = None,
+    ) -> tuple[list[str] | None, list[str] | None]:
+        """A city's own lists: de-duplicated (order kept), capped, and only real library items — an unknown id (a tile
+        deleted since the screen loaded) is dropped, not an error. None stays None (= follows the primary list). An
+        item may not end up on both lists, counting the primary list for whichever list the city doesn't override."""
+        def tidy(ids: list[str] | None) -> list[str] | None:
+            if ids is None:
+                return None
+            seen: set[str] = set()
+            out: list[str] = []
+            for raw in ids:
+                i = str(raw)
+                if i in seen or not ObjectId.is_valid(i):
+                    continue
+                seen.add(i)
+                out.append(i)
+            return out[:MAX_ITEMS_PER_SERVICE]
+
+        inc, exc = tidy(include), tidy(exclude)
+        every = {*(inc or []), *(exc or [])}
+        if every:
+            rows = await self.db.service_include_items.find(
+                {"_id": {"$in": [ObjectId(i) for i in every]}, "is_deleted": {"$ne": True}}, {"_id": 1}
+            ).to_list(length=len(every))
+            real = {str(r["_id"]) for r in rows}
+            inc = None if inc is None else [i for i in inc if i in real]
+            exc = None if exc is None else [i for i in exc if i in real]
+        now_inc = inc if inc is not None else list(primary_include or [])
+        now_exc = exc if exc is not None else list(primary_exclude or [])
+        if set(now_inc) & set(now_exc):
+            raise BadRequestException("An item can be either included or not included, not both")
+        return inc, exc
+
+    async def names_of(self, ids: list[str]) -> list[str]:
+        """The tile names for these ids, in the order given (the included list as text for the cards)."""
+        if not ids:
+            return []
+        rows = await self.db.service_include_items.find({"_id": {"$in": [ObjectId(i) for i in ids if ObjectId.is_valid(i)]}}, {"name": 1}).to_list(length=len(ids))
+        by_id = {str(r["_id"]): str(r.get("name") or "") for r in rows}
+        return [by_id[i] for i in ids if by_id.get(i)]
 
 
 async def seed_default_include_items(db: AsyncIOMotorDatabase) -> int:

@@ -545,7 +545,7 @@ class MoneyService:
             return mode, {}
         return mode, {"captain_pay_mode": mode, "captain_pay_mode_for": captain_id}
 
-    async def settle_captain_wallet(self, booking_ids: list[str], session=None) -> list[dict]:
+    async def settle_captain_wallet(self, booking_ids: list[str], session=None, description: str | None = None) -> list[dict]:
         """For each booking, post to its captain's wallet only the difference
         between where it should leave him (captain_earning once completed −
         cash he took from the customer for it) and what was already posted
@@ -595,11 +595,13 @@ class MoneyService:
                 if not done.modified_count:
                     raise BadRequestException("The booking just changed — try again.")
                 number = b.get("booking_number")
-                if delta > 0:
-                    description = f"Payout for booking {number}"
+                if description:
+                    line = description.format(number=number)  # a caller's own wording (e.g. a tip share)
+                elif delta > 0:
+                    line = f"Payout for booking {number}"
                 else:
-                    description = f"Platform share of cash for booking {number}"
-                await wallets.post_delta(b["captain_id"], delta, str(oid), description, session=s, key=f"cw:{oid}:{rev}")
+                    line = f"Platform share of cash for booking {number}"
+                await wallets.post_delta(b["captain_id"], delta, str(oid), line, session=s, key=f"cw:{oid}:{rev}")
                 return {"booking_id": str(oid), "captain_id": b["captain_id"], "delta": delta, "posted": target}
 
             try:

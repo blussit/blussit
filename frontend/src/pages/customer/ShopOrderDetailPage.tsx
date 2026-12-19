@@ -137,6 +137,11 @@ export default function ShopOrderDetailPage() {
           <div className="flex flex-wrap gap-2">
             {o.has_invoice ? <button type="button" onClick={download} disabled={downloading} className={btn("primary", "md")}><Download className="h-4 w-4" />{downloading ? "Preparing" : `Download Bill${o.invoice ? ` (${o.invoice.number})` : ""}`}</button> : !["cancelled", "returned"].includes(o.status) && <p className="flex min-h-11 items-center rounded-xl bg-[#F7FAFF] px-4 text-sm text-[#5F6878]">Your bill is available once the order is delivered.</p>}
             <button type="button" onClick={buyAgain} className={btn("outline", "md")}><RotateCcw className="h-4 w-4" />Buy Again</button>
+            {(o.status === "packed" || o.status === "shipped") && (
+              <a href={`https://wa.me/${import.meta.env.VITE_WHATSAPP_NUMBER || "918962288774"}?text=${encodeURIComponent(`Hi Blussit, I want to cancel order ${o.order_no}.`)}`} target="_blank" rel="noopener noreferrer" className="flex min-h-11 items-center rounded-xl bg-[#F7FAFF] px-4 text-sm font-semibold text-[#0E1A33]">
+                Order Is {o.status === "packed" ? "Packed" : "Shipped"} — Contact Us To Cancel
+              </a>
+            )}
             {canCancel && <button type="button" disabled={cancel.isPending} onClick={async () => (await confirm({ title: "Cancel this order?", message: cancelMessage, confirmLabel: "Cancel Order", cancelLabel: "Keep Order", tone: "danger" })) && cancel.mutate()} className={btn("danger", "md")}>Cancel Order</button>}
           </div>
 

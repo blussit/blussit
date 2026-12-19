@@ -155,7 +155,7 @@ export default function TermsPage() {
               "You can cancel an order before it is packed, from My Orders.",
               `If you had already paid online, ₹${fee} is deducted as a cancellation fee and the rest is refunded. If the order is ₹${fee} or less, nothing is refunded.`,
               "Cash on delivery orders and orders you haven't paid for can be cancelled free before they are packed.",
-              "Once an order is packed, it can't be cancelled.",
+              "Once an order is packed or shipped, you can't cancel it yourself — contact us and our team will handle it.",
             ]}
           />
         </PolicyCard>

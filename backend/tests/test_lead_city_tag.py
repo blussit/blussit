@@ -82,7 +82,7 @@ async def test_other_asks_the_city_then_saves_a_lead_and_says_coming_soon(convo,
     assert "Jabalpur" in out["message"] and "coming soon" in out["message"]
     assert out["options"] == [{"id": "city:change", "title": "Choose Another City"}]
     convo_doc = await db.whatsapp_conversations.find_one({"wa_id": WA})
-    assert convo_doc["lead_city"] == "Jabalpur" and convo_doc.get("city") is None and convo_doc["state"] is None
+    assert convo_doc["lead_city"] == "Jabalpur" and convo_doc.get("city") is None and convo_doc["state"] == "await_lead_city"
     lead = await db.coverage_leads.find_one({"phone": PHONE})
     assert lead["city_area"] == "Jabalpur" and lead["service_interest"] == "Asked on WhatsApp" and lead["seen_at"] is None
     assert lead["name"]
@@ -115,24 +115,123 @@ async def test_the_same_unserved_city_twice_is_one_lead(convo, db):
     assert (await db.coverage_leads.find_one({"phone": PHONE}))["requests_count"] == 1
 
 
-async def test_empty_or_garbage_city_text_is_asked_once_more_then_the_list_returns(convo, db):
+async def _list_ids(db):
+    out = await last_out(db, PHONE)
+    return out, [r["id"] for r in (out.get("options") or [])]
+
+
+async def test_garbage_greeting_or_service_word_always_gets_the_city_list_again(convo, db):
     bot = WhatsAppBotService(db)
     await bot.handle_webhook(wa_payload(WA, text="hi"))
     await bot.handle_webhook(wa_payload(WA, reply="city:other"))
-    await bot.handle_webhook(wa_payload(WA, text="😀😀"))
-    out = await last_out(db, PHONE)
-    assert "type your city" in out["message"].lower()
-    assert (await db.whatsapp_conversations.find_one({"wa_id": WA}))["state"] == "await_lead_city"
-    await bot.handle_webhook(wa_payload(WA, text="???"))
-    out = await last_out(db, PHONE)
-    assert "city:Indore" in [r["id"] for r in out["options"]]
+    for junk in ("😀😀", "???", "hello", "wash", "I want a car wash", "what are your prices?", "452001", "menu"):
+        await bot.handle_webhook(wa_payload(WA, text=junk))
+        out, ids = await _list_ids(db)
+        assert "Which city" in out["message"] and "city:Indore" in ids, junk
+        convo_doc = await db.whatsapp_conversations.find_one({"wa_id": WA})
+        assert convo_doc["state"] == "await_lead_city" and convo_doc.get("city") is None, junk
     assert await db.coverage_leads.count_documents({"phone": PHONE}) == 0
 
 
+async def test_typing_after_the_coming_soon_message_never_starts_booking(convo, db):
+    bot = WhatsAppBotService(db)
+    await bot.handle_webhook(wa_payload(WA, text="hi", name="Lead Tester"))
+    await bot.handle_webhook(wa_payload(WA, reply="city:other"))
+    await bot.handle_webhook(wa_payload(WA, text="Jabalpur"))
+    assert (await last_out(db, PHONE))["options"] == [{"id": "city:change", "title": "Choose Another City"}]
+
+    # A different unlisted city, typed: the same template again, one lead per phone (latest city).
+    await bot.handle_webhook(wa_payload(WA, text="Nagpur"))
+    out = await last_out(db, PHONE)
+    assert "Nagpur" in out["message"] and "coming soon" in out["message"]
+    assert out["options"] == [{"id": "city:change", "title": "Choose Another City"}]
+    assert await db.coverage_leads.count_documents({"phone": PHONE}) == 1
+    assert (await db.coverage_leads.find_one({"phone": PHONE}))["city_area"] == "Nagpur"
+
+    # The same city typed again: the template again, no second lead or count bump.
+    before = (await db.coverage_leads.find_one({"phone": PHONE}))["requests_count"]
+    await bot.handle_webhook(wa_payload(WA, text="nagpur"))
+    assert "coming soon" in (await last_out(db, PHONE))["message"]
+    assert (await db.coverage_leads.find_one({"phone": PHONE}))["requests_count"] == before
+    assert await db.coverage_leads.count_documents({"phone": PHONE}) == 1
+
+    # A greeting / service word is not a city: back to the list, never the menu or booking.
+    for junk in ("hi", "book a wash"):
+        await bot.handle_webhook(wa_payload(WA, text=junk))
+        out, ids = await _list_ids(db)
+        assert "Which city" in out["message"] and "city:Indore" in ids
+        assert (await db.whatsapp_conversations.find_one({"wa_id": WA}))["state"] == "await_lead_city"
+
+
+async def test_typing_a_served_city_after_the_coming_soon_message_continues(convo, db):
+    bot = WhatsAppBotService(db)
+    await bot.handle_webhook(wa_payload(WA, text="hi", name="Lead Tester"))
+    await bot.handle_webhook(wa_payload(WA, reply="city:other"))
+    await bot.handle_webhook(wa_payload(WA, text="Jabalpur"))
+    await bot.handle_webhook(wa_payload(WA, text="in Indore city please"))
+    convo_doc = await db.whatsapp_conversations.find_one({"wa_id": WA})
+    assert convo_doc["city"] == "Indore" and convo_doc["state"] == "collect_name" and convo_doc["city_pending"] is False
+
+
+async def test_typing_instead_of_tapping_the_first_list_is_read_as_the_city(convo, db):
+    bot = WhatsAppBotService(db)
+    await bot.handle_webhook(wa_payload(WA, text="hi", name="Lead Tester"))  # the list goes out; the user types instead of tapping
+    await bot.handle_webhook(wa_payload(WA, text="wash"))
+    out, ids = await _list_ids(db)
+    assert "Which city" in out["message"] and "city:Indore" in ids  # not the booking flow
+    await bot.handle_webhook(wa_payload(WA, text="Indore 452001"))
+    convo_doc = await db.whatsapp_conversations.find_one({"wa_id": WA})
+    assert convo_doc["city"] == "Indore" and convo_doc["state"] == "collect_name"
+
+
+async def test_global_words_still_work_at_the_city_step_and_tapped_flows_are_unchanged(convo, db):
+    bot = WhatsAppBotService(db)
+    await bot.handle_webhook(wa_payload(WA, text="hi"))
+    await bot.handle_webhook(wa_payload(WA, reply="city:other"))
+    await bot.handle_webhook(wa_payload(WA, text="cancel"))  # the global escape still answers
+    assert "nothing" in (await last_out(db, PHONE))["message"].lower()
+    assert (await db.whatsapp_conversations.find_one({"wa_id": WA}))["state"] is None
+    await bot.handle_webhook(wa_payload(WA, text="hi"))  # still no city: the list, not the menu
+    out, ids = await _list_ids(db)
+    assert "city:Indore" in ids
+    await bot.handle_webhook(wa_payload(WA, reply="city:Indore"))  # a tap works exactly as before
+    assert (await db.whatsapp_conversations.find_one({"wa_id": WA}))["city"] == "Indore"
+
+
+async def test_booking_time_picker_reads_typed_text_as_a_city_too(convo, db, cleanup):
+    from bson import ObjectId
+    from tests.factories import make_service_center
+
+    other = await make_service_center(db, pincode="452392")
+    await db.service_centers.update_one({"_id": ObjectId(other)}, {"$set": {"location.city": "Ztbhopal2"}})
+    cleanup.append(("service_centers", {"_id": ObjectId(other)}))
+    bot = WhatsAppBotService(db)
+    await bot.handle_webhook(wa_payload(WA, text="hi", name="Lead Tester"))
+    await bot.handle_webhook(wa_payload(WA, reply="city:Indore"))
+    await bot.handle_webhook(wa_payload(WA, text="Lead Tester"))
+    user = await db.users.find_one({"phone": PHONE})
+    for coll, flt in (("users", {"_id": user["_id"]}), ("vehicles", {"owner_id": str(user["_id"])}),
+                      ("addresses", {"owner_id": str(user["_id"])}), ("notifications", {"user_id": str(user["_id"])})):
+        cleanup.append((coll, flt))
+    await bot.handle_webhook(wa_payload(WA, reply="menu:book"))  # the city was already answered at first contact: never asked again
+    assert "Which city" not in (await last_out(db, PHONE))["message"]
+    await bot.handle_webhook(wa_payload(WA, reply="bk:city"))  # the customer changing it on purpose re-opens the picker
+    assert "Which city" in (await last_out(db, PHONE))["message"]
+    await bot.handle_webhook(wa_payload(WA, reply="city:other"))
+    await bot.handle_webhook(wa_payload(WA, text="Jabalpur"))
+    out = await last_out(db, PHONE)
+    assert "coming soon" in out["message"] and out["options"] == [{"id": "city:change", "title": "Choose Another City"}]
+    assert (await db.whatsapp_conversations.find_one({"wa_id": WA}))["state"] == "await_city"
+    await bot.handle_webhook(wa_payload(WA, text="book a wash"))  # not a city: the city list, never the vehicle-type step
+    out, ids = await _list_ids(db)
+    assert "Which city" in out["message"] and "city:Ztbhopal2" in ids
+    await bot.handle_webhook(wa_payload(WA, text="ztbhopal2"))  # a served city, typed
+    assert (await db.whatsapp_conversations.find_one({"wa_id": WA}))["state"] == "q_type"
+
+
 async def test_the_booking_time_city_picker_still_works_once_city_is_already_tagged(convo, db, cleanup):
-    """Both features reuse the same "city:" row shape — the booking-time
-    picker (q_city/await_city, asked once 2+ cities are served) must not be
-    stolen by the lead-tag's own stateless catch."""
+    """A city answered at first contact is used for booking without a second question; the customer
+    can still change it (the row on the vehicle list), and the new choice sticks."""
     from bson import ObjectId
     from tests.factories import make_service_center
 
@@ -150,12 +249,21 @@ async def test_the_booking_time_city_picker_still_works_once_city_is_already_tag
     cleanup.append(("addresses", {"owner_id": str(user["_id"])}))
     cleanup.append(("notifications", {"user_id": str(user["_id"])}))
 
-    await bot.handle_webhook(wa_payload(WA, reply="menu:book"))  # now 2 cities are served: asked again, for pricing
+    await bot.handle_webhook(wa_payload(WA, reply="menu:book"))  # two cities are served, but Indore was already chosen
+    out = await last_out(db, PHONE)
+    ids = [r["id"] for r in out["options"]]
+    assert "Which city" not in out["message"] and "Booking for Indore" in out["message"]
+    assert "bk:city" in ids and any(i.startswith("vt:") for i in ids)
+    assert (await db.whatsapp_conversations.find_one({"wa_id": WA}))["state"] == "q_type"
+
+    await bot.handle_webhook(wa_payload(WA, reply="bk:city"))
     out = await last_out(db, PHONE)
     assert "Which city" in out["message"] and "city:Ztbhopal2" in [r["id"] for r in out["options"]]
     await bot.handle_webhook(wa_payload(WA, reply="city:Ztbhopal2"))
     convo_doc = await db.whatsapp_conversations.find_one({"wa_id": WA})
-    assert convo_doc["state"] == "q_type"  # the booking-time picker resumed the booking, unaffected by the lead tag
+    assert convo_doc["state"] == "q_type" and convo_doc["city"] == "Ztbhopal2"  # the picker resumed the booking and the tag follows
+    assert "Booking for Ztbhopal2" in (await last_out(db, PHONE))["message"]
+    assert (await db.users.find_one({"phone": PHONE}))["preferred_city"] == "Ztbhopal2"
 
 
 async def test_crm_set_city_normalises_to_the_served_spelling_and_filters(convo, db):
@@ -170,6 +278,6 @@ async def test_crm_set_city_normalises_to_the_served_spelling_and_filters(convo,
 
     cleared = await crm.set_city(WA, "")
     assert cleared["city"] is None
-    assert not await crm.list_conversations(city="Indore")
+    assert not any(r["wa_id"] == WA for r in await crm.list_conversations(city="Indore"))
     row = next(r for r in await crm.list_conversations() if r["wa_id"] == WA)
     assert row["city"] is None

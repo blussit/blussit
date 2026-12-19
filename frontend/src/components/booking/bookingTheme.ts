@@ -4,6 +4,7 @@
  * arbitrary classes and inline styles agree.
  */
 import { titleCase } from "../public/landing/shared";
+import { VEHICLE_IMAGE } from "../../lib/bookingImages";
 
 export const NAVY = "#0E1A33";
 export const BLUE = "#0A66F0";
@@ -32,13 +33,13 @@ export interface VehicleMeta {
 /** Picture + everyday examples for a vehicle type, matched by its name/slug. */
 export function vehicleMeta(t: { name: string; slug?: string } | null | undefined): VehicleMeta {
   const key = `${t?.slug || ""} ${t?.name || ""}`.toLowerCase();
-  if (/bike|scoot|two.?wheel/.test(key)) return { image: "/img/vt-bike-560.webp", examples: "Scooter or motorbike", bike: true };
-  if (/7.?seat|muv/.test(key)) return { image: "/img/vt-suv-560.webp", examples: "Innova, XUV700 etc.", bike: false };
-  if (/xuv|5.?seat/.test(key)) return { image: "/img/vt-suv-560.webp", examples: "Harrier, Hector etc.", bike: false };
-  if (/suv|luxury/.test(key)) return { image: "/img/vt-suv-560.webp", examples: "Creta, Brezza etc.", bike: false };
-  if (/sedan/.test(key)) return { image: "/img/vt-sedan-560.webp", examples: "Dzire, City etc.", bike: false };
-  if (/hatch/.test(key)) return { image: "/img/vt-hatchback-560.webp", examples: "i10, Swift etc.", bike: false };
-  return { image: "/img/vt-hatchback-560.webp", examples: "", bike: false };
+  if (/bike|scoot|two.?wheel/.test(key)) return { image: VEHICLE_IMAGE.bike, examples: "Scooter or motorbike", bike: true };
+  if (/7.?seat|muv/.test(key)) return { image: VEHICLE_IMAGE.suv, examples: "Innova, XUV700 etc.", bike: false };
+  if (/xuv|5.?seat/.test(key)) return { image: VEHICLE_IMAGE.suv, examples: "Harrier, Hector etc.", bike: false };
+  if (/suv|luxury/.test(key)) return { image: VEHICLE_IMAGE.suv, examples: "Creta, Brezza etc.", bike: false };
+  if (/sedan/.test(key)) return { image: VEHICLE_IMAGE.sedan, examples: "Dzire, City etc.", bike: false };
+  if (/hatch/.test(key)) return { image: VEHICLE_IMAGE.hatchback, examples: "i10, Swift etc.", bike: false };
+  return { image: VEHICLE_IMAGE.hatchback, examples: "", bike: false };
 }
 
 /** "Hatchback (i10, Swift etc.)" */

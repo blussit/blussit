@@ -4,8 +4,9 @@ import { useMutation } from "@tanstack/react-query";
 import { getErrorMessage } from "../../../lib/api-client";
 import { toTitle } from "../../../lib/titleCase";
 import { Button, Input, Modal, SegmentedTabs } from "../../ui";
-import type { CityPrice } from "../../../types";
-import { hasOwnPrice, offeredIn, pricesIn, sheetOf, type CityItem } from "./cityPrices";
+import type { CityPrice, ServiceIncludeItem } from "../../../types";
+import { ServiceIncludesPicker, tilesFromDescription } from "../ServiceIncludesPicker";
+import { hasOwnIncludes, hasOwnPrice, offeredIn, pricesIn, sheetOf, type CityItem } from "./cityPrices";
 import { PriceLine } from "./CityViews";
 
 const COLUMNS = [
@@ -22,14 +23,30 @@ interface Props {
   typeName: (id: string) => string;
   /** Combos carry no struck-through price. */
   showActual?: boolean;
+  /** Services (not add-ons or combos) also keep their own "What's Included" lists per city; pass the tile library to show them. */
+  includes?: { library: ServiceIncludeItem[] };
   save: (sheet: CityPrice) => Promise<unknown>;
   onSaved: () => void;
   onClose: () => void;
 }
 
-export function CityPriceDialog({ item, city, types, typeName, showActual = true, save, onSaved, onClose }: Props) {
+/** The primary lists a city starts from when it takes its own: the picked tiles, else what the old description line names. */
+function primaryLists(item: CityItem, library: ServiceIncludeItem[]): { included: string[]; excluded: string[] } {
+  const included = Array.isArray(item.include_item_ids) ? item.include_item_ids : tilesFromDescription(item.description, library).ids;
+  return { included, excluded: item.exclude_item_ids ?? [] };
+}
+
+export function CityPriceDialog({ item, city, types, typeName, showActual = true, includes, save, onSaved, onClose }: Props) {
   const [own, setOwn] = useState(hasOwnPrice(item, city));
   const [sheet, setSheet] = useState<CityPrice>(() => pricesIn(item, city));
+  const library = includes?.library ?? [];
+  const cityOwnLists = sheetOf(item, city);
+  const [ownLists, setOwnLists] = useState(hasOwnIncludes(item, city));
+  // Either list the city doesn't override starts from the primary one, so switching "own" on never starts blank.
+  const [lists, setLists] = useState(() => {
+    const base = primaryLists(item, library);
+    return { included: cityOwnLists?.include_item_ids ?? base.included, excluded: cityOwnLists?.exclude_item_ids ?? base.excluded };
+  });
   const columns = showActual ? COLUMNS : COLUMNS.slice(0, 2);
   const cityName = toTitle(city);
   const standard = item.primary_listed === false ? "Standard Price" : "Same As Primary";
@@ -40,7 +57,11 @@ export function CityPriceDialog({ item, city, types, typeName, showActual = true
     mutationFn: () => {
       const available = offeredIn(item, city);
       const prepaid_only = sheetOf(item, city)?.prepaid_only; // the city's Cash On Service setting is not a price
-      if (!own) return save({ available, prepaid_only });
+      // Sent only for services; null = follow the primary list, so switching back to "Same As Primary" clears the override.
+      const listFields: CityPrice = includes
+        ? { include_item_ids: ownLists ? lists.included : null, exclude_item_ids: ownLists ? lists.excluded : null }
+        : {};
+      if (!own) return save({ available, prepaid_only, ...listFields });
       // Only the car types on screen: a price kept for a type no longer sold would come back if it ever is.
       const kept = (m?: Record<string, number>) => Object.fromEntries(Object.entries(m ?? {}).filter(([id]) => types.some((t) => t.id === id)));
       return save({
@@ -50,6 +71,7 @@ export function CityPriceDialog({ item, city, types, typeName, showActual = true
         vehicle_type_prices: kept(sheet.vehicle_type_prices),
         vehicle_type_discounted_prices: kept(sheet.vehicle_type_discounted_prices),
         vehicle_type_original_prices: kept(sheet.vehicle_type_original_prices),
+        ...listFields,
       });
     },
     onSuccess: onSaved,
@@ -120,6 +142,26 @@ export function CityPriceDialog({ item, city, types, typeName, showActual = true
         ) : (
           <div className="rounded-xl bg-gray-50 p-3">
             <PriceLine item={{ ...item, city_pricing: {} }} city="" typeIds={types.map((t) => t.id)} typeName={typeName} />
+          </div>
+        )}
+        {includes && (
+          <div className="space-y-3 border-t border-[#E4E9F1] pt-4">
+            <SegmentedTabs
+              label={`What's Included In ${cityName}`}
+              value={ownLists ? "own" : "same"}
+              onChange={(v) => setOwnLists(v === "own")}
+              tabs={[{ key: "same", label: "Same As Primary" }, { key: "own", label: `${cityName} List` }]}
+            />
+            {ownLists ? (
+              <ServiceIncludesPicker
+                library={library}
+                included={lists.included}
+                excluded={lists.excluded}
+                onChange={({ included, excluded }) => setLists({ included, excluded })}
+              />
+            ) : (
+              <p className="text-xs text-[var(--color-text-secondary)]">{cityName} shows the same included and not included lists as Primary.</p>
+            )}
           </div>
         )}
         {mutation.isError && <p className="text-sm text-[var(--color-error)]">{getErrorMessage(mutation.error)}</p>}

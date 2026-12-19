@@ -54,8 +54,11 @@ export function PickerField({
 
   useEffect(() => {
     if (!showPanel) return;
-    const onKey = (e: KeyboardEvent) => e.key === "Escape" && close();
+    // A dialog opened from a row (What's Included) is portalled outside this panel: its
+    // Escape and its clicks belong to it, not to the picker underneath.
+    const onKey = (e: KeyboardEvent) => e.key === "Escape" && !document.querySelector('[role="dialog"][aria-modal="true"]') && close();
     const onDown = (e: MouseEvent) => {
+      if ((e.target as Element | null)?.closest?.('[role="dialog"]')) return;
       if (!phone && wrap.current && !wrap.current.contains(e.target as Node)) close();
     };
     document.addEventListener("keydown", onKey);
@@ -139,7 +142,8 @@ export function PickerField({
   );
 }
 
-/** One row inside a picker panel. */
+/** One row inside a picker panel. A div (not a button) so a row can hold its own
+ *  button — What's Included — without nesting buttons. */
 export function PickerOption({
   selected,
   onSelect,
@@ -152,17 +156,24 @@ export function PickerOption({
   disabled?: boolean;
 }) {
   return (
-    <button
-      type="button"
+    <div
       role="option"
+      tabIndex={disabled ? -1 : 0}
       aria-selected={selected}
-      disabled={disabled}
-      onClick={onSelect}
-      className={`flex w-full items-center gap-3 rounded-[12px] border px-3 py-2.5 text-left transition disabled:cursor-not-allowed disabled:opacity-50 ${
+      aria-disabled={disabled || undefined}
+      onClick={disabled ? undefined : onSelect}
+      onKeyDown={(e) => {
+        if (disabled || e.target !== e.currentTarget) return;
+        if (e.key === "Enter" || e.key === " ") {
+          e.preventDefault();
+          onSelect();
+        }
+      }}
+      className={`flex w-full cursor-pointer items-center gap-3 rounded-[12px] border px-3 py-2.5 text-left transition focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#0A66F0] ${disabled ? "cursor-not-allowed opacity-50" : ""} ${
         selected ? "border-[#0A66F0] bg-[#F3F7FF]" : "border-transparent hover:bg-[#F6F8FC]"
       }`}
     >
       {children}
-    </button>
+    </div>
   );
 }

@@ -76,11 +76,11 @@ async def test_tip_on_a_booking_part_paid_by_wallet_creates_no_due(db):
     assert d["wallet_applied"] == pytest.approx(100) and await fb.balance(db, s["cu"]["id"]) == pytest.approx(0)
 
 
-async def test_tip_is_refused_on_a_booking_the_manager_did_not_do(db):
+async def test_tip_is_refused_on_a_booking_that_is_not_completed(db):
     s = await fb.rig(db)
     b = await fb.book(db, s["cu"], s["when"], s["keys"][0])
     await fb.pay_online(db, b["id"])
-    with pytest.raises(BadRequestException, match="done by the manager"):
+    with pytest.raises(BadRequestException, match="completed booking"):
         await BookingService(db).set_tip(b["id"], 50, s["mgr"]["id"], "manager", s["center_id"])
     d = await fb.doc(db, b["id"])
     assert d["total_amount"] == b["total_amount"] and not d.get("tip_amount")

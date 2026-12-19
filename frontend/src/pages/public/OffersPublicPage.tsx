@@ -1,4 +1,3 @@
-import { Helmet } from "react-helmet-async";
 import { Link } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { ArrowRight, Tag } from "lucide-react";
@@ -20,10 +19,6 @@ export default function OffersPublicPage() {
 
   return (
     <SeoPage path="/offers" crumbs={[{ label: "Offers", path: "/offers" }]}>
-      <Helmet>
-        <title>Offers And Coupon Codes | Blussit</title>
-        <meta name="description" content="Current Blussit car and bike wash offers and coupon codes for doorstep washes in Indore." />
-      </Helmet>
       <PageHero eyebrow="Offers" title="Offers And Coupon Codes" intro="Every live offer in one place. Copy a code and use it when you book.">
         <BookButtons bookHref={bookHref} />
       </PageHero>

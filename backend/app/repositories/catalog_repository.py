@@ -28,7 +28,23 @@ class ServiceRepository(BaseRepository):
             filters["vehicle_types"] = vehicle_type
         if search:
             filters.update(build_search_filter(search, ["name", "description"]))
-        return await self.find_many(filters, page=page, page_size=page_size, sort_by="display_order", sort_order=1)
+        # Admin order first; equal ranks keep the order they were created in (never "whatever Mongo returns").
+        query = {**filters, "is_deleted": {"$ne": True}}
+        total = await self.collection.count_documents(query)
+        cursor = self.collection.find(query).sort([("display_order", 1), ("created_at", 1), ("_id", 1)]).skip(max(page - 1, 0) * page_size).limit(page_size)
+        return await cursor.to_list(length=page_size), total
+
+    async def set_order(self, ids: list[str]) -> None:
+        """display_order = position (1, 2, 3…) for exactly these services."""
+        from datetime import datetime, timezone
+
+        from bson import ObjectId
+        from pymongo import UpdateOne
+
+        now = datetime.now(timezone.utc)
+        await self.collection.bulk_write(
+            [UpdateOne({"_id": ObjectId(sid)}, {"$set": {"display_order": i, "updated_at": now}}) for i, sid in enumerate(ids, start=1)]
+        )
 
 
 class ServiceIncludeItemRepository(BaseRepository):

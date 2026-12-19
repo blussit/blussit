@@ -29,6 +29,7 @@ from motor.motor_asyncio import AsyncIOMotorDatabase
 
 from app.core.exceptions import BadRequestException
 from app.services.subscription_service import PLAN_ORDER_PURPOSES, custom_plan_refunds
+from app.services.discount_report_service import plan_discount_totals
 from app.utils.timezone import now_ist
 
 _ACTIVE_STATUSES = ["pending", "assigned", "on_the_way", "in_progress", "rescheduled"]
@@ -383,6 +384,7 @@ class KpiService:
     async def overview(self, s, e, ps, pe) -> dict:
         (
             cur_b, prev_b, new_cur, new_prev, plan_rev_cur, plan_rev_prev, soc_cur, soc_prev, settings, ref_cur, ref_prev,
+            disc_cur, disc_prev,
         ) = await asyncio.gather(
             self._overview_block(s, e),
             self._overview_block(ps, pe),
@@ -395,18 +397,24 @@ class KpiService:
             self.get_settings(),
             self._plan_refunds(s, e),
             self._plan_refunds(ps, pe),
+            plan_discount_totals(self.db, s, e),
+            plan_discount_totals(self.db, ps, pe),
         )
 
-        def money(block: dict, plan_rev: float, soc_rev: float, refunds: float) -> dict:
+        def money(block: dict, plan_rev: float, soc_rev: float, refunds: float, disc: dict) -> dict:
             # plan_revenue / combined_revenue stay gross; refunds + net beside.
+            # plan_revenue is what was CHARGED (net of every discount);
+            # plan_list_value − plan_discount_given = what plans sold for.
             return {
                 "plan_revenue": plan_rev, "plan_refunds": refunds, "plan_revenue_net": _rupees(plan_rev - refunds),
+                "plan_list_value": disc["list_price"], "plan_discount_given": disc["discount_total"],
+                "plan_extra_discount_given": disc["extra_discount"],
                 "society_revenue": soc_rev, "combined_revenue": _rupees(block["revenue"] + plan_rev + soc_rev),
             }
 
         return {
-            "current": {**cur_b, "new_customers": new_cur, **money(cur_b, plan_rev_cur, soc_cur, ref_cur)},
-            "previous": {**prev_b, "new_customers": new_prev, **money(prev_b, plan_rev_prev, soc_prev, ref_prev)},
+            "current": {**cur_b, "new_customers": new_cur, **money(cur_b, plan_rev_cur, soc_cur, ref_cur, disc_cur)},
+            "previous": {**prev_b, "new_customers": new_prev, **money(prev_b, plan_rev_prev, soc_prev, ref_prev, disc_prev)},
             "targets": settings["targets"],
             "alerts": await self._alerts(s, e, ps, pe, cur_b, prev_b, settings),
         }
@@ -425,6 +433,7 @@ class KpiService:
         subs = UserSubscriptionService(self.db)
         (
             cur, prev, (cur_plan_rev, cur_plans_sold), (prev_plan_rev, prev_plans_sold), cur_soc, prev_soc, cur_ref, prev_ref,
+            cur_disc, prev_disc,
         ) = await asyncio.gather(
             self._window_totals(s, e, extra),
             self._window_totals(ps, pe, extra),
@@ -434,6 +443,8 @@ class KpiService:
             self._society_revenue(ps, pe, service_center_id),
             self._plan_refunds(s, e, service_center_id),
             self._plan_refunds(ps, pe, service_center_id),
+            plan_discount_totals(self.db, s, e, service_center_id),
+            plan_discount_totals(self.db, ps, pe, service_center_id),
         )
 
         def block(t):
@@ -442,16 +453,18 @@ class KpiService:
                 "manager_discounts": _rupees(t["manager_discounts"]), "tips": _rupees(t["tips"]),
             }
 
-        def money(b: dict, sold: int, plan_rev: float, soc_rev: float, refunds: float) -> dict:
+        def money(b: dict, sold: int, plan_rev: float, soc_rev: float, refunds: float, disc: dict) -> dict:
             return {
                 "plans_sold": sold, "plan_revenue": plan_rev, "plan_refunds": refunds, "plan_revenue_net": _rupees(plan_rev - refunds),
+                "plan_list_value": disc["list_price"], "plan_discount_given": disc["discount_total"],
+                "plan_extra_discount_given": disc["extra_discount"],
                 "society_revenue": soc_rev, "combined_revenue": _rupees(b["revenue"] + plan_rev + soc_rev),
             }
 
         cur_b, prev_b = block(cur), block(prev)
         return {
-            "current": {**cur_b, **money(cur_b, cur_plans_sold, cur_plan_rev, cur_soc, cur_ref)},
-            "previous": {**prev_b, **money(prev_b, prev_plans_sold, prev_plan_rev, prev_soc, prev_ref)},
+            "current": {**cur_b, **money(cur_b, cur_plans_sold, cur_plan_rev, cur_soc, cur_ref, cur_disc)},
+            "previous": {**prev_b, **money(prev_b, prev_plans_sold, prev_plan_rev, prev_soc, prev_ref, prev_disc)},
         }
 
     async def _alerts(self, s, e, ps, pe, cur_b, prev_b, settings) -> list[dict]:

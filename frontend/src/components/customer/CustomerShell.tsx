@@ -204,7 +204,7 @@ export function CustomerShell({ children }: { children: ReactNode }) {
 
       <div className="lg:pl-[248px]">
         {/* Top bar */}
-        <header className="sticky top-0 z-30 flex h-14 items-center justify-between gap-3 border-b border-[#E4E9F1] bg-white/95 px-4 backdrop-blur sm:px-6 lg:h-16 lg:px-10">
+        <header className="sticky top-0 z-30 flex h-14 items-center justify-between gap-3 border-b border-[#E4E9F1] bg-white px-4 sm:px-6 lg:h-16 lg:px-10">
           <BrandLogo className="lg:hidden" />
           <div className="hidden lg:block" />
           <div className="flex items-center gap-1.5 sm:gap-2.5">
@@ -234,7 +234,7 @@ export function CustomerShell({ children }: { children: ReactNode }) {
       <nav
         aria-label="Main"
         className={cn(
-          "fixed inset-x-0 bottom-0 z-40 grid border-t border-[#E4E9F1] bg-white/95 px-1 pb-[max(0.5rem,env(safe-area-inset-bottom))] pt-1.5 backdrop-blur lg:hidden"
+          "fixed inset-x-0 bottom-0 z-40 grid border-t border-[#E4E9F1] bg-white px-1 pb-[max(0.5rem,env(safe-area-inset-bottom))] pt-1.5 lg:hidden"
         )}
         style={{ gridTemplateColumns: `repeat(${TABS.length}, minmax(0, 1fr))` }}
       >

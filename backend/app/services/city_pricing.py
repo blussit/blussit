@@ -8,6 +8,10 @@ platform (per-vehicle-type price, first-wash price, coupons, passes) keeps worki
 A sheet may also say `prepaid_only` (True = no Cash On Service for this item in that city); left out, the item's own
 value applies.
 
+A service's sheet may also carry the city's own "What's Included" / "Not Included" lists (`include_item_ids`,
+`exclude_item_ids`, plus `description` — the included names as text, written by the server). A list that is missing
+follows the primary one; an empty list is a real, empty list for that city. They are independent of the price.
+
 `primary_listed` False = sold ONLY in the cities whose sheet says available (a service a city added for itself): it is
 not part of the primary list, so visitors with no city and every other city never see it.
 """
@@ -20,6 +24,7 @@ from app.core.exceptions import BadRequestException
 
 PRICE_FIELDS = ("price", "discounted_price", "original_price", "vehicle_type_prices", "vehicle_type_discounted_prices", "vehicle_type_original_prices")
 _EMPTY = {"vehicle_type_prices": {}, "vehicle_type_discounted_prices": {}, "vehicle_type_original_prices": {}}
+LIST_FIELDS = ("include_item_ids", "exclude_item_ids")
 
 
 def city_key(name: Any) -> str:
@@ -39,13 +44,17 @@ def clean_city_pricing(sheets: Optional[dict], primary_listed: bool = True) -> d
         offered = sheet.get("available", True) is not False
         own = sheet.get("price") is not None
         cash = sheet.get("prepaid_only")
-        if offered and not own and cash is None and primary_listed:
+        lists = {f: list(sheet[f]) for f in LIST_FIELDS if isinstance(sheet.get(f), (list, tuple))}
+        if offered and not own and cash is None and not lists and primary_listed:
             continue
         row: dict[str, Any] = {"available": offered}
         if own:
             row.update({f: sheet.get(f) if sheet.get(f) is not None else _EMPTY.get(f) for f in PRICE_FIELDS})
         if cash is not None:
             row["prepaid_only"] = bool(cash)
+        row.update(lists)
+        if "include_item_ids" in lists and isinstance(sheet.get("description"), str):
+            row["description"] = sheet["description"]  # the included names as text, written by the server
         out[key] = row
     return out
 
@@ -63,9 +72,9 @@ def offered_in(item: dict, city: Any) -> bool:
 
 
 def localized(item: dict, city: Any) -> dict:
-    """The service or combo as this city sells it: its prices and its Cash On Service setting. A city's own prices
-    replace ALL the price fields, so the primary offer price never leaks into a city that has its own. No city, or
-    nothing of its own there: unchanged."""
+    """The service or combo as this city sells it: its prices, its Cash On Service setting and its own included /
+    not-included lists. A city's own prices replace ALL the price fields, so the primary offer price never leaks into
+    a city that has its own. No city, or nothing of its own there: unchanged."""
     sheet = (item.get("city_pricing") or {}).get(city_key(city)) if city_key(city) else None
     if not sheet:
         return item
@@ -74,6 +83,12 @@ def localized(item: dict, city: Any) -> dict:
         own = {f: sheet.get(f) if sheet.get(f) is not None else _EMPTY.get(f) for f in PRICE_FIELDS}
     if sheet.get("prepaid_only") is not None:
         own["prepaid_only"] = bool(sheet["prepaid_only"])
+    # The city's own lists, where it has them (the included names also replace the description line the cards show).
+    if isinstance(sheet.get("include_item_ids"), list):
+        own["include_item_ids"] = list(sheet["include_item_ids"])
+        own["description"] = sheet.get("description") or ""
+    if isinstance(sheet.get("exclude_item_ids"), list):
+        own["exclude_item_ids"] = list(sheet["exclude_item_ids"])
     return {**item, **own} if own else item
 
 
@@ -129,6 +144,16 @@ async def copy_city(db: AsyncIOMotorDatabase, source: str, target: str) -> dict:
                 **{f: seen.get(f) if seen.get(f) is not None else _EMPTY.get(f) for f in PRICE_FIELDS},
                 "prepaid_only": bool(seen.get("prepaid_only")),
             }
+            # The source city's OWN lists come along (a source that follows primary has none to give, and a list the
+            # target already keeps for itself is not wiped by a price copy).
+            existing = (item.get("city_pricing") or {}).get(to) or {}
+            mine = (item.get("city_pricing") or {}).get(city_key(source_name)) or {} if city_key(source_name) else {}
+            for f in LIST_FIELDS:
+                value = mine.get(f) if isinstance(mine.get(f), list) else existing.get(f)
+                if isinstance(value, list):
+                    row[f] = list(value)
+            if isinstance(row.get("include_item_ids"), list):
+                row["description"] = (mine.get("description") if isinstance(mine.get("include_item_ids"), list) else existing.get("description")) or ""
             if row == (item.get("city_pricing") or {}).get(to):
                 continue
             await db[collection].update_one(

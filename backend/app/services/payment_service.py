@@ -2770,7 +2770,7 @@ class PaymentService:
             "scheduled_date": self._collections_window(date_from, date_to),
         }
         rows = await self.booking_repo.collection.aggregate(
-            [{"$match": match}, {"$group": {"_id": {"$cond": [{"$eq": ["$completed_by_role", "manager"]}, "manager", "$captain_id"]}, **self._COLLECTION_GROUP}}]
+            [{"$match": match}, {"$group": {"_id": {"$cond": [{"$eq": ["$completed_by_role", "manager"]}, {"$cond": [{"$eq": ["$completed_by_actor_role", "admin"]}, "admin", "manager"]}, "$captain_id"]}, **self._COLLECTION_GROUP}}]
         ).to_list(length=200)
 
         from bson import ObjectId
@@ -2788,7 +2788,7 @@ class PaymentService:
             captain = captains.get(r["_id"] or "")
             out_rows.append(self._round_row({
                 "captain_id": r["_id"],
-                "captain_name": captain.get("full_name") if captain else ("Done by manager" if r["_id"] == "manager" else "Not yet assigned" if not r["_id"] else "Unknown"),
+                "captain_name": captain.get("full_name") if captain else ("Done by manager" if r["_id"] == "manager" else "Done by admin" if r["_id"] == "admin" else "Not yet assigned" if not r["_id"] else "Unknown"),
                 "employee_id": captain.get("employee_id") if captain else None,
                 **{k: r[k] for k in totals},
             }))

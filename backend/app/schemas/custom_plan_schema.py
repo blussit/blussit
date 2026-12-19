@@ -51,7 +51,11 @@ class _CustomPlanCartBody(BaseModel):
     customer_phone: Optional[str] = None
     customer_name: Optional[str] = Field(default=None, max_length=80)
     cars: list[CustomPlanCar] = Field(min_length=1, max_length=10)
+    # Staff's extra discount: rupees off (`discount_amount`, always the rupee
+    # field) and/or a percent off what is left after the city's standard
+    # tier discount — both may be given; see CustomPlanService._price.
     discount_amount: int = Field(default=0, ge=0, le=1_000_000)
+    extra_discount_percent: int = Field(default=0, ge=0, le=100)
 
     @field_validator("customer_phone")
     @classmethod
@@ -105,7 +109,11 @@ class CustomPlanReviseRequest(BaseModel):
 
     expected_revision: int = Field(ge=1)
     cars: list[CustomPlanCar] = Field(min_length=1, max_length=10)
+    # The staff's extra discount, resent on every revise (omitted = none —
+    # the same rule preview uses, so a preview always matches what revise
+    # saves; the staff screens prefill these from the cart).
     discount_amount: int = Field(default=0, ge=0, le=1_000_000)
+    extra_discount_percent: int = Field(default=0, ge=0, le=100)
     note: Optional[str] = Field(default=None, max_length=300)
 
 
@@ -132,6 +140,7 @@ class CustomPlanRenewRequest(BaseModel):
 
     cars: Optional[list[CustomPlanCar]] = Field(default=None, min_length=1, max_length=10)
     discount_amount: Optional[int] = Field(default=None, ge=0, le=1_000_000)
+    extra_discount_percent: Optional[int] = Field(default=None, ge=0, le=100)
     note: Optional[str] = Field(default=None, max_length=300)
 
 

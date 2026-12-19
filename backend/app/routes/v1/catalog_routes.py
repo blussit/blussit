@@ -26,6 +26,7 @@ from app.schemas.catalog_schema import (
     IncludeItemCreateRequest,
     IncludeItemUpdateRequest,
     ServiceCreateRequest,
+    ServiceReorderRequest,
     ServiceUpdateRequest,
 )
 
@@ -83,7 +84,7 @@ async def upload_catalogue_image(file: UploadFile = File(...), current_user: Cur
         raise BadRequestException("That file is not a real JPG, PNG or WebP image")
     await file.seek(0)
     await UploadController(db)._count_upload(current_user.id)
-    url = await save_photo_upload(file)
+    url = await save_photo_upload(file, optimize=True)
     record = await record_photo_upload(db, url, current_user.id, current_user.role, None)
     await db.uploaded_photos.update_one({"_id": record["_id"]}, {"$set": {"purpose": "catalogue"}})  # offered again in the picture picker
     return success({"url": url}, "Image uploaded")
@@ -125,12 +126,18 @@ async def create_service(payload: ServiceCreateRequest, current_user: CurrentUse
     return await ServiceController(db).create(current_user, payload)
 
 
+@service_router.put("/reorder", dependencies=[Depends(allow_section("services", "edit"))])
+async def reorder_services(payload: ServiceReorderRequest, current_user: CurrentUser = Depends(get_current_user), db: AsyncIOMotorDatabase = Depends(get_db)):
+    """Put the washes (or the add-ons) in the admin's order — the booking page and the website follow it."""
+    return await ServiceController(db).reorder(current_user, payload)
+
+
 @service_router.put("/{service_id}", dependencies=[Depends(allow_section("services", "edit"))])
 async def update_service(service_id: str, payload: ServiceUpdateRequest, current_user: CurrentUser = Depends(get_current_user), db: AsyncIOMotorDatabase = Depends(get_db)):
     return await ServiceController(db).update(current_user, service_id, payload)
 
 
-@service_router.put("/{service_id}/cities/{city}", dependencies=[Depends(allow_section("services", "edit"))])
+@service_router.put("/{service_id}/cities/{city:path}", dependencies=[Depends(allow_section("services", "edit"))])
 async def set_service_city(service_id: str, city: str, payload: CityPrice, current_user: CurrentUser = Depends(get_current_user), db: AsyncIOMotorDatabase = Depends(get_db)):
     """One city's Offered switch and prices. No prices + offered = the same as primary."""
     return await ServiceController(db).set_city(current_user, service_id, city, payload)
@@ -164,7 +171,7 @@ async def update_combo_offer(combo_id: str, payload: ComboOfferUpdateRequest, cu
     return await ComboOfferController(db).update(current_user, combo_id, payload)
 
 
-@combo_router.put("/{combo_id}/cities/{city}", dependencies=[Depends(allow_section("services", "edit"))])
+@combo_router.put("/{combo_id}/cities/{city:path}", dependencies=[Depends(allow_section("services", "edit"))])
 async def set_combo_city(combo_id: str, city: str, payload: CityPrice, current_user: CurrentUser = Depends(get_current_user), db: AsyncIOMotorDatabase = Depends(get_db)):
     return await ComboOfferController(db).set_city(current_user, combo_id, city, payload)
 

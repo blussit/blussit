@@ -23,6 +23,20 @@ export class ErrorBoundary extends Component<{ children: ReactNode; resetKey?: s
   }
 
   componentDidCatch(error: unknown, info: { componentStack: string }) {
+    // A page whose code file can't be fetched (a tab left open across a deploy, or a flaky
+    // connection) is not a bug to show: reload once and it loads. Guarded so it can never loop.
+    if (/dynamically imported module|Importing a module script failed|Loading chunk|ChunkLoadError/i.test(String((error as Error)?.message ?? error))) {
+      try {
+        const key = "blussit:chunk-error-reload-at";
+        if (Date.now() - Number(sessionStorage.getItem(key)) > 60_000) {
+          sessionStorage.setItem(key, String(Date.now()));
+          window.location.reload();
+          return;
+        }
+      } catch {
+        // no storage: show the normal error screen
+      }
+    }
     // eslint-disable-next-line no-console
     console.error("Unhandled render error:", error, info.componentStack);
   }

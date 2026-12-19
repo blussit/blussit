@@ -440,6 +440,9 @@ async def test_center_queue_search_window_sort_and_stable_pages(rig, cleanup):
     cleanup.append(("users", {"_id": ObjectId(customer_id)}))
     for n in range(30):
         await _raw_booking(db, center_id, n, customer_phone=f"98765{n:05d}", scheduled_date=datetime(2026, 10, 1 + n % 5))
+    # booking_number is unique and the real generator counts BK0001, BK0002… through the whole run's shared DB, so by now an
+    # earlier test's own booking may already hold BK0077 (a full-suite-only DuplicateKeyError). Free it for this test's fixed number.
+    await db.bookings.delete_many({"booking_number": "BK0077"})
     await _raw_booking(db, center_id, 77, booking_number="BK0077", customer_id=customer_id, customer_phone="9111122222")
     service = BookingService(db)
 
@@ -475,7 +478,7 @@ async def test_bot_lists_live_admin_prices_offer_and_prepaid(rig, db, cleanup):
     from app.schemas.catalog_schema import ServiceUpdateRequest
     from app.services.catalog_service import ServiceCatalogService
     from app.services.whatsapp_bot_service import WhatsAppBotService
-    from tests.test_whatsapp_bot import last_out, wa_payload
+    from tests.test_whatsapp_bot import last_out, skip_city_ask, wa_payload
 
     customer, _ = await _customer(rig, cleanup)
     phone = customer["phone"]
@@ -484,6 +487,7 @@ async def test_bot_lists_live_admin_prices_offer_and_prepaid(rig, db, cleanup):
     cleanup.append(("whatsapp_conversations", {"wa_id": wa_id}))
     cleanup.append(("whatsapp_inbox", {"wa_id": wa_id}))
     bot = WhatsAppBotService(db)
+    await skip_city_ask(db, wa_id)
     await bot.handle_webhook(wa_payload(wa_id, text="hi"))
     await bot.handle_webhook(wa_payload(wa_id, reply="menu:book"))
     await bot.handle_webhook(wa_payload(wa_id, reply=f"vt:{rig['hatchback']}"))
@@ -503,7 +507,7 @@ async def test_bot_lists_live_admin_prices_offer_and_prepaid(rig, db, cleanup):
 
 async def test_bot_confirm_total_is_the_booking_total_with_a_plan(rig, db, cleanup):
     from app.services.whatsapp_bot_service import WhatsAppBotService
-    from tests.test_whatsapp_bot import last_out, wa_payload
+    from tests.test_whatsapp_bot import last_out, skip_city_ask, wa_payload
 
     customer, address_id = await _customer(rig, cleanup)
     await _pass(rig, customer, "travel")
@@ -513,6 +517,7 @@ async def test_bot_confirm_total_is_the_booking_total_with_a_plan(rig, db, clean
     cleanup.append(("whatsapp_conversations", {"wa_id": wa_id}))
     cleanup.append(("whatsapp_inbox", {"wa_id": wa_id}))
     bot = WhatsAppBotService(db)
+    await skip_city_ask(db, wa_id)
     await bot.handle_webhook(wa_payload(wa_id, text="hi"))
     await bot.handle_webhook(wa_payload(wa_id, reply="menu:book"))
     await bot.handle_webhook(wa_payload(wa_id, reply=f"vt:{rig['hatchback']}"))

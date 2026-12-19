@@ -210,6 +210,8 @@ class AdminBookingEditRequest(BaseModel):
     scheduled_slot: Optional[str] = Field(default=None, max_length=20)
     captain_id: Optional[str] = None
     clear_captain: bool = False
+    # A job the manager / admin did personally: the commission the washer captain earns, in paise (optional).
+    commission_amount_paise: Optional[int] = Field(default=None, ge=0, le=10_000_000_00)
     completed_at: Optional[datetime] = None
 
     # -- money

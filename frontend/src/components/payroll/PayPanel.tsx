@@ -13,7 +13,7 @@ import { OwedBreakdownCard } from "./OwedBreakdown";
 import { PayWizard } from "./PayWizard";
 import { PaymentsTab } from "./PaymentsTab";
 import { TermsTab } from "./TermsTab";
-import { Banner, BasisBadge, Dues, Fact, FRANCHISE_BANNER, LEDGER_LABEL, MonthPicker, SkeletonRows, TabStrip, monthLabel, termsLine } from "./payrollUi";
+import { Banner, BasisBadge, Dues, Fact, FRANCHISE_BANNER, ledgerLabel, MonthPicker, SkeletonRows, TabStrip, monthLabel, termsLine } from "./payrollUi";
 import { usePayrollWrite } from "./usePayrollWrite";
 
 export const PAY_TABS = [
@@ -169,7 +169,7 @@ function SummaryTab({ detail, month, statement, onGo }: { detail: PayrollCaptain
                 {s.entries.slice(0, 5).map((e) => (
                   <li key={e.id} className="flex items-center justify-between gap-3 px-3 py-2 text-sm">
                     <span className="min-w-0 truncate text-[var(--color-text-primary)]">
-                      {LEDGER_LABEL[e.kind] || e.kind}
+                      {ledgerLabel(e)}
                       {e.booking_number ? ` · ${e.booking_number}` : ""}
                     </span>
                     <span className="font-mono-num font-semibold">{rupeesText(e.amount_paise)}</span>

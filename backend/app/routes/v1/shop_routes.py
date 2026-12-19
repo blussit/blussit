@@ -667,9 +667,18 @@ async def admin_order_help_reply(order_id: str, help_id: str, payload: OrderHelp
 @shop_section_router.post("/orders/{order_id}/cancel", dependencies=[Depends(allow_section("shop_orders", "edit"))])
 async def admin_cancel_order(order_id: str, payload: OrderCancel, current_user: CurrentUser = Depends(get_current_user), db: AsyncIOMotorDatabase = Depends(get_db)):
     svc = ShopOrderService(db)
-    await svc.cancel(order_id, payload.reason, actor="admin")
-    await _audit(db, current_user, "SHOP_ORDER_CANCEL", "shop_orders", order_id, {"reason": payload.reason})
-    return success(await svc.admin_get(order_id), "Order cancelled")
+    await svc.cancel(order_id, payload.reason, actor="admin", is_admin=current_user.role == "admin", actor_id=current_user.id, fee=payload.cancellation_fee)
+    after = await svc.admin_get(order_id)
+    await _audit(db, current_user, "SHOP_ORDER_CANCEL", "shop_orders", order_id, {"reason": payload.reason, "cancellation_fee": after.get("cancellation_fee"), "refund_amount": after.get("refund_amount")})
+    return success(after, "Order cancelled")
+
+
+@shop_section_router.post("/orders/{order_id}/return-stock", dependencies=[Depends(allow_section("shop_orders", "edit"))])
+async def admin_return_stock(order_id: str, current_user: CurrentUser = Depends(get_current_user), db: AsyncIOMotorDatabase = Depends(get_db)):
+    svc = ShopOrderService(db)
+    await svc.return_stock(order_id, current_user.id)
+    await _audit(db, current_user, "SHOP_ORDER_RETURN_STOCK", "shop_orders", order_id)
+    return success(await svc.admin_get(order_id), "Stock returned")
 
 
 @shop_section_router.post("/orders/{order_id}/refund", dependencies=[Depends(allow_section("shop_orders", "edit"))])

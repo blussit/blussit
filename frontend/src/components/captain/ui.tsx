@@ -51,7 +51,7 @@ export function Btn({
 export function TopBar({ title, back, right }: { title: string; back?: string | (() => void); right?: ReactNode }) {
   const navigate = useNavigate();
   return (
-    <header className="sticky top-0 z-20 -mx-4 mb-3 flex h-14 items-center justify-between gap-2 border-b border-[#E4E9F1] bg-white/95 px-2 backdrop-blur">
+    <header className="sticky top-0 z-20 -mx-4 mb-3 flex h-14 items-center justify-between gap-2 border-b border-[#E4E9F1] bg-white px-2">
       {back ? (
         <button
           type="button"

@@ -403,7 +403,7 @@ export default function ProductDetailPage() {
       </main>
 
       {p.in_stock && (
-        <div className={`fixed inset-x-0 z-30 border-t bg-white/97 px-4 py-2.5 backdrop-blur transition-[transform,opacity] duration-200 md:hidden ${inApp ? "bottom-[calc(4.65rem+env(safe-area-inset-bottom))]" : "bottom-0 pb-[max(0.625rem,env(safe-area-inset-bottom))]"} ${buyOut ? "translate-y-0 opacity-100" : "pointer-events-none translate-y-full opacity-0"}`} style={{ borderColor: RULE }} aria-hidden={!buyOut}>
+        <div className={`fixed inset-x-0 z-30 border-t bg-white/97 px-4 py-2.5 transition-[transform,opacity] duration-200 md:hidden ${inApp ? "bottom-[calc(4.65rem+env(safe-area-inset-bottom))]" : "bottom-0 pb-[max(0.625rem,env(safe-area-inset-bottom))]"} ${buyOut ? "translate-y-0 opacity-100" : "pointer-events-none translate-y-full opacity-0"}`} style={{ borderColor: RULE }} aria-hidden={!buyOut}>
           <div className="mx-auto flex max-w-xl items-center gap-3">
             <div className="min-w-0 flex-1"><p className="truncate text-[13.5px] font-semibold" style={{ color: NAVY }}>{p.name}</p><p className="text-[13px]" style={{ color: MUTED }}>{[p.size_label, INR(unitPrice(p))].filter(Boolean).join(", ")}</p></div>
             {qty > 0 ? (

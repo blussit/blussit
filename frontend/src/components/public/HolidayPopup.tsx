@@ -43,7 +43,7 @@ export default function HolidayPopup({
       {open && (
         <div className="fixed inset-0 z-[100000] flex items-center justify-center overflow-y-auto overscroll-contain p-4" role="dialog" aria-modal="true" aria-labelledby={titleId}>
           <motion.div
-            className="fixed inset-0 bg-[#0E1A33]/55 backdrop-blur-[4px]"
+            className="fixed inset-0 bg-[#0E1A33]/60"
             initial={{ opacity: 0 }}
             animate={{ opacity: 1 }}
             exit={{ opacity: 0 }}

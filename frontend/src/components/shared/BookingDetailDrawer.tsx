@@ -204,7 +204,12 @@ export function BookingDetailDrawer({
 
   const carTag = (c: Booking) => `Car ${cars.indexOf(c as StaffBooking) + 1} · ${carLine(c) || c.booking_number}`;
   const perCar = isVisit && car ? ` · Car ${cars.indexOf(car) + 1}` : "";
-  const captain = car?.completed_by_role === "manager" ? "Done By The Manager" : car?.captain_profile?.full_name || captainName || (car?.captain_id ? "Assigned" : "Not Yet Assigned");
+  // A job the manager / admin did personally has no captain of its own: its washer (commission captain) is who did it.
+  const doneByStaff = car?.completed_by_role === "manager";
+  const doneByLabel = doneByStaff ? `Done By ${car?.done_by?.role === "admin" ? "Admin" : "Manager"}` : null;
+  const captain = doneByStaff
+    ? car?.washer?.full_name || "Done Personally"
+    : car?.captain_profile?.full_name || captainName || (car?.captain_id ? "Assigned" : "Not Yet Assigned");
 
   const action = (label: string, Icon: typeof UserIcon, onClick: () => void, opts: { testId?: string; primary?: boolean; danger?: boolean; busy?: boolean } = {}) => (
     <Button
@@ -283,7 +288,8 @@ export function BookingDetailDrawer({
             )}
             {lead.source === "whatsapp" && <Badge tone="success">Booked Via WhatsApp</Badge>}
             {lead.source === "staff" && <Badge tone="neutral">Booked By Staff</Badge>}
-            {car.completed_by_role === "manager" && <Badge tone="success">Done By Manager</Badge>}
+            {doneByLabel && <Badge tone="success">{doneByLabel}{car.done_by?.name ? ` · ${car.done_by.name}` : ""}</Badge>}
+            {car.completed_by_role === "admin" && <Badge tone="success">Completed By Admin</Badge>}
             {isStaff && editedCars.map((c) => <CustomerEditedChip key={c.id} booking={c} withTime />)}
             {noGps && (
               <Badge tone="warning">
@@ -491,6 +497,16 @@ export function BookingDetailDrawer({
                 }
               />
             )}
+            {isStaff && visitTip > 0 && (Number(tipCar?.tip_captain_share) || 0) > 0 && (
+              <Row
+                label="Tip Split"
+                value={
+                  <span className="font-mono-num">
+                    Captain ₹{Number(tipCar?.tip_captain_share)} · Blussit ₹{visitTip - Number(tipCar?.tip_captain_share)}
+                  </span>
+                }
+              />
+            )}
             {isStaff && paybacks.length > 0 && (
               <div className="mt-1 space-y-1 border-t border-gray-100 pt-2" data-testid="drawer-paybacks">
                 {paybacks.map((p, i) => (
@@ -519,7 +535,8 @@ export function BookingDetailDrawer({
           </Section>
 
           <Section title={isVisit ? `Captain · ${carTag(car)}` : "Captain"} icon={UserCheck}>
-            <Row label="Captain" value={car.self_assigned && car.completed_by_role !== "manager" ? `${captain} (Self)` : captain} />
+            <Row label={doneByStaff ? "Washed By" : "Captain"} value={car.self_assigned && !doneByStaff ? `${captain} (Self)` : captain} />
+            {doneByStaff && car.washer?.employee_id && <Row label="Staff Id" value={car.washer.employee_id} />}
             {car.captain_profile?.phone && !car.self_assigned && car.completed_by_role !== "manager" && (
               <Row label="Phone" value={<a href={`tel:${car.captain_profile.phone}`} className="text-[var(--color-primary)]">{car.captain_profile.phone}</a>} />
             )}
@@ -628,6 +645,7 @@ export function BookingDetailDrawer({
         booking={dialog === "tip" ? visit.tip || null : null}
         currentTip={visitTip}
         currentMethod={tipCar?.tip_method === "online" ? "online" : "cash"}
+        currentShare={Number(tipCar?.tip_captain_share) || 0}
         onClose={close}
       />
       {discountTarget && <DiscountDialog open={dialog === "discount"} onClose={close} car={discountTarget} cars={discountScope} />}

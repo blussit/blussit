@@ -31,7 +31,7 @@
   ],
   "rewrites": [
     {
-      "source": "/:page(plans|book|service-policy|cancellation-policy|privacy-policy|terms|products)",
+      "source": "/:page(plans|book|offers|service-policy|cancellation-policy|privacy-policy|terms|products)",
       "destination": "/_pages/:page.html"
     },
     {
@@ -77,7 +77,7 @@
         },
         {
           "key": "Strict-Transport-Security",
-          "value": "max-age=63072000"
+          "value": "max-age=31536000; includeSubDomains"
         },
         {
           "key": "Content-Security-Policy-Report-Only",

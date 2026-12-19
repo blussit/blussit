@@ -153,16 +153,20 @@ async def test_a_copy_writes_the_citys_own_values(rig, cleanup, db):
 async def test_one_no_cash_line_makes_the_whole_visit_online(rig, cleanup, db, gateway):
     await _city(rig)
     customer, address_id = await _customer(rig, cleanup)
+    # An add-on with no cash in this city asks nothing of the visit: only a WASH decides (2026-12-18).
     wax = await _addon(rig, cleanup, "Zt No Cash Wax", 40, city_pricing={"ztcity": {"available": True, "prepaid_only": True}})
-    line = _line(rig, "plain").model_copy(update={"service_ids": [rig["plain"], wax]})
+    with_wax = _line(rig, "plain").model_copy(update={"service_ids": [rig["plain"], wax]})
+    assert not (await _quote(rig, customer, [with_wax], address_id))["online_only"]
 
+    # A wash with no cash in this city makes the whole visit online — add-on or not.
+    await db.services.update_one({"_id": ObjectId(rig["plain"])}, {"$set": {"city_pricing": {"ztcity": {"available": True, "prepaid_only": True}}}})
+    line = with_wax
     quote = await _quote(rig, customer, [line], address_id)
-    assert quote["online_only"] and quote["prepaid_service"] == "Zt No Cash Wax"
+    assert quote["online_only"] and quote["prepaid_service"] == (await db.services.find_one({"_id": ObjectId(rig["plain"])}))["name"]
     with pytest.raises(BadRequestException) as err:
         await _book(rig, customer, address_id, [line])
-    assert "Zt No Cash Wax" in err.value.message
-    # the wash alone still takes cash, and so does the add-on in a city that allows it
-    assert not (await _quote(rig, customer, [_line(rig, "plain")], address_id))["online_only"]
+    assert "prepaid" in err.value.message
+    # the same wash in a city that allows cash takes cash
     await _city(rig, "Ztelsewhere")
     assert not (await _quote(rig, customer, [line], address_id))["online_only"]
     await _city(rig)
@@ -182,24 +186,20 @@ async def test_the_bot_books_a_no_cash_service_awaiting_payment(rig, cleanup, db
     assert booked["awaiting_payment"] and booked["prepaid_only"] and booked["payment_link"]
 
 
-async def test_adding_a_no_cash_item_later_blocks_cash_for_the_booking(rig, cleanup, db):
+async def test_adding_a_no_cash_addon_later_never_blocks_cash(rig, cleanup, db):
     await _city(rig)
     customer, address_id = await _customer(rig, cleanup)
     booked = await _book(rig, customer, address_id, [_line(rig, "plain")])
     booking_id = booked["bookings"][0]["id"]
     saved = await db.bookings.find_one({"_id": ObjectId(booking_id)})
     assert saved["payment_method"] == "cash" and not saved["prepaid_only"]
+    # An add-on never takes cash away — only a wash can be prepaid (2026-12-18).
     wax = await _addon(rig, cleanup, "Zt No Cash Wax 2", 40, prepaid_only=True)
     service = BookingService(db)
     admin = await db.users.find_one({"role": "admin"})
-    with pytest.raises(BadRequestException) as err:
-        await service.add_services_on_site(booking_id, [wax], {}, str(admin["_id"]), "admin", payment="cash")
-    assert "can't be paid in cash" in err.value.message
-    await service.add_services_on_site(booking_id, [wax], {}, str(admin["_id"]), "admin")
+    await service.add_services_on_site(booking_id, [wax], {}, str(admin["_id"]), "admin", payment="cash")
     saved = await db.bookings.find_one({"_id": ObjectId(booking_id)})
-    assert saved["prepaid_only"] and saved["cash_blocked"] and saved["total_amount"] == 240.0
-    with pytest.raises(BadRequestException):
-        await service.switch_to_cash(booking_id, str(customer["_id"]))
+    assert not saved.get("prepaid_only") and not saved.get("cash_blocked") and saved["total_amount"] == 240.0
 
 
 async def test_a_booking_made_with_cash_stays_cash_when_the_setting_changes(rig, cleanup, db):

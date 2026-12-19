@@ -9,6 +9,7 @@
  * everything; every number compares against the previous equal-length
  * period.
  */
+import { DiscountsGivenPanel } from "../../components/shared/DiscountsGivenPanel";
 import { useMemo, useState, type ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { AlertTriangle, CheckCircle2, Globe, IndianRupee, Percent, Repeat, ShoppingBag, SlidersHorizontal, Sparkles, UserPlus } from "lucide-react";
@@ -353,6 +354,7 @@ export default function AdminDashboardPage() {
       {briefDrill && (
         <KpiBriefModal open={!!briefDrill} onClose={() => setBriefDrill(null)} title={briefDrill.title} value={briefDrill.value} tip={briefDrill.tip} breakdown={briefDrill.breakdown} />
       )}
+      <DiscountsGivenPanel scope="admin" />
       <RevenueDrillModal
         open={revenueDrillOpen}
         onClose={() => setRevenueDrillOpen(false)}

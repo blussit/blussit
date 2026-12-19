@@ -1,8 +1,16 @@
 import random
+import re
 import string
 
 from app.repositories.base_repository import BaseRepository, build_search_filter
+from app.services.city_pricing import city_key
 from app.utils.geo import haversine_km
+
+
+def _city_pattern(city: str) -> str:
+    """Anchored regex matching a stored city spelt with any case, spacing or dots ("St. Louis" = "st louis")."""
+    words = city_key(city).split()
+    return "^[\\s.]*" + "[\\s.]+".join(re.escape(w) for w in words) + "[\\s.]*$"
 
 
 # A center is active unless switched off on purpose: centers created before
@@ -35,7 +43,7 @@ class ServiceCenterRepository(BaseRepository):
 
     async def search(
         self, search: str | None, page: int, page_size: int, active_only: bool = False, include_archived: bool = False,
-        center_ids: list[str] | None = None,
+        center_ids: list[str] | None = None, city: str | None = None,
     ):
         from bson import ObjectId
 
@@ -46,6 +54,10 @@ class ServiceCenterRepository(BaseRepository):
             # A center-scoped supervisor (app.core.permissions) — restrict
             # to exactly their allowed centers, never a client-supplied list.
             filters["_id"] = {"$in": [ObjectId(c) for c in center_ids if ObjectId.is_valid(c)]}
+        if city and city_key(city):
+            # "Indore", " indore " and "St. Louis"/"St Louis" are one city (city_key); a
+            # whitespace/case/dot-tolerant match on the stored spelling.
+            filters["location.city"] = {"$regex": _city_pattern(city), "$options": "i"}
         return await self.find_many(filters, page=page, page_size=page_size, include_deleted=include_archived)
 
     async def find_by_ids(self, ids: list[str]) -> list[dict]:

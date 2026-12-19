@@ -1,6 +1,6 @@
 import { lazy, Suspense } from "react";
 import { CityPriceSync } from "./components/customer/city/CityPriceSync";
-import { PageLoader } from "./components/ui";
+import { RouteFallback } from "./components/shared/RouteFallback";
 import { BrowserRouter, Navigate, Route, Routes, useLocation } from "react-router-dom";
 import { ErrorBoundary } from "./components/shared/ErrorBoundary";
 import { MutationCache, QueryClient, QueryClientProvider, hydrate, type DehydratedState } from "@tanstack/react-query";
@@ -194,7 +194,7 @@ function RoutedErrorBoundary({ children }: { children: React.ReactNode }) {
 export default function App() {
   return (
     <QueryClientProvider client={queryClient}>
-      <BrowserRouter>
+      <BrowserRouter useTransitions={false}>
         <AuthProvider>
         <ToastProvider>
         <CartProvider>
@@ -212,7 +212,7 @@ export default function App() {
           <ToastContainer />
           <ConfirmDialog />
           <RoutedErrorBoundary>
-          <Suspense fallback={<PageLoader />}>
+          <Suspense fallback={<RouteFallback />}>
           <Routes>
             <Route path="/" element={<LandingPage />} />
             {/* Search-landing pages — keep in step with src/prerender/entry.tsx and src/seo/pages.json. */}

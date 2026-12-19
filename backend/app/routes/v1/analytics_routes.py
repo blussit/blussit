@@ -71,6 +71,42 @@ async def manager_dashboard(
     return success(await ManagerDashboardService(db).dashboard(service_center_id, s, e, ps, pe))
 
 
+_DAY = r"^\d{4}-\d{2}-\d{2}$"
+
+
+@router.get("/discounts", dependencies=[Depends(allow_section("reports", "view"))])
+async def discounts_given(
+    date_from: str | None = Query(None, alias="from", pattern=_DAY),
+    date_to: str | None = Query(None, alias="to", pattern=_DAY),
+    service_center_id: str | None = Query(None, pattern=r"^[0-9a-fA-F]{24}$"),
+    staff_id: str | None = Query(None, pattern=r"^[0-9a-fA-F]{24}$"),
+    db: AsyncIOMotorDatabase = Depends(get_db),
+):
+    """Discounts Given — plan discounts (the city's automatic tier + staff's
+    extra) and booking discounts, per period / center / staff member. List
+    price vs discount vs net; revenue elsewhere already counts the net."""
+    from app.services.discount_report_service import report_for_days
+
+    return success(await report_for_days(db, date_from, date_to, service_center_id=service_center_id, staff_id=staff_id))
+
+
+@router.get("/center-discounts/{service_center_id}", dependencies=[Depends(require_manager_or_admin)])
+async def center_discounts_given(
+    service_center_id: str = Path(pattern=r"^[0-9a-fA-F]{24}$"),
+    date_from: str | None = Query(None, alias="from", pattern=_DAY),
+    date_to: str | None = Query(None, alias="to", pattern=_DAY),
+    staff_id: str | None = Query(None, pattern=r"^[0-9a-fA-F]{24}$"),
+    current_user: CurrentUser = Depends(get_current_user),
+    db: AsyncIOMotorDatabase = Depends(get_db),
+):
+    """The manager's own center's Discounts Given (a manager can only ever
+    pass their own center; an admin may open any)."""
+    from app.services.discount_report_service import report_for_days
+
+    ensure_own_center(current_user.role, current_user.service_center_id, service_center_id)
+    return success(await report_for_days(db, date_from, date_to, service_center_id=service_center_id, staff_id=staff_id))
+
+
 # Admin report endpoints below are served from a short per-instance cache
 # (report_cache): a minute of staleness on an all-time/period aggregate is
 # fine; recomputing it for every open tab on every instance is not.

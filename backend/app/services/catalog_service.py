@@ -4,7 +4,7 @@ from motor.motor_asyncio import AsyncIOMotorDatabase
 from datetime import datetime, timezone
 
 from app.services.addon_rules import clean_addon_rules
-from app.services.city_pricing import city_key, clean_city_pricing, for_city, offered_in, primary_listed, require_city
+from app.services.city_pricing import LIST_FIELDS, PRICE_FIELDS, city_key, clean_city_pricing, for_city, offered_in, primary_listed, require_city
 from app.core.exceptions import BadRequestException, ConflictException, NotFoundException
 from app.models.enums import BookingStatus
 from app.repositories.catalog_repository import CategoryRepository, ComboOfferRepository, ServiceRepository
@@ -85,15 +85,49 @@ def _clean_sheets(data: dict, listed: bool, creating: bool = False) -> None:
         raise BadRequestException("Choose the city that sells this.")
 
 
-async def _set_city_sheet(db, repo, item_id: str, city: str, sheet) -> dict:
-    """One city's price and availability, written on its own — two admins editing two cities can't undo each other."""
+async def _prepare_lists(db, primary: dict, row: dict) -> dict:
+    """A city sheet's own included / not-included lists, checked against the library and the item's primary lists,
+    plus `description` (the included names as text — what the cards and the bot read). No lists = nothing to add."""
+    row = dict(row)
+    items = _items(db)
+    inc, exc = await items.clean_city_lists(row.get("include_item_ids"), row.get("exclude_item_ids"), primary.get("include_item_ids"), primary.get("exclude_item_ids"))
+    row["include_item_ids"], row["exclude_item_ids"] = inc, exc
+    if inc is None:
+        row.pop("description", None)
+    else:
+        row["description"] = "\n".join(await items.names_of(inc))
+    return row
+
+
+async def _set_city_sheet(db, repo, item_id: str, city: str, sheet, lists: bool = False) -> dict:
+    """One city's price and availability, written on its own — two admins editing two cities can't undo each other.
+    `lists` (services only): the sheet may also carry the city's own included / not-included lists. A list that is not
+    in the request stays as stored; sent as null it goes back to following the primary list."""
     item = await repo.find_by_id(item_id)
     if not item:
         raise NotFoundException("Not found")
     key = city_key(city)
     if key not in (item.get("city_pricing") or {}):
         key = city_key(await require_city(db, city))
-    stored = clean_city_pricing({key: sheet.model_dump()}, primary_listed(item)).get(key)
+    data = sheet.model_dump()
+    prior = (item.get("city_pricing") or {}).get(key) or {}
+    if lists:
+        sent = sheet.model_fields_set
+        for f in LIST_FIELDS:
+            if f not in sent:
+                data[f] = prior.get(f)
+        if sent & set(LIST_FIELDS) and not sent & set(PRICE_FIELDS):
+            # A request that only changes the lists leaves this city's price, availability and cash setting as they are.
+            for f in (*PRICE_FIELDS, "prepaid_only"):
+                if f not in sent and prior.get(f) is not None:
+                    data[f] = prior[f]
+            if "available" not in sent:
+                data["available"] = prior.get("available", True)
+        data = await _prepare_lists(db, item, data)
+    else:
+        for f in LIST_FIELDS:
+            data[f] = None
+    stored = clean_city_pricing({key: data}, primary_listed(item)).get(key)
     change = {"$set": {f"city_pricing.{key}": stored}} if stored is not None else {"$unset": {f"city_pricing.{key}": ""}}
     change.setdefault("$set", {})["updated_at"] = datetime.now(timezone.utc)
     await repo.collection.update_one({"_id": item["_id"]}, change)
@@ -146,6 +180,17 @@ _SERVICE_DEFAULTS = {"primary_listed": True, "addon_rules": [], "prepaid_only": 
 _CLEARABLE_SERVICE_FIELDS = ("offer_tag", "discounted_price", "original_price", "variant_group", "variant_label", "captain_fee")
 
 
+def _addon_has_no_terms(doc: dict) -> None:
+    """An add-on never carries Prepaid-Only or a distance charge (the visit's
+    WASH decides both) — dropped at write so no screen or old value can set
+    them, in the item itself or in any city sheet."""
+    doc["prepaid_only"] = False
+    doc["charges_travel"] = False
+    for sheet in (doc.get("city_pricing") or {}).values():
+        if isinstance(sheet, dict):
+            sheet.pop("prepaid_only", None)
+
+
 def _items(db):
     from app.services.service_include_service import ServiceIncludeItemService
 
@@ -196,8 +241,11 @@ class ServiceCatalogService:
         slug = slugify(payload.name)
         doc = payload.model_dump()
         doc["slug"] = slug
+        doc["city_pricing"] = {k: await _prepare_lists(self.repo.db, doc, v) for k, v in (doc.get("city_pricing") or {}).items()}
         _clean_sheets(doc, doc["primary_listed"], creating=True)
         doc["addon_rules"] = await clean_addon_rules(self.repo.db, doc.get("addon_rules")) if doc["is_addon"] else []
+        if doc["is_addon"]:
+            _addon_has_no_terms(doc)
         if doc.get("include_item_ids") is not None or doc.get("exclude_item_ids") is not None:
             doc["include_item_ids"], doc["exclude_item_ids"] = await _items(self.repo.db).clean_ids(doc.get("include_item_ids"), doc.get("exclude_item_ids"))
         created = await self.repo.create(doc)
@@ -208,16 +256,24 @@ class ServiceCatalogService:
         data = {k: v for k, v in sent.items() if v is not None or k in _CLEARABLE_SERVICE_FIELDS}
         if "name" in data:
             data["slug"] = slugify(data["name"])
-        if {"city_pricing", "primary_listed", "addon_rules", "is_addon"} & data.keys():
+        if {"city_pricing", "primary_listed", "addon_rules", "is_addon", "prepaid_only", "charges_travel"} & data.keys():
             current = await self.repo.find_by_id(service_id) or {}
             listed = data.get("primary_listed", primary_listed(current))
             if "city_pricing" in data or "primary_listed" in data:
                 data.setdefault("city_pricing", current.get("city_pricing"))
+                if "city_pricing" in sent:
+                    # Sheets sent with the form carry their lists too: check them against the lists the service ends up with.
+                    primary = {k: data.get(k, current.get(k)) for k in LIST_FIELDS}
+                    data["city_pricing"] = {k: await _prepare_lists(self.repo.db, primary, dict(v)) for k, v in (data["city_pricing"] or {}).items()}
                 _clean_sheets(data, listed)
             if not data.get("is_addon", current.get("is_addon")):
                 data["addon_rules"] = []
-            elif "addon_rules" in data:
-                data["addon_rules"] = await clean_addon_rules(self.repo.db, data["addon_rules"], service_id)
+            else:
+                if "addon_rules" in data:
+                    data["addon_rules"] = await clean_addon_rules(self.repo.db, data["addon_rules"], service_id)
+                if current.get("city_pricing") and "city_pricing" not in data:
+                    data["city_pricing"] = current["city_pricing"]
+                _addon_has_no_terms(data)
         if "include_item_ids" in data or "exclude_item_ids" in data:
             # Each list is checked against what the service ends up with, so moving an item from one list
             # to the other in one save works.
@@ -234,8 +290,26 @@ class ServiceCatalogService:
             raise NotFoundException("Service not found")
         return serialize_service(updated)
 
+    async def reorder(self, ids: list[str]) -> list[str]:
+        """Put the given services in this order (1, 2, 3…). Washes and add-ons are ordered
+        separately, so one call is all washes or all add-ons; send the whole group."""
+        if len(set(ids)) != len(ids):
+            raise BadRequestException("A service is listed twice.")
+        if any(not ObjectId.is_valid(i) for i in ids):
+            raise NotFoundException("Service not found")
+        rows = await self.repo.find_all_no_paginate({"_id": {"$in": [ObjectId(i) for i in ids]}})
+        if len(rows) != len(ids):
+            raise NotFoundException("Service not found")
+        if len({bool(r.get("is_addon")) for r in rows}) > 1:
+            raise BadRequestException("Order washes and add-ons separately.")
+        await self.repo.set_order(ids)
+        return ids
+
     async def set_city(self, service_id: str, city: str, sheet) -> dict:
-        return serialize_service(await _set_city_sheet(self.repo.db, self.repo, service_id, city, sheet))
+        current = await self.repo.find_by_id(service_id) or {}
+        if current.get("is_addon") and getattr(sheet, "prepaid_only", None) is not None:
+            sheet = sheet.model_copy(update={"prepaid_only": None})  # an add-on has no Cash On Service of its own
+        return serialize_service(await _set_city_sheet(self.repo.db, self.repo, service_id, city, sheet, lists=True))
 
     async def delete(self, service_id: str) -> None:
         if not ObjectId.is_valid(service_id) or not await self.repo.find_by_id(service_id):

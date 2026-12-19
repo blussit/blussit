@@ -147,7 +147,7 @@ export function LaunchOfferPopup({
       {open && (
         <div className="fixed inset-0 z-[100000] flex items-center justify-center overflow-y-auto overscroll-contain p-4 sm:p-6">
           <motion.div
-            className="fixed inset-0 bg-[#0E1A33]/55 backdrop-blur-[4px]"
+            className="fixed inset-0 bg-[#0E1A33]/60"
             initial={{ opacity: 0 }}
             animate={{ opacity: 1 }}
             exit={{ opacity: 0 }}

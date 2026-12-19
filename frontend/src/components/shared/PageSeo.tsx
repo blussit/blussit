@@ -15,8 +15,9 @@ const HOME_NAV = [
   { name: "Deep Cleaning", path: "/#deep-cleaning" },
 ];
 
-/** Home page only: ties the brand name to the domain (Organization) and offers the handful of
- *  sections above as the site's main navigation — see HOME_NAV. */
+/** Home page only: the doorstep-cleaning Service and the handful of sections above as the site's main
+ *  navigation (see HOME_NAV). The Organization/LocalBusiness and WebSite are defined ONCE, in
+ *  index.html's @graph, and referenced here by @id — defining them again was a duplicate. */
 function HomeJsonLd() {
   return (
     <Helmet>
@@ -24,8 +25,13 @@ function HomeJsonLd() {
         {JSON.stringify({
           "@context": "https://schema.org",
           "@graph": [
-            { "@type": "Organization", name: "Blussit", url: seoConfig.siteUrl, logo: `${seoConfig.siteUrl}/favicon.svg` },
-            { "@type": "WebSite", name: "Blussit", url: seoConfig.siteUrl },
+            {
+              "@type": "Service",
+              name: "Doorstep vehicle cleaning",
+              serviceType: "Car and bike cleaning at the customer's location",
+              provider: { "@id": `${seoConfig.siteUrl}/#organization` },
+              areaServed: { "@type": "City", name: "Indore" },
+            },
             ...HOME_NAV.map((n) => ({ "@type": "SiteNavigationElement", name: n.name, url: `${seoConfig.siteUrl}${n.path}` })),
           ],
         })}

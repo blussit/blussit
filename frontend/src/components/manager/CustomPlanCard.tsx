@@ -1,3 +1,4 @@
+import { PlanDiscountLine } from "../shared/PlanDiscountLine";
 import { useState } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { AlertTriangle, Banknote, CalendarPlus, Check, Copy, Link2, Pencil, RefreshCw, Send, Undo2, X } from "lucide-react";
@@ -334,6 +335,16 @@ export function CustomPlanCard({
             </span>
           )}
         </p>
+        <PlanDiscountLine
+          list_price={plan.subtotal}
+          paid={plan.total_amount}
+          tier_discount={plan.tier_discount_amount}
+          extra_discount={plan.extra_discount_total}
+          extra_percent={plan.extra_discount_percent}
+          extra_amount={plan.extra_discount_amount}
+          by_name={plan.discount_by_name}
+          by_role={plan.discount_by_role}
+        />
         {plan.period_start && plan.period_end && (
           <p className="text-xs text-gray-500">
             {dayLabel(plan.period_start)} – {dayLabel(plan.period_end)}

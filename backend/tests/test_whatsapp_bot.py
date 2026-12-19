@@ -337,6 +337,7 @@ async def test_admin_slot_closure_is_reflected_in_chat_offers(rig, db, cleanup):
     await BookingService(db).set_slot_capacity(rig["center_id"], date_str, closed_key, capacity=None, is_closed=True)
 
     bot = WhatsAppBotService(db)
+    await skip_city_ask(db, wa_id)  # this is about slots, not the first "which city" question
     await bot.handle_webhook(wa_payload(wa_id, text="hi"))
     await bot.handle_webhook(wa_payload(wa_id, reply="menu:book"))
     await bot.handle_webhook(wa_payload(wa_id, reply=f"vt:{rig['hatchback']}"))

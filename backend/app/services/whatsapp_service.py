@@ -258,11 +258,14 @@ class WhatsAppProvider(ABC):
         raise NotImplementedError
 
     async def send_template_outcome(
-        self, phone: str, template_name: str, language_code: str, body_params: list[str], button_param: str | None = None, extra: dict | None = None
+        self, phone: str, template_name: str, language_code: str, body_params: list[str], button_param: str | None = None, extra: dict | None = None,
+        otp_button: bool = False,
     ) -> SendOutcome:
         """send_template, reporting WHY a send failed (see SendOutcome).
         Providers without a network leg can only ever succeed or refuse."""
-        return SendOutcome(await self.send_template(phone, template_name, language_code, body_params, button_param=button_param, extra=extra))
+        return SendOutcome(await self.send_template(
+            phone, template_name, language_code, body_params, button_param=button_param, otp_button=otp_button, extra=extra,
+        ))
 
     async def send_outcome(self, phone: str, message: str, extra: dict | None = None) -> SendOutcome:
         """send (free text), reporting WHY a send failed."""
@@ -496,9 +499,10 @@ class MetaCloudWhatsAppProvider(WhatsAppProvider):
         return (await self._template_outcome(phone, template_name, language_code, body_params, button_param, otp_button, extra)).ok
 
     async def send_template_outcome(
-        self, phone: str, template_name: str, language_code: str, body_params: list[str], button_param: str | None = None, extra: dict | None = None
+        self, phone: str, template_name: str, language_code: str, body_params: list[str], button_param: str | None = None, extra: dict | None = None,
+        otp_button: bool = False,
     ) -> SendOutcome:
-        return await self._template_outcome(phone, template_name, language_code, body_params, button_param, False, extra)
+        return await self._template_outcome(phone, template_name, language_code, body_params, button_param, otp_button, extra)
 
     async def send_header_image_template_outcome(
         self, phone: str, template_name: str, language_code: str, header_image_url: str, body_params: list[str], extra: dict | None = None
@@ -1018,9 +1022,18 @@ class WhatsAppService:
         # normal case for someone who just called the manager because they
         # can't log in); free text only as the unconfigured fallback.
         template = await self._usable_template(settings.WHATSAPP_TEMP_PASSWORD_TEMPLATE_NAME)
+        # Meta files any password / one-time code as AUTHENTICATION (it rejected every UTILITY wording), so the
+        # configured template is normally `blussit_staff_login_code_v1`: a fixed "{{1}} is your verification code"
+        # body plus a Copy Code button, whose code is at most 15 letters/digits. A password that can't fit it
+        # (longer, or with symbols) skips the template — free text inside an open chat, else a clear refusal —
+        # rather than failing at Meta or sending a truncated password.
+        is_auth = bool(template and template.get("category") == "AUTHENTICATION")
+        if template and is_auth and not (temp_password.isalnum() and len(temp_password) <= 15):
+            template = None
         if template:
             return await self.provider.send_template_outcome(
-                phone, template["name"], template["language"], [temp_password], extra={"kind": "temp_password"}
+                phone, template["name"], template["language"], [temp_password], extra={"kind": "temp_password"},
+                otp_button=is_auth,
             )
         text = (
             f"Your Blussit account password has been reset by our team. Temporary password: {temp_password}\n"

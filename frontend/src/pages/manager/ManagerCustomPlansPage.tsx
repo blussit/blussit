@@ -9,6 +9,7 @@ import {
   type CustomPlanPreview,
   type CustomPlanStatus,
 } from "../../api/customPlans";
+import { DiscountBreakdown, ExtraDiscountFields, extraNumber } from "../../components/plans/ExtraDiscount";
 import { vehicleTypeApi, planServicesQuery } from "../../api/catalog";
 import { crmApi } from "../../api/crm";
 import { Button, EmptyState, ErrorState, Input, PageLoader, SegmentedTabs, Select, Spinner } from "../../components/ui";
@@ -326,7 +327,13 @@ function PlanBuilder({
   const [cars, setCars] = useState<DraftCar[]>(() =>
     revising ? carsFromPlan(revising) : renewing ? carsFromPlan(renewing, renewableCars(renewing)) : [newCar()],
   );
-  const [discount, setDiscount] = useState(revising?.discount_amount ? String(Math.round(revising.discount_amount)) : "");
+  // Staff's extra discount. A plan the builder made carries the city's tier inside discount_amount,
+  // so only its own extra_* fields prefill the boxes (a hand-built plan's whole discount was rupees).
+  const [discount, setDiscount] = useState(() => {
+    const n = revising ? (revising.extra_discount_amount ?? (revising.discount_percent == null ? revising.discount_amount : 0)) : 0;
+    return n ? String(Math.round(n)) : "";
+  });
+  const [extraPct, setExtraPct] = useState(revising?.extra_discount_percent ? String(revising.extra_discount_percent) : "");
   const [note, setNote] = useState(revising?.note || "");
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState("");
@@ -393,7 +400,8 @@ function PlanBuilder({
     items: c.items.filter((i) => i.serviceId).map((i) => ({ service_id: i.serviceId, count: i.count })),
   }));
   const carsReady = cars.length > 0 && cars.every((c, i) => (c.mode === "saved" ? !!c.vehicleId : !!c.vehicleType) && payloadCars[i].items.length > 0);
-  const discountNum = discount.trim() === "" ? 0 : Math.round(Number(discount)) || 0;
+  const discountNum = extraNumber(discount);
+  const extraPctNum = Math.min(100, extraNumber(extraPct));
   // The customer named exactly as Save names them (phone for a new cart), so
   // the preview refuses what Save would (e.g. a car already on a plan).
   // A renewal (new, or a saved renewal being revised) previews with
@@ -403,11 +411,12 @@ function PlanBuilder({
   const renewalOf = renewing?.id || (revising?.renewal_of ? revising.id : "");
   const previewBody = JSON.stringify(
     renewalOf
-      ? { renewal_of: renewalOf, cars: payloadCars, discount_amount: discountNum }
+      ? { renewal_of: renewalOf, cars: payloadCars, discount_amount: discountNum, extra_discount_percent: extraPctNum }
       : {
           ...(revising || !cleanPhone ? { customer_id: customerId || undefined } : { customer_phone: cleanPhone }),
           cars: payloadCars,
           discount_amount: discountNum,
+          extra_discount_percent: extraPctNum,
         },
   );
   const previewKey = useDebouncedValue(previewBody, 350);
@@ -420,9 +429,10 @@ function PlanBuilder({
     staleTime: 10_000,
   });
   const priced: CustomPlanPreview | undefined = carsReady ? preview.data : undefined;
-  const subtotal = priced?.subtotal ?? 0;
-  const maxDiscount = isAdmin ? Math.floor(subtotal) : Math.floor((subtotal * MANAGER_MAX_DISCOUNT_PCT) / 100);
-  const discountTooBig = !!priced && discountNum > maxDiscount;
+  // What the city tier left is what the extra discount is limited against (the server enforces it).
+  const subtotal = priced ? priced.subtotal - (priced.tier_discount_amount || 0) : 0;
+  const maxDiscount = isAdmin ? Math.max(0, Math.floor(subtotal) - 1) : Math.floor((subtotal * MANAGER_MAX_DISCOUNT_PCT) / 100);
+  const discountTooBig = !!priced && (priced.extra_discount_total ?? discountNum) > maxDiscount;
 
   // Field problems (shown after the first Save attempt).
   const problems: Record<string, string> = {};
@@ -447,12 +457,13 @@ function PlanBuilder({
     setSubmitting(true);
     try {
       const saved = renewing
-        ? await customPlanApi.renew(renewing.id, { cars: payloadCars, discount_amount: discountNum, note: note.trim() || undefined })
+        ? await customPlanApi.renew(renewing.id, { cars: payloadCars, discount_amount: discountNum, extra_discount_percent: extraPctNum, note: note.trim() || undefined })
         : revising
         ? await customPlanApi.revise(revising.id, {
             expected_revision: revising.revision,
             cars: payloadCars,
             discount_amount: discountNum,
+            extra_discount_percent: extraPctNum,
             note: note.trim(),
           })
         : await customPlanApi.create({
@@ -462,6 +473,7 @@ function PlanBuilder({
             ...(cleanPhone ? { customer_phone: cleanPhone, customer_name: name.trim() || undefined } : { customer_id: customerId }),
             cars: payloadCars,
             discount_amount: discountNum,
+            extra_discount_percent: extraPctNum,
             note: note.trim() || undefined,
           });
       queryClient.invalidateQueries({ queryKey: ["custom-plans"] });
@@ -484,7 +496,7 @@ function PlanBuilder({
   const previewError = carsReady && preview.isError && !preview.isFetching ? getErrorMessage(preview.error) : "";
   const discountError = discountTooBig
     ? `You can give at most ₹${maxDiscount} off${isAdmin ? "" : ` (${MANAGER_MAX_DISCOUNT_PCT}%)`}.`
-    : previewError && /discount|% off/i.test(previewError)
+    : previewError && /discount|% off|cost less/i.test(previewError)
       ? previewError
       : undefined;
 
@@ -713,15 +725,7 @@ function PlanBuilder({
 
       {/* 3 — Discount, note, price */}
       <section className="space-y-3 rounded-2xl border border-[var(--color-card-border)] bg-white p-4">
-        <Input
-          label="Discount (₹, Optional)"
-          inputMode="numeric"
-          value={discount}
-          onChange={(e) => setDiscount(e.target.value.split(".")[0].replace(/\D/g, "").slice(0, 6))}
-          placeholder="0"
-          error={discountError}
-          hint={!discountError && priced ? `Up to ₹${maxDiscount}${isAdmin ? "" : ` (${MANAGER_MAX_DISCOUNT_PCT}%)`}.` : undefined}
-        />
+        <ExtraDiscountFields percent={extraPct} amount={discount} onPercent={setExtraPct} onAmount={setDiscount} error={discountError} />
         <Input label="Note (Optional)" maxLength={300} value={note} onChange={(e) => setNote(e.target.value)} placeholder="e.g. Office fleet — 3 cars" />
 
         <div className="rounded-xl border border-[var(--color-card-border)] bg-gray-50 p-3.5" data-testid="custom-plan-price">
@@ -750,16 +754,19 @@ function PlanBuilder({
                 ))}
               </ul>
               {priced.discount_amount > 0 && (
-                <div className="mt-2 space-y-1 border-t border-gray-200 pt-2 text-sm">
-                  <p className="flex justify-between gap-3 text-gray-600">
-                    <span>Subtotal</span>
-                    <span className="font-mono-num">{rupees(priced.subtotal)}</span>
-                  </p>
-                  <p className="flex justify-between gap-3 text-[var(--color-success)]">
-                    <span>Discount</span>
-                    <span className="font-mono-num">−{rupees(priced.discount_amount)}</span>
-                  </p>
-                </div>
+                <DiscountBreakdown
+                  className="mt-2 border-t border-gray-200 pt-2"
+                  steps={{
+                    subtotal: priced.subtotal,
+                    tierPercent: priced.discount_percent,
+                    tierAmount: priced.tier_discount_amount,
+                    extraPercent: priced.extra_discount_percent,
+                    extraPercentAmount: priced.extra_discount_percent_amount,
+                    extraAmount: priced.extra_discount_amount,
+                    extraTotal: priced.extra_discount_total ?? priced.discount_amount,
+                    total: priced.total_amount,
+                  }}
+                />
               )}
               <p className="mt-2 flex items-baseline justify-between gap-3 border-t border-gray-200 pt-2">
                 <span className="text-sm font-semibold text-black">Total</span>

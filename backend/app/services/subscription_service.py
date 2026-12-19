@@ -589,6 +589,16 @@ def _car_columns(view: dict) -> dict:
         "total_by_service": view.get("total_by_service"),
         "remaining_by_service": view.get("remaining_by_service"),
         "services": view.get("services"),
+        # What the sale was: list price, the city's automatic tier discount,
+        # the staff's extra (₹ and its %), and who gave it (name added by
+        # _attach_discount_names). Staff reports only.
+        "list_price": view.get("purchased_price"),
+        "discount_percent": view.get("discount_percent"),
+        "tier_discount_share": view.get("tier_discount_share"),
+        "extra_discount_share": view.get("extra_discount_share"),
+        "extra_discount_percent": view.get("extra_discount_percent"),
+        "discount_by": view.get("discount_by"),
+        "discount_by_role": view.get("discount_by_role"),
     }
 
 
@@ -682,6 +692,12 @@ SOCIETY_PLAN_TYPE = "society"
 # cancelled through the general paths, exactly like society plans.
 CUSTOM_PLAN_TYPE = "custom"
 HIDDEN_PLAN_TYPES = (SOCIETY_PLAN_TYPE, CUSTOM_PLAN_TYPE)
+# Who gave a plan discount, and how it split, is staff detail — the customer
+# sees the price they paid (and the city's tier % on the plan), never this.
+STAFF_ONLY_PASS_FIELDS = (
+    "discount_by", "discount_by_role", "extra_discount_total", "extra_discount_share", "tier_discount_share",
+    "extra_discount_percent",
+)
 _NOT_SOCIETY = {"plan_type": {"$nin": list(HIDDEN_PLAN_TYPES)}}
 # payment_orders purposes that are plan money (KPIs, plan-sales lists): a
 # custom cart is ONE order for all its cars, so it counts once.
@@ -850,6 +866,8 @@ class UserSubscriptionService:
             v.pop("extensions", None)
             v.pop("can_extend", None)
             v.pop("extension_days_left", None)
+            for field in STAFF_ONLY_PASS_FIELDS:
+                v.pop(field, None)
         return await self._with_pass_details(await self._with_society_labels(await self._with_plan_names(views)))
 
     @staticmethod
@@ -991,7 +1009,9 @@ class UserSubscriptionService:
             subs = [x for x in subs if x.get("service_center_id") in (None, "") or (actor_center_id and x.get("service_center_id") == actor_center_id)]
         # plan_name (+ the society label) so the manager's picker can title
         # each pass, and the plate / per-service quotas a custom pass books by.
-        return await self._with_pass_details(await self._with_society_labels(await self._with_plan_names(_with_effective_statuses(subs))))
+        views = await self._with_pass_details(await self._with_society_labels(await self._with_plan_names(_with_effective_statuses(subs))))
+        await self._attach_discount_names(views)  # staff-only: who gave the plan's extra discount
+        return views
 
     async def subscribe(
         self, customer_id: str, payload: SubscribeRequest, razorpay_subscription_id: str | None = None,
@@ -2429,6 +2449,20 @@ class UserSubscriptionService:
             return {}
         return {str(u["_id"]): u for u in await self.user_repo.collection.find({"_id": {"$in": ids}}, {"full_name": 1, "phone": 1}).to_list(length=len(ids))}
 
+    async def _attach_discount_names(self, rows: list[dict]) -> None:
+        """discount_by_name on every report row that has a discount_by — one batched lookup."""
+        ids = {r.get("discount_by") for r in rows if r.get("discount_by")}
+        oids = [ObjectId(i) for i in ids if isinstance(i, str) and ObjectId.is_valid(i)]
+        if not oids:
+            return
+        users = {
+            str(u["_id"]): u.get("full_name")
+            for u in await self.user_repo.collection.find({"_id": {"$in": oids}}, {"full_name": 1}).to_list(length=len(oids))
+        }
+        for r in rows:
+            if r.get("discount_by"):
+                r["discount_by_name"] = users.get(r["discount_by"])
+
     @staticmethod
     def _amount_paid(s: dict):
         # What the customer actually PAID — never just the plan's list
@@ -2554,6 +2588,7 @@ class UserSubscriptionService:
                 **_car_columns(s),
                 **_extension_columns(s),
             })
+        await self._attach_discount_names(rows)
         return {
             "kpis": kpis,
             "plan_breakdown": sorted(
@@ -2634,6 +2669,7 @@ class UserSubscriptionService:
                 **_car_columns(s),
                 **_extension_columns(s),
             })
+        await self._attach_discount_names(rows)
         return {
             "kpis": kpis,
             "plan_breakdown": sorted(
@@ -2781,6 +2817,45 @@ class UserSubscriptionService:
         type_names, service_names = await self._type_and_service_names(
             [t for t, _ in targets.values()], [sv for _, sv in targets.values()]
         )
+        # What a custom/builder plan was SOLD for: list price, the city's tier
+        # discount and the staff's extra (and who gave it). `amount` above is
+        # what was charged — the net every revenue figure already counts.
+        cart_oids = [
+            ObjectId(o["custom_plan_id"]) for o in orders
+            if o.get("purpose") == "custom_plan" and ObjectId.is_valid(o.get("custom_plan_id") or "")
+        ]
+        carts_by_id = {
+            str(c["_id"]): c
+            for c in await self.repo.db.custom_plans.find(
+                {"_id": {"$in": cart_oids}},
+                {"subtotal": 1, "discount_amount": 1, "tier_discount_amount": 1, "extra_discount_total": 1,
+                 "extra_discount_percent": 1, "discount_by": 1, "created_by": 1},
+            ).to_list(length=len(cart_oids))
+        } if cart_oids else {}
+        giver_oids = [
+            ObjectId(g) for g in {(c.get("discount_by") or c.get("created_by")) for c in carts_by_id.values()}
+            if g and ObjectId.is_valid(g)
+        ]
+        giver_names = {
+            str(u["_id"]): u.get("full_name")
+            for u in await self.user_repo.collection.find({"_id": {"$in": giver_oids}}, {"full_name": 1}).to_list(length=len(giver_oids))
+        } if giver_oids else {}
+
+        def _sale(o: dict) -> dict:
+            cart = carts_by_id.get(o.get("custom_plan_id") or "")
+            if not cart:
+                return {}
+            legacy = cart.get("tier_discount_amount") is None  # before the tier/extra split: all staff's
+            tier = 0 if legacy else int(cart.get("tier_discount_amount") or 0)
+            extra = int(cart.get("discount_amount") or 0) if legacy else int(cart.get("extra_discount_total") or 0)
+            giver = (cart.get("discount_by") or cart.get("created_by")) if extra > 0 else None
+            return {
+                "list_price": cart.get("subtotal"),
+                "tier_discount": tier or None,
+                "extra_discount": extra or None,
+                "extra_discount_percent": cart.get("extra_discount_percent") or None,
+                "discount_by_name": giver_names.get(giver or "") if giver else None,
+            }
 
         # payment_orders.kind -> a label a manager/admin actually reads on
         # screen (never "manager_cash" verbatim).
@@ -2817,6 +2892,7 @@ class UserSubscriptionService:
                             (o.get("amount_paise") or 0) / 100 - refunded.get(o.get("custom_plan_id") or "", 0.0), 2
                         ),
                         "created_at": o.get("created_at"),
+                        **_sale(o),
                     }
                 )
             )

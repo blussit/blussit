@@ -1,4 +1,4 @@
-import type { CSSProperties } from "react";
+import { useEffect, type CSSProperties } from "react";
 
 /**
  * The hero picture, drawn: a home's front door, an SUV and a Blussit captain with a
@@ -436,7 +436,7 @@ function Unit({ p }: { p: string }) {
         <rect x="4" y="-42" width="26" height="38" rx="4" fill="#16203A" />
         <rect x="4" y="-42" width="26" height="5" rx="2.5" fill="#26376A" />
         <rect x="6.4" y="-31" width="21.2" height="11.5" rx="2" fill="#fff" />
-        <image href="/img/logo-black.png" x="7.6" y="-27.6" width="18.8" height="2.45" preserveAspectRatio="xMidYMid meet" />
+        <image href="/img/logo-black-480.webp" x="7.6" y="-27.6" width="18.8" height="2.45" preserveAspectRatio="xMidYMid meet" />
         <rect x="9" y="-23.6" width="16" height="1.3" rx="0.65" fill="#FFC800" />
         <circle cx="25" cy="-37" r="2.6" fill="#E8EDF4" />
         <circle cx="25" cy="-37" r="1.1" fill="#E5484D" />
@@ -459,7 +459,7 @@ function Unit({ p }: { p: string }) {
         <path d="M423 129 C423 123 431 121 441 121 C452 121 459 123 459 129 L457 163 L425 163 Z" fill="#141A28" />
         <path d="M425 150 L457 150" stroke="#222B40" strokeWidth="1" />
         <path d="M434 121 L441 128 L448 121Z" fill="#E8EDF4" />
-        <image href="/img/logo-white.png" x="431" y="136" width="20" height="2.6" preserveAspectRatio="xMidYMid meet" />
+        <image href="/img/logo-white-480.webp" x="431" y="136" width="20" height="2.6" preserveAspectRatio="xMidYMid meet" />
         <rect x="433" y="141" width="16" height="1.4" rx="0.7" fill="#FFC800" />
         {/* head and cap */}
         <rect x="437" y="112" width="8" height="10" rx="3" fill="#B87B45" />
@@ -568,7 +568,52 @@ function Scene({ layout, className }: { layout: "wide" | "tall"; className: stri
 }
 
 /** Both pictures are in the page; CSS shows the one for the screen (each has its own gradient ids). */
+/**
+ * The loop starts once the page has finished loading and the browser is idle, and it
+ * stops while the picture is off screen: a scene of ~40 animated shapes competing with
+ * hydration and first paint was a big share of the main-thread jank on mid-range phones.
+ * Sets `data-ws-run` on <html>; index.css holds every `.ws-scene` animation paused without it.
+ */
+function useSceneRunning() {
+  useEffect(() => {
+    const root = document.documentElement;
+    let loaded = false;
+    let visible = true;
+    const sync = () => {
+      if (loaded && visible) root.setAttribute("data-ws-run", "1");
+      else root.removeAttribute("data-ws-run");
+    };
+    const ready = () => {
+      const idle = (window as Window & { requestIdleCallback?: (cb: () => void, o?: { timeout: number }) => number }).requestIdleCallback;
+      const go = () => {
+        loaded = true;
+        sync();
+      };
+      if (idle) idle(go, { timeout: 2500 });
+      else window.setTimeout(go, 1200);
+    };
+    if (document.readyState === "complete") ready();
+    else window.addEventListener("load", ready, { once: true });
+
+    const hero = document.getElementById("hero-title")?.closest("section");
+    let io: IntersectionObserver | undefined;
+    if (hero && "IntersectionObserver" in window) {
+      io = new IntersectionObserver(([entry]) => {
+        visible = entry.isIntersecting;
+        sync();
+      });
+      io.observe(hero);
+    }
+    return () => {
+      window.removeEventListener("load", ready);
+      io?.disconnect();
+      root.removeAttribute("data-ws-run");
+    };
+  }, []);
+}
+
 export function HeroWashScene() {
+  useSceneRunning();
   return (
     <>
       <Scene layout="tall" className="block h-auto w-full sm:hidden" />

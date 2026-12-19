@@ -23,8 +23,10 @@ and only gets worse as more bookings/photos accumulate. Routing uploads
 through here instead keeps every booking document a few KB regardless of
 how many photos exist.
 """
+import asyncio
 import hashlib
 import hmac
+import io
 import logging
 import re
 import uuid
@@ -121,8 +123,64 @@ def _sniff_image_ext(head: bytes) -> str | None:
     return None
 
 
-async def save_photo_upload(file: UploadFile) -> str:
-    """Validates and persists one uploaded photo, returns its public URL."""
+# --- WebP re-encoding for site pictures (services, tiles, products, banners) ---
+WEBP_MAX_DIMENSION = 1600  # the largest a site picture is ever shown is far below this
+WEBP_QUALITY = 80
+# Refuse absurd canvases up front — a small file can decode to gigabytes of pixels.
+MAX_IMAGE_PIXELS = 40_000_000
+# A transparent graphic this small is tried lossless too (logos, icons) and the smaller file wins.
+LOSSLESS_TRY_MAX_SIDE = 512
+
+
+def optimize_to_webp(data: bytes, ext: str) -> tuple[bytes, str]:
+    """Re-encode a JPEG/PNG/WebP site picture as a smaller WebP: orientation
+    applied then all metadata dropped, longest side capped at WEBP_MAX_DIMENSION,
+    never upscaled. Returns (bytes, extension). The ORIGINAL comes back
+    unchanged when it can't be improved (already small, animated, not a
+    format we re-encode, or the WebP wouldn't be smaller) or can't be decoded —
+    the magic-byte check upstream already vouched for what it is."""
+    if ext not in ("jpg", "png", "webp"):
+        return data, ext
+    from PIL import Image, ImageOps, UnidentifiedImageError
+
+    try:
+        im = Image.open(io.BytesIO(data))
+        width, height = im.size
+        if width * height > MAX_IMAGE_PIXELS:
+            raise BadRequestException("That picture is too large in pixels — please upload one under about 6000 x 6000")
+        if getattr(im, "is_animated", False):
+            return data, ext
+        needs_resize = max(width, height) > WEBP_MAX_DIMENSION
+        if ext == "webp" and not needs_resize:
+            return data, ext  # already the target format and size: re-encoding would only lose quality
+        im.load()
+        im = ImageOps.exif_transpose(im)
+        if needs_resize or max(im.size) > WEBP_MAX_DIMENSION:
+            im.thumbnail((WEBP_MAX_DIMENSION, WEBP_MAX_DIMENSION), Image.LANCZOS)
+        has_alpha = im.mode in ("RGBA", "LA") or (im.mode == "P" and "transparency" in im.info)
+        im = im.convert("RGBA" if has_alpha else "RGB")  # also drops the palette / CMYK / 16-bit modes
+        out = io.BytesIO()
+        im.save(out, "WEBP", quality=WEBP_QUALITY, method=4)  # no exif/icc passed: metadata is stripped
+        best = out.getvalue()
+        if has_alpha and max(im.size) <= LOSSLESS_TRY_MAX_SIDE:
+            lossless = io.BytesIO()
+            im.save(lossless, "WEBP", lossless=True, method=4)
+            if len(lossless.getvalue()) < len(best):
+                best = lossless.getvalue()
+        if not needs_resize and len(best) >= len(data):
+            return data, ext
+        return best, "webp"
+    except BadRequestException:
+        raise
+    except (UnidentifiedImageError, OSError, ValueError, SyntaxError, Image.DecompressionBombError):
+        return data, ext
+
+
+async def save_photo_upload(file: UploadFile, *, optimize: bool = False) -> str:
+    """Validates and persists one uploaded photo, returns its public URL.
+    optimize=True (site pictures only) stores a smaller WebP instead of the
+    original bytes; job proof photos and anything WhatsApp must accept
+    (campaign headers need JPEG/PNG) leave it off and are stored as sent."""
     if not ALLOWED_CONTENT_TYPES.get(file.content_type or ""):
         raise BadRequestException("Only JPEG, PNG, WEBP, or HEIC photos are accepted")
 
@@ -149,8 +207,13 @@ async def save_photo_upload(file: UploadFile) -> str:
     if not ext:
         raise BadRequestException("That file doesn't look like a photo — please upload a real JPEG/PNG/WEBP/HEIC image")
 
+    content_type = file.content_type or "application/octet-stream"
+    if optimize:
+        data, ext = await asyncio.to_thread(optimize_to_webp, data, ext)
+        content_type = {"jpg": "image/jpeg", "png": "image/png", "webp": "image/webp"}.get(ext, content_type)
+
     if settings.STORAGE_PROVIDER == "r2":
-        return await _r2_upload(data, ext, file.content_type or "application/octet-stream")
+        return await _r2_upload(data, ext, content_type)
     if settings.STORAGE_PROVIDER != "local":
         raise BadRequestException(f"Storage provider '{settings.STORAGE_PROVIDER}' is not configured")
 

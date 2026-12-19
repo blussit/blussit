@@ -33,7 +33,9 @@ export interface CustomPlanCartInput {
   customer_phone?: string;
   customer_name?: string;
   cars: CustomPlanCarInput[];
+  /** Staff's extra discount: rupees off, and/or a percent off what the city's tier left. */
   discount_amount: number;
+  extra_discount_percent?: number;
 }
 
 /** Preview of a renewal: `renewal_of` = the paid cart being renewed, or the
@@ -53,6 +55,7 @@ export interface CustomPlanReviseInput {
   expected_revision: number;
   cars: CustomPlanCarInput[];
   discount_amount: number;
+  extra_discount_percent?: number;
   note?: string;
 }
 
@@ -82,6 +85,13 @@ export interface CustomPlanPreview {
   cars: CustomPlanPricedCar[];
   subtotal: number;
   discount_amount: number;
+  /** discount_amount = the city's tier + staff's extra (a % of what the tier left, and/or rupees). */
+  discount_percent?: number | null;
+  tier_discount_amount?: number;
+  extra_discount_percent?: number;
+  extra_discount_percent_amount?: number;
+  extra_discount_amount?: number;
+  extra_discount_total?: number;
   total_amount: number;
   period_days: number;
 }
@@ -152,6 +162,16 @@ export interface CustomPlan {
   washes: number;
   subtotal: number;
   discount_amount: number;
+  discount_percent?: number | null;
+  tier_discount_amount?: number | null;
+  extra_discount_percent?: number | null;
+  extra_discount_percent_amount?: number | null;
+  extra_discount_amount?: number | null;
+  extra_discount_total?: number | null;
+  /** Who gave the extra discount (user id + role). */
+  discount_by?: string | null;
+  discount_by_role?: string | null;
+  discount_by_name?: string | null;
   total_amount: number;
   period_days: number;
   period_start?: string | null;
@@ -183,6 +203,7 @@ export interface CustomPlan {
 export interface CustomPlanRenewInput {
   cars?: CustomPlanCarInput[];
   discount_amount?: number;
+  extra_discount_percent?: number;
   note?: string;
 }
 
@@ -273,6 +294,13 @@ export const passApi = {
 /** Extension fields staff pass views carry (center/admin overview rows,
  *  customer-360 passes) beyond the shared UserSubscription type. */
 export interface StaffPassExtras {
+  /** Staff-only sale detail: list price, the city's automatic discount, the staff's extra and who gave it. */
+  purchased_price?: number | null;
+  tier_discount_share?: number | null;
+  extra_discount_share?: number | null;
+  extra_discount_percent?: number | null;
+  discount_by_name?: string | null;
+  discount_by_role?: string | null;
   can_extend?: boolean;
   extension_days?: number;
   extension_days_left?: number | null;

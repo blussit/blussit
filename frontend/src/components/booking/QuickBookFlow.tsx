@@ -28,6 +28,7 @@ import { TIP_METHOD_LABELS, type TipMethod } from "../../api/staffBookings";
 import { addressApi } from "../../api/profile";
 import { adminServiceCenterApi } from "../../api/admin";
 import { Button, DiscountBadge, Input, Modal, OfferTag, Select, Spinner, Switch, discountPercent } from "../ui";
+import { Img } from "../ui/Img";
 import { LocationPicker, INDORE_CENTER, type LocationValue } from "../shared/LocationPicker";
 import { getPriceCity } from "../../lib/city";
 import { WizardShell, WizardStepHeader } from "../shared/WizardShell";
@@ -38,6 +39,7 @@ import { TipMethodToggle } from "../shared/TipModal";
 import { BookingOtpModal } from "./BookingOtpModal";
 import { BookHero } from "./BookHero";
 import { PickerField, PickerOption } from "./PickerField";
+import { ServiceIncludesPopup, WhatsIncludedButton } from "./ServiceIncludesPopup";
 import { SlotBoard } from "./SlotBoard";
 import { useSlotHold } from "./useSlotHold";
 import { CARD, CTA, FIELD, dayParts, vehicleLabel, vehicleMeta } from "./bookingTheme";
@@ -206,7 +208,7 @@ export function QuickBookFlow({ mode, layout }: { mode: Mode; layout?: "page" | 
     isError: typesFailed,
     isFetching: typesFetching,
     refetch: refetchTypes,
-  } = useQuery({ queryKey: ["vehicle-types"], queryFn: () => vehicleTypeApi.list() });
+  } = useQuery({ queryKey: ["vehicle-types"], queryFn: () => vehicleTypeApi.list(), staleTime: 5 * 60 * 1000 });
   const { data: policy } = useQuery({ queryKey: ["booking-policy"], queryFn: bookingPolicyApi.get, staleTime: 5 * 60 * 1000 });
   const { data: myAddresses, isError: addressesFailed } = useQuery({ queryKey: ["addresses"], queryFn: addressApi.list, enabled: isCustomer });
   const { data: myPasses, isError: passesFailed } = useQuery({ queryKey: ["my-subscriptions"], queryFn: subscriptionApi.mySubscriptions, enabled: isCustomer });
@@ -289,6 +291,7 @@ export function QuickBookFlow({ mode, layout }: { mode: Mode; layout?: "page" | 
   } = useQuery({
     queryKey: flowCity ? ["public-services", flowCity] : ["public-services"],
     queryFn: () => catalogApi.services({ page_size: 100, ...(flowCity ? { city: flowCity } : {}) }),
+    staleTime: 5 * 60 * 1000,
     placeholderData: (prev) => prev,
   });
   // With no city to ask for, staff get the editor's list, which carries city-only services: they wait for the center.
@@ -1024,7 +1027,7 @@ export function QuickBookFlow({ mode, layout }: { mode: Mode; layout?: "page" | 
   const priceConfirmed = isLog || (!!liveQuote && !quoteError);
   // Online only: a billed prepaid service, or (self-serve) extras on a plan
   // wash — the server parks both until paid.
-  const prepaidName = isLog ? undefined : liveQuote ? liveQuote.prepaid_service || undefined : billed.find((s) => s.prepaid_only)?.name;
+  const prepaidName = isLog ? undefined : liveQuote ? liveQuote.prepaid_service || undefined : billed.find((s) => s.prepaid_only && !s.is_addon)?.name;
   const planExtrasOnline = !isManager && lines.some((l, i) => coveredUnits[i] > 0 && l.subtotal / (l.payload?.quantity || 1) > l.baseUnitPrice);
   const onlineOnly = liveQuote && !isLog ? liveQuote.online_only : payable > 0 && (!!prepaidName || planExtrasOnline);
   const payMethod: "cash" | "online" = onlineOnly ? "online" : paymentMethod;
@@ -1738,6 +1741,8 @@ export function QuickBookFlow({ mode, layout }: { mode: Mode; layout?: "page" | 
   // ---- customer flows: the v2 page -------------------------------------------
   const pageLayout = (layout ?? (mode === "public" ? "page" : "app")) === "page";
   const [openPicker, setOpenPicker] = useState<"type" | "service" | null>(null);
+  // The service whose What's Included popup is open.
+  const [infoService, setInfoService] = useState<Service | null>(null);
   const [slotNotice, setSlotNotice] = useState("");
   const [slotCenter, setSlotCenter] = useState("");
   const slotsRef = useRef<HTMLDivElement>(null);
@@ -2087,7 +2092,7 @@ export function QuickBookFlow({ mode, layout }: { mode: Mode; layout?: "page" | 
     <aside className={`${CARD} p-5`}>
       <h2 className="font-display text-[19px] font-bold text-[#0E1A33]">Booking Summary</h2>
       <div className="mt-4 flex h-[128px] items-center justify-center overflow-hidden rounded-[14px] bg-gradient-to-b from-[#F5F8FF] to-[#E6EEFC]">
-        <img src={heroVehicle.image} alt={firstType?.name || "Your vehicle"} loading="lazy" className={`max-h-[108px] max-w-[84%] object-contain drop-shadow-[0_10px_12px_rgba(14,26,51,0.18)] ${firstType ? "" : "opacity-40 grayscale"}`} />
+        <Img eager src={heroVehicle.image} alt={firstType?.name || "Your vehicle"} className={`max-h-[108px] max-w-[84%] object-contain drop-shadow-[0_10px_12px_rgba(14,26,51,0.18)] ${firstType ? "" : "opacity-40 grayscale"}`} />
       </div>
       <div className="mt-4 space-y-3.5">
         {lines.length > 1 ? (
@@ -2410,7 +2415,7 @@ export function QuickBookFlow({ mode, layout }: { mode: Mode; layout?: "page" | 
                           className={`flex min-w-0 items-center gap-2 rounded-[12px] p-2 text-left sm:gap-2.5 sm:p-2.5 ${choiceClass(on)}`}
                         >
                           <span className="flex h-10 w-11 shrink-0 items-center justify-center rounded-[9px] bg-[#EEF3FA] sm:w-[54px]">
-                            <img src={meta.image} alt="" loading="lazy" className="max-h-8 max-w-[48px] object-contain" />
+                            <Img eager src={meta.image} alt="" className="max-h-8 max-w-[48px] object-contain" />
                           </span>
                           <span className="min-w-0">
                             <span className="block text-[13px] font-semibold leading-tight text-[#0E1A33] sm:text-sm">{titleCase(t.name)}</span>
@@ -3089,7 +3094,7 @@ export function QuickBookFlow({ mode, layout }: { mode: Mode; layout?: "page" | 
             }}
           >
             <span className="flex h-11 w-[70px] shrink-0 items-center justify-center rounded-[10px] bg-[#EEF3FA]">
-              <img src={meta.image} alt="" loading="lazy" className="max-h-9 max-w-[62px] object-contain" />
+              <Img eager src={meta.image} alt="" className="max-h-9 max-w-[62px] object-contain" />
             </span>
             <span className="min-w-0 flex-1">
               <span className="block text-[14px] font-semibold text-[#0E1A33]">{titleCase(t.name)}</span>
@@ -3116,8 +3121,6 @@ export function QuickBookFlow({ mode, layout }: { mode: Mode; layout?: "page" | 
         {groups.map((g) => {
           const on = shownServiceKey === g.key;
           const offerTag = g.variants.find((v) => v.offer_tag?.trim())?.offer_tag?.trim();
-          const inc = parseIncludes(g.primary.description);
-          const items = inc.items.length ? inc.items.map(titleCase) : inc.summary ? [inc.summary] : [];
           let shown: number;
           let struck: number | null;
           let from = false;
@@ -3145,8 +3148,14 @@ export function QuickBookFlow({ mode, layout }: { mode: Mode; layout?: "page" | 
               }}
             >
               <span className="min-w-0 flex-1">
-                <span className="flex flex-wrap items-center gap-1.5">
+                <span className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
                   <span className="text-[14px] font-semibold text-[#0E1A33]">{titleCase(g.label)}</span>
+                  {(g.primary.duration_minutes || g.variants.some((v) => v.prepaid_only)) && (
+                    <span className="text-[11px] text-[#8A93A3]">
+                      {g.primary.duration_minutes ? `${g.primary.duration_minutes} mins` : ""}
+                      {g.variants.some((v) => v.prepaid_only) ? `${g.primary.duration_minutes ? " · " : ""}Pay Online` : ""}
+                    </span>
+                  )}
                   {offerTag && <span className="rounded-full bg-[#FFDA05] px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide text-[#0E1A33]">{offerTag}</span>}
                   {inPlan && (
                     <span className="inline-flex items-center gap-1 rounded-full bg-[#E8F0FE] px-2 py-0.5 text-[10px] font-bold text-[#0A66F0]">
@@ -3154,11 +3163,7 @@ export function QuickBookFlow({ mode, layout }: { mode: Mode; layout?: "page" | 
                     </span>
                   )}
                 </span>
-                {items.length > 0 && <span className="mt-0.5 block truncate text-[12px] text-[#5F6878]">{items.slice(0, 3).join(" · ")}</span>}
-                <span className="mt-0.5 block text-[11px] text-[#8A93A3]">
-                  {g.primary.duration_minutes ? `${g.primary.duration_minutes} mins` : ""}
-                  {g.variants.some((v) => v.prepaid_only) ? `${g.primary.duration_minutes ? " · " : ""}Pay Online` : ""}
-                </span>
+                <WhatsIncludedButton onOpen={() => setInfoService(g.primary)} />
               </span>
               <span className="shrink-0 text-right">
                 {struck != null && struck > shown && <span className="block text-[11px] text-[#9AA3B2] line-through">{INR(struck)}</span>}
@@ -3236,7 +3241,7 @@ export function QuickBookFlow({ mode, layout }: { mode: Mode; layout?: "page" | 
           return (
             <div key={`${d.typeId}-${i}`} className="flex items-center gap-3 rounded-[14px] border border-[#E4E9F1] bg-[#FAFBFD] p-2.5">
               <span className="flex h-9 w-[54px] shrink-0 items-center justify-center rounded-[10px] bg-[#EEF3FA]">
-                <img src={vehicleMeta(l.type).image} alt="" className="max-h-7 max-w-[48px] object-contain" />
+                <Img eager src={vehicleMeta(l.type).image} alt="" className="max-h-7 max-w-[48px] object-contain" />
               </span>
               <span className="min-w-0 flex-1">
                 <span className="block truncate text-[14px] font-semibold text-[#0E1A33]">{lineLabel(l).split(" · ")[0]}</span>
@@ -3274,6 +3279,8 @@ export function QuickBookFlow({ mode, layout }: { mode: Mode; layout?: "page" | 
           }}
         />
       )}
+
+      <ServiceIncludesPopup service={infoService} all={services} onClose={() => setInfoService(null)} />
 
       <div className={pageLayout ? "min-h-screen bg-[#F6F8FC] pb-16 font-sans" : "font-sans"} style={V2_THEME}>
         {step === 0 && <BookHero variant={pageLayout ? "page" : "app"} />}
@@ -3377,7 +3384,7 @@ export function QuickBookFlow({ mode, layout }: { mode: Mode; layout?: "page" | 
                     {/* Phone / narrow: what's being booked, with a way back */}
                     <div className={`${CARD} flex items-center gap-3 p-3 @4xl/book:hidden`}>
                       <span className="flex h-12 w-[72px] shrink-0 items-center justify-center rounded-[12px] bg-[#EEF3FA]">
-                        <img src={heroVehicle.image} alt="" loading="lazy" className="max-h-10 max-w-[64px] object-contain" />
+                        <Img eager src={heroVehicle.image} alt="" className="max-h-10 max-w-[64px] object-contain" />
                       </span>
                       <div className="min-w-0 flex-1">
                         <p className="truncate text-[14px] font-semibold text-[#0E1A33]">{lines.map((l) => `${lineLabel(l).split(" · ")[0]} · ${lineService(l)}`).join(" + ")}</p>

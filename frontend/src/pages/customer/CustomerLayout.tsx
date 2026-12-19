@@ -1,4 +1,6 @@
+import { Suspense } from "react";
 import { Outlet } from "react-router-dom";
+import { RouteFallback } from "../../components/shared/RouteFallback";
 import { CustomerShell } from "../../components/customer/CustomerShell";
 
 /**
@@ -8,7 +10,7 @@ import { CustomerShell } from "../../components/customer/CustomerShell";
 export default function CustomerLayout() {
   return (
     <CustomerShell>
-      <Outlet />
+      <Suspense fallback={<RouteFallback />}><Outlet /></Suspense>
     </CustomerShell>
   );
 }

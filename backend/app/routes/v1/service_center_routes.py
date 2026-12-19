@@ -7,7 +7,7 @@ from app.core.authz import ensure_own_center
 from app.core.dependencies import CurrentUser, PaginationParams, get_current_user, get_db, require_admin, require_manager_or_admin
 from app.core.permissions import allow_section, allowed_center_ids, ensure_center_in_scope
 from app.core.responses import success
-from app.schemas.service_center_schema import ServiceCenterCreateRequest, ServiceCenterUpdateRequest
+from app.schemas.service_center_schema import CenterManagerInput, ServiceCenterCreateRequest, ServiceCenterUpdateRequest
 from app.schemas.catalog_schema import CityCopyRequest
 from app.services import city_pricing
 from app.services.audit_service import AuditService
@@ -36,6 +36,7 @@ class CapacityPolicyScheduleRequest(BaseModel):
 async def list_centers(
     active_only: bool = False,
     include_archived: bool = False,
+    city: str | None = Query(default=None, max_length=80),
     pagination: PaginationParams = Depends(),
     current_user: CurrentUser = Depends(get_current_user),
     db: AsyncIOMotorDatabase = Depends(get_db),
@@ -44,7 +45,7 @@ async def list_centers(
     `include_archived` = history views (archived centers too, each row carries
     `status`: active | paused | archived)."""
     allowed = allowed_center_ids(current_user)
-    return await ServiceCenterController(db).list(pagination, active_only, include_archived, center_ids=allowed)
+    return await ServiceCenterController(db).list(pagination, active_only, include_archived, center_ids=allowed, city=city)
 
 
 @router.get("/lookup")
@@ -60,7 +61,7 @@ async def served_cities(db: AsyncIOMotorDatabase = Depends(get_db)):
     return success(await city_pricing.served_cities(db))
 
 
-@router.post("/cities/{city}/copy", dependencies=[Depends(require_admin)])
+@router.post("/cities/{city:path}/copy", dependencies=[Depends(require_admin)])
 async def copy_city_catalogue(city: str, payload: CityCopyRequest, current_user: CurrentUser = Depends(get_current_user), db: AsyncIOMotorDatabase = Depends(get_db)):
     """This city's own copy of what another city (or the primary list) sells, at its prices and cash settings."""
     result = await city_pricing.copy_city(db, payload.source, city)
@@ -194,6 +195,27 @@ async def create_center(
     # this is a no-op for anyone not center-restricted.)
     ensure_center_in_scope(current_user, None)
     return await ServiceCenterController(db).create(current_user, payload)
+
+
+# Creating staff accounts stays admin-only (never delegated to a supervisor —
+# a manager account is a login with a center's data behind it).
+@router.post("/{center_id}/manager", dependencies=[Depends(require_admin)])
+async def add_center_manager(
+    center_id: str,
+    payload: CenterManagerInput,
+    current_user: CurrentUser = Depends(get_current_user),
+    db: AsyncIOMotorDatabase = Depends(get_db),
+):
+    return await ServiceCenterController(db).add_manager(current_user, center_id, payload)
+
+
+@router.post("/{center_id}/manager/reset-password", dependencies=[Depends(require_admin)])
+async def reset_center_manager_password(
+    center_id: str,
+    current_user: CurrentUser = Depends(get_current_user),
+    db: AsyncIOMotorDatabase = Depends(get_db),
+):
+    return await ServiceCenterController(db).reset_manager_password(current_user, center_id)
 
 
 @router.put("/{center_id}", dependencies=[Depends(allow_section("service_centers", "edit"))])

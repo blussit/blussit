@@ -4,25 +4,76 @@
 // instead of a hand-maintained XML file that silently drifts from
 // src/App.tsx's actual routes. Runs before every build (see package.json's
 // "build" script) so the shipped sitemap can never go stale on its own.
+//
+// SHOP LAUNCH: pages marked "requiresShop" in pages.json (today /products)
+// are left out of the sitemap while the shop is offline — a sitemap URL that
+// answers "Coming Soon" (noindex) shows up in Search Console as "submitted URL
+// marked noindex". When the shop goes live, set SITEMAP_SHOP_LIVE=true in the
+// build environment (Vercel → Project → Settings → Environment Variables) and
+// redeploy: /products then joins the sitemap and its prerendered page switches
+// from "opening soon" to the normal product intro (scripts/prerender.mjs reads
+// the same variable).
 import { writeFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import path from "node:path";
 import seoConfig from "../src/seo/pages.json" with { type: "json" };
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
-const outFile = path.join(__dirname, "..", "public", "sitemap.xml");
+const root = path.join(__dirname, "..");
+const outFile = path.join(root, "public", "sitemap.xml");
 
-const today = new Date().toISOString().slice(0, 10);
+const shopLive = process.env.SITEMAP_SHOP_LIVE === "true";
 
-const urls = seoConfig.pages
-  .map(
-    (p) => `  <url>
-    <loc>${seoConfig.siteUrl}${p.path}</loc>
-    <lastmod>${today}</lastmod>
+// The file whose last commit says when each page's content last changed.
+const SOURCE = {
+  "/": "src/pages/public/LandingPage.tsx",
+  "/plans": "src/pages/public/seo/PlansPage.tsx",
+  "/book": "src/pages/public/BookPage.tsx",
+  "/offers": "src/pages/public/OffersPublicPage.tsx",
+  "/service-policy": "src/pages/public/ServicePolicyPage.tsx",
+  "/cancellation-policy": "src/pages/public/CancellationPolicyPage.tsx",
+  "/privacy-policy": "src/pages/public/PrivacyPolicyPage.tsx",
+  "/terms": "src/pages/public/TermsPage.tsx",
+  "/products": "src/pages/public/ProductsPage.tsx",
+  "/plans/monthly": "src/pages/public/seo/MonthlyPlansPage.tsx",
+  "/plans/society": "src/pages/public/seo/SocietyPlansPage.tsx",
+};
+
+// A shallow clone (Vercel's default) reports the clone's own date for every
+// file, which would put one wrong date on every URL — so there, and anywhere
+// git isn't available, lastmod is simply left out (it is optional, and Google
+// ignores one that is always "today").
+function git(...args) {
+  return execFileSync("git", args, { cwd: root, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim();
+}
+let canDate = false;
+try {
+  canDate = git("rev-parse", "--is-shallow-repository") === "false";
+} catch {
+  canDate = false;
+}
+function lastmod(pagePath) {
+  const file = SOURCE[pagePath];
+  if (!canDate || !file) return "";
+  try {
+    return git("log", "-1", "--format=%cs", "--", file);
+  } catch {
+    return "";
+  }
+}
+
+const pages = seoConfig.pages.filter((p) => shopLive || !p.requiresShop);
+
+const urls = pages
+  .map((p) => {
+    const mod = lastmod(p.path);
+    return `  <url>
+    <loc>${seoConfig.siteUrl}${p.path}</loc>${mod ? `\n    <lastmod>${mod}</lastmod>` : ""}
     <changefreq>${p.changefreq}</changefreq>
     <priority>${p.priority}</priority>
-  </url>`
-  )
+  </url>`;
+  })
   .join("\n");
 
 const xml = `<?xml version="1.0" encoding="UTF-8"?>
@@ -36,4 +87,4 @@ ${urls}
 `;
 
 writeFileSync(outFile, xml);
-console.log(`Wrote ${outFile} (${seoConfig.pages.length} URLs)`);
+console.log(`Wrote ${outFile} (${pages.length} URLs${shopLive ? ", shop live" : ", shop pages left out"}${canDate ? "" : ", no lastmod: no full git history"})`);

@@ -250,7 +250,7 @@ class ShopOrderService:
         for h in out.get("help", []):
             h["topic_label"] = HELP_TOPIC.get(h.get("topic"), "Something Else")
         if not admin:
-            for k in ("stock_lines", "stock_held", "customer_id", "events", "coupon_id", "coupon_redeemed", "admin_notes", "needs_attention", "courier_booking"):
+            for k in ("stock_lines", "stock_held", "customer_id", "events", "coupon_id", "coupon_redeemed", "admin_notes", "needs_attention", "courier_booking", "needs_rto", "courier_cancel", "stock_pending_return", "stock_returned_at", "cancelled_from", "cancellation_fee_by"):
                 out.pop(k, None)
             out["timeline"] = [{"status": e["status"], "label": STATUS_LABEL.get(e["status"], e["status"]), "at": e["at"]} for e in out.get("timeline", [])]
             out["help"] = [{k: h.get(k) for k in ("id", "topic", "topic_label", "message", "status", "at", "reply", "replied_at")} for h in out.get("help", [])]
@@ -440,46 +440,108 @@ class ShopOrderService:
         await self.db.shop_orders.update_one({"_id": order["_id"]}, {"$set": {**upd, "updated_at": now()}})
 
     # ───────────── cancel / status ─────────────
-    async def cancel(self, order_id: str, reason: str, *, actor: str, customer_id: Optional[str] = None) -> dict:
+    async def cancel(self, order_id: str, reason: str, *, actor: str, customer_id: Optional[str] = None, is_admin: bool = False, actor_id: Optional[str] = None, fee: Optional[int] = None) -> dict:
+        """Who may cancel what (founder, 2026-12-18): a customer only while the order is not packed and not in transit;
+        staff with shop access also while packed; only an ADMIN once it is shipped (goods are on the road: the team
+        handles it with the courier). Delivered/cancelled/returned never. Staff cancels after packing need a reason."""
         order = await self.db.shop_orders.find_one({"_id": _oid(order_id)})
         if not order or (customer_id and order["customer_id"] != customer_id):
             raise NotFoundException("Order not found")
         order = await ShopCourierService(self.db).check_before_cancel(order)
-        allowed = ("pending_payment", "confirmed") if actor == "customer" else ("pending_payment", "confirmed", "packed")
-        if order["status"] not in allowed:
-            raise ConflictException("This order can no longer be cancelled" if order["status"] != "cancelled" else "This order is already cancelled")
+        status = order["status"]
+        if actor == "customer":
+            allowed = ("pending_payment", "confirmed")
+        elif is_admin:
+            allowed = ("pending_payment", "confirmed", "packed", "shipped")
+        else:
+            allowed = ("pending_payment", "confirmed", "packed")
+        if status not in allowed:
+            if status == "cancelled":
+                raise ConflictException("This order is already cancelled")
+            if actor == "customer" and status in ("packed", "shipped"):
+                raise ConflictException(f"Order Is {STATUS_LABEL[status]} — Contact Us To Cancel")
+            if actor != "customer" and status == "shipped":
+                raise ForbiddenException("Only an admin can cancel a shipped order")
+            raise ConflictException("This order can no longer be cancelled")
+        if actor != "customer" and status in ("packed", "shipped") and len(reason.strip()) < 3:
+            raise BadRequestException("Say why this packed or shipped order is being cancelled")
+        pay0 = order.get("payment") or {}
+        prepaid = pay0.get("method") == "online" and pay0.get("status") == "paid"
+        if actor != "customer" and fee:
+            # The admin alone decides how much of a PREPAID order Blussit keeps; COD/unpaid orders have no money to keep.
+            if not is_admin:
+                raise ForbiddenException("Only an admin can keep a cancellation fee")
+            if not prepaid:
+                raise BadRequestException("A cancellation fee only applies to a paid online order")
+            if int(fee) > int(order["total"]):
+                raise BadRequestException(f"The fee can't be more than what the customer paid (₹{int(order['total'])})")
+        in_transit = status == "shipped"
         ts = now()
         claimed = await self.db.shop_orders.find_one_and_update(
-            {"_id": order["_id"], "status": order["status"]},
-            {"$set": {"status": "cancelled", "cancel_reason": reason.strip(), "cancelled_by": actor, "stock_held": False, "updated_at": ts}, "$push": {"timeline": {"status": "cancelled", "at": ts, "by": actor, "note": reason.strip()}}},
+            {"_id": order["_id"], "status": status},
+            {"$set": {"status": "cancelled", "cancel_reason": reason.strip(), "cancelled_by": actor, "cancelled_from": status, "stock_held": False, "updated_at": ts, **({"stock_pending_return": True} if in_transit else {})}, "$push": {"timeline": {"status": "cancelled", "at": ts, "by": actor, "note": reason.strip()}}},
             return_document=ReturnDocument.BEFORE,
         )
         if not claimed:
             raise ConflictException("This order just changed - please refresh")
-        if claimed.get("stock_held"):
+        # A parcel already on the road is not back on the shelf: its stock returns by hand (return_stock) once it arrives.
+        if claimed.get("stock_held") and not in_transit:
             await self._give_back(claimed.get("stock_lines") or {}, claimed["order_no"], "Order cancelled")
         await self._release_coupon(claimed)
         fresh = await self.db.shop_orders.find_one({"_id": order["_id"]})
         refund_amount: Optional[int] = None
         pay = fresh.get("payment") or {}
-        if actor == "customer" and pay.get("method") == "online" and pay.get("status") == "paid":
-            # A customer who cancels a PREPAID order keeps nothing of the fee: it stays with us. Admin/manager/system
-            # cancels (out of stock, payment problems) always refund in full.
+        if pay.get("method") == "online" and pay.get("status") == "paid" and (actor == "customer" or is_admin):
+            # A customer who cancels a PREPAID order keeps nothing of the fee: it stays with us (the shop setting).
+            # An admin decides per cancellation how much Blussit keeps (0 = full refund). Everyone else, and system
+            # cancels (out of stock, payment problems), refund in full.
             total = int(fresh["total"])
-            fee = min(int((await self.catalog.get_settings()).get("cancel_fee") or 0), total)
-            refund_amount = total - fee
-            note = f"₹{fee} cancellation fee kept; ₹{refund_amount} refunded" if fee else "No cancellation fee"
-            if fee:
+            if actor == "customer":
+                fee_kept = min(int((await self.catalog.get_settings()).get("cancel_fee") or 0), total)
+            else:
+                fee_kept = min(int(fee or 0), total)
+            refund_amount = total - fee_kept
+            note = f"₹{fee_kept} cancellation fee kept; ₹{refund_amount} refunded" if fee_kept else "No cancellation fee"
+            decided = {"cancellation_fee": fee_kept, "refund_amount": refund_amount} if (fee_kept or actor != "customer") else {}
+            if decided:
+                if actor != "customer":
+                    decided["cancellation_fee_by"] = actor_id
                 await self.db.shop_orders.update_one(
                     {"_id": fresh["_id"]},
-                    {"$set": {"cancellation_fee": fee, "refund_amount": refund_amount}, "$push": {"timeline": {"status": "cancelled", "at": now(), "by": "system", "note": note}}},
+                    {"$set": decided, "$push": {"timeline": {"status": "cancelled", "at": now(), "by": actor_id or "system", "note": note}}},
                 )
                 fresh = await self.db.shop_orders.find_one({"_id": order["_id"]})
         await self._refund(fresh, reason or "Order cancelled", refund_amount)
         await ShopCourierService(self.db).cancel_booking(fresh)
         final = await self.db.shop_orders.find_one({"_id": order["_id"]})
+        if in_transit:
+            # The courier only withdraws a parcel before pickup. If it is still out there it has to come back.
+            booking_state = (final.get("courier_booking") or {}).get("state")
+            withdrawn = booking_state == "cancelled"
+            note = "Parcel withdrawn from the courier" if withdrawn else "Parcel is in transit - Return To Origin needed"
+            await self.db.shop_orders.update_one(
+                {"_id": final["_id"]},
+                {"$set": {"courier_cancel": "cancelled" if withdrawn else ("failed" if booking_state else "none"), "needs_rto": not withdrawn, "updated_at": now()}, "$push": {"timeline": {"status": "cancelled", "at": now(), "by": "system", "note": note}}},
+            )
+            final = await self.db.shop_orders.find_one({"_id": order["_id"]})
         await self._tell_customer(final, "cancelled")
         return final
+
+    async def return_stock(self, order_id: str, actor_id: str) -> dict:
+        """Once a cancelled, shipped parcel is back, put its items on the shelf again - exactly once."""
+        order = await self.db.shop_orders.find_one({"_id": _oid(order_id)})
+        if not order:
+            raise NotFoundException("Order not found")
+        ts = now()
+        claimed = await self.db.shop_orders.find_one_and_update(
+            {"_id": order["_id"], "status": "cancelled", "stock_pending_return": True},
+            {"$set": {"stock_pending_return": False, "needs_rto": False, "stock_returned_at": ts, "updated_at": ts}, "$push": {"timeline": {"status": "cancelled", "at": ts, "by": actor_id, "note": "Parcel back - stock returned"}}},
+            return_document=ReturnDocument.AFTER,
+        )
+        if not claimed:
+            raise ConflictException("There is no stock waiting to be returned for this order")
+        await self._give_back(claimed.get("stock_lines") or {}, claimed["order_no"], "Parcel returned after cancellation")
+        return self._view(await self.db.shop_orders.find_one({"_id": order["_id"]}), admin=True)
 
     async def set_status(self, order_id: str, p: OrderStatusChange, actor_id: str) -> dict:
         order = await self.db.shop_orders.find_one({"_id": _oid(order_id)})

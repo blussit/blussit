@@ -1,7 +1,7 @@
 import { useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Link, useNavigate } from "react-router-dom";
-import { ArrowRight, Building2, CalendarCheck, Check, CarFront, Users } from "lucide-react";
+import { ArrowRight, Building2, Check, CarFront, Users } from "lucide-react";
 import type { ReactNode } from "react";
 import { subscriptionApi } from "../../../api/engagement";
 import { vehicleTypeApi, planServicesQuery } from "../../../api/catalog";
@@ -367,11 +367,9 @@ export function SocietyPlanCard() {
   );
 }
 
-/** The /plans overview: three plain options, each with its own button. */
+/** The /plans overview: two plain choices — build your own monthly plan, or request one for a society. */
 export function PlanOptions() {
   const societyFrom = useSocietyFromPrice();
-  const [enquiry, setEnquiry] = useState(false);
-  const { user } = useAuth();
   const cards: { title: string; price: ReactNode; text: string; Icon: typeof CarFront; action: ReactNode }[] = [
     {
       title: "Build Your Plan",
@@ -395,37 +393,23 @@ export function PlanOptions() {
         </Link>
       ),
     },
-    {
-      title: "Custom Plan",
-      price: null,
-      text: "More cars or a fixed schedule. We build it around you.",
-      Icon: CalendarCheck,
-      action: (
-        <button type="button" onClick={() => setEnquiry(true)} className={OUTLINE_BTN.replace("sm:w-auto", "")}>
-          Request Custom Plan
-        </button>
-      ),
-    },
   ];
   return (
-    <>
-      <div className="grid gap-4 lg:grid-cols-3 lg:gap-5">
-        {cards.map(({ title, price, text, Icon, action }) => (
-          <div key={title} className={`${CARD} flex flex-col p-5 sm:p-6`}>
-            <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-[#EEF4FF]" aria-hidden="true">
-              <Icon className="h-5 w-5" style={{ color: BLUE }} />
-            </span>
-            <h3 className="mt-3 font-display text-[20px] font-extrabold leading-tight">{title}</h3>
-            {price && <div className="mt-2">{price}</div>}
-            <p className="mt-2 flex-1 text-[14.5px] leading-snug" style={{ color: MUTED }}>
-              {text}
-            </p>
-            <div className="mt-5">{action}</div>
-          </div>
-        ))}
-      </div>
-      <CustomPlanEnquiryModal open={enquiry} onClose={() => setEnquiry(false)} defaultName={user?.full_name} defaultPhone={user?.phone} />
-    </>
+    <div className="grid gap-4 sm:grid-cols-2 lg:gap-5">
+      {cards.map(({ title, price, text, Icon, action }) => (
+        <div key={title} className={`${CARD} flex flex-col p-5 sm:p-6`}>
+          <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-[#EEF4FF]" aria-hidden="true">
+            <Icon className="h-5 w-5" style={{ color: BLUE }} />
+          </span>
+          <h3 className="mt-3 font-display text-[20px] font-extrabold leading-tight">{title}</h3>
+          {price && <div className="mt-2">{price}</div>}
+          <p className="mt-2 flex-1 text-[14.5px] leading-snug" style={{ color: MUTED }}>
+            {text}
+          </p>
+          <div className="mt-5">{action}</div>
+        </div>
+      ))}
+    </div>
   );
 }
 

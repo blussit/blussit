@@ -540,3 +540,5 @@ class ProductBulk(BaseModel):
 
 class OrderCancel(BaseModel):
     reason: str = Field(default="", max_length=300)
+    # Admin only, prepaid (online, paid) orders only: whole rupees Blussit keeps; the rest is refunded.
+    cancellation_fee: Optional[int] = Field(default=None, ge=0, le=10_000_000)

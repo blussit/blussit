@@ -16,7 +16,7 @@ const MUTED = "#5F6878";
 const BLUE = "#0A66F0";
 const PRICE_FONT = 'var(--font-brand), "Plus Jakarta Sans", "Inter", sans-serif';
 const LAST_SERVICE_KEY = "blussit:lastServiceCard";
-// Landing order (founder's call); anything else follows in admin order.
+// Landing order (founder's call) — used only until the admin sets an order in Admin → Services.
 const CARD_ORDER = [/deep clean/i, /waterless/i, /star/i, /jet/i, /bike|scooty|scooter/i, /polish/i];
 const cardRank = (name: string) => {
   const i = CARD_ORDER.findIndex((re) => re.test(name));
@@ -103,7 +103,8 @@ export function ServicesShowcase({ id, title, subtitle }: { row?: boolean; id?: 
   const active = (data?.data ?? []).filter((s) => s.is_active !== false);
   const groups = groupServices(active)
     .map((g, i) => ({ g, i }))
-    .sort((a, b) => cardRank(a.g.primary.name) - cardRank(b.g.primary.name) || a.i - b.i)
+    // The admin's order wins; until one is set (all ranks equal) the founder's landing order below applies.
+    .sort((a, b) => (a.g.primary.display_order ?? 0) - (b.g.primary.display_order ?? 0) || cardRank(a.g.primary.name) - cardRank(b.g.primary.name) || a.i - b.i)
     .map(({ g }) => g);
 
   if (isLoading) return <SkeletonSection id={id} />;
@@ -217,11 +218,11 @@ function ServiceCard({ group, index, onOpen }: { group: ServiceGroup<Service>; i
   );
 }
 
-type Tile = { key: string; label: string; image?: string; Icon?: LucideIcon };
+export type Tile = { key: string; label: string; image?: string; Icon?: LucideIcon };
 
 /** The tiles for one service: the admin's picks from the library; for a service that never had any
  *  picked, its description lines (with icons) and an inferred "not included". */
-function tilesFor(service: Service, all: Service[], library: ServiceIncludeItem[]): { included: Tile[]; left: Tile[] } {
+export function tilesFor(service: Service, all: Service[], library: ServiceIncludeItem[]): { included: Tile[]; left: Tile[] } {
   const byId = new Map(library.map((i) => [i.id, i]));
   const fromIds = (ids: string[]): Tile[] =>
     ids.flatMap((id) => {
@@ -239,12 +240,12 @@ function tilesFor(service: Service, all: Service[], library: ServiceIncludeItem[
 }
 
 /** One picture tile of the popup: a green tick in the corner when the service covers it, a red cross (and a softer tile) when it doesn't. */
-function TileCard({ tile: t, included }: { tile: Tile; included: boolean }) {
+export function TileCard({ tile: t, included }: { tile: Tile; included: boolean }) {
   return (
     <li className={`relative flex flex-col items-center gap-2 rounded-2xl bg-[#F5F8FC] px-2 pb-3 pt-3.5 text-center${included ? "" : " opacity-70"}`}>
       <IncludeBadge included={included} />
       {t.image ? (
-        <img src={t.image} alt="" decoding="async" className="h-[72px] w-[72px] object-contain" />
+        <img src={t.image} alt="" width={72} height={72} loading="lazy" decoding="async" className="h-[72px] w-[72px] object-contain" />
       ) : (
         <span className="flex h-14 w-14 items-center justify-center rounded-full bg-white text-[#0A66F0] shadow-[0_2px_8px_rgba(15,30,60,0.08)]">
           {t.Icon && <t.Icon className="h-6 w-6" strokeWidth={2} aria-hidden="true" />}
@@ -308,7 +309,7 @@ function IncludesModal({ group, index, all, library, onClose }: { group: Service
         </div>
 
         <div className="mt-3 flex items-center gap-3">
-          <img src={serviceImage(s, index)} alt="" className="h-16 w-16 shrink-0 rounded-xl object-cover" />
+          <img src={serviceImage(s, index)} alt="" width={64} height={64} loading="lazy" decoding="async" className="h-16 w-16 shrink-0 rounded-xl object-cover" />
           <div className="space-y-1.5">
             <PriceLine s={s} size="lg" />
             <p className="flex items-center gap-1 text-[11.5px]" style={{ color: MUTED }}>

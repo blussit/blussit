@@ -3,7 +3,7 @@ import { type ReactNode } from "react";
 import { cn } from "../../../lib/cn";
 import { toTitle } from "../../../lib/titleCase";
 import { Badge, Button, EmptyState, SegmentedTabs, SwitchTrack } from "../../ui";
-import { cashAllowedIn, citiesSelling, hasOwnPrice, offeredIn, pricesIn, type CityItem } from "./cityPrices";
+import { cashAllowedIn, citiesSelling, hasOwnIncludes, hasOwnPrice, offeredIn, pricesIn, type CityItem } from "./cityPrices";
 
 export function CitySwitcher({ city, cities, onChange }: { city: string; cities: string[]; onChange: (city: string) => void }) {
   if (!cities.length) return null;
@@ -48,6 +48,7 @@ export function CityCatalogueList<T extends CityItem>({
   busyId,
   extraActions,
   emptyText,
+  editLabel = "Edit Price",
 }: {
   items: T[];
   city: string;
@@ -60,6 +61,8 @@ export function CityCatalogueList<T extends CityItem>({
   busyId?: string | null;
   extraActions?: (item: T) => ReactNode;
   emptyText: string;
+  /** "Edit Price" for combos; services also edit their lists here, so they say "Edit". */
+  editLabel?: string;
 }) {
   const sold = items.filter((i) => offeredIn(i, city));
   const off = items.filter((i) => !offeredIn(i, city));
@@ -79,6 +82,7 @@ export function CityCatalogueList<T extends CityItem>({
             ) : (
               offered && <Badge tone={hasOwnPrice(item, city) ? "info" : "neutral"} className="px-2 py-0.5 text-[10px]">{hasOwnPrice(item, city) ? "City Price" : "Same As Primary"}</Badge>
             )}
+            {offered && hasOwnIncludes(item, city) && <Badge tone="info" className="px-2 py-0.5 text-[10px]">Custom Includes</Badge>}
           </p>
           <div className="mt-1"><PriceLine item={item} city={city} typeIds={typeIds} typeName={typeName} /></div>
         </div>
@@ -94,7 +98,7 @@ export function CityCatalogueList<T extends CityItem>({
           >
             <SwitchTrack checked={offered} size="sm" /> Offered
           </button>
-          {offered && (
+          {offered && !(item as { is_addon?: boolean }).is_addon && (
             <button
               type="button"
               role="switch"
@@ -110,8 +114,8 @@ export function CityCatalogueList<T extends CityItem>({
           <span className="mr-auto sm:hidden" />
           {extraActions?.(item)}
           {offered && (
-            <Button size="sm" variant="outline" aria-label={`Edit price of ${toTitle(item.name)} in ${toTitle(city)}`} onClick={() => onEditPrice(item)}>
-              Edit Price
+            <Button size="sm" variant="outline" aria-label={`${editLabel} of ${toTitle(item.name)} in ${toTitle(city)}`} onClick={() => onEditPrice(item)}>
+              {editLabel}
             </Button>
           )}
         </div>

@@ -32,6 +32,6 @@ export interface Faq {
 export const PLANS_FAQS: Faq[] = [
   { q: "How Does A Monthly Plan Work?", a: "You build it: pick your car type, the washes you want and how many of each. Prices follow the service prices in your area, and the more washes you add, the bigger your discount. You pay online, then book each wash from your account whenever it suits you. Extras are paid separately, and unused washes don't carry over to the next month." },
   { q: "Do You Have Car Wash Plans For Housing Societies?", a: "Yes. With a Society Plan, a dedicated captain washes members' cars every morning, and each car also gets premium washes every month. Tap \"Request For Your Society\" and our team will call you." },
-  { q: "I Have Many Cars Or A Fleet. Can You Help?", a: "Yes. Tap \"Request Custom Plan\", tell us how many vehicles you have and how often you want them washed, and we'll call you back with a price that fits." },
+  { q: "I Have Many Cars Or A Fleet. Can You Help?", a: "Yes. Build a plan with as many washes as you need, one car at a time. For a housing society, request a Society Plan and we'll call you back with a price that fits." },
   { q: "How Do I Pay For A Plan?", a: "Monthly plans are paid online when you buy them." },
 ];

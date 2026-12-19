@@ -7,6 +7,7 @@ import { adminServiceCenterApi } from "../../api/admin";
 import { subscriptionApi } from "../../api/engagement";
 import { Button, Input, Select, Switch } from "../../components/ui";
 import { CustomerNamePhoneFields } from "../../components/shared/CustomerNamePhoneFields";
+import { ExtraDiscountFields, extraNumber } from "../../components/plans/ExtraDiscount";
 import { CarTypeChips, PlanSummary, TierHint, WashRows, itemsOf, useBuildConfig, useBuildMenu, useBuildQuote, useBuildTypes, washesFor } from "../../components/plans/BuildPlanParts";
 import { useAuth } from "../../context/AuthContext";
 import { getErrorMessage } from "../../lib/api-client";
@@ -34,6 +35,8 @@ export default function ManagerBuildPlanPage() {
   const [typeId, setTypeId] = useState("");
   const [counts, setCounts] = useState<Record<string, number>>({});
   const [plate, setPlate] = useState("");
+  const [extraPct, setExtraPct] = useState("");
+  const [extraAmt, setExtraAmt] = useState("");
   const [payment, setPayment] = useState<"link" | "cash">("link");
   const [sendWhatsApp, setSendWhatsApp] = useState(true);
   const [error, setError] = useState("");
@@ -65,7 +68,14 @@ export default function ManagerBuildPlanPage() {
   }, [counts, washes]);
   const items = itemsOf(valid);
 
-  const body = effectiveType && items.length && (!isAdmin || centerId) ? { vehicle_type_id: effectiveType, items, ...(isAdmin ? { service_center_id: centerId } : {}) } : null;
+  const extraPercent = Math.min(100, extraNumber(extraPct));
+  const extraAmount = extraNumber(extraAmt);
+  const body = effectiveType && items.length && (!isAdmin || centerId)
+    ? {
+        vehicle_type_id: effectiveType, items, ...(isAdmin ? { service_center_id: centerId } : {}),
+        ...(extraPercent ? { extra_discount_percent: extraPercent } : {}), ...(extraAmount ? { extra_discount_amount: extraAmount } : {}),
+      }
+    : null;
   const { quote, error: quoteError, pending } = useBuildQuote(body);
 
   const phoneOk = validateIndianMobile(phone);
@@ -93,11 +103,13 @@ export default function ManagerBuildPlanPage() {
     onError: (err) => setError(getErrorMessage(err)),
   });
 
-  const ready = !!quote && !quoteError && !pending && nameOk && (!!customer || !!phoneOk) && !!plateOk && !sell.isPending;
+  const ready = !!quote && !quoteError && !pending && extraNumber(extraPct) <= 100 && nameOk && (!!customer || !!phoneOk) && !!plateOk && !sell.isPending;
 
   const reset = () => {
     setResult(null);
     setCounts({});
+    setExtraPct("");
+    setExtraAmt("");
     setPlate("");
     setName("");
     setPhone("");
@@ -201,7 +213,9 @@ export default function ManagerBuildPlanPage() {
             </div>
           </section>
 
-          <PlanSummary quote={quote} pending={pending} error={quoteError} />
+          <ExtraDiscountFields percent={extraPct} amount={extraAmt} onPercent={setExtraPct} onAmount={setExtraAmt} error={/discount|% off|cost less/i.test(quoteError) ? quoteError : undefined} />
+
+          <PlanSummary quote={quote} pending={pending} error={/discount|% off|cost less/i.test(quoteError) ? "" : quoteError} />
 
           <section className="space-y-3">
             <Input label="Car Number" value={plate} onChange={(e) => setPlate(e.target.value.toUpperCase())} placeholder="MP09AB1234" error={plate && !plateOk ? "Enter A Valid Car Number" : undefined} />

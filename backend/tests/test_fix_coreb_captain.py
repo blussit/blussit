@@ -302,6 +302,7 @@ async def test_ntf03_customer_hears_captain_arrived_once_per_visit(db, sent):
     arrived = [x for x in sent if x.get("wa_event") == "captain_arrived"]
     assert len(arrived) == 1 and arrived[0]["user_id"] == s["cu"]["id"]
     params = arrived[0]["wa_params"]
-    assert len(params) == 5 and " + " in params[1] and params[4] == "2 vehicles"
+    # Six values since 2026-12-18: the visit's service code rides last so the customer can read it out to the captain.
+    assert len(params) == 6 and " + " in params[1] and params[4] == "2 vehicles" and params[5] == code
     for i in ids:
         assert (await hb.booking(db, i))["vehicle_verified"] is True

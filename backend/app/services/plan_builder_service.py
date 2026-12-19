@@ -26,7 +26,7 @@ from app.core.authz import resolve_grant_center_id
 from app.core.exceptions import BadRequestException, ForbiddenException, NotFoundException
 from app.schemas.custom_plan_schema import CustomPlanCar, CustomPlanItem
 from app.services import plan_builder_settings as settings_store
-from app.services.city_pricing import center_city
+from app.services.city_pricing import center_city, city_key, served_cities
 from app.services.custom_plan_service import OPEN_STATUSES, CustomPlanService
 from app.utils.money import round_rupees
 from app.utils.timezone import now_ist
@@ -41,17 +41,29 @@ class PlanBuilderService:
         self.db = db
         self.carts = CustomPlanService(db)
 
-    async def config(self) -> dict:
-        return {"tiers": await settings_store.get_tiers(self.db), "max_per_service": settings_store.MAX_PER_SERVICE}
+    async def config(self, city: str | None = None) -> dict:
+        return {"tiers": await settings_store.get_tiers(self.db, city), "max_per_service": settings_store.MAX_PER_SERVICE}
+
+    async def _served_city(self, name: str | None) -> str:
+        """The visitor's city spelt as the served list spells it; a city we
+        don't serve (or none) is "" — primary prices."""
+        key = city_key(name)
+        if not key:
+            return ""
+        return next((c for c in await served_cities(self.db) if city_key(c) == key), "")
 
     # ------------------------------------------------------------------
     # Which center — and so which city's prices
     # ------------------------------------------------------------------
 
-    async def resolve_center(self, payload, *, actor_role: str | None, actor_center_id: str | None, customer_id: str | None = None) -> dict:
+    async def resolve_center(
+        self, payload, *, actor_role: str | None, actor_center_id: str | None, customer_id: str | None = None, city_only_ok: bool = False,
+    ) -> dict | None:
         """A manager: their own center. An admin: the one they picked, else
         the one serving the address. A customer / visitor: ONLY the one
-        serving the address (a center id sent by them is ignored)."""
+        serving the address (a center id sent by them is ignored). With
+        `city_only_ok` (the quote) a visitor who hasn't given an address yet
+        gets None — priced by their city until the address decides the center."""
         from app.services.booking_service import BookingService
 
         bookings = BookingService(self.db)
@@ -71,6 +83,8 @@ class PlanBuilderService:
             a = payload.address
             address = {"latitude": a.latitude, "longitude": a.longitude, "pincode": (a.pincode or "").strip()}
         if address is None or (address["latitude"] is None and not address["pincode"]):
+            if not staff and city_only_ok:
+                return None  # a visitor still choosing: priced by their city, no center yet
             raise BadRequestException("Add your address to see your price." if not staff else "Pick the service center, or the customer's address.")
         center, _km = await bookings._resolve_service_center(address, allow_pinless=staff)
         return center
@@ -79,31 +93,50 @@ class PlanBuilderService:
     # Pricing (one function: CustomPlanService._price)
     # ------------------------------------------------------------------
 
+    @staticmethod
+    def _staff_extras(payload, actor_role: str | None) -> tuple[int, int]:
+        """(extra %, extra ₹) staff give on top of the city's tier discount.
+        Only a manager / admin may — a customer or visitor who sends either
+        is refused, never quietly priced differently."""
+        percent, amount = int(payload.extra_discount_percent or 0), int(payload.extra_discount_amount or 0)
+        if not (percent or amount):
+            return 0, 0
+        if actor_role not in ("manager", "admin"):
+            raise ForbiddenException("Only a manager or admin can give an extra discount.")
+        return percent, amount
+
     async def _priced(
-        self, payload, center: dict, *, actor_role: str, customer_id: str | None, resolve: bool, saved_cars: bool = True, car: CustomPlanCar | None = None,
+        self, payload, center: dict | None, *, actor_role: str, customer_id: str | None, resolve: bool, saved_cars: bool = True,
+        car: CustomPlanCar | None = None, city: str | None = None, extras: tuple[int, int] = (0, 0),
     ) -> tuple[dict, int]:
         """(the priced cart, total washes). `car` = the named car (create);
-        without it the quote prices the car TYPE alone."""
+        without it the quote prices the car TYPE alone. The city is the
+        center's; with no center yet (a visitor still choosing) it is the
+        city passed in ("" = primary prices)."""
         items = [CustomPlanItem(service_id=i.service_id, count=i.count) for i in payload.items]
         washes = sum(i.count for i in items)
-        percent, _next = settings_store.discount_for(await settings_store.get_tiers(self.db), washes)
+        city = center_city(center) if center else (city or "")
+        percent, _next = settings_store.discount_for(await settings_store.get_tiers(self.db, city), washes)
         car = car or CustomPlanCar(vehicle_type=payload.vehicle_type_id, items=items)
         car = car.model_copy(update={"items": items})
         priced = await self.carts._price(
-            [car], 0, actor_role, customer_id, resolve=resolve, saved_cars=saved_cars, city=center_city(center), percent=percent,
+            [car], extras[1], actor_role, customer_id, resolve=resolve, saved_cars=saved_cars, city=city, percent=percent,
+            extra_percent=extras[0],
         )
         return priced, washes
 
-    async def _view(self, priced: dict, center: dict, washes: int) -> dict:
-        city = center_city(center)
+    async def _view(self, priced: dict, center: dict | None, washes: int, city: str | None = None) -> dict:
+        city = center_city(center) if center else (city or "")
         car = priced["cars"][0]
         subtotal = int(round_rupees(priced["subtotal"]))
         discount = int(round_rupees(priced["discount_amount"]))
         total = subtotal - discount
         percent = int(priced.get("discount_percent") or 0)
-        _p, nxt = settings_store.discount_for(await settings_store.get_tiers(self.db), washes)
+        tiers = await settings_store.get_tiers(self.db, city)
+        _p, nxt = settings_store.discount_for(tiers, washes)
         return {
-            "service_center_id": str(center["_id"]), "center_name": center.get("name"), "city": city,
+            "service_center_id": str(center["_id"]) if center else None, "center_name": center.get("name") if center else None,
+            "city": city, "tiers": tiers,
             "vehicle_type_id": car.get("vehicle_type"), "vehicle_type_name": car.get("vehicle_type_name"),
             "lines": [
                 {
@@ -114,14 +147,26 @@ class PlanBuilderService:
                 for i in car["items"]
             ],
             "total_washes": washes, "discount_percent": percent, "subtotal": subtotal, "discount_amount": discount,
+            # discount_amount = tier + staff's extra; the steps, in order:
+            "tier_discount_amount": int(priced.get("tier_discount_amount") or 0),
+            "extra_discount_percent": int(priced.get("extra_discount_percent") or 0),
+            "extra_discount_percent_amount": int(priced.get("extra_discount_percent_amount") or 0),
+            "extra_discount_amount": int(priced.get("extra_discount_amount") or 0),
+            "extra_discount_total": int(priced.get("extra_discount_total") or 0),
             "total": total, "per_wash_effective": int(round_rupees(total / washes)) if washes else 0,
             "next_tier": {"min_washes": nxt["min_washes"], "percent": nxt["percent"], "more_washes": nxt["min_washes"] - washes} if nxt else None,
         }
 
     async def quote(self, payload, *, actor_role: str | None = None, actor_center_id: str | None = None, customer_id: str | None = None) -> dict:
-        center = await self.resolve_center(payload, actor_role=actor_role, actor_center_id=actor_center_id, customer_id=customer_id)
-        priced, washes = await self._priced(payload, center, actor_role=actor_role or "customer", customer_id=None, resolve=False, saved_cars=False)
-        return await self._view(priced, center, washes)
+        center = await self.resolve_center(
+            payload, actor_role=actor_role, actor_center_id=actor_center_id, customer_id=customer_id, city_only_ok=True,
+        )
+        city = "" if center else await self._served_city(payload.city)
+        priced, washes = await self._priced(
+            payload, center, actor_role=actor_role or "customer", customer_id=None, resolve=False, saved_cars=False, city=city,
+            extras=self._staff_extras(payload, actor_role),
+        )
+        return await self._view(priced, center, washes, city)
 
     # ------------------------------------------------------------------
     # The car
@@ -159,6 +204,7 @@ class PlanBuilderService:
         from app.schemas.payment_schema import CreateOrderRequest
         from app.services.payment_service import PaymentService
 
+        self._staff_extras(payload, "customer")
         center = await self.resolve_center(payload, actor_role="customer", actor_center_id=None, customer_id=customer_id)
         car = await self._car(payload, customer_id)
         priced, washes = await self._priced(payload, center, actor_role="customer", customer_id=customer_id, resolve=False, car=car)
@@ -170,11 +216,7 @@ class PlanBuilderService:
         priced, washes = await self._priced(payload, center, actor_role="customer", customer_id=customer_id, resolve=True, car=car)
         await self.carts._refuse_cars_on_live_pass(customer_id, priced["cars"])
         # One open plan of their own at a time: an abandoned earlier try is closed.
-        now = now_ist()
-        await self.carts.carts.update_many(
-            {"customer_id": customer_id, "created_by": customer_id, "source": SOURCE, "status": {"$in": list(OPEN_STATUSES)}},
-            {"$set": {"status": "cancelled", "cancelled_at": now, "updated_at": now}},
-        )
+        await self._close_open_builder_carts(customer_id)
         cart = await self.carts.save_priced_cart(
             customer_id, str(center["_id"]), priced, actor_id=customer_id, actor_role="customer", extra={"source": SOURCE},
         )
@@ -183,6 +225,88 @@ class PlanBuilderService:
         )
         return {**checkout, "custom_plan_id": str(cart["_id"]), "quote": quote}
 
+    async def _close_open_builder_carts(self, customer_id: str) -> None:
+        """An abandoned earlier try is closed — and its unpaid payment link is
+        voided, so a stale link can never be paid against a closed plan."""
+        now = now_ist()
+        async for old in self.carts.carts.find(
+            {"customer_id": customer_id, "created_by": customer_id, "source": SOURCE, "status": {"$in": list(OPEN_STATUSES)}},
+        ):
+            await self.carts._void_links(old, "the customer started a new plan")
+            await self.carts.carts.update_one(
+                {"_id": old["_id"], "status": {"$in": list(OPEN_STATUSES)}},
+                {"$set": {"status": "cancelled", "cancelled_at": now, "updated_at": now}},
+            )
+
+    # ------------------------------------------------------------------
+    # A visitor (not signed in): name + mobile + plate + address, mobile proven
+    # with the booking OTP, paid through a Razorpay payment link
+    # ------------------------------------------------------------------
+
+    async def create_for_guest(self, payload) -> dict:
+        from pymongo import ReturnDocument
+
+        from app.services.auth_service import AuthService
+        from app.services.custom_plan_service import TEMPLATE_PLAN_ID, _paise
+        from app.services.payment_service import PaymentService
+        from app.utils.phone import BUSINESS_NUMBER_MESSAGE, is_business_whatsapp_number
+
+        self._staff_extras(payload, None)
+        phone = payload.customer_phone
+        if not phone:
+            raise BadRequestException("Enter your mobile number.")
+        if not payload.customer_name or len(payload.customer_name) < 2:
+            raise BadRequestException("Enter your name.")
+        if payload.vehicle_id or not payload.registration_number:
+            raise BadRequestException("Enter your car's number plate.")
+        if is_business_whatsapp_number(phone):
+            raise BadRequestException(BUSINESS_NUMBER_MESSAGE)
+        auth = AuthService(self.db)
+        if not (payload.phone_otp or payload.phone_access_token):
+            await auth.require_phone_proof(phone, None, None)  # the "verify your number" refusal
+        # Checking a one-time code spends it — so everything that can refuse
+        # this plan (out of area, a service not sold there, a changed price)
+        # runs first, and a corrected retry keeps its code.
+        center = await self.resolve_center(payload, actor_role="customer", actor_center_id=None, customer_id=None)
+        car = await self._car(payload, None)
+        priced, washes = await self._priced(payload, center, actor_role="customer", customer_id=None, resolve=False, saved_cars=False, car=car)
+        quote = await self._view(priced, center, washes)
+        self._ensure_total(quote, payload.expected_total)
+        if quote["total"] <= 0:
+            raise BadRequestException("This plan has nothing to pay — pick at least one wash.")
+        await auth.require_phone_proof(phone, payload.phone_otp, payload.phone_access_token)
+        customer = await auth.ensure_customer_by_phone(phone, payload.customer_name)
+        customer = await auth.mark_phone_proven(customer)
+        customer_id = str(customer["_id"])
+        priced, washes = await self._priced(payload, center, actor_role="customer", customer_id=customer_id, resolve=True, car=car)
+        await self.carts._refuse_cars_on_live_pass(customer_id, priced["cars"])
+        await self._close_open_builder_carts(customer_id)
+        cart = await self.carts.save_priced_cart(
+            customer_id, str(center["_id"]), priced, actor_id=customer_id, actor_role="customer", extra={"source": SOURCE},
+        )
+        amount_paise = _paise(cart["total_amount"])
+        made = await PaymentService(self.db).create_link_order(
+            purpose="custom_plan", customer_id=customer_id, amount_paise=amount_paise, description=self.carts._describe(cart),
+            reference={
+                "plan_id": TEMPLATE_PLAN_ID, "custom_plan_id": str(cart["_id"]), "custom_plan_revision": 1,
+                "car_count": len(cart.get("cars") or []), "base_amount_paise": _paise(cart.get("subtotal")),
+                "discount_paise": _paise(cart.get("discount_amount")),
+            },
+            issued_by=customer_id, service_center_id=cart.get("service_center_id"), reference_prefix=f"cpl-{str(cart['_id'])[-10:]}",
+        )
+        marked = await self.carts.carts.find_one_and_update(
+            {"_id": cart["_id"], "status": {"$in": list(OPEN_STATUSES)}, "revision": 1},
+            {"$set": {"status": "awaiting_payment", "updated_at": now_ist()}, "$addToSet": {"link_order_ids": made["order_id"]}},
+            return_document=ReturnDocument.AFTER,
+        )
+        if marked:
+            # The same link by WhatsApp, in case the tab is closed before they pay.
+            await self.carts._send_link_message(marked, amount_paise / 100, made["short_url"])
+        return {
+            "payment_link": made["short_url"], "amount": amount_paise / 100, "custom_plan_id": str(cart["_id"]), "quote": quote,
+            "customer_id": customer_id,  # for the audit row only — the route removes it from the response
+        }
+
     # ------------------------------------------------------------------
     # Staff sale: link or cash
     # ------------------------------------------------------------------
@@ -190,13 +314,16 @@ class PlanBuilderService:
     async def create_for_staff(self, payload, *, actor_id: str, actor_role: str, actor_center_id: str | None) -> dict:
         if actor_role not in ("manager", "admin"):
             raise ForbiddenException("Only a manager or admin can sell a plan for a customer.")
+        extras = self._staff_extras(payload, actor_role)
         center = await self.resolve_center(payload, actor_role=actor_role, actor_center_id=actor_center_id, customer_id=payload.customer_id)
         center_id = str(center["_id"])
         # Same customer rules as a staff custom plan: known to the center for saved cars.
         preview_customer, saved_cars = await self.carts._customer_for(payload, actor_role, actor_center_id, create=False)
         preview_id = str(preview_customer["_id"]) if preview_customer else None
         car = await self._car(payload, preview_id if saved_cars else None)
-        priced, washes = await self._priced(payload, center, actor_role=actor_role, customer_id=preview_id, resolve=False, saved_cars=saved_cars, car=car)
+        priced, washes = await self._priced(
+            payload, center, actor_role=actor_role, customer_id=preview_id, resolve=False, saved_cars=saved_cars, car=car, extras=extras,
+        )
         quote = await self._view(priced, center, washes)
         self._ensure_total(quote, payload.expected_total)
         if payload.payment == "cash":
@@ -209,7 +336,7 @@ class PlanBuilderService:
         customer_id = str(customer["_id"])
         car = await self._car(payload, customer_id if saved_cars else None)
         priced, washes = await self._priced(
-            payload, center, actor_role=actor_role, customer_id=customer_id, resolve=True, saved_cars=saved_cars, car=car,
+            payload, center, actor_role=actor_role, customer_id=customer_id, resolve=True, saved_cars=saved_cars, car=car, extras=extras,
         )
         await self.carts._refuse_cars_on_live_pass(customer_id, priced["cars"])
         cart = await self.carts.save_priced_cart(

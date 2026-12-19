@@ -1,3 +1,4 @@
+import { PlanDiscountLine } from "../../components/shared/PlanDiscountLine";
 import { useMemo, useState } from "react";
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { useNavigate } from "react-router-dom";
@@ -201,6 +202,15 @@ export default function ManagerSubscribersPage() {
                       {carAndService(r.vehicle_type_name, r.service_name) ? ` · ${carAndService(r.vehicle_type_name, r.service_name)}` : ""}
                     </p>
                     {paidText(r) && <p className="mt-0.5 text-xs text-[var(--color-text-secondary)]">{paidText(r)}</p>}
+                    <PlanDiscountLine
+                      list_price={r.list_price ?? r.purchased_price}
+                      paid={r.amount_paid}
+                      tier_discount={r.tier_discount_share}
+                      extra_discount={r.extra_discount_share}
+                      extra_percent={r.extra_discount_percent}
+                      by_name={r.discount_by_name}
+                      by_role={r.discount_by_role}
+                    />
                   </div>
                   <div className="flex shrink-0 items-center gap-2">
                     {r.status && (
