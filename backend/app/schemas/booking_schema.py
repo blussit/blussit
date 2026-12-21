@@ -255,6 +255,10 @@ class ManagerQuickBookingRequest(QuickBookingRequest):
     # The center the job is booked into. An admin may pick any; a manager only
     # their own. Empty = the center that serves the address.
     service_center_id: Optional[str] = Field(default=None, max_length=40)
+    # "Discount (If Any)": whole rupees off the visit, taken off right after it is booked through the one discount writer.
+    # Staff only by construction — the public /bookings/quick request has no such field.
+    discount_amount: int = Field(default=0, ge=0, le=100000)
+    discount_reason: Optional[str] = Field(default=None, max_length=300)
 
     @field_validator("extra_charge")
     @classmethod
@@ -417,6 +421,10 @@ class ManagerLogBookingRequest(BaseModel):
 
 class ManagerMarkDoneRequest(BaseModel):
     send_whatsapp: bool = True
+    # "Discount (If Any)": whole rupees taken off the visit before it closes — the customer paid less at the door. Never money
+    # received; the server applies it through the one discount writer and enforces the caps (client values are not trusted).
+    discount_amount: int = Field(default=0, ge=0, le=100000)
+    discount_reason: Optional[str] = Field(default=None, max_length=300)
     # Who washed it (default: the captain it was assigned to) and what they
     # earn on it — see ManagerLogBookingRequest (§7.13 D17).
     captain_id: Optional[str] = Field(default=None, min_length=24, max_length=24)
@@ -727,6 +735,9 @@ class CompleteForCaptainRequest(ManagerStepRequest):
     still owes money, `payment` says how it was collected: `cash` / `online`
     (the manager received it) or `captain` (he collects it from his app)."""
     payment: Optional[Literal["cash", "online", "captain"]] = None
+    # "Discount (If Any)" for this car, applied in the same transaction as the completion (see ManagerMarkDoneRequest).
+    discount_amount: int = Field(default=0, ge=0, le=100000)
+    discount_reason: Optional[str] = Field(default=None, max_length=300)
 
 
 class LocationWarningIgnoreRequest(BaseModel):

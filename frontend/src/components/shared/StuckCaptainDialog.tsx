@@ -5,6 +5,7 @@ import { moneyOf, type StaffBooking } from "../../api/staffBookings";
 import { getErrorMessage } from "../../lib/api-client";
 import { useToast } from "../../context/ToastContext";
 import { Button, Modal } from "../ui";
+import { DiscountField, discountValue } from "./DiscountField";
 
 const REFRESH = /^(center-bookings|admin-center-bookings|admin-bookings|booking|staff-booking|booking-group|manager-kpi|manager-dashboard|collections|center-captains)/;
 
@@ -42,17 +43,34 @@ export function StuckCaptainDialog({
   const { push } = useToast();
   const [reason, setReason] = useState("");
   const [payment, setPayment] = useState<Payment | null>(null);
-  const due = moneyOf(car).due;
+  const dueBefore = moneyOf(car).due;
+  // "Discount (If Any)": taken off BEFORE the completion records any payment — so "how was it collected" is about what is left.
+  const [discountText, setDiscountText] = useState("");
+  const [discountReason, setDiscountReason] = useState("");
+  const [discountError, setDiscountError] = useState("");
+  const discount = mode === "complete" ? discountValue(discountText) : 0;
+  const due = Math.max(0, dueBefore - discount);
   const needsPayment = mode === "complete" && due > 0.004;
 
   useEffect(() => {
     if (!open) return;
     setReason("");
     setPayment(null);
+    setDiscountText("");
+    setDiscountReason("");
+    setDiscountError("");
   }, [open, car.id, mode]);
 
   const run = useMutation({
-    mutationFn: () => (mode === "arrived" ? bookingApi.markArrived(car.id, reason.trim()) : bookingApi.completeForCaptain(car.id, reason.trim(), payment ?? undefined)),
+    mutationFn: () =>
+      mode === "arrived"
+        ? bookingApi.markArrived(car.id, reason.trim())
+        : bookingApi.completeForCaptain(
+            car.id,
+            reason.trim(),
+            payment ?? undefined,
+            discount > 0 ? { discount_amount: discount, discount_reason: discountReason.trim() || undefined } : {},
+          ),
     onSuccess: () => {
       void queryClient.invalidateQueries({ predicate: (q) => typeof q.queryKey[0] === "string" && REFRESH.test(q.queryKey[0]) });
       push(
@@ -62,7 +80,11 @@ export function StuckCaptainDialog({
       );
       onClose();
     },
-    onError: (err) => push({ tone: "error", title: mode === "arrived" ? "Couldn't Confirm Arrival" : "Couldn't Complete The Job", message: getErrorMessage(err) }),
+    onError: (err) => {
+      const message = getErrorMessage(err);
+      if (mode === "complete" && /discount/i.test(message)) setDiscountError(message);
+      else push({ tone: "error", title: mode === "arrived" ? "Couldn't Confirm Arrival" : "Couldn't Complete The Job", message });
+    },
   });
 
   const ready = reason.trim().length >= 5 && (!needsPayment || payment !== null);
@@ -85,6 +107,9 @@ export function StuckCaptainDialog({
             maxLength={300}
           />
         </label>
+        {mode === "complete" && dueBefore > 0.004 && (
+          <DiscountField amount={discountText} onAmount={setDiscountText} reason={discountReason} onReason={setDiscountReason} billRupees={dueBefore} error={discountError} disabled={run.isPending} testId="complete-discount" />
+        )}
         {needsPayment && (
           <div>
             <span className="mb-1 block text-xs font-semibold uppercase tracking-wide text-[var(--color-text-secondary)]">
@@ -110,7 +135,7 @@ export function StuckCaptainDialog({
           <Button variant="outline" onClick={onClose}>
             Back
           </Button>
-          <Button isLoading={run.isPending} disabled={!ready} onClick={() => run.mutate()}>
+          <Button isLoading={run.isPending} disabled={!ready} onClick={() => { setDiscountError(""); run.mutate(); }}>
             {mode === "arrived" ? "Confirm Arrival" : "Complete Job"}
           </Button>
         </div>

@@ -5,7 +5,7 @@ import { adminServiceCenterApi } from "../../api/admin";
 import { financeApi, type FinanceEntry, type FinanceEntryInput, type FinanceType } from "../../api/finance";
 import { Badge, Button, Input, Modal, Panel, SegmentedTabs, Select, StatCard } from "../../components/ui";
 import { DiscountsGivenPanel } from "../../components/shared/DiscountsGivenPanel";
-import { RevenueReconciliation } from "../../components/finance/RevenueReconciliation";
+import { EarnedReceivedBridge } from "../../components/finance/EarnedReceivedBridge";
 import { MoneyHealthButton } from "../../components/money/MoneyHealth";
 import { Pager, SearchBox, useDebouncedValue } from "../../components/shared/ListControls";
 import { useAuth } from "../../context/AuthContext";
@@ -350,7 +350,7 @@ export default function AdminFinancePage() {
         </div>
       )}
 
-      {rangeOk && <RevenueReconciliation from={range.from} to={range.to} />}
+      {rangeOk && <EarnedReceivedBridge from={range.from} to={range.to} />}
 
       {rangeOk && <DiscountsGivenPanel scope="finance" from={range.from} to={range.to} centerId={centerId || undefined} />}
 

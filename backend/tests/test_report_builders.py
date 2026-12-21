@@ -263,3 +263,38 @@ async def test_earned_is_the_same_number_on_analytics_collections_and_the_reconc
     assert totals["revenue"] == row["billed_amount"] == rec["earned"] == 3149.0
     assert (totals["tips"], row["tip_amount"]) == (50.0, 50.0) and (totals["manager_discounts"], row["manager_discount_amount"]) == (20.0, 20.0)
     assert rec["received_net"] == row["net_collected"] == 3149.0 and rec["unexplained"] == 0.0
+
+
+async def test_analytics_earned_and_finance_received_are_one_bridge_with_plan_sales(db, clean, cleanup):
+    """12-21 (founder: 'both must work the same way'). Analytics' headline 'Revenue Earned' = bookings earned + plan sales; Finance's
+    'Money Received' + 'Plan Sales'. The reconciliation now carries BOTH headline totals from the same readers, so the two screens
+    differ only by named lines — including plan money a custom-plan car gave back to a customer's wallet."""
+    center = await _center(db, cleanup)
+    base = {
+        "service_center_id": center, "is_deleted": False, "created_at": _ist(DAY, 8), "scheduled_date": datetime.strptime(DAY, "%Y-%m-%d").replace(hour=10),
+        "status": "completed", "closed_at": _ist(DAY), "captain_earning": 0.0, "wallet_applied": 0.0, "payment_status": "paid",
+    }
+    await db.bookings.insert_many([
+        {**base, "booking_number": f"BR{ObjectId()}", "total_amount": 900.0, "amount_paid": 900.0, "paid_cash": 900.0, "paid_online": 0.0},
+        # completed but nothing received yet (the 'Completed, Not Collected Yet' line)
+        {**base, "booking_number": f"BR{ObjectId()}", "total_amount": 400.0, "amount_paid": 0.0, "paid_cash": 0.0, "paid_online": 0.0, "payment_status": "pending", "amount_due": 400.0},
+    ])
+    await db.payment_orders.insert_many([_order(center, 1000, purpose="custom_plan", plan_id="custom", kind="link"), _order(center, 600, refunded=200)])
+    await db.custom_plans.insert_one({
+        "service_center_id": center, "is_deleted": False, "created_at": _ist(DAY),
+        "cars": [{"status": "refunded", "refund": {"amount": 300.0, "at": _ist(DAY, 15)}}, {"status": "active"}],
+    })
+    finance_service.clear_cache()
+    s, e, ps, pe = resolve_period(None, DAY, DAY)
+    rec = await RevenueLedger(db).reconcile(DAY, DAY, None)
+    kpi = (await KpiService(db).overview(s, e, ps, pe))["current"]
+    fin = await FinanceService(db).summary(DAY, DAY)
+    # the Analytics headline IS the reconciliation's earned total; the Finance headline pair IS its received total
+    assert kpi["combined_revenue"] == rec["earned_total"] == rec["earned"] + rec["plan_earned"]
+    assert round(fin["bookings_earning"] + fin["plan_sales"], 2) == rec["received_total"]
+    assert fin["plan_sales"] == rec["plan_sales"] and rec["unexplained"] == 0.0
+    # …and the gap between the two screens is fully named: not-collected line + plan money a car gave back to a wallet
+    gap = round(rec["earned_total"] - rec["received_total"], 2)
+    named = round(-sum(l["amount"] for l in rec["lines"]) + rec["plan_wallet_refunds"], 2)
+    assert gap == named and rec["plan_wallet_refunds"] == 300.0
+    assert next(l for l in rec["lines"] if l["key"] == "not_collected")["amount"] == -400.0

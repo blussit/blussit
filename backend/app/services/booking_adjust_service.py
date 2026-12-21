@@ -259,9 +259,14 @@ class BookingAdjustService:
         shares = split_whole_rupees(target, [float(b) for b in bases], caps=[float(b) for b in bases])
         return target, shares
 
-    async def set_discount(self, booking_id: str, payload, actor: dict) -> dict:
+    async def set_discount(self, booking_id: str, payload, actor: dict, *, in_session=None, defer_post: list | None = None) -> dict:
         """`actor`: {"id", "role", "center"}. Returns the result (see
-        `_result`); `dry_run` runs the real transaction and aborts it."""
+        `_result`); `dry_run` runs the real transaction and aborts it.
+
+        `in_session`: run inside the CALLER's transaction instead of opening one (mark-done / complete-for-captain put the
+        discount and the completion in one commit, so the payment is recorded on the discounted bill). The work that must
+        only follow a commit (notifications, audit) is then handed back through `defer_post` (a list the caller awaits
+        after its own commit)."""
         if payload.payback == "wallet":
             raise BadRequestException(WALLET_REFUSAL)
         booking = await self._load(booking_id, actor)
@@ -359,14 +364,42 @@ class BookingAdjustService:
             return after_docs, result, money_results
 
         try:
-            async with await self.db.client.start_session() as session:
-                after_docs, result, money_results = await session.with_transaction(_do)
+            if in_session is not None:
+                after_docs, result, money_results = await _do(in_session)
+            else:
+                async with await self.db.client.start_session() as session:
+                    after_docs, result, money_results = await session.with_transaction(_do)
         except _Preview as preview:
             return {**preview.result, "dry_run": True}
         if not result.get("changed"):
             return result
+        if defer_post is not None:
+            defer_post.append(lambda: self._after_discount(booking, visit, after_docs, money_results, result, actor, who, payload, when))
+            return result
         await self._after_discount(booking, visit, after_docs, money_results, result, actor, who, payload, when)
         return result
+
+    async def add_discount(
+        self, booking_id: str, extra: int, reason: str | None, actor: dict, *, scope: str = "booking", in_session=None, defer_post: list | None = None,
+        default_reason: str = "Discount given by staff",
+    ) -> dict:
+        """Take `extra` MORE whole rupees off a booking (or its whole visit) — the entry point for the screens that ask 'discount,
+        if any' at the moment the job is done / booked. It is `set_discount` with the target worked out here (what the bill
+        already has + `extra`) and a key derived from the request, so a retry changes nothing. Same caps, same roles, same
+        money path as Give Discount; a discount never becomes money received and never credits the wallet."""
+        from app.schemas.booking_adjust_schema import BookingDiscountRequest
+
+        booking = await self._load(booking_id, actor)
+        cars = await self.svc._visit_cars(booking) if scope == "visit" else [booking]
+        if not any(str(c["_id"]) == booking_id for c in cars):
+            cars = [booking]
+        existing = int(round(sum(r2(c.get("manager_discount")) for c in cars)))
+        text = (reason or "").strip() or default_reason
+        if len(text) < 5:
+            text = f"{default_reason}: {text}"
+        key = "md:" + booking_id + ":" + hashlib.sha1(f"{extra}|{text}|{scope}".encode()).hexdigest()[:12]
+        payload = BookingDiscountRequest(amount=existing + int(extra), reason=text, scope=scope, payback="none", idempotency_key=key)
+        return await self.set_discount(booking_id, payload, actor, in_session=in_session, defer_post=defer_post)
 
     async def _discount_car(
         self, car: dict, fields: dict, *, who: dict, label: str, session, drop: float, settle_extra: dict, guard_extra: dict, stale: str,
@@ -390,8 +423,9 @@ class BookingAdjustService:
         if done is None:
             raise StaleBooking(stale)
         cid = str(car["_id"])
-        if money.get("captain_cash_shift"):
-            # The captain holds less cash now: his wallet owes the platform that much less.
+        if money.get("captain_cash_shift") or money.get("handed_in_cut"):
+            # The captain holds less cash now: his wallet owes the platform that much less (and a hand-in that already
+            # happened came down with its receipt, posted in the same transaction — so the balance nets out).
             await self.money.settle_captain_wallet([cid], session=session)
         # A discount after the job is done changes its commission / franchise base.
         await after_booking_money_change(self.db, cid, session=session)

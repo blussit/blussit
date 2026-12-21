@@ -76,16 +76,43 @@ def _split(b: dict) -> tuple[float, float]:
 _WALLET_CREDIT_KINDS = frozenset({"price_reduced", "overpayment", "adjustment"})  # "adjustment": an admin booking edit that lowers the price
 
 
-def wallet_credit_for(booking: dict, rows: list[dict] | None) -> float:
+def wallet_credit_for(booking: dict, rows: list[dict] | None, balance: float | None = None) -> float:
     """Money received for this booking that went to the customer's wallet as a credit for a price cut or an overpayment
     (never a discount: those are refund-due). The by-method money Finance counts still includes it — the cash really
     arrived — so it is the one legitimate gap between `paid_cash + paid_online` and `amount_paid` (I1 'wallet-credit
-    exception')."""
+    exception').
+
+    A credit an admin already took back (a later wallet adjustment that is not linked to the booking) is no longer in the
+    wallet: what still sits there is `min(the credits linked to the booking, the customer's current wallet balance)`.
+    `balance=None` = unknown (the plain sum, as before)."""
     bid = _id(booking)
-    return r2(sum(float(r.get("amount") or 0) for r in rows or [] if r.get("booking_id") == bid and r.get("kind") in _WALLET_CREDIT_KINDS and float(r.get("amount") or 0) > 0))
+    linked = r2(sum(float(r.get("amount") or 0) for r in rows or [] if r.get("booking_id") == bid and r.get("kind") in _WALLET_CREDIT_KINDS and float(r.get("amount") or 0) > 0))
+    return remaining_wallet_credit(linked, balance)
 
 
-def check_d1(b: dict, wallet_credit: float | None = None) -> list[dict]:
+def remaining_wallet_credit(linked: float, balance: float | None) -> float:
+    """What of a booking's wallet credit is still in the customer's wallet (see `wallet_credit_for`)."""
+    if balance is None:
+        return r2(linked)
+    return r2(min(linked, max(0.0, float(balance))))
+
+
+def gateway_paid_for(b: dict, orders: list[dict] | None) -> float | None:
+    """Rupees of PAID gateway orders that name this booking (alone or inside a group order). None = the orders were not loaded."""
+    if orders is None:
+        return None
+    bid = _id(b)
+    total = 0
+    for o in orders:
+        if o.get("status") != "paid":
+            continue
+        ids = set(o.get("booking_ids") or ()) | ({o["booking_id"]} if o.get("booking_id") else set())
+        if bid in ids:
+            total += int(o.get("amount_paise") or 0)
+    return total / 100
+
+
+def check_d1(b: dict, wallet_credit: float | None = None, gateway_paid: float | None = None) -> list[dict]:
     """I1 — `paid_cash + paid_online == amount_paid` plus the wallet credits given for it (the by-method money Finance counts
     equals what the booking received).
 
@@ -102,14 +129,45 @@ def check_d1(b: dict, wallet_credit: float | None = None) -> list[dict]:
     explained = r2(b.get("refund_due_held")) + r2(b.get("refund_due_held_resolved"))
     diff = r2(cash + online - received - (wallet_credit or 0.0) - explained)
     if abs(diff) <= TOL:
+        if wallet_credit and wallet_credit > TOL and cash + online - received - explained > TOL:
+            # The wallet is the ONLY thing explaining the gap, and money no longer reaches the wallet by itself (founder rule 12-21):
+            # a credit still sitting there is something to decide — take it back from the wallet, or leave it as it is.
+            f = _f("D1", DECIDE, received, r2(cash + online),
+                   f"The Customer Still Has {_inr(wallet_credit)} In Their Wallet For This Booking — Take It Back From Their Wallet Or Leave It")
+            f["wallet_left"] = r2(wallet_credit)
+            return [f]
         return []
     if diff > 0:
         if wallet_credit is None:
             return [_f("D1", INFO, received, r2(cash + online), f"Money Received By Method ({_inr(cash + online)}) Is {_inr(diff)} Above What The Booking Received ({_inr(received)}) — Check For A Wallet Credit")]
         # Recorded by method above what the booking received (a discount landed after the money was recorded — the ₹76 case).
         # The cash split can be lowered to the received amount; online money is never cut (that is a refund to decide).
+        held = bm.captain_cash_held(b)
+        handed_in = r2(b.get("captain_cash_returned"))
+        if (
+            cash + TOL >= diff and not bm.captain_wallet_exempt(b) and b.get("captain_id") and b.get("status") == "completed"
+            and abs(r2(held - received) - diff) <= TOL and handed_in > r2(held - diff) + TOL
+        ):
+            # The customer paid `received`; the captain recorded `diff` more and (part of) it was already HANDED IN before a
+            # discount landed. Nobody ever received that discount — so the cash, the captain's hand-in and its receipt all come
+            # down to what was really paid (his wallet balance does not change). An explicit, admin-approved correction.
+            f = _f("D1", FIX, r2(received + wallet_credit), r2(cash + online),
+                   f"Cash Handed In ({_inr(held)}) Is More Than The Customer Paid ({_inr(received)})",
+                   fixable=True, decide=True)
+            f["fix_label"] = f"Correct Cash To {_inr(received)}"
+            f["handed_in"] = diff
+            return [f]
         if cash + TOL >= diff:
             return [_f("D1", FIX, r2(received + wallet_credit), r2(cash + online), f"Money Received By Method ({_inr(cash + online)}) Is {_inr(diff)} Above What The Booking Received ({_inr(received)})", fixable=True)]
+        if gateway_paid is not None and gateway_paid <= TOL and cash + online + TOL >= diff:
+            # The online figure was only typed by staff: no paid gateway order names this booking, so there is no online money to
+            # refund. The admin may lower it to the received amount — their call, so it is a decision with a Fix AND Leave As It Is.
+            f = _f("D1", FIX, r2(received + wallet_credit), r2(cash + online),
+                   f"Online Money Recorded ({_inr(online)}) Is {_inr(diff)} Above What The Booking Received ({_inr(received)}) — No Gateway Payment Exists For It",
+                   fixable=True, decide=True)
+            f["fix_label"] = "Lower Online Amount"
+            f["online"] = True
+            return [f]
         return [_f("D1", DECIDE, r2(received + wallet_credit), r2(cash + online), f"Online Money Recorded ({_inr(online)}) Is Above The Received Amount ({_inr(received)}) — A Refund To Decide")]
     return [_f("D1", DECIDE, r2(received + (wallet_credit or 0.0)), r2(cash + online), f"Booking Shows {_inr(received)} Received But Only {_inr(cash + online)} Is Recorded By Method")]
 
@@ -385,6 +443,13 @@ def check_x5(b: dict, related: dict) -> list[dict]:
             total += int(o.get("amount_paise") or 0)
     online = r2(b.get("paid_online"))
     if total / 100 > online + TOL and not _dead(b):
+        # Proven by the gateway: the booking is paid, the paid order equals what it says it received, and no cash/online split
+        # was ever recorded on it (older bookings paid through a link before the split existed). Finance counts by-method money,
+        # so this ₹ is missing from "Money Received" — recording it as received online is safe and needs no decision.
+        no_split = r2(b.get("paid_cash")) + online <= TOL
+        if no_split and abs(total / 100 - bm.amount_paid_of(b)) <= TOL and bm.amount_paid_of(b) > TOL:
+            return [_f("X5", FIX, total / 100, online,
+                       f"Gateway Order Paid {_inr(total / 100)} And The Booking Is Paid, But The Online Amount Was Never Recorded", fixable=True)]
         return [_f("X5", DECIDE, total / 100, online, f"Gateway Orders Paid {_inr(total / 100)} But The Booking Records {_inr(online)} Online")]
     return []
 
@@ -409,9 +474,10 @@ def check_x7(b: dict, related: dict) -> list[dict]:
     if not after:
         return []
     view = bm.money_view(b)
+    # Only what the history writer itself owns. Payment fields (amount_paid, wallet, due, status) move with every normal payment
+    # that lands AFTER the last edit — comparing them flagged almost every completed booking.
     now = {
-        "total": view["total"], "amount_paid": view["amount_paid"], "wallet_applied": view["wallet_applied"], "amount_due": view["amount_due"],
-        "payment_status": view["payment_status"], "manager_discount": r2(b.get("manager_discount")), "platform_earning": r2(b.get("platform_earning")),
+        "total": view["total"], "manager_discount": r2(b.get("manager_discount")), "platform_earning": r2(b.get("platform_earning")),
         "tip_amount": r2(b.get("tip_amount")),
     }
     diffs = [k for k, v in after.items() if k in now and (abs(float(now[k]) - float(v)) > TOL if isinstance(v, (int, float)) else now[k] != v)]
@@ -459,7 +525,10 @@ def check_booking_full(b: dict, related: dict | None = None, *, pays_earning: bo
     related = related or {}
     out = check_booking(b, pays_earning=pays_earning)
     if "customer_wallet_ledger" in related:
-        out = [f for f in out if f["code"] != "D1"] + check_d1(b, wallet_credit_for(b, related["customer_wallet_ledger"]))
+        out = [f for f in out if f["code"] != "D1"] + check_d1(
+            b, wallet_credit_for(b, related["customer_wallet_ledger"], related.get("customer_wallet_balance")),
+            gateway_paid_for(b, related.get("payment_orders")),
+        )
     out.extend(check_d6(b, related))
     for fn in (check_x1, check_x2, check_x3, check_x4, check_x5, check_x6, check_x7, check_x8, check_x9):
         out.extend(fn(b, related))

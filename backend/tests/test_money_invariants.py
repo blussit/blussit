@@ -85,7 +85,9 @@ def test_d1_a_wallet_credit_for_a_price_cut_explains_the_surplus():
     b = _clean(total_amount=323.0, amount_paid=323.0, paid_cash=0.0, paid_online=349.0, payment_method="online", captain_cash_collected=0.0,
                captain_wallet_posted=1200.0, platform_earning=-877.0, captain_earning=1200.0)
     credit = [{"booking_id": BID, "kind": "price_reduced", "amount": 26.0}]
-    assert [f for f in mi.check_booking_full(b, {"customer_wallet_ledger": credit}) if f["code"] == "D1"] == []
+    # 12-21 (no automatic wallet credit): a credit that is STILL in the wallet explains the gap but is itself a decision for the admin
+    still = [f for f in mi.check_booking_full(b, {"customer_wallet_ledger": credit}) if f["code"] == "D1"]
+    assert len(still) == 1 and still[0]["severity"] == mi.DECIDE and still[0]["wallet_left"] == 26.0 and not still[0]["fixable_to_received"]
     short = [{"booking_id": BID, "kind": "price_reduced", "amount": 20.0}]
     assert [f for f in mi.check_booking_full(b, {"customer_wallet_ledger": short}) if f["code"] == "D1"]
     other = [{"booking_id": "else", "kind": "price_reduced", "amount": 26.0}, {"booking_id": BID, "kind": "payout", "amount": 26.0}]
@@ -280,3 +282,41 @@ def test_every_check_is_pure_it_never_mutates_the_booking():
     before = dict(b)
     mi.check_booking_full(b, {"wallet_transactions": [], "payroll_ledger": [], "cash_receipts": []})
     assert b == before
+
+
+# -- 12-21: the wallet credit still in the wallet, and the online amount nobody paid (production BK0230 / BK0231 / BK0221) ------------
+
+def _d1(b, **related):
+    return [f for f in mi.check_booking_full(b, related) if f["code"] == "D1"]
+
+
+def test_a_credit_the_admin_already_took_back_is_no_longer_in_the_wallet():
+    """+₹9 linked to the booking, later an UNLINKED −₹9 wallet adjustment: the balance is 0, so nothing is 'already credited'."""
+    b = _clean(total_amount=1800.0, amount_paid=1800.0, paid_cash=1809.0, captain_cash_collected=1800.0, captain_cash_returned=0.0, discount_amount=9.0, manager_discount=9.0)
+    rows = [{"booking_id": BID, "kind": "price_reduced", "amount": 9.0}]
+    assert mi.wallet_credit_for(b, rows) == 9.0                      # balance unknown: the plain sum
+    assert mi.wallet_credit_for(b, rows, 0.0) == 0.0                 # the admin took it back
+    assert mi.wallet_credit_for(b, rows, 9.0) == 9.0                 # still there
+    assert mi.wallet_credit_for(b, rows, 4.0) == 4.0                 # part of it is left
+    assert mi.wallet_credit_for(b, rows, -80.0) == 0.0               # a debt is not a credit
+    gone = _d1(b, customer_wallet_ledger=rows, customer_wallet_balance=0.0)
+    assert len(gone) == 1 and gone[0]["severity"] == mi.FIX and gone[0]["fixable_to_received"] and "wallet" not in gone[0]["message"].lower()
+    there = _d1(b, customer_wallet_ledger=rows, customer_wallet_balance=9.0)
+    assert len(there) == 1 and there[0]["severity"] == mi.DECIDE and "Still Has ₹9 In Their Wallet" in there[0]["message"]
+
+
+def test_an_online_amount_with_no_gateway_payment_can_be_lowered_but_only_as_a_decision():
+    """BK0231: paid_online ₹1,017 typed by staff, bill ₹950, no paid gateway order — Fix (Lower Online Amount) AND Leave As It Is."""
+    b = _clean(total_amount=950.0, amount_paid=950.0, paid_cash=0.0, paid_online=1017.0, payment_method="online", captain_cash_collected=0.0, captain_wallet_posted=0.0)
+    f = _d1(b, customer_wallet_ledger=[], payment_orders=[], customer_wallet_balance=0.0)
+    assert len(f) == 1 and f[0]["fixable_to_received"] and f[0]["needs_decision"] and f[0]["fix_label"] == "Lower Online Amount" and f[0]["online"]
+    # a paid gateway order names the booking → real online money: a refund to decide, never a lowering
+    paid = [{"status": "paid", "booking_id": BID, "amount_paise": 101700}]
+    g = _d1(b, customer_wallet_ledger=[], payment_orders=paid, customer_wallet_balance=0.0)
+    assert len(g) == 1 and not g[0]["fixable_to_received"] and g[0]["severity"] == mi.DECIDE
+    # orders not loaded at all (a list row): no claim either way
+    h = _d1(b, customer_wallet_ledger=[], customer_wallet_balance=0.0)
+    assert not h[0]["fixable_to_received"]
+    # a GROUP order that includes the booking also counts as gateway money
+    grp = [{"status": "paid", "booking_ids": [BID, "other"], "amount_paise": 500000}]
+    assert not _d1(b, customer_wallet_ledger=[], payment_orders=grp, customer_wallet_balance=0.0)[0]["fixable_to_received"]

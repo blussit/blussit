@@ -685,7 +685,9 @@ async def test_a_discount_never_eats_the_cash_tip(db):
     assert await audit(ctx) == []
 
 
-async def test_a_discount_after_the_cash_was_handed_in_leaves_an_unnamed_surplus(db):
+async def test_a_discount_after_the_cash_was_handed_in_lowers_the_hand_in_and_names_nothing(db):
+    """12-21 (founder): a discount is never received by anyone, so cash already handed in follows the discounted price — collected, handed-in and
+    the receipt all come down; there is nothing left to name and the Earned → Received bridge has no 'after hand-in' remainder."""
     ctx = await _fresh(db)
     (bid,) = await _complete_cash(ctx, 1)
     held = PayrollService.booking_cash(await ctx.doc(bid))["held_paise"]
@@ -693,11 +695,13 @@ async def test_a_discount_after_the_cash_was_handed_in_leaves_an_unnamed_surplus
     await PayrollService(db).receive_cash(ctx.s["cap"]["id"], held, bid, "handed over", f"agree-{next(_N):06d}", actor)
     await BookingAdjustService(db).set_discount(bid, BookingDiscountRequest(amount=9, reason="Customer paid a little less"), await _admin(ctx))
     assert await audit(ctx) == []
+    d = await ctx.doc(bid)
+    assert d["paid_cash"] == d["captain_cash_collected"] == d["captain_cash_returned"] == pytest.approx(held / 100 - 9)
     today = now_ist().date().isoformat()
     rec = await RevenueLedger(db).reconcile(min(today, ctx.s["when"]), max(today, ctx.s["when"]), ctx.s["center_id"])
     named = next(x for x in rec["memo_lines"] if x["key"] == "discount_after_hand_in")
-    assert named["label"] == "Discount Given After Cash Was Handed In" and named["amount"] == pytest.approx(9.0) and named["count"] == 1
-    assert rec["unexplained"] == 0, "the cash handed in before the discount must be named, never an unexplained remainder"
+    assert named["label"] == "Discount Given After Cash Was Handed In" and named["amount"] == 0 and named["count"] == 0
+    assert rec["unexplained"] == 0
 
 
 async def test_a_discount_share_never_reaches_the_wallet_when_a_service_is_removed_later(db):

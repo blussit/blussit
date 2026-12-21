@@ -48,8 +48,8 @@ LINES = (
     ("paid_ahead", "Paid For Visits Not Completed In This Period", "Money received for bookings scheduled in the period that weren't completed in it (paid ahead, still in progress, or completed another day)."),
     ("completed_off_day", "Completed In This Period, Scheduled Another Day", "Washes completed in the period whose scheduled day is outside it."),
     ("wallet", "Paid From Customer Wallet Credit", "Part of the bill the customer settled with wallet credit — earned now, received earlier."),
-    ("not_collected", "Completed, Not Collected Yet", "Billed on completed washes but not received yet."),
-    ("above_bill", "Recorded Above The Bill", "Money recorded as received beyond the bill — usually a discount given after the money was recorded (or an overpayment held in the customer's wallet). Should be ₹0; correct it with Check Cash Mismatches."),
+    ("not_collected", "Completed, Not Collected Yet", "Billed on completed washes but not received yet. These are genuinely unpaid until the payment is recorded on the booking."),
+    ("above_bill", "Recorded Above The Bill", "Money recorded as received beyond the bill — usually a discount given after the money was recorded, or an amount typed in by staff. Should be ₹0; review each booking below and approve a fix, or leave it as it is."),
 )
 LINE_KEYS = tuple(k for k, _l, _h in LINES)
 
@@ -169,12 +169,38 @@ class RevenueLedger:
             un = await report_buckets.gateway_unapplied(self.db, _SIDE_LEDGER_KINDS)
             meta = next(m for m in MEMO_LINES if m[0] == "gateway_unapplied")
             memo.append({"key": meta[0], "label": meta[1], "hint": meta[2], "amount": un["amount"], "count": un["count"]})
+        received_net = r2(received - paid_back - refunded)
+        plan_earned, plan_received = await self._plan_sales(s, e, date_from, date_to, center_id)
         return {
             "period": {"from": date_from, "to": date_to},
             "earned": earned, "received_gross": received, "paid_back": paid_back, "refunded": refunded,
-            "received_net": r2(received - paid_back - refunded),
+            "received_net": received_net,
+            # Plan sales sit beside the bookings on BOTH screens (Analytics 'Revenue Earned' = bookings + plan sales; Finance 'Money
+            # Received' + 'Plan Sales'): the totals below are the two headline numbers each screen shows, from the SAME readers.
+            "plan_sales": plan_received, "plan_earned": plan_earned, "plan_wallet_refunds": r2(plan_earned - plan_received),
+            "earned_total": r2(earned + plan_earned), "received_total": r2(received_net + plan_received),
             "lines": lines, "memo_lines": memo, "unexplained": unexplained,
         }
+
+    async def _plan_sales(self, s: datetime, e: datetime, date_from: str | None, date_to: str | None, center_id: str | None) -> tuple[float, float]:
+        """(plan money counted on the Analytics side, plan money counted on the Finance side) for the period.
+
+        Analytics: `KpiService._plan_revenue` + `_society_revenue` (what plan sales KEPT — paid minus gateway refunds). Finance:
+        `FinanceService._bookings_earning(...)['plan_paise']` (the same, minus custom-plan cars given back to a customer's wallet).
+        The two differ only by that wallet money, which the response names (`plan_wallet_refunds`) so nothing is unexplained. A
+        center-scoped view uses the one center-scoped reader on both sides."""
+        kpi = KpiService(self.db)
+        if center_id:
+            kept = r2((await report_buckets.plan_money(self.db, s, e, center_id))["kept_paise"] / 100)
+            soc = await kpi._society_revenue(s, e, center_id)
+            total = r2(kept + soc)
+            return total, total
+        from app.services.finance_service import FinanceService
+
+        lo, hi = FinanceService.period_days(date_from, date_to)
+        earned = r2(await kpi._plan_revenue(s, e) + await kpi._society_revenue(s, e))
+        fin = await FinanceService(self.db)._bookings_earning(lo, hi)
+        return earned, r2(fin["plan_paise"] / 100)
 
     async def drill(self, line: str, date_from: str | None, date_to: str | None, center_id: str | None = None, limit: int = 200) -> list[dict]:
         """The bookings behind one reconciliation line (same conditions as `reconcile`), biggest difference first."""

@@ -190,6 +190,7 @@ class CashMixin(InvoiceMixin):
         return {
             "id": str(r["_id"]), "captain_id": r.get("captain_id"), "amount_paise": int(r.get("amount_paise") or 0), "kind": r.get("kind"),
             "status": r.get("status"), "note": r.get("note"), "allocations": r.get("allocations") or [], "actor_name": r.get("actor_name"),
+            "corrections": [{**c, "at": iso(c.get("at"))} for c in (r.get("corrections") or [])],
             "invoice_number": r.get("invoice_number"), "created_at": iso(r.get("created_at")), "void": (
                 {**r["void"], "at": iso(r["void"].get("at"))} if isinstance(r.get("void"), dict) else None
             ),
@@ -290,6 +291,57 @@ class CashMixin(InvoiceMixin):
             await WalletService(self.db).post_delta(
                 receipt["captain_id"], -int(receipt["amount_paise"]) / 100, None, "Cash receipt undone", session=s, key=f"cashrx-void:{receipt['key']}",
             )
+
+    # ---- a discount that landed AFTER the cash was handed in: the hand-in follows the discounted price ----------------------
+    # (founder 12-21: the discount was never received by anyone — not the customer's wallet, not the captain, not the manager —
+    #  so the cash the captain recorded, handed in and the receipt for it all come down to what was really paid.)
+
+    async def hand_in_allocations(self, booking_id: str, session=None) -> list[dict]:
+        """The receipts whose allocation for this booking can be lowered: active, a plain 'cash received' receipt (not a cash offset
+        against a payment/invoice), newest first. Each row: {receipt, index, amount_paise}."""
+        rows = []
+        cursor = self.db.captain_cash_receipts.find(
+            {"allocations.booking_id": booking_id, "status": "active", "kind": "received", "invoice_id": None}, session=session,
+        ).sort("created_at", -1)
+        async for receipt in cursor:
+            for i, a in enumerate(receipt.get("allocations") or []):
+                if a.get("booking_id") == booking_id and int(a.get("amount_paise") or 0) > 0:
+                    rows.append({"receipt": receipt, "index": i, "amount_paise": int(a["amount_paise"])})
+        return rows
+
+    async def lower_hand_in(self, s, booking_id: str, reduce_paise: int, who: dict, reason: str) -> int:
+        """Inside a transaction: take `reduce_paise` off this booking's hand-in receipts (newest first) and post the matching
+        −delta on the captain's wallet, so — together with the collection posting following the lowered `captain_cash_collected`
+        — his wallet nets to exactly what it was: nobody is ever credited. The receipt row stays (amount + allocation reduced, a
+        `corrections` entry appended); a void/offset/invoice receipt is never touched. Returns the paise lowered (≤ asked)."""
+        from app.services.wallet_service import WalletService
+
+        left = int(reduce_paise)
+        for row in await self.hand_in_allocations(booking_id, s):
+            if left <= 0:
+                break
+            receipt, i, cur = row["receipt"], row["index"], row["amount_paise"]
+            take = min(left, cur)
+            done = await self.db.captain_cash_receipts.update_one(
+                {"_id": receipt["_id"], "status": "active", "amount_paise": int(receipt["amount_paise"]), f"allocations.{i}.amount_paise": cur},
+                {
+                    "$set": {f"allocations.{i}.amount_paise": cur - take},
+                    "$inc": {"amount_paise": -take},
+                    "$push": {"corrections": {
+                        "at": datetime.now(timezone.utc), "by": who.get("name"), "by_id": who.get("id"), "booking_id": booking_id,
+                        "reduce_paise": take, "was_paise": cur, "reason": (reason or "")[:200],
+                    }},
+                },
+                session=s,
+            )
+            if not done.matched_count:
+                raise ConflictException("This cash receipt was just changed by someone else — try again.")
+            await WalletService(self.db).post_delta(
+                receipt["captain_id"], -take / 100, booking_id, "Cash receipt corrected — the customer paid less than recorded", session=s,
+                key=f"cashrx:corr:{receipt['key']}:{booking_id}:{cur}",
+            )
+            left -= take
+        return int(reduce_paise) - left
 
     async def void_receipt(self, receipt_id: str, reason: str, actor) -> dict:
         if not ObjectId.is_valid(receipt_id or ""):

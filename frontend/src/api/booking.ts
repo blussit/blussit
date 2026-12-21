@@ -56,6 +56,9 @@ export interface QuickBookingPayload {
   /** Manager booking only: a variable amount for a request that isn't on the price list, and what it is for. */
   extra_charge?: number;
   extra_charge_note?: string;
+  /** Staff only (manager-quick): "Discount (If Any)" — whole rupees off the visit, applied right after it is booked. */
+  discount_amount?: number;
+  discount_reason?: string;
   hold_key?: string;
   /** Proof of the phone, same kinds login uses — required for anonymous
    *  website bookings: our own OTP code, or the MSG91 widget access token. */
@@ -100,6 +103,13 @@ export interface ManagerLogPayload {
   service_center_id?: string;
 }
 
+/** "Discount (If Any)" entered by staff with a booking action — whole rupees off the bill (never money received). The server
+ *  applies it through the one discount writer and enforces the caps. */
+export interface StaffDiscount {
+  discount_amount?: number;
+  discount_reason?: string;
+}
+
 /** Who did a manager-closed job and what they earn on it (optional). */
 export interface DoneCommission {
   captain_id?: string;
@@ -125,6 +135,9 @@ export interface QuickBookingResult {
   /** A previous late-cancellation charge added to this visit (in total_amount). */
   cancellation_charge?: number;
   payment_method?: "cash" | "online" | string;
+  /** Staff booking: the discount that was applied, or why it could not be (the booking itself was still created). */
+  discount_applied?: number;
+  discount_error?: string;
 }
 
 /** What POST /bookings/quote asks — the same lines a booking sends. */
@@ -304,8 +317,8 @@ export const bookingApi = {
   managerLogCompleted: (payload: ManagerLogPayload) =>
     apiClient.post<ApiSuccess<QuickBookingResult>>("/bookings/manager-log-completed", payload).then((r) => r.data.data),
   /** The manager did this (not-yet-started) booking himself — closes it, whole visit. */
-  markDone: (id: string, sendWhatsapp: boolean, commission: DoneCommission = {}) =>
-    apiClient.post<ApiSuccess<{ completed: number; booking_numbers: string[] }>>(`/bookings/${id}/mark-done`, { send_whatsapp: sendWhatsapp, ...commission }).then((r) => r.data.data),
+  markDone: (id: string, sendWhatsapp: boolean, commission: DoneCommission = {}, discount: StaffDiscount = {}) =>
+    apiClient.post<ApiSuccess<{ completed: number; booking_numbers: string[] }>>(`/bookings/${id}/mark-done`, { send_whatsapp: sendWhatsapp, ...commission, ...discount }).then((r) => r.data.data),
   /** Same shape, booked by a manager/admin on a customer's behalf. */
   managerQuick: (payload: QuickBookingPayload) =>
     apiClient.post<ApiSuccess<QuickBookingResult>>("/bookings/manager-quick", payload).then((r) => r.data.data),
@@ -435,8 +448,8 @@ export const bookingApi = {
 
   /** Manager / admin: complete the job for a stuck captain — he stays the earner. `payment` says how
    *  any amount due was collected: cash / online (the manager took it) or captain (he collects it). */
-  completeForCaptain: (id: string, reason: string, payment?: "cash" | "online" | "captain") =>
-    apiClient.post<ApiSuccess<Booking>>(`/bookings/${id}/complete-for-captain`, { reason, payment }).then((r) => r.data.data),
+  completeForCaptain: (id: string, reason: string, payment?: "cash" | "online" | "captain", discount: StaffDiscount = {}) =>
+    apiClient.post<ApiSuccess<Booking>>(`/bookings/${id}/complete-for-captain`, { reason, payment, ...discount }).then((r) => r.data.data),
 
   geoStatus: (id: string) => apiClient.get<ApiSuccess<GeoStatus>>(`/bookings/${id}/geo-status`).then((r) => r.data.data),
 

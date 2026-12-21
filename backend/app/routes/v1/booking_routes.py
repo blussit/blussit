@@ -174,7 +174,7 @@ async def list_for_center(
     # Typed at the door: an unknown status / sort / date used to be passed
     # straight into the query (silently empty lists) or a strptime (500).
     status: Optional[BookingStatus] = None,
-    period: Optional[Literal["today", "yesterday", "7d", "30d", "this_month", "last_month"]] = None,
+    period: Optional[Literal["today", "yesterday", "7d", "30d", "this_month", "last_month", "this_year"]] = None,
     start: Optional[str] = Query(None, pattern=r"^\d{4}-\d{2}-\d{2}$"),
     end: Optional[str] = Query(None, pattern=r"^\d{4}-\d{2}-\d{2}$"),
     date_field: Literal["created", "completed"] = "created",

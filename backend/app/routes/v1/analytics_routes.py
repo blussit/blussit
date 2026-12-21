@@ -53,7 +53,7 @@ async def manager_summary(service_center_id: str, current_user: CurrentUser = De
 @router.get("/manager-dashboard/{service_center_id}", dependencies=[Depends(require_manager_or_admin)])
 async def manager_dashboard(
     service_center_id: str = Path(pattern=r"^[0-9a-fA-F]{24}$"),
-    period: Literal["today", "yesterday", "7d", "30d", "this_month", "last_month"] | None = None,
+    period: Literal["today", "yesterday", "7d", "30d", "this_month", "last_month", "this_year"] | None = None,
     start: str | None = Query(None, pattern=r"^\d{4}-\d{2}-\d{2}$"),
     end: str | None = Query(None, pattern=r"^\d{4}-\d{2}-\d{2}$"),
     current_user: CurrentUser = Depends(get_current_user),
@@ -160,7 +160,7 @@ _OBJECT_ID = r"^[0-9a-fA-F]{24}$"
 
 @router.get("/kpis-explorer", dependencies=[Depends(allow_section("reports", "view"))])
 async def kpi_explorer(
-    period: Literal["today", "yesterday", "7d", "30d", "this_month", "last_month"] | None = None,
+    period: Literal["today", "yesterday", "7d", "30d", "this_month", "last_month", "this_year"] | None = None,
     start: str | None = Query(None, pattern=r"^\d{4}-\d{2}-\d{2}$"),
     end: str | None = Query(None, pattern=r"^\d{4}-\d{2}-\d{2}$"),
     service_center_id: str | None = Query(None, pattern=_OBJECT_ID),

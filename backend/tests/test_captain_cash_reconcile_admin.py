@@ -90,6 +90,8 @@ async def test_a_customer_wallet_credit_means_a_decision_and_nothing_changes(db)
         "customer_id": s["cu"]["id"], "booking_id": bid, "key": f"price:{bid}:1", "amount": 9.0, "kind": "price_reduced",
         "created_at": datetime.now(timezone.utc),
     })
+    # the credit counts as "already credited" only while it is still in the wallet (an admin may have taken it back)
+    await db.customer_wallets.update_one({"customer_id": s["cu"]["id"]}, {"$set": {"customer_id": s["cu"]["id"], "balance": 9.0}}, upsert=True)
     d0 = await fb.doc(db, bid)
     async with h.client() as c:
         data = await _preview(c, admin["h"], captain_id=s["cap"]["id"])
@@ -102,6 +104,7 @@ async def test_a_customer_wallet_credit_means_a_decision_and_nothing_changes(db)
         assert row["reason"] == "wallet_credited" and row["wallet_credit"] == pytest.approx(9) and "Wallet" in row["reason_text"]
         out = (await _apply(c, admin["h"], [bid])).json()["data"]
         assert out["fixed"] == [] and out["needs_decision"][0]["reason"] == "wallet_credited"
+    await db.customer_wallets.delete_many({"customer_id": s["cu"]["id"]})
     d = await fb.doc(db, bid)
     assert d["captain_cash_collected"] == pytest.approx(bill)  # untouched
     assert d["total_amount"] == d0["total_amount"]

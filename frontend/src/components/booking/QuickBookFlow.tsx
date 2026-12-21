@@ -29,6 +29,7 @@ import { addressApi } from "../../api/profile";
 import { adminServiceCenterApi } from "../../api/admin";
 import { Button, DiscountBadge, Input, Modal, OfferTag, Select, Spinner, Switch, discountPercent } from "../ui";
 import { Img } from "../ui/Img";
+import { DiscountField, discountValue } from "../shared/DiscountField";
 import { LocationPicker, INDORE_CENTER, type LocationValue } from "../shared/LocationPicker";
 import { getPriceCity } from "../../lib/city";
 import { nextSlotCenter, previewSlotCenter } from "../../lib/slotCenter";
@@ -353,6 +354,9 @@ export function QuickBookFlow({ mode, layout }: { mode: Mode; layout?: "page" | 
   // manager (not log) only: a variable amount for a request that isn't on the price list, and what it is for.
   const [extraAmount, setExtraAmount] = useState("");
   const [extraNote, setExtraNote] = useState("");
+  // "Discount (If Any)" on a NEW staff booking (admin + manager): taken off right after it is booked, through the one discount writer.
+  const [staffDiscount, setStaffDiscount] = useState("");
+  const [staffDiscountReason, setStaffDiscountReason] = useState("");
   // Log mode: the tip the customer gave — added to the job's total and revenue.
   const [tip, setTip] = useState("");
   // How the tip itself was handed over (MONEY-2) — independent of the job's payment.
@@ -945,6 +949,7 @@ export function QuickBookFlow({ mode, layout }: { mode: Mode; layout?: "page" | 
   // what this screen shows is what gets charged, in every mode. The local
   // maths below is only the placeholder until the first quote lands.
   const extraNum = isManager && !isLog ? Math.min(100000, Math.round(Number(extraAmount) || 0)) : 0;
+  const staffDiscountNum = isManager && !isLog ? discountValue(staffDiscount) : 0;
   const quoteLines = lines.length > 0 && lines.every((l) => !!l.payload) ? linesForPayload() : [];
   const quotePhone = isCustomer ? undefined : validateIndianMobile(phone) || undefined;
   const quoteAddress: Pick<BookingQuotePayload, "address_id" | "address"> =
@@ -1505,6 +1510,7 @@ export function QuickBookFlow({ mode, layout }: { mode: Mode; layout?: "page" | 
         // The city they picked: names the city in confirmation messages (a pin in another city is corrected by the server).
         ...(!isManager && getPriceCity() ? { city: getPriceCity() } : {}),
         ...(extraNum > 0 ? { extra_charge: extraNum, extra_charge_note: extraNote.trim() || undefined } : {}),
+        ...(staffDiscountNum > 0 ? { discount_amount: staffDiscountNum, discount_reason: staffDiscountReason.trim() || undefined } : {}),
       };
       if (savedAddressId) payload.address_id = savedAddressId;
       else
@@ -1532,6 +1538,9 @@ export function QuickBookFlow({ mode, layout }: { mode: Mode; layout?: "page" | 
         }
         // Prepaid but no link came back (e.g. the gateway was down): say so.
         const linkMissing = payMethod === "online" && !!prepaidName && !!result.awaiting_payment;
+        if (result.discount_error) {
+          pushToast({ tone: "warning", title: "Booked, But Discount Not Applied", message: result.discount_error });
+        }
         pushToast({
           tone: linkMissing ? "warning" : "success",
           title: "Booking Created",
@@ -1680,7 +1689,8 @@ export function QuickBookFlow({ mode, layout }: { mode: Mode; layout?: "page" | 
   if (walletApplied > 0) billRows.push({ label: "Wallet Credit", value: `−₹${Math.round(walletApplied)}` });
   if (discountNum > 0 && discountNum <= displayTotal) billRows.push({ label: "Discount", value: `−₹${discountNum}` });
   if (tipNum > 0) billRows.push({ label: `Tip From Customer (${TIP_METHOD_LABELS[tipMethod]})`, value: `+₹${tipNum}` });
-  const shownTotal = isLog ? finalTotal : amountToPay;
+  if (staffDiscountNum > 0 && staffDiscountNum <= amountToPay) billRows.push({ label: "Discount", value: `−₹${staffDiscountNum}` });
+  const shownTotal = isLog ? finalTotal : staffDiscountNum > 0 && staffDiscountNum <= amountToPay ? amountToPay - staffDiscountNum : amountToPay;
   // The first-wash price struck against what a returning customer pays.
   const struckTotal = showFirstWash && regularTotal > total ? shownTotal + (regularTotal - total) : null;
 
@@ -2707,14 +2717,15 @@ export function QuickBookFlow({ mode, layout }: { mode: Mode; layout?: "page" | 
                     <Input type="time" label="Time" min={logRangeOk ? logOpens : undefined} max={logRangeOk ? logLatest : undefined} value={logTime} onChange={(e) => setLogTime(e.target.value)} error={fieldErrors.time} />
                   </div>
 
-                  <Input
-                    label="Discount Given (₹, Optional)"
-                    inputMode="numeric"
-                    value={discount}
-                    onChange={(e) => setDiscount(e.target.value.replace(/\D/g, "").slice(0, 6))}
-                    placeholder="0"
+                  <DiscountField
+                    amount={discount}
+                    onAmount={setDiscount}
+                    reason=""
+                    onReason={() => {}}
+                    billRupees={displayTotal}
                     error={fieldErrors.discount}
-                    hint={discountNum > 0 && discountNum <= displayTotal ? `Bill is ₹${afterDiscount} instead of ₹${displayTotal}.` : undefined}
+                    withReason={false}
+                    testId="log-discount"
                   />
 
                   <Input
@@ -2946,6 +2957,17 @@ export function QuickBookFlow({ mode, layout }: { mode: Mode; layout?: "page" | 
                         <Input label="What Is It For? (Optional)" maxLength={120} value={extraNote} onChange={(e) => setExtraNote(e.target.value)} placeholder="Engine bay cleaning" hint="Shown to the customer on the bill." />
                       )}
                     </div>
+                  )}
+
+                  {isManager && !isLog && (
+                    <DiscountField
+                      amount={staffDiscount}
+                      onAmount={setStaffDiscount}
+                      reason={staffDiscountReason}
+                      onReason={setStaffDiscountReason}
+                      billRupees={amountToPay}
+                      testId="new-booking-discount"
+                    />
                   )}
 
                   {/* Optional extras */}

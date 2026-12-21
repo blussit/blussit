@@ -59,15 +59,25 @@ async def credit(db, customer_id: str, amount: float) -> None:
     await CustomerWalletService(db).post(customer_id, amount, "adjustment", key=f"test_adj:{customer_id}:{next(_KEY)}", actor_id="seed-admin", actor_role="admin", note="test")
 
 
-async def pay_online(db, booking_ids: list[str] | str, amount: float | None = None) -> dict:
+async def pay_online(db, booking_ids: list[str] | str, amount: float | None = None, *, gateway: bool = True) -> dict:
     """Money received online for these cars, through the one real path
-    (MoneyService.apply_payment) — what verify/webhook/sweep all call."""
+    (MoneyService.apply_payment) — what verify/webhook/sweep all call. `gateway=True` (the real thing) also leaves the PAID
+    gateway order those paths come from; `gateway=False` is money only STAFF typed in (no gateway order exists)."""
     ids = [booking_ids] if isinstance(booking_ids, str) else list(booking_ids)
     if amount is None:
         from app.services import booking_money as bm
 
         amount = sum([bm.amount_due(await doc(db, i)) for i in ids])
-    return await MoneyService(db).apply_payment(ids, amount, method="online", key=f"test_pay:{next(_KEY)}")
+    if gateway:  # the paid gateway order exists BEFORE the money is applied — that is where a verified payment comes from
+        from datetime import datetime, timezone
+
+        await db.payment_orders.insert_one({
+            "purpose": "booking", "kind": "link", "status": "paid", "booking_id": ids[0] if len(ids) == 1 else None,
+            "booking_ids": ids if len(ids) > 1 else None, "amount_paise": round(float(amount) * 100),
+            "created_at": datetime.now(timezone.utc), "test_tag": "pay_online_helper",
+        })
+    result = await MoneyService(db).apply_payment(ids, amount, method="online", key=f"test_pay:{next(_KEY)}")
+    return result
 
 
 async def pass_for(db, customer_id: str, washes: int = 4) -> str:

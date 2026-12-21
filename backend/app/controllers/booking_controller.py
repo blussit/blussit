@@ -196,11 +196,29 @@ class BookingController:
             payload, customer=customer, source="staff", allow_pinless=True, forced_center=forced,
             extra_charge=payload.extra_charge or 0.0, extra_charge_note=payload.extra_charge_note,
         )
+        # "Discount (If Any)" at booking time, for admin and manager alike: off the whole visit through the one discount writer.
+        # The booking already exists, so a refused discount (over the bill) is reported, never a second booking on retry.
+        if payload.discount_amount and result.get("bookings"):
+            from app.core.exceptions import AppException
+            from app.services.booking_adjust_service import BookingAdjustService
+
+            try:
+                await BookingAdjustService(self.db).add_discount(
+                    result["bookings"][0]["id"], payload.discount_amount, payload.discount_reason,
+                    {"id": current_user.id, "role": current_user.role, "center": current_user.service_center_id},
+                    scope="visit", default_reason="Discount given when booking",
+                )
+                result["discount_applied"] = payload.discount_amount
+            except AppException as exc:
+                result["discount_error"] = exc.message
         for b in result.get("bookings") or []:
             await self.audit.log_action(
                 current_user.id, current_user.role, "MANAGER_CREATE_BOOKING", "bookings", b["id"],
-                {"customer_id": str(customer["_id"]), **({"extra_charge": payload.extra_charge, "extra_charge_note": payload.extra_charge_note} if payload.extra_charge else {})},
+                {"customer_id": str(customer["_id"]), **({"extra_charge": payload.extra_charge, "extra_charge_note": payload.extra_charge_note} if payload.extra_charge else {}),
+                 **({"discount_amount": payload.discount_amount} if payload.discount_amount else {})},
             )
+        if result.get("discount_error"):
+            return success(result, f"Booking created, but the discount was not applied: {result['discount_error']}")
         if not result.get("awaiting_payment"):
             return success(result, "Booking created")
         if result.get("payment_link"):
@@ -241,12 +259,14 @@ class BookingController:
         result = await self.service.manager_mark_done(
             booking_id, current_user.id, current_user.role, current_user.service_center_id, payload.send_whatsapp,
             captain_id=payload.captain_id, commission_amount_paise=payload.commission_amount_paise,
+            discount_amount=payload.discount_amount, discount_reason=payload.discount_reason,
         )
         await self.audit.log_action(
             current_user.id, current_user.role, "MANAGER_MARK_DONE", "bookings", booking_id,
             {
                 "send_whatsapp": payload.send_whatsapp, "completed": result["completed"], "booking_numbers": result["booking_numbers"],
                 "captain_id": payload.captain_id, "commission_amount_paise": payload.commission_amount_paise,
+                **({"discount_amount": payload.discount_amount} if payload.discount_amount else {}),
             },
         )
         return success(result, "Marked as done")
@@ -489,6 +509,7 @@ class BookingController:
     async def complete_for_captain(self, current_user: CurrentUser, booking_id: str, payload: CompleteForCaptainRequest):
         result = await self.service.complete_for_captain(
             booking_id, payload.reason, payload.payment, current_user.id, current_user.role, current_user.service_center_id,
+            discount_amount=payload.discount_amount, discount_reason=payload.discount_reason,
         )
         return success(result, "Completed for the captain")
 

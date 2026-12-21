@@ -36,6 +36,7 @@ from datetime import datetime, timedelta, timezone
 from bson import ObjectId
 from motor.motor_asyncio import AsyncIOMotorDatabase
 
+from app.core.exceptions import ConflictException
 from app.models.enums import BookingStatus
 from app.services import booking_money as bm
 from app.services.booking_money import EPSILON, r2
@@ -53,12 +54,24 @@ def unreturned(booking: dict) -> float:
     return r2(held - min(held, r2(booking.get("captain_cash_returned"))))
 
 
-async def wallet_credit_for(db: AsyncIOMotorDatabase, booking_id: str) -> float:
-    """Wallet money the customer was given back for this booking when its price went down."""
+async def _still_in_wallet(db: AsyncIOMotorDatabase, booking: dict, linked: float) -> float:
+    """What of `linked` (the credits posted against the booking) is still in the customer's wallet: capped by the customer's CURRENT
+    balance, so a credit an admin already took back with an unlinked adjustment no longer reads 'already credited'. Only asked
+    when a credit row exists, so it costs nothing for a clean booking."""
+    if linked <= EPSILON or not booking.get("customer_id"):
+        return r2(linked)
+    wallet = await db.customer_wallets.find_one({"customer_id": str(booking["customer_id"])}, {"balance": 1})
+    from app.services.money_invariants import remaining_wallet_credit
+
+    return remaining_wallet_credit(linked, float((wallet or {}).get("balance") or 0))
+
+
+async def wallet_credit_for(db: AsyncIOMotorDatabase, booking_id: str, booking: dict | None = None) -> float:
+    """Wallet money the customer was given back for this booking when its price went down (and is still in the wallet)."""
     total = 0.0
     async for row in db.customer_wallet_ledger.find({"booking_id": booking_id, "key": {"$regex": f"^price:{booking_id}:"}}, {"amount": 1}):
         total += float(row.get("amount") or 0)
-    return r2(total)
+    return await _still_in_wallet(db, booking, r2(total)) if booking is not None else r2(total)
 
 
 def raw_over(booking: dict) -> float:
@@ -140,6 +153,80 @@ async def correct_booking(db: AsyncIOMotorDatabase, booking: dict, over: float, 
     return {"ok": True, "held_before": held_before, "held_after": held_after}
 
 
+async def correct_handed_in(db: AsyncIOMotorDatabase, booking: dict, over: float, *, actor: dict, session=None) -> dict:
+    """Admin-approved 'Correct Cash To ₹X' for a booking whose cash was recorded, handed in and receipted ABOVE what the customer
+    really paid (a discount was added afterwards just to make the counts match — nobody ever received it). Lowers, in ONE
+    transaction: `paid_cash`, `captain_cash_collected`, `captain_cash_returned` (by the part that was already handed in) and that
+    booking's allocation on the cash receipt(s) (the receipt keeps its row, with a `corrections` entry). The captain's wallet posts
+    the collection delta and the receipt delta together, so its balance does not change by a rupee — nobody is credited. Never the
+    customer wallet, never payroll, never `payments[]` (history). Guarded on every money field read."""
+    from app.services.money_service import MoneyService
+    from app.services.payroll_service import PayrollService
+
+    booking_id = str(booking["_id"])
+    held = bm.captain_cash_held(booking)
+    returned = r2(booking.get("captain_cash_returned"))
+    cash_in = r2(booking.get("paid_cash"))
+    if over <= EPSILON or held + EPSILON < over or cash_in + EPSILON < over:
+        return {"ok": False}
+    after_held = r2(held - over)
+    returned_cut = r2(max(0.0, returned - after_held))  # the part of the surplus that was already handed in
+    payroll = PayrollService(db)
+    if returned_cut > EPSILON:
+        available = sum(r["amount_paise"] for r in await payroll.hand_in_allocations(booking_id, session))
+        if available < round(returned_cut * 100):
+            return {"ok": False, "message": "The Cash Receipt For This Booking Is Void Or Was Set Against A Payment — Check It In Captain Pay, Then Decide."}
+    guard: dict = {"_id": booking["_id"], "status": BookingStatus.COMPLETED.value}
+    for field in ("captain_cash_collected", "captain_cash_returned", "paid_cash", "paid_online", "amount_paid", "money_rev"):
+        guard[field] = booking.get(field) if booking.get(field) is not None else {"$in": [None]}
+    now = datetime.now(timezone.utc)
+    who = await payroll.actor_info(_ActorRef(actor))
+    from app.services import money_events
+    from app.services.customer_wallet_service import in_transaction
+
+    async def _write(s):
+        res = await db.bookings.update_one(guard, {
+            "$set": {"paid_cash": r2(cash_in - over), "captain_cash_collected": after_held,
+                     "captain_cash_returned": r2(returned - returned_cut), "updated_at": now},
+            "$inc": {"money_rev": 1},
+        }, session=s)
+        if not res.matched_count:
+            return res
+        await money_events.record_write(db, s, booking, booking_id, "legacy_correction", actor=actor, detail={"source": "legacy_correction", "code": "D1", "handed_in_cut": returned_cut})
+        if returned_cut > EPSILON:
+            lowered = await payroll.lower_hand_in(s, booking_id, round(returned_cut * 100), who, "Discount was never received — correcting the recorded cash")
+            if lowered < round(returned_cut * 100):
+                raise ConflictException("The cash receipt changed while you were looking — check again.")
+        await MoneyService(db).settle_captain_wallet([booking_id], session=s)  # the collection delta; the receipt delta is already in
+        note = (f"Cash corrected from {inr(held)} to {inr(after_held)} — the {inr(over)} discount was never received, so the captain's "
+                f"hand-in and its receipt come down too; his wallet balance does not change")
+        from app.repositories.booking_repository import BookingStatusHistoryRepository
+        from app.services.audit_service import AuditService
+
+        await BookingStatusHistoryRepository(db).create(
+            {"booking_id": booking_id, "status": BookingStatus.COMPLETED.value, "changed_by": actor.get("id"), "note": note}, session=s,
+        )
+        await AuditService(db).log_action(
+            actor.get("id"), actor.get("role"), "CAPTAIN_CASH_CORRECTED", "payroll", booking_id,
+            {"booking_number": booking.get("booking_number"), "captain_id": booking.get("captain_id"), "was": held, "now": after_held,
+             "difference": r2(over), "handed_in_cut": returned_cut},
+            service_center_id=booking.get("service_center_id"), session=s,
+        )
+        return res
+
+    hit = await in_transaction(db, _write, session)
+    if not hit.matched_count:
+        return {"ok": False}
+    return {"ok": True, "was": held, "now": after_held, "handed_in_cut": returned_cut}
+
+
+class _ActorRef:
+    """The few attributes `PayrollService.actor_info` reads off a CurrentUser."""
+
+    def __init__(self, actor: dict):
+        self.id, self.role = actor.get("id"), actor.get("role")
+
+
 def raw_received_above_bill(booking: dict) -> float:
     """How much more the by-method received money (what Finance counts) is than the booking's received amount (0 =
     consistent; legacy bookings without the split can't differ)."""
@@ -153,34 +240,54 @@ def raw_received_above_bill(booking: dict) -> float:
     return r2(max(0.0, cash_in + online_in - bm.amount_paid_of(booking)))
 
 
-async def correct_received(db: AsyncIOMotorDatabase, booking: dict, over: float, *, actor: dict | None = None, via: str = "admin", session=None) -> dict:
+async def correct_received(db: AsyncIOMotorDatabase, booking: dict, over: float, *, actor: dict | None = None, via: str = "admin", session=None,
+                           allow_online: bool = False) -> dict:
     """Take `over` off the CASH the booking is recorded as having received, so received == its bill. Guarded on the exact
-    money fields read; nothing else is touched (no wallet, no totals, no captain figure, no discount record)."""
+    money fields read; nothing else is touched (no wallet, no totals, no captain figure, no discount record).
+
+    `allow_online` (an admin-approved Legacy Correction only): when the cash cannot cover `over`, the rest comes off the ONLINE
+    figure — but only if no paid gateway order names the booking (so the online money was only typed by staff). That is
+    re-verified inside the transaction, so it can never cut money the gateway really took."""
     from app.services.money_service import received_by_method
 
     booking_id = str(booking["_id"])
     cash_in, online_in = received_by_method(booking)
-    cash_after = r2(cash_in - over)
+    online_cut = 0.0
+    if allow_online:
+        online_cut = r2(max(0.0, over - cash_in))
+    elif over > cash_in + EPSILON:
+        return {"ok": False, "was": r2(cash_in + online_in), "now": r2(cash_in + online_in)}
+    cash_after = r2(cash_in - (over - online_cut))
+    online_after = r2(online_in - online_cut)
     guard: dict = {"_id": booking["_id"]}
     for field in ("paid_cash", "paid_online", "amount_paid", "money_rev"):
         guard[field] = booking.get(field) if booking.get(field) is not None else {"$in": [None]}
     now = datetime.now(timezone.utc)
-    marker = {"at": now, "was": r2(cash_in + online_in), "now": r2(cash_after + online_in), "script": via}
+    marker = {"at": now, "was": r2(cash_in + online_in), "now": r2(cash_after + online_after), "script": via}
     if actor:
         marker["by"] = actor.get("id")
     from app.services import money_events
     from app.services.customer_wallet_service import in_transaction
 
     async def _write(s):
+        if online_cut > EPSILON:
+            from app.core.exceptions import BadRequestException
+
+            paid_orders = await db.payment_orders.count_documents(
+                {"status": "paid", "$or": [{"booking_id": booking_id}, {"booking_ids": booking_id}]}, limit=1, session=s,
+            )
+            if paid_orders:
+                raise BadRequestException("A Paid Gateway Order Exists For This Booking — The Online Amount Can't Be Lowered Here.")
         res = await db.bookings.update_one(guard, {
-            "$set": {"paid_cash": cash_after, "paid_online": online_in, "received_reconciled": marker, "updated_at": now},
+            "$set": {"paid_cash": cash_after, "paid_online": online_after, "received_reconciled": marker, "updated_at": now},
             "$inc": {"money_rev": 1},
         }, session=s)
         if not res.matched_count:
             return res
         await money_events.record_write(db, s, booking, booking_id, "legacy_correction", actor=actor, detail={"source": "legacy_correction", "via": via})
         if actor:
-            note = f"Received money corrected from {inr(cash_in + online_in)} to {inr(cash_after + online_in)} — a discount of {inr(over)} was recorded after payment"
+            note = (f"Received money corrected from {inr(cash_in + online_in)} to {inr(cash_after + online_after)} — "
+                    + ("the online amount had no gateway payment behind it" if online_cut > EPSILON else f"a discount of {inr(over)} was recorded after payment"))
             from app.repositories.booking_repository import BookingStatusHistoryRepository
             from app.services.audit_service import AuditService
 
@@ -189,25 +296,26 @@ async def correct_received(db: AsyncIOMotorDatabase, booking: dict, over: float,
             )
             await AuditService(db).log_action(
                 actor.get("id"), actor.get("role"), "RECEIVED_RECONCILED", "payroll", booking_id,
-                {"booking_number": booking.get("booking_number"), "was": r2(cash_in + online_in), "now": r2(cash_after + online_in), "difference": over, "via": via},
+                {"booking_number": booking.get("booking_number"), "was": r2(cash_in + online_in), "now": r2(cash_after + online_after), "difference": over, "via": via, "online_lowered": online_cut},
                 service_center_id=booking.get("service_center_id"), session=s,
             )
         return res
 
     hit = await in_transaction(db, _write, session)
     if not hit.matched_count:
-        return {"ok": False, "was": r2(cash_in + online_in), "now": r2(cash_after + online_in)}
-    return {"ok": True, "was": r2(cash_in + online_in), "now": r2(cash_after + online_in)}
+        return {"ok": False, "was": r2(cash_in + online_in), "now": r2(cash_after + online_after)}
+    return {"ok": True, "was": r2(cash_in + online_in), "now": r2(cash_after + online_after)}
 
 
-async def wallet_money_for(db: AsyncIOMotorDatabase, booking_id: str) -> float:
-    """Wallet credit already posted against this booking (an overpayment held for the customer, or a price-drop refund)."""
+async def wallet_money_for(db: AsyncIOMotorDatabase, booking_id: str, booking: dict | None = None) -> float:
+    """Wallet credit posted against this booking (an overpayment held for the customer, or a price-drop refund) that is still
+    in the customer's wallet."""
     total = 0.0
     async for row in db.customer_wallet_ledger.find(
         {"booking_id": booking_id, "key": {"$regex": f"^(over:|price:{booking_id}:)"}}, {"amount": 1},
     ):
         total += float(row.get("amount") or 0)
-    return r2(total)
+    return await _still_in_wallet(db, booking, r2(total)) if booking is not None else r2(total)
 
 
 def _row(booking: dict, over: float) -> dict:
@@ -257,11 +365,11 @@ class CaptainCashReconcileService:
         if over <= EPSILON:
             return "fine", _row(booking, 0.0)
         row = _row(booking, over)
-        credited = await wallet_credit_for(self.db, str(booking["_id"]))
+        credited = await wallet_credit_for(self.db, str(booking["_id"]), booking)
         if credited > EPSILON:
             row.update(
                 wallet_credit=credited, reason="wallet_credited",
-                reason_text=f"The Customer Was Already Credited {inr(credited)} In Their Wallet. Decide By Hand.",
+                reason_text=f"The Customer Still Has {inr(credited)} In Their Wallet For This Booking. Take It Back From Their Wallet Or Leave It.",
             )
             return "decide", row
         left = unreturned(booking)
@@ -280,11 +388,11 @@ class CaptainCashReconcileService:
         if over <= EPSILON:
             return "fine", _received_row(booking, 0.0)
         row = _received_row(booking, over)
-        credited = await wallet_money_for(self.db, str(booking["_id"]))
+        credited = await wallet_money_for(self.db, str(booking["_id"]), booking)
         if credited > EPSILON:
             row.update(
                 wallet_credit=credited, reason="wallet_credited",
-                reason_text=f"The Customer Already Has {inr(credited)} In Their Wallet For This Booking. Decide By Hand.",
+                reason_text=f"The Customer Still Has {inr(credited)} In Their Wallet For This Booking. Take It Back From Their Wallet Or Leave It.",
             )
             return "decide", row
         if r2(booking.get("refund_due_amount")) > EPSILON:
@@ -297,6 +405,15 @@ class CaptainCashReconcileService:
 
         cash_in, _online = received_by_method(booking)
         if over > cash_in + EPSILON:
+            gateway = await self.db.payment_orders.count_documents(
+                {"status": "paid", "$or": [{"booking_id": str(booking["_id"])}, {"booking_ids": str(booking["_id"])}]}, limit=1,
+            )
+            if not gateway:
+                row.update(
+                    reason="online_typed",
+                    reason_text="The Online Amount Was Typed By Staff — No Gateway Payment Exists For It. Lower It In Needs Review, Or Leave It.",
+                )
+                return "decide", row
             row.update(
                 reason="online_surplus",
                 reason_text="The Extra Was Paid Online. Refund It From The Payment Dashboard — It Can't Be Corrected Here.",

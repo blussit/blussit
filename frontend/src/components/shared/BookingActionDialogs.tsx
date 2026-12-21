@@ -20,6 +20,7 @@ import { carAndService } from "../../lib/titleCase";
 import { CaptainPicker } from "../manager/CaptainPicker";
 import { CommissionFields, commissionError, commissionPayload, emptyCommissionDraft, useCenterPayCaptains, useCommissionEnabled, type CommissionDraft } from "../payroll/CommissionFields";
 import { Button, Input, Modal, Switch } from "../ui";
+import { DiscountField, discountValue } from "./DiscountField";
 import type { Booking } from "../../types";
 
 /** "BK0012 · Sedan · Star Wash · 14 Dec · 9:00 AM – 12:00 PM" */
@@ -136,6 +137,10 @@ function MarkDoneForm({ booking, onClose }: { booking: Booking; onClose: () => v
   const [commission, setCommission] = useState<CommissionDraft>(() => ({ ...emptyCommissionDraft(), captainId: booking.self_assigned ? "" : booking.captain_id || "" }));
   const [whatsApp, setWhatsApp] = useState(true);
   const [error, setError] = useState("");
+  // "Discount (If Any)": whole rupees off the visit before it closes — entered here, at the moment it is true.
+  const [discountText, setDiscountText] = useState("");
+  const [discountReason, setDiscountReason] = useState("");
+  const [discountError, setDiscountError] = useState("");
   // The whole visit closes together, so the popup speaks for every car on it.
   const { data: group } = useQuery({
     queryKey: ["booking-group", booking.booking_group_id],
@@ -144,18 +149,30 @@ function MarkDoneForm({ booking, onClose }: { booking: Booking; onClose: () => v
   });
   const visit = booking.booking_group_id ? (group || [booking]).filter((x) => x.status !== "cancelled") : [booking];
   const base = visit.reduce((sum, x) => sum + Math.max(0, (x.subtotal || 0) - (x.discount_amount || 0)), 0);
-  const due = visit.filter((x) => x.status !== "completed").reduce((sum, x) => sum + moneyOf(x as StaffBooking).due, 0);
+  const dueBefore = visit.filter((x) => x.status !== "completed").reduce((sum, x) => sum + moneyOf(x as StaffBooking).due, 0);
+  const discount = discountValue(discountText);
+  const due = Math.max(0, dueBefore - discount);
 
   const done = useMutation({
-    mutationFn: () => bookingApi.markDone(booking.id, whatsApp, commissionOn ? commissionPayload(commission, captains.data) : {}),
+    mutationFn: () =>
+      bookingApi.markDone(
+        booking.id,
+        whatsApp,
+        commissionOn ? commissionPayload(commission, captains.data) : {},
+        discount > 0 ? { discount_amount: discount, discount_reason: discountReason.trim() || undefined } : {},
+      ),
     onSuccess: (res) => {
       void refreshBookings(queryClient);
       push({ tone: "success", title: "Marked As Done", message: `${res.booking_numbers.join(" + ")}${whatsApp ? " · customer told on WhatsApp" : ""}` });
       onClose();
     },
-    onError: (err) => setError(getErrorMessage(err)),
+    onError: (err) => {
+      const message = getErrorMessage(err);
+      if (/discount/i.test(message)) setDiscountError(message);
+      else setError(message);
+    },
   });
-  const problem = commissionOn ? commissionError(commission, captains.data, base) : "";
+  const problem = commissionOn ? commissionError(commission, captains.data, Math.max(0, base - discount)) : "";
 
   return (
     <div className="space-y-4">
@@ -170,7 +187,8 @@ function MarkDoneForm({ booking, onClose }: { booking: Booking; onClose: () => v
           <span className="font-semibold text-[#0E1A33]">cash you collected</span> — collect it before you close the job.
         </p>
       )}
-      <CommissionFields value={commission} onChange={setCommission} baseRupees={base} vehicles={visit.length} centerId={centerId} />
+      <DiscountField amount={discountText} onAmount={setDiscountText} reason={discountReason} onReason={setDiscountReason} billRupees={dueBefore} error={discountError} disabled={done.isPending} testId="markdone-discount" />
+      <CommissionFields value={commission} onChange={setCommission} baseRupees={Math.max(0, base - discount)} vehicles={visit.length} centerId={centerId} />
       <Switch
         checked={whatsApp}
         onChange={setWhatsApp}
@@ -192,6 +210,7 @@ function MarkDoneForm({ booking, onClose }: { booking: Booking; onClose: () => v
           disabled={!!problem}
           onClick={() => {
             setError("");
+            setDiscountError("");
             done.mutate();
           }}
         >

@@ -95,6 +95,14 @@ export interface RevenueReconciliation {
   /** Money handed back to customers on refunded bookings (taken off Money Received). */
   refunded?: number;
   received_net: number;
+  /** Plan sales kept in the period — the same figure Finance's 'Plan Sales' card and Analytics' plan revenue show. */
+  plan_sales: number;
+  /** The plan money Analytics counts (before custom-plan cars given back to a customer's wallet). */
+  plan_earned: number;
+  plan_wallet_refunds: number;
+  /** The two headline numbers: Analytics' 'Revenue Earned' (bookings + plans) and Finance's Money Received + Plan Sales. */
+  earned_total: number;
+  received_total: number;
   lines: RevenueLine[];
   /** Named facts outside the Earned → Received arithmetic (cash handed in before a discount; money at the gateway not yet applied). */
   memo_lines?: { key: string; label: string; hint: string; amount: number; count: number }[];

@@ -144,6 +144,8 @@ def resolve_period(period: str | None, start: str | None, end: str | None):
         s, e = today - timedelta(days=29), today + timedelta(days=1)
     elif period == "this_month":
         s, e = today.replace(day=1), today + timedelta(days=1)
+    elif period == "this_year":
+        s, e = today.replace(month=1, day=1), today + timedelta(days=1)
     elif period == "last_month":
         first_this = today.replace(day=1)
         s = (first_this - timedelta(days=1)).replace(day=1)

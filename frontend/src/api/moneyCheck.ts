@@ -232,7 +232,7 @@ export const moneyApi = {
   backfillStatus: () => apiClient.get<ApiSuccess<{ state: BackfillState; enabled: boolean }>>("/payroll/money/backfill/status").then((r) => r.data.data),
   reviewScan: (body: { days: number | null; center_id?: string; cursor?: string | null; limit?: number }) =>
     apiClient.post<ApiSuccess<ReviewScanResult>>("/payroll/money/review/scan", { days: body.days, center_id: body.center_id || null, cursor: body.cursor || null, limit: body.limit ?? 200 }).then((r) => r.data.data),
-  reviewList: (params: { page?: number; status?: "fix" | "decide"; code?: string; center_id?: string }) =>
+  reviewList: (params: { page?: number; status?: "fix" | "decide"; code?: string; center_id?: string; captain_id?: string }) =>
     apiClient.get<ApiSuccess<ReviewList>>("/payroll/money/review", { params }).then((r) => r.data.data),
   reviewFixSelected: (items: { booking_id: string; code: string }[]) =>
     apiClient.post<ApiSuccess<MoneyFixSelectedResult>>("/payroll/money/review/fix-selected", { items }).then((r) => ({ data: r.data.data, message: r.data.message })),

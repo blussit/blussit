@@ -310,3 +310,51 @@ async def test_the_admin_center_list_filters_to_the_bookings_that_need_a_money_r
             assert (await fb.doc(db, i)).get("money_review"), i
         everything = await c.get(f"{BOOKINGS}/center/{s['center_id']}", headers=admin["h"])
         assert stale in [b["id"] for b in everything.json()["data"]]
+
+
+# ------------------------------------------------------------------ 12-21: ONE list for the Finance / cash dialogs (pre-filtered)
+
+
+async def test_the_cash_and_finance_dialogs_open_the_same_list_narrowed_by_check_and_captain(db):
+    """`code` may be a list ('D4,D1,D3') and `captain_id` narrows to one captain's jobs — the same endpoint, the same rows."""
+    s = await fb.rig(db)
+    admin = await h.admin(db)
+    bid, _ = await _stale_job(db, s, admin)  # the ₹1,809 / ₹1,800 shape (D4)
+    center = (await fb.doc(db, bid))["service_center_id"]
+    captain = (await fb.doc(db, bid))["captain_id"]
+    async with h.client() as c:
+        await _scan(c, admin, center)
+        assert _row(await _list(c, admin, center, code="D4,D1,D3"), bid)
+        assert _row(await _list(c, admin, center, code="D4,D1,D3", captain_id=captain), bid)
+        assert _row(await _list(c, admin, center, code="D9,D11"), bid) is None  # other checks only
+        assert _row(await _list(c, admin, center, captain_id="0" * 24), bid) is None  # another captain's jobs
+        bad = await c.get(f"{PAYROLL}/review", params={"code": "D4;drop"}, headers=admin["h"])
+        assert bad.status_code == 422  # a typed pattern, never a free string
+
+
+def test_this_year_is_a_named_analytics_period():
+    from app.services.kpi_service import resolve_period
+    from app.utils.timezone import now_ist
+
+    s, e, ps, pe = resolve_period("this_year", None, None)
+    today = now_ist().replace(hour=0, minute=0, second=0, microsecond=0)
+    assert (s.month, s.day, s.year) == (1, 1, today.year) and e == today.replace(hour=0) + (e - today.replace(hour=0)) and (e - s).days >= 1
+    assert pe == s and ps < s
+
+
+async def test_the_handed_in_case_reads_in_plain_words_with_fix_and_leave(db):
+    """BK0230 shape in the review list: 'Correct Cash To ₹X' beside 'Leave As It Is' (never an auto-fix); nobody is owed anything."""
+    s = await fb.rig(db)
+    admin = await h.admin(db)
+    bid, bill = await _cash_job(db, s)
+    await db.bookings.update_one({"_id": ObjectId(bid)}, {"$set": {
+        "total_amount": bill - 9, "amount_paid": bill - 9, "amount_due": 0.0, "paid_cash": bill, "captain_cash_collected": bill, "captain_cash_returned": bill,
+        "manager_discount": 9.0, "discount_amount": 9.0,
+    }})
+    async with h.client() as c:
+        await _scan(c, admin, s["center_id"])
+        row = _row(await _list(c, admin, s["center_id"]), bid)
+    line = _line(row, "D1")
+    assert line["status"] == "needs_decision" and [a["type"] for a in line["actions"]] == ["fix", "leave", "open"]
+    assert line["actions"][0]["label"] == f"Correct Cash To {inv._inr(bill - 9)}"
+    assert "already handed it in" in line["suggestion"] and "does not change" in line["suggestion"] and "owed" not in line["suggestion"].lower()

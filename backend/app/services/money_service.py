@@ -614,6 +614,8 @@ class MoneyService:
             refund_due = 0.0
             over_for_held = 0.0
             cut_cash = cut_online = 0.0
+            handed_cut = 0.0
+            online_is_gateway = True
             restored_online = 0.0
             # A discount raised while something was still due only shrank that due (no money to match it against yet): it is
             # remembered (`discount_absorbed`) so that when the bill later falls below the money received — a service
@@ -658,7 +660,26 @@ class MoneyService:
                     extra_cash = r2(min(spill, max(0.0, cash_in - cut_cash)))
                     cut_cash = r2(cut_cash + extra_cash)
                     cut_online = r2(cut_online + spill - extra_cash)
-                refund_due = r2(give_back_d + (cut_online if d_over > EPSILON else 0.0))
+                # Online money that was only TYPED by staff (no paid gateway order names this booking) never reached us: a discount
+                # lowers it like cash and nothing is owed back. Real gateway money stays a refund due (an admin decides).
+                online_is_gateway = True
+                if cut_online > EPSILON and d_over > EPSILON:
+                    online_is_gateway = await self._has_paid_gateway(booking_id, s)
+                refund_due = r2(give_back_d + (cut_online if d_over > EPSILON and online_is_gateway else 0.0))
+                # The cash the captain ALREADY handed in follows the discounted price too (founder 12-21: a discount is never received
+                # by anyone): what the discount takes off beyond the cash he still holds comes off his recorded collection AND
+                # off his hand-in and its receipt, so his wallet nets to exactly what it was.
+                if captain_cash_follows and d_over > EPSILON and cut_cash > EPSILON and not bm.captain_wallet_exempt(fresh) and fresh.get("captain_id"):
+                    want = r2(max(0.0, min(cut_cash, bm.captain_cash_held(fresh)) - shift))
+                    want = r2(min(want, r2(fresh.get("captain_cash_returned"))))
+                    if want > EPSILON:
+                        from app.services.payroll_service import PayrollService
+
+                        who = {"id": actor.get("id"), "name": actor.get("name") or actor.get("role") or "System", "role": actor.get("role")}
+                        lowered = await PayrollService(self.db).lower_hand_in(
+                            s, booking_id, round(want * 100), who, f"Discount given after the cash was handed in — never received ({reason or 'discount'})",
+                        )
+                        handed_cut = r2(lowered / 100)
                 if refund_cap is not None:
                     # Never more than the customer really paid for this booking (less what a manager already paid back).
                     refund_due = r2(min(refund_due, max(0.0, refund_cap)))
@@ -733,17 +754,27 @@ class MoneyService:
                 cash_in, online_in = received_by_method(fresh)
                 fields["paid_cash"] = r2(max(0.0, cash_in - cut_cash))
                 fields["paid_online"] = r2(max(0.0, online_in - cut_online))
-            if shift > EPSILON:
-                fields["captain_cash_collected"] = r2(bm.captain_cash_held(fresh) - shift)
+            if shift > EPSILON or handed_cut > EPSILON:
+                fields["captain_cash_collected"] = r2(bm.captain_cash_held(fresh) - shift - handed_cut)
+            if handed_cut > EPSILON:
+                fields["captain_cash_returned"] = r2(r2(fresh.get("captain_cash_returned")) - handed_cut)
             return {
                 "booking_id": booking_id, "fields": fields, "wallet_credit": credited, "surplus": excess, "amount_due": due,
-                "captain_cash_shift": shift, "refund_due": refund_due, "refund_due_online": bool(cut_online > EPSILON or (refund_due > EPSILON and give_back > EPSILON)),
+                "captain_cash_shift": shift, "handed_in_cut": handed_cut, "refund_due": refund_due,
+                "refund_due_online": bool((cut_online > EPSILON and online_is_gateway) or (refund_due > EPSILON and give_back > EPSILON)),
                 "received_cut_cash": cut_cash, "received_cut_online": cut_online, "restored_online": restored_online,
                 "amount_paid": paid, "wallet_applied": applied, "payment_status": status,
                 "due_delta": r2(due - old["amount_due"]), "entry": entry, "customer_id": fresh.get("customer_id"),
             }
 
         return await self.commit("price_change", _do, session=session)
+
+    async def _has_paid_gateway(self, booking_id: str, session=None) -> bool:
+        """A PAID gateway order names this booking (alone or inside a group order): the online money is real."""
+        row = await self.db.payment_orders.find_one(
+            {"status": "paid", "$or": [{"booking_id": booking_id}, {"booking_ids": booking_id}]}, {"_id": 1}, session=session,
+        )
+        return row is not None
 
     async def settle_after_discount(
         self, booking_before: dict, booking_after: dict, *, discount_drop: float, actor: dict | None = None, reason: str = "",

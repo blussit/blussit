@@ -25,9 +25,11 @@ import { RevenueDrillModal } from "../../components/admin/kpi/RevenueDrillModal"
 import { KpiExplorer } from "../../components/admin/kpi/KpiExplorer";
 import { BookingDetailDrawer } from "../../components/shared/BookingDetailDrawer";
 import { CustomerDetailDrawer } from "../../components/shared/CustomerDetailDrawer";
-import { format, formatSlot } from "../../lib/date";
+import { format, formatSlot, todayIST } from "../../lib/date";
 import { bookingCarAndService } from "../../lib/titleCase";
-import { PERIODS, REVENUE_SCOPES, type RevenueScope } from "../../lib/kpiPeriods";
+import { PERIODS, REVENUE_SCOPES, periodDays, type RevenueScope } from "../../lib/kpiPeriods";
+import { EARNED_DEFINITION } from "../../lib/moneyDefinitions";
+import { EarnedReceivedBridge } from "../../components/finance/EarnedReceivedBridge";
 import type { Booking, User } from "../../types";
 
 const TABS = [
@@ -106,7 +108,7 @@ export default function AdminDashboardPage() {
       ? "Billed value of the washes completed in the period, after discounts. Money received is on the Finance page — it explains any difference"
       : revenueScope === "plans"
         ? "Plan Sales Received: money paid for plans in the period. Not the value of washes used from plans"
-        : "Completed-wash revenue + plan/subscription revenue in the period — everything taken in";
+        : EARNED_DEFINITION;
 
   const primary = cur && prev ? [
     {
@@ -155,6 +157,8 @@ export default function AdminDashboardPage() {
 
   // Revenue leads (it is THE business number); the rest support it.
   const hero = primary.find((p) => p.label.startsWith(periodKey === "today" ? "Earned Today" : "Revenue Earned"));
+  // The bridge to Finance's Money Received reads the SAME days as the cards above (a custom range without dates falls back to 30 days, exactly as `params` does).
+  const bridgeDays = periodDays(periodKey === "custom" && !(custom.start && custom.end) ? "30d" : periodKey, todayIST(), custom);
   const rest = primary.filter((p) => p !== hero);
 
   return (
@@ -232,6 +236,9 @@ export default function AdminDashboardPage() {
             onClick={hero.onClick}
             linkLabel="Details"
           />
+          <div className="mt-2">
+            <EarnedReceivedBridge from={bridgeDays.from} to={bridgeDays.to} collapsible />
+          </div>
         </div>
       )}
       <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3 sm:gap-4 xl:grid-cols-6">

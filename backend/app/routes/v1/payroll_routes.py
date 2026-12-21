@@ -224,13 +224,15 @@ async def money_review_scan(
 
 @router.get("/money/review")
 async def money_review_list(
-    page: int = Query(1, ge=1, le=10000), status: str | None = Query(None, pattern=r"^(fix|decide)$"), code: str | None = Query(None, pattern=r"^[A-Z0-9]{2,8}$"),
-    center_id: str | None = Query(None, pattern=r"^[0-9a-fA-F]{24}$"), current_user: CurrentUser = Depends(require_admin), db: AsyncIOMotorDatabase = Depends(get_db),
+    page: int = Query(1, ge=1, le=10000), status: str | None = Query(None, pattern=r"^(fix|decide)$"), code: str | None = Query(None, pattern=r"^[A-Z0-9]{2,8}(,[A-Z0-9]{2,8}){0,9}$"),
+    center_id: str | None = Query(None, pattern=r"^[0-9a-fA-F]{24}$"), captain_id: str | None = Query(None, pattern=r"^[0-9a-fA-F]{24}$"),
+    current_user: CurrentUser = Depends(require_admin), db: AsyncIOMotorDatabase = Depends(get_db),
 ):
-    """Needs Review: the bookings marked by the scan, each with its LIVE suggested fix (what a click would do). 50 per page."""
+    """Needs Review: the bookings marked by the scan, each with its LIVE suggested fix (what a click would do). 50 per page. `code` may
+    be a comma list and `captain_id` narrows to one captain's jobs (the cash dialogs open this same list pre-filtered)."""
     from app.services.money_review_service import MoneyReviewService
 
-    return success(await MoneyReviewService(db).listing(page=page, status=status, code=code, center_id=center_id))
+    return success(await MoneyReviewService(db).listing(page=page, status=status, code=code, center_id=center_id, captain_id=captain_id))
 
 
 @router.post("/money/review/fix-selected")

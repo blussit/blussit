@@ -119,5 +119,8 @@ def test_no_manager_discount_path_exists_on_an_existing_booking():
     that wiring isn't forgotten."""
     from app.schemas.booking_schema import BookingUpdateDetailsRequest
 
-    for schema in (ManagerMarkDoneRequest, BookingUpdateDetailsRequest):
-        assert not any("discount" in f or "price" in f or "total" in f for f in schema.model_fields), schema
+    # Mark As Done now takes an optional discount (12-22): it goes through BookingAdjustService.add_discount — the one writer that
+    # re-prices via MoneyService.on_price_change and settles the captain side — BEFORE the payment is recorded, so it is guarded
+    # by tests/test_discount_entry_points.py. The edit-details schema must still never carry a price/discount field.
+    assert not any("discount" in f or "price" in f or "total" in f for f in BookingUpdateDetailsRequest.model_fields), BookingUpdateDetailsRequest
+    assert not any(("price" in f or "total" in f) for f in ManagerMarkDoneRequest.model_fields), ManagerMarkDoneRequest

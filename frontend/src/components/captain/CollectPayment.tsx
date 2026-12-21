@@ -48,6 +48,10 @@ export function CollectPayment({ cars, anchor }: { cars: Booking[]; anchor: Book
   const [discountAmount, setDiscountAmount] = useState("");
   const [discountGiven, setDiscountGiven] = useState<number | null>(null);
   const discountKey = useRef("");
+  // "Customer Giving Less?": what the customer hands over at the door. Empty = the full amount on screen.
+  const [given, setGiven] = useState("");
+  // While the shortfall discount is landing the amount on screen moves on purpose — that must not bounce him back to the choices.
+  const settling = useRef(false);
   // A fast double tap must not open AND confirm the cash in one go.
   const openedAt = useRef(0);
 
@@ -83,7 +87,7 @@ export function CollectPayment({ cars, anchor }: { cars: Booking[]; anchor: Book
   // The due moved while the cash confirm was open (paid online, an add-on):
   // back to the choices with the new amount — never confirm a stale one.
   useEffect(() => {
-    if (mode === "cash" && !cash.isPending && Math.abs(due - quoted) > 0.004) {
+    if (mode === "cash" && !cash.isPending && !settling.current && Math.abs(due - quoted) > 0.004) {
       setMode("choose");
       setChanged(true);
     }
@@ -121,12 +125,21 @@ export function CollectPayment({ cars, anchor }: { cars: Booking[]; anchor: Book
       setDiscountGiven(res.amount);
       setDiscountAmount("");
       setChanged(false);
-      setMode("choose");
+      const fromShortfall = settling.current;
+      if (!fromShortfall) setMode("choose");
       await refreshAll();
       await live.refetch();
       queryClient.invalidateQueries({ queryKey: ["collect-status", anchor.id] });
+      if (fromShortfall) {
+        // Straight back to the cash step with what is due NOW — he collects exactly what the customer is giving.
+        setQuoted(res.amount_due_after);
+        setGiven("");
+        openedAt.current = Date.now();
+        settling.current = false;
+      }
     },
     onError: async (e) => {
+      settling.current = false;
       if (getErrorCode(e) === "STALE_BOOKING") {
         setChanged(true);
         setMode("choose");
@@ -136,6 +149,10 @@ export function CollectPayment({ cars, anchor }: { cars: Booking[]; anchor: Book
       fail(e);
     },
   });
+  // Cash step: what the customer is handing over versus the amount on screen.
+  const givenNum = /^\d+$/.test(given) ? Number(given) : quoted;
+  const shortfall = mode === "cash" && given !== "" && givenNum >= 1 && givenNum < quoted ? Math.round(quoted - givenNum) : 0;
+  const shortfallOk = shortfall >= 1 && !!discountState?.can_give && shortfall <= discountMax;
   const link = useMutation({
     mutationFn: () => captainOnsiteApi.collectLink(anchor.id),
     onMutate: () => setError(""),
@@ -203,6 +220,7 @@ export function CollectPayment({ cars, anchor }: { cars: Booking[]; anchor: Book
                 onClick={() => {
                   openedAt.current = Date.now();
                   setQuoted(due);
+                  setGiven("");
                   setError("");
                   setChanged(false);
                   setMode("cash");
@@ -310,12 +328,53 @@ export function CollectPayment({ cars, anchor }: { cars: Booking[]; anchor: Book
         {mode === "cash" && (
           <div className="mt-3 space-y-2">
             <p className="text-sm font-medium text-[#5F6878]">{t("captain.collect.cashHint")}</p>
+            {discountState?.enabled && (
+              <label className="block" data-testid="captain-giving">
+                <span className="text-sm font-semibold text-[#5F6878]">{t("captain.collect.giving")}</span>
+                <input
+                  inputMode="numeric"
+                  autoComplete="off"
+                  value={given}
+                  placeholder={String(Math.round(quoted))}
+                  onChange={(e) => setGiven(e.target.value.replace(/\D/g, "").slice(0, 6))}
+                  disabled={cash.isPending || discount.isPending}
+                  data-testid="captain-giving-input"
+                  className="mt-1 min-h-[52px] w-full rounded-2xl border border-[#E4E9F1] px-4 text-[18px] font-bold tabular-nums text-[#0E1A33] outline-none focus:border-[#0A66F0]"
+                />
+                {shortfall === 0 && <span className="mt-1 block text-xs font-medium text-[#5F6878]">{t("captain.collect.givingHint").replace("{amount}", rupees(quoted))}</span>}
+              </label>
+            )}
+            {shortfall >= 1 && shortfallOk && (
+              <Btn
+                variant="outline"
+                className="min-h-[56px] w-full text-[16px]"
+                loading={discount.isPending}
+                disabled={cash.isPending}
+                onClick={() => {
+                  if (discount.isPending) return;
+                  discountKey.current =
+                    typeof crypto !== "undefined" && "randomUUID" in crypto ? crypto.randomUUID() : `${Date.now()}-${Math.random().toString(36).slice(2, 12)}`;
+                  settling.current = true;
+                  discount.mutate(shortfall);
+                }}
+                data-testid="captain-shortfall-discount"
+              >
+                <Tag className="h-4 w-4" /> {t("captain.collect.givingLess").replace("{amount}", rupees(shortfall))}
+              </Btn>
+            )}
+            {shortfall >= 1 && !shortfallOk && (
+              <p className="text-sm font-semibold text-[#B91C1C]" role="alert" data-testid="captain-shortfall-refused">
+                {t("captain.collect.askManager")}
+              </p>
+            )}
+            {shortfall >= 1 && shortfallOk && <p className="text-xs font-medium text-[#5F6878]">{t("captain.collect.mustMatch")}</p>}
             <Btn
               variant="success"
               className="min-h-[60px] w-full text-[16px]"
               loading={cash.isPending}
+              disabled={shortfall >= 1}
               onClick={() => {
-                if (cash.isPending || Date.now() - openedAt.current < 600) return;
+                if (cash.isPending || shortfall >= 1 || Date.now() - openedAt.current < 600) return;
                 cash.mutate(quoted);
               }}
               data-testid="captain-collect-cash-confirm"

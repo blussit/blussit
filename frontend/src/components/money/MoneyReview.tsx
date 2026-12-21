@@ -1,4 +1,4 @@
-import { Fragment, useRef, useState } from "react";
+import { Fragment, useEffect, useRef, useState } from "react";
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { AlertTriangle, Wrench } from "lucide-react";
 import { Button, EmptyState, ErrorState, Input, Modal, Select } from "../ui";
@@ -29,7 +29,17 @@ type Dialog =
  * (now → suggested). Nothing is changed until an admin approves it here, one at a time or ticked together (each ticked row is
  * re-read and re-checked on the server first). A booking whose payroll is already paid is only ever a decision.
  */
-export function MoneyReviewPanel() {
+export function MoneyReviewPanel({
+  codes, captainId, compact = false, autoScan = false,
+}: {
+  /** Open the list already narrowed to these checks (e.g. the cash / received ones) — the same list, just filtered. */
+  codes?: string[];
+  captainId?: string;
+  /** No backfill and no scan controls: used inside the Finance / cash dialogs. */
+  compact?: boolean;
+  /** Re-check the last 90 days when it opens, so the list is as fresh as the old live dialogs were. */
+  autoScan?: boolean;
+} = {}) {
   const qc = useQueryClient();
   const toast = useToast();
   const [page, setPage] = useState(1);
@@ -45,8 +55,8 @@ export function MoneyReviewPanel() {
 
   const centers = useQuery({ queryKey: ["wa-campaign-centers"], queryFn: () => adminServiceCenterApi.list({ page_size: 100 }).then((r) => r.data), staleTime: 300_000 });
   const list = useQuery({
-    queryKey: ["money-review", page, status, code, center],
-    queryFn: () => moneyApi.reviewList({ page, status: status || undefined, code: code || undefined, center_id: center || undefined }),
+    queryKey: ["money-review", page, status, code, center, codes?.join(","), captainId],
+    queryFn: () => moneyApi.reviewList({ page, status: status || undefined, code: code || codes?.join(",") || undefined, center_id: center || undefined, captain_id: captainId }),
     placeholderData: keepPreviousData,
   });
 
@@ -116,6 +126,14 @@ export function MoneyReviewPanel() {
     }
   }
 
+  const autoRan = useRef(false);
+  useEffect(() => {
+    if (autoScan && !autoRan.current) {
+      autoRan.current = true;
+      void runScan();
+    }
+  }, [autoScan]); // eslint-disable-line react-hooks/exhaustive-deps
+
   const data = list.data;
   const rows = data?.rows ?? [];
   const fixable = rows.flatMap((r) => r.findings.filter((f) => f.status === "can_fix").map((f) => keyOf(r.booking_id, f.code)));
@@ -131,9 +149,15 @@ export function MoneyReviewPanel() {
 
   return (
     <div className="space-y-4" data-testid="money-review">
-      <MoneyBackfillPanel />
+      {!compact && <MoneyBackfillPanel />}
 
-      <div className="space-y-2 rounded-xl border border-gray-100 p-3">
+      {compact && (scan.running || scan.scanned > 0) && (
+        <p className="text-xs text-[var(--color-text-secondary)]" data-testid="money-review-scan">
+          {scan.running ? "Checking The Last 90 Days…" : `Checked ${scan.scanned.toLocaleString("en-IN")} Bookings Just Now`}
+        </p>
+      )}
+
+      {!compact && <div className="space-y-2 rounded-xl border border-gray-100 p-3">
         <p className="text-sm font-semibold text-black">Review Older Bookings</p>
         <p className="text-xs text-[var(--color-text-secondary)]">Finds the bookings whose money does not add up. It only marks them — nothing is changed until you approve a fix below.</p>
         <div className="flex flex-wrap items-end gap-2">
@@ -158,12 +182,12 @@ export function MoneyReviewPanel() {
             {scan.scanned.toLocaleString("en-IN")} Reviewed · {scan.flagged.toLocaleString("en-IN")} Flagged {scan.note && `· ${scan.note}`}
           </p>
         )}
-      </div>
+      </div>}
 
       <p className="text-xs text-[var(--color-text-secondary)]" data-testid="money-review-as-of">
         As Of Last Scan{data?.as_of ? ` · ${formatDateTime(data.as_of)}` : " · Not Scanned Yet"}. A new problem shows up after the next scan.
       </p>
-      <div className="flex flex-wrap items-end gap-2">
+      <div className={compact ? "grid gap-2 sm:grid-cols-[1fr_1fr_1fr_auto] sm:items-end" : "flex flex-wrap items-end gap-2"}>
         <Select label="Center" value={center} onChange={(e) => { setCenter(e.target.value); setPage(1); }}>
           <option value="">All Centers</option>
           {(centers.data ?? []).map((c) => (
@@ -178,8 +202,8 @@ export function MoneyReviewPanel() {
           <option value="decide">Needs Your Decision</option>
         </Select>
         <Select label="Check" value={code} onChange={(e) => { setCode(e.target.value); setPage(1); }}>
-          <option value="">All Checks</option>
-          {REVIEW_CODES.map((c) => (
+          <option value="">{codes?.length ? "These Checks" : "All Checks"}</option>
+          {REVIEW_CODES.filter((c) => !codes?.length || codes.includes(c.code)).map((c) => (
             <option key={c.code} value={c.code}>
               {c.label}
             </option>
@@ -376,7 +400,7 @@ function LineActions({
         if (a.type === "fix") {
           return (
             <Button key="fix" size="sm" disabled={busy} onClick={() => onApprove(line.code)}>
-              Approve Fix
+              {a.label || "Approve Fix"}
             </Button>
           );
         }
@@ -401,9 +425,9 @@ function LineActions({
           ));
         }
         return (
-          <span key="open" className="text-[11px] text-[var(--color-text-secondary)]">
-            Open It In Admin Bookings To Decide
-          </span>
+          <a key="open" href={`/admin/bookings?highlight=${row.booking_id}`} target="_blank" rel="noopener noreferrer" className="text-[11px] font-semibold text-black underline underline-offset-2">
+            Open Booking
+          </a>
         );
       })}
     </div>

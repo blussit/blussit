@@ -3051,6 +3051,7 @@ class BookingService:
     async def manager_mark_done(
         self, booking_id: str, actor_id: str, actor_role: str, actor_center_id: str | None, send_whatsapp: bool = True,
         *, captain_id: str | None = None, commission_amount_paise: int | None = None,
+        discount_amount: int = 0, discount_reason: str | None = None,
     ) -> dict:
         """The manager did an existing booking himself. Only jobs the captain
         hasn't started qualify (pending / rescheduled / assigned): once a
@@ -3071,6 +3072,20 @@ class BookingService:
             raise BadRequestException(
                 "Another vehicle on this visit is already in progress or awaiting payment — finish or cancel it first."
             )
+        discount_amount = int(discount_amount or 0)
+        if discount_amount > 0:
+            # "Discount, if any", entered with Mark As Done: it goes on the visit BEFORE anything closes, through the one
+            # discount writer (same caps and roles as Give Discount), so each car's closing payment — and the commission
+            # base — are worked out on the discounted bill. The server decides if it is allowed; an over-the-bill amount
+            # is refused here, before any car is closed. Same key = a retry never doubles it.
+            from app.services.booking_adjust_service import BookingAdjustService
+
+            await BookingAdjustService(self.db).add_discount(
+                booking_id, discount_amount, discount_reason, {"id": actor_id, "role": actor_role, "center": actor_center_id},
+                scope="visit", default_reason="Discount given when marking done",
+            )
+            cars = await self._visit_cars(booking)  # the cars as they are now, discount included
+            booking = next((c for c in cars if str(c["_id"]) == booking_id), booking)
         now = now_ist()
         done: list[dict] = []
         # Who washed it and what they earn (§7.13 D17): the named captain, else the one
@@ -6859,6 +6874,7 @@ class BookingService:
 
     async def complete_for_captain(
         self, booking_id: str, reason: str, payment: str | None, actor_id: str, actor_role: str, actor_center_id: str | None,
+        *, discount_amount: int = 0, discount_reason: str | None = None,
     ) -> dict:
         """POST /bookings/{id}/complete-for-captain — the captain finished the
         wash but his app can't (no signal, a broken camera, a dead phone).
@@ -6888,13 +6904,16 @@ class BookingService:
             raise BadRequestException("A job can be completed for the captain only while he is on the way or working on it.")
         _ensure_transition_allowed(from_status, BookingStatus.COMPLETED.value)
         due = bm.amount_due(booking)
+        discount_amount = int(discount_amount or 0)
+        # A discount entered with the completion lowers what is still to collect: say-how-it-was-paid is judged on THAT.
+        due_after_discount = max(0.0, due - discount_amount) if discount_amount > 0 else due
         if payment not in (None, "cash", "online", "captain"):
             raise BadRequestException("Choose how the payment was collected: cash, online or by the captain.")
-        if due > bm.EPSILON and payment is None:
+        if due_after_discount > bm.EPSILON and payment is None:
             raise BadRequestException(
-                f"₹{due:g} is still to be collected on this booking — say how: cash (you took it), online, or by the captain from his app."
+                f"₹{due_after_discount:g} is still to be collected on this booking — say how: cash (you took it), online, or by the captain from his app."
             )
-        if payment in ("cash", "online") and due > bm.EPSILON and booking.get("prepaid_only") and payment == "cash":
+        if payment in ("cash", "online") and due_after_discount > bm.EPSILON and booking.get("prepaid_only") and payment == "cash":
             raise BadRequestException("This booking is prepaid — it cannot be paid in cash.")
         captain_id = booking["captain_id"]
         name = await self._staff_name(actor_id)
@@ -6911,7 +6930,19 @@ class BookingService:
         if booking.get("issue_flag") and not booking.get("issue_resolved"):
             update_data["issue_resolved"] = True  # same as a captain finishing it: nothing left to act on
 
+        deferred: list = []
+
         async def _do_complete(session):
+            deferred.clear()  # the transaction may be retried: queue the after-commit work once
+            if discount_amount > 0:
+                # Before the status moves and before any payment is recorded, in THIS transaction: the received money, the
+                # captain's cash and the commission base are then all worked out on the discounted bill.
+                from app.services.booking_adjust_service import BookingAdjustService
+
+                await BookingAdjustService(self.db).add_discount(
+                    booking_id, discount_amount, discount_reason, {"id": actor_id, "role": actor_role, "center": actor_center_id},
+                    scope="booking", in_session=session, defer_post=deferred, default_reason="Discount given when completing for the captain",
+                )
             done = await self.repo.update_if(booking_id, {"status": from_status, "captain_id": captain_id}, update_data, session=session)
             if done is None:
                 return None
@@ -6932,12 +6963,15 @@ class BookingService:
         if outcome is None:
             raise BadRequestException("This booking just changed — refresh and try again.")
         updated, taken = outcome
+        for after in deferred:
+            await after()
         if taken:
             await self._post_commit("complete-for-captain payment", updated, self.money.after_payment(taken))
         await self._record_history(booking_id, BookingStatus.COMPLETED, actor_id, f"Completed for the captain by {name} — {reason}")
         await AuditService(self.db).log_action(
             actor_id, actor_role, "MANAGER_COMPLETE_FOR_CAPTAIN", "bookings", booking_id,
-            {"reason": reason, "payment": payment, "from_status": from_status, "amount_due_before": due},
+            {"reason": reason, "payment": payment, "from_status": from_status, "amount_due_before": due,
+             **({"discount_amount": discount_amount} if discount_amount else {})},
             service_center_id=booking["service_center_id"],
         )
         await self._tell_captain(

@@ -94,6 +94,14 @@ def suggest(booking: dict, finding: dict) -> dict:
     elif status == "needs_decision":
         if code == "D3":
             text = f"The customer paid {c} against a bill of {s} — refund the extra, or leave it as it is."
+        elif code == "D1" and finding.get("handed_in"):
+            text = (f"The customer paid {s} but {c} was recorded, and the captain already handed it in — the extra was a discount nobody received. "
+                    f"Correct the cash, the captain's hand-in and its receipt to {s}; the captain's wallet balance does not change. Or leave it as it is.")
+        elif code == "D1" and finding.get("online"):
+            text = f"Online money recorded ({c}) is above what the booking received ({s}) and no gateway payment exists for it — lower the online amount to {s}, or leave it as it is."
+        elif code == "D1" and finding.get("wallet_left"):
+            text = (f"The customer still has {_inr(finding['wallet_left'])} in their wallet for this booking — take it back from their wallet "
+                    f"(Customers → Wallet → Adjust), then fix the cash; or leave it as it is.")
         elif code == "D1":
             text = f"Online money recorded ({c}) is above what the booking received ({s}) — the customer may be owed a refund; decide."
         elif code == "D4":
@@ -107,13 +115,16 @@ def suggest(booking: dict, finding: dict) -> dict:
     actions: list[dict] = []
     if status == "can_fix":
         actions.append({"type": "fix", "label": "Approve Fix", "code": code})
+    if status == "needs_decision" and fixer and finding.get("fix_label"):
+        # a decision that still has ONE safe fix on offer (e.g. lower an online amount nobody paid): the admin picks Fix or Leave.
+        actions.append({"type": "fix", "label": finding["fix_label"], "code": code})
     if status == "needs_decision" and p["can_leave"]:
         actions.append({"type": "leave", "label": "Leave As It Is", "code": code})
     if status == "needs_decision":
         actions.append({"type": "open", "label": "Open Booking", "code": code})
     return {
         "code": code, "name": NAMES.get(code, code), "status": status, "suggestion": text, "current": _num(cur), "suggested": _num(sug),
-        "fix_label": FIX_LABELS.get(code), "actions": actions,
+        "fix_label": finding.get("fix_label") or FIX_LABELS.get(code), "actions": actions,
     }
 
 
@@ -267,16 +278,21 @@ class MoneyReviewService:
 
     # ------------------------------------------------------------------ the list the admin reviews
 
-    async def listing(self, *, page: int = 1, page_size: int = PAGE_SIZE, status: str | None = None, code: str | None = None, center_id: str | None = None) -> dict:
+    async def listing(self, *, page: int = 1, page_size: int = PAGE_SIZE, status: str | None = None, code: str | None = None, center_id: str | None = None,
+                      captain_id: str | None = None) -> dict:
         """The marked bookings, newest first, each with its LIVE review lines (re-run now, so what the admin sees is what a click
         would act on). A row that turned out clean is un-marked and left out."""
         page = max(1, int(page))
         page_size = max(1, min(int(page_size), PAGE_SIZE))
         flt: dict = {"is_deleted": {"$ne": True}, "money_review.status": {"$in": [status] if status in (STATUS_FIX, STATUS_DECIDE) else [STATUS_FIX, STATUS_DECIDE]}}
         if code:
-            flt["money_review.codes"] = code
+            # one check ("D1") or several ("D1,D3,D4") — the cash / received dialogs open this same list pre-filtered
+            wanted = [c for c in code.split(",") if c]
+            flt["money_review.codes"] = wanted[0] if len(wanted) == 1 else {"$in": wanted}
         if center_id:
             flt["service_center_id"] = center_id
+        if captain_id:
+            flt["captain_id"] = captain_id
         total = await self.db.bookings.count_documents(flt)
         rows = await self.db.bookings.find(flt).sort([("scheduled_date", -1), ("_id", -1)]).skip((page - 1) * page_size).limit(page_size).to_list(length=page_size)
         analysed = await self.analyse(rows)

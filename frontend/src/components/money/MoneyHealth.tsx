@@ -16,15 +16,15 @@ const rupees = (n: number) => `₹${(Number(n) || 0).toLocaleString("en-IN", { m
  * decision (per service center), plus the read-only wallet and coupon-counter checks. Reads only; the server caches it for
  * 60 seconds. Sits next to Check Cash Mismatches.
  */
-export function MoneyHealthButton() {
+export function MoneyHealthButton({ label = "Money Health", initialTab = "health" }: { label?: string; initialTab?: "health" | "review" } = {}) {
   const [open, setOpen] = useState(false);
-  const [tab, setTab] = useState<"health" | "review">("health");
+  const [tab, setTab] = useState<"health" | "review">(initialTab);
   const { user } = useAuth();
   const isAdmin = user?.role === "admin"; // Needs Review (backfill + approve-each-fix) is admin only
   return (
     <>
       <button type="button" className="mt-2 inline-flex items-center gap-1.5 text-xs font-semibold text-black underline underline-offset-2" onClick={() => setOpen(true)}>
-        <HeartPulse className="h-3.5 w-3.5" /> Money Health
+        <HeartPulse className="h-3.5 w-3.5" /> {label}
       </button>
       <Modal open={open} onClose={() => setOpen(false)} title="Money Health" maxWidth={tab === "review" && isAdmin ? "max-w-6xl" : "max-w-2xl"}>
         {open && (

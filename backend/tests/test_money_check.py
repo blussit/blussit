@@ -469,3 +469,303 @@ async def test_the_real_payroll_module_adds_one_dated_entry_and_clears_the_diffe
         assert again is None or not again["needs_decision"]
         await c.post(f"{PAYROLL}/{bid}/payroll/add-entry", json={"captain_id": cap, "reason": "Discount after payment"}, headers=admin["h"])
         assert await db.payroll_ledger.count_documents({"booking_id": bid}) == 2
+
+
+# ------------------------------------------------------------------ production findings 12-21 (BK0052 / BK0028 and the X7 noise)
+
+
+async def test_a_gateway_paid_legacy_booking_with_no_online_amount_is_a_one_click_fix(db):
+    """BK0052 shape: paid through a payment link before the cash/online split existed — `amount_paid` is set, `paid_online` never was, so
+    Finance's 'Money Received' misses the money. The paid gateway order proves it: record it online, no decision needed."""
+    s = await fb.rig(db)
+    admin = await h.admin(db)
+    bid, bill = await _cash_job(db, s)
+    await db.bookings.update_one({"_id": ObjectId(bid)}, {
+        "$set": {"payment_method": "online", "amount_paid": bill, "payment_status": "paid", "amount_due": 0},
+        "$unset": {"paid_cash": "", "paid_online": "", "captain_cash_collected": "", "captain_cash_returned": ""},
+    })
+    await db.payment_orders.insert_one({"purpose": "booking", "kind": "link", "status": "paid", "booking_id": bid, "amount_paise": int(round(bill * 100)),
+                                        "created_at": datetime.now(timezone.utc), "test_tag": bid})
+    try:
+        async with h.client() as c:
+            data = (await _check(c, admin["h"], bid)).json()["data"]
+            x5 = [f for f in data["findings"] if f["code"] == "X5"]
+            assert x5 and x5[0]["severity"] == "fix" and not x5[0]["needs_decision"] and x5[0]["fix"]["label"] == "Record Online Payment"
+            out = await _fix(c, admin["h"], bid, "X5")
+        assert out["status"] == "fixed"
+        d = await fb.doc(db, bid)
+        assert d["paid_online"] == pytest.approx(bill) and d["amount_paid"] == pytest.approx(bill)
+        assert bm.received_by_method(d) == (0.0, pytest.approx(bill))
+        assert await db.customer_wallet_ledger.count_documents({"booking_id": bid}) == 0  # never a wallet movement
+        async with h.client() as c:
+            assert "X5" not in _codes((await _check(c, admin["h"], bid)).json()["data"])
+    finally:
+        await db.payment_orders.delete_many({"test_tag": bid})
+
+
+async def test_a_gateway_order_that_does_not_match_the_booking_stays_a_decision(db):
+    s = await fb.rig(db)
+    admin = await h.admin(db)
+    bid, bill = await _cash_job(db, s)
+    await db.bookings.update_one({"_id": ObjectId(bid)}, {"$set": {"payment_method": "online", "amount_paid": bill, "paid_cash": 0.0, "paid_online": 0.0}})
+    await db.payment_orders.insert_one({"purpose": "booking", "status": "paid", "booking_id": bid, "amount_paise": int(round((bill + 100) * 100)),
+                                        "created_at": datetime.now(timezone.utc), "test_tag": bid})
+    try:
+        async with h.client() as c:
+            x5 = [f for f in (await _check(c, admin["h"], bid)).json()["data"]["findings"] if f["code"] == "X5"]
+        assert x5 and x5[0]["needs_decision"]
+    finally:
+        await db.payment_orders.delete_many({"test_tag": bid})
+
+
+async def test_normal_payments_after_the_last_history_row_do_not_flag_the_row(db):
+    """X7 used to compare payment fields, so almost every completed booking read 'Check Money'. It is background information now."""
+    s = await fb.rig(db)
+    admin = await h.admin(db)
+    bid, bill = await _cash_job(db, s)
+    stale_snapshot = {"total": bill, "amount_paid": 0.0, "amount_due": bill, "payment_status": "pending", "manager_discount": 0.0, "tip_amount": 0.0}
+    from app.services import money_invariants as inv
+    b = await fb.doc(db, bid)
+    assert inv.check_x7(b, {"last_adjustment": {"after": stale_snapshot}}) == []  # payment fields are not compared
+    assert mcs.chip_of([{"code": "X7", "severity": "info", "needs_decision": False}]) == "clean"
+
+
+# ------------------------------------------------------------------ 12-21 production: wallet text that follows the wallet, and the online amount nobody paid
+
+
+async def _cash_above_bill(db, s, extra: float, *, online: bool):
+    """A completed job whose by-method money is `extra` above what the booking received (the BK0230 / BK0231 shapes)."""
+    bid, bill = await _cash_job(db, s)
+    set_ = {"amount_paid": bill, "amount_due": 0, "payment_status": "paid", "captain_cash_collected": 0.0, "captain_cash_returned": 0.0}
+    if online:
+        set_.update(payment_method="online", paid_cash=0.0, paid_online=bill + extra)
+    else:
+        set_.update(paid_cash=bill + extra, paid_online=0.0, captain_cash_collected=bill + extra)
+    await db.bookings.update_one({"_id": ObjectId(bid)}, {"$set": set_})
+    return bid, bill
+
+
+async def _wallet(db, booking, *, credit: float, balance: float):
+    """A price-cut credit posted against the booking, and the customer's CURRENT balance (an admin may have taken it back)."""
+    bid = str(booking["_id"])
+    cid = str(booking["customer_id"])
+    await db.customer_wallet_ledger.insert_one({"customer_id": cid, "booking_id": bid, "kind": "price_reduced", "amount": credit, "key": f"price:{bid}:1", "created_at": datetime.now(timezone.utc)})
+    await db.customer_wallets.update_one({"customer_id": cid}, {"$set": {"customer_id": cid, "balance": balance}}, upsert=True)
+    return cid
+
+
+async def _unwallet(db, booking):
+    cid = str(booking["customer_id"])
+    await db.customer_wallet_ledger.delete_many({"customer_id": cid})
+    await db.customer_wallets.delete_many({"customer_id": cid})
+
+
+async def test_the_wallet_text_follows_the_wallet_not_the_old_credit_row(db):
+    """+₹9 was credited for BK0230, then the admin took it back with an unlinked adjustment (balance 0): no 'already credited'."""
+    from app.services.captain_cash_reconcile_service import CaptainCashReconcileService
+
+    s = await fb.rig(db)
+    bid, bill = await _cash_above_bill(db, s, 9.0, online=False)
+    doc = await fb.doc(db, bid)
+    try:
+        await _wallet(db, doc, credit=9.0, balance=0.0)
+        kind, row = await CaptainCashReconcileService(db)._classify_received(doc)
+        assert kind == "fixable" and row["difference"] == 9.0
+        async with h.client() as c:
+            admin = await h.admin(db)
+            data = (await _check(c, admin["h"], bid)).json()["data"]
+        d1 = [f for f in data["findings"] if f["code"] == "D1"]
+        assert d1 and "wallet" not in d1[0]["message"].lower() and d1[0]["fix"]  # a plain one-click fix
+        await db.customer_wallets.update_one({"customer_id": str(doc["customer_id"])}, {"$set": {"balance": 9.0}})
+        kind, row = await CaptainCashReconcileService(db)._classify_received(doc)
+        assert kind == "decide" and "Still Has ₹9 In Their Wallet" in row["reason_text"] and "Decide By Hand" not in row["reason_text"]
+        async with h.client() as c:
+            data = (await _check(c, admin["h"], bid)).json()["data"]
+        d1 = [f for f in data["findings"] if f["code"] == "D1"]
+        assert d1 and "Still Has ₹9 In Their Wallet" in d1[0]["message"] and d1[0]["needs_decision"] and not d1[0]["fix"]
+    finally:
+        await _unwallet(db, doc)
+
+
+async def test_an_online_amount_with_no_gateway_payment_is_lowered_when_the_admin_approves(db):
+    """BK0231: ₹1,017 typed as received online, bill ₹950, no paid gateway order, wallet credit already taken back."""
+    from app.services.money_review_service import MoneyReviewService
+
+    s = await fb.rig(db)
+    admin = await h.admin(db)
+    bid, bill = await _cash_above_bill(db, s, 67.0, online=True)
+    doc = await fb.doc(db, bid)
+    try:
+        await _wallet(db, doc, credit=67.0, balance=0.0)
+        async with h.client() as c:
+            data = (await _check(c, admin["h"], bid)).json()["data"]
+            d1 = [f for f in data["findings"] if f["code"] == "D1"][0]
+            assert d1["fix"]["label"] == "Lower Online Amount" and d1["needs_decision"] and d1["can_leave"] and "No Gateway Payment" in d1["message"]
+            lines = (await MoneyReviewService(db).analyse([doc]))[bid]
+            line = next(i for i in lines if i["code"] == "D1")
+            assert line["status"] == "needs_decision" and [a["type"] for a in line["actions"]] == ["fix", "leave", "open"] and line["actions"][0]["label"] == "Lower Online Amount"
+            out = await _fix(c, admin["h"], bid, "D1")
+        assert out["status"] == "fixed" and out["now"] == pytest.approx(bill)
+        d = await fb.doc(db, bid)
+        assert d["paid_online"] == pytest.approx(bill) and d["paid_cash"] == 0 and d["amount_paid"] == pytest.approx(bill) and d["total_amount"] == doc["total_amount"]
+        assert await db.customer_wallet_ledger.count_documents({"booking_id": bid, "amount": {"$lt": 0}}) == 0  # no wallet movement made by the fix
+        assert await db.booking_adjustments.count_documents({"booking_id": bid, "kind": "legacy_correction", "code": "D1"}) == 1
+        async with h.client() as c:
+            assert "D1" not in _codes((await _check(c, admin["h"], bid)).json()["data"])
+    finally:
+        await _unwallet(db, doc)
+
+
+async def test_a_paid_gateway_order_stops_the_online_lowering_even_at_the_click(db):
+    from app.core.exceptions import BadRequestException
+    from app.services.captain_cash_reconcile_service import correct_received
+
+    s = await fb.rig(db)
+    admin = await h.admin(db)
+    bid, bill = await _cash_above_bill(db, s, 67.0, online=True)
+    doc = await fb.doc(db, bid)
+    try:
+        async with h.client() as c:
+            assert (await _check(c, admin["h"], bid)).json()["data"]["findings"][0]["fix"]  # offered while no order exists
+        await db.payment_orders.insert_one({"purpose": "booking", "status": "paid", "booking_id": bid, "amount_paise": int((bill + 67) * 100), "created_at": datetime.now(timezone.utc), "test_tag": bid})
+        # the booking the screen read is now stale: the transaction re-checks and refuses
+        with pytest.raises(BadRequestException):
+            await correct_received(db, doc, 67.0, actor={"id": admin["id"], "role": "admin"}, via="legacy_correction", allow_online=True)
+        assert (await fb.doc(db, bid))["paid_online"] == pytest.approx(bill + 67)
+        async with h.client() as c:
+            d1 = [f for f in (await _check(c, admin["h"], bid)).json()["data"]["findings"] if f["code"] == "D1"]
+        assert d1 and not d1[0]["fix"] and d1[0]["needs_decision"]  # real online money: a refund to decide, no lowering
+        assert (await correct_received(db, doc, 67.0, actor=None, via="x", allow_online=False))["ok"] is False  # cash alone can't cover it
+    finally:
+        await db.payment_orders.delete_many({"test_tag": bid})
+
+
+# ------------------------------------------------------------------ 12-21 production numbers: BK0221, BK0231, BK0230 (wallets already ₹0)
+
+
+async def _wallet_gone(db, doc, credit: float):
+    """The customer once got `credit` linked to the booking; the admin took it back with an unlinked adjustment — balance ₹0."""
+    cid = str(doc["customer_id"])
+    bid = str(doc["_id"])
+    await db.customer_wallet_ledger.insert_many([
+        {"customer_id": cid, "booking_id": bid, "kind": "adjustment", "amount": credit, "key": f"price:{bid}:1", "created_at": datetime.now(timezone.utc)},
+        {"customer_id": cid, "booking_id": None, "kind": "adjustment", "amount": -credit, "key": f"takeback:{bid}", "created_at": datetime.now(timezone.utc)},
+    ])
+    await db.customer_wallets.update_one({"customer_id": cid}, {"$set": {"customer_id": cid, "balance": 0.0}}, upsert=True)
+
+
+async def test_bk0221_the_tip_is_inside_the_950_and_the_cash_fix_is_plain(db):
+    """Manager-done job: total ₹950 INCLUDES the ₹51 cash tip (949 − 50 + 51), amount_paid ₹950, paid_cash still the old ₹1,000."""
+    s = await fb.rig(db)
+    admin = await h.admin(db)
+    bid, _bill = await _cash_job(db, s)
+    await db.bookings.update_one({"_id": ObjectId(bid)}, {"$set": {
+        "completed_by_role": "manager", "total_amount": 950.0, "amount_paid": 950.0, "amount_due": 0.0, "payment_status": "paid", "payment_method": "cash",
+        "paid_cash": 1000.0, "paid_online": 0.0, "tip_amount": 51.0, "tip_method": "cash", "manager_discount": 50.0, "discount_amount": 50.0,
+        "captain_cash_collected": 0.0, "captain_cash_returned": 0.0,
+    }})
+    doc = await fb.doc(db, bid)
+    try:
+        await _wallet_gone(db, doc, 50.0)
+        async with h.client() as c:
+            data = (await _check(c, admin["h"], bid)).json()["data"]
+            d1 = [f for f in data["findings"] if f["code"] == "D1"]
+            assert len(d1) == 1 and d1[0]["fix"]["label"] == "Fix Received Money" and not d1[0]["needs_decision"] and "wallet" not in d1[0]["message"].lower()
+            out = await _fix(c, admin["h"], bid, "D1")
+        assert out["status"] == "fixed" and out["now"] == pytest.approx(950.0)
+        d = await fb.doc(db, bid)
+        assert d["paid_cash"] == 950.0 and d["amount_paid"] == 950.0 and d["total_amount"] == 950.0 and d["tip_amount"] == 51.0  # the tip is not added on top
+        assert not [f for f in mcs.inv.check_booking(d) if f["code"] in ("D1", "D9")]
+    finally:
+        await _unwallet(db, doc)
+
+
+async def test_bk0231_the_typed_online_amount_is_lowered_and_payments_history_is_untouched(db):
+    s = await fb.rig(db)
+    admin = await h.admin(db)
+    bid, _bill = await _cash_job(db, s)
+    history = [
+        {"key": "complete_for_captain:x", "amount": 967.0, "method": "online", "at": datetime.now(timezone.utc), "by": admin["id"], "role": "admin"},
+        {"key": "addon-paid:x:950.0", "amount": 50.0, "method": "online", "at": datetime.now(timezone.utc), "by": admin["id"], "role": "admin"},
+    ]
+    await db.bookings.update_one({"_id": ObjectId(bid)}, {"$set": {
+        "total_amount": 950.0, "amount_paid": 950.0, "amount_due": 0.0, "payment_status": "paid", "payment_method": "online", "paid_cash": 0.0, "paid_online": 1017.0,
+        "manager_discount": 67.0, "discount_amount": 67.0, "captain_cash_collected": 0.0, "captain_cash_returned": 0.0, "payments": history,
+    }})
+    doc = await fb.doc(db, bid)
+    try:
+        await _wallet_gone(db, doc, 67.0)
+        async with h.client() as c:
+            d1 = [f for f in (await _check(c, admin["h"], bid)).json()["data"]["findings"] if f["code"] == "D1"][0]
+            assert d1["fix"]["label"] == "Lower Online Amount" and d1["needs_decision"] and d1["can_leave"] and "wallet" not in d1["message"].lower()
+            out = await _fix(c, admin["h"], bid, "D1")
+        assert out["status"] == "fixed" and out["now"] == pytest.approx(950.0)
+        d = await fb.doc(db, bid)
+        assert d["paid_online"] == 950.0 and d["paid_cash"] == 0.0 and d["amount_paid"] == 950.0 and d["total_amount"] == 950.0
+        assert [(p["key"], p["amount"]) for p in d["payments"]] == [(p["key"], p["amount"]) for p in history]  # the payments history is never edited
+    finally:
+        await _unwallet(db, doc)
+
+
+async def test_bk0230_correct_cash_to_1800_the_discount_was_never_received(db):
+    """Paid/Total ₹1,800 is the truth. The captain recorded ₹1,809, the manager recorded a receipt of ₹1,809 — and the ₹9 discount came a
+    minute later. Nobody ever received that ₹9, so 'Correct Cash To ₹1,800' lowers paid cash, the captain's collection, his hand-in and
+    the receipt together; the captain's wallet balance does not change (nobody is owed ₹9, nobody is credited)."""
+    from types import SimpleNamespace
+
+    from app.services.payroll_service import PayrollService
+
+    s = await fb.rig(db)
+    admin = await h.admin(db)
+    bid, bill = await _cash_job(db, s)
+    actor = SimpleNamespace(id=admin["id"], role="admin", service_center_id=None)
+    await PayrollService(db).receive_cash(s["cap"]["id"], int(round(bill * 100)), bid, "handed over", f"bk0230-{bid}", actor)
+    await db.bookings.update_one({"_id": ObjectId(bid)}, {"$set": {  # the ₹9 discount, added after the hand-in by the old code
+        "total_amount": bill - 9, "amount_paid": bill - 9, "amount_due": 0.0, "manager_discount": 9.0, "discount_amount": 9.0,
+    }})
+    doc = await fb.doc(db, bid)
+    assert doc["paid_cash"] == bill and doc["captain_cash_collected"] == bill and doc["captain_cash_returned"] == bill
+    wallet0 = float((await db.captain_wallets.find_one({"captain_id": s["cap"]["id"]}))["balance"])
+    ledger0 = await db.customer_wallet_ledger.count_documents({"customer_id": str(doc["customer_id"])})
+    payroll0 = await db.payroll_ledger.count_documents({"booking_id": bid})
+    async with h.client() as c:
+        d1 = [f for f in (await _check(c, admin["h"], bid)).json()["data"]["findings"] if f["code"] == "D1"][0]
+        assert d1["fix"]["label"] == f"Correct Cash To {mcs.inv._inr(bill - 9)}" and d1["needs_decision"] and d1["can_leave"]
+        assert "Is More Than The Customer Paid" in d1["message"] and "owed" not in d1["message"].lower()
+        out = await _fix(c, admin["h"], bid, "D1")
+    assert out["status"] == "fixed" and out["now"] == pytest.approx(bill - 9)
+    d = await fb.doc(db, bid)
+    assert d["paid_cash"] == d["captain_cash_collected"] == d["captain_cash_returned"] == pytest.approx(bill - 9)
+    assert d["amount_paid"] == pytest.approx(bill - 9) and d["total_amount"] == pytest.approx(bill - 9)
+    rc = await db.captain_cash_receipts.find_one({"allocations.booking_id": bid})
+    assert rc["amount_paise"] == round((bill - 9) * 100) and rc["allocations"][0]["amount_paise"] == round((bill - 9) * 100) and rc["status"] == "active"
+    assert len(rc["corrections"]) == 1 and rc["corrections"][0]["reduce_paise"] == 900  # the receipt stays, with its correction note
+    wallet1 = float((await db.captain_wallets.find_one({"captain_id": s["cap"]["id"]}))["balance"])
+    assert round(wallet1 - wallet0, 2) == 0.0  # nobody is credited, nobody is debited
+    assert await db.customer_wallet_ledger.count_documents({"customer_id": str(doc["customer_id"])}) == ledger0  # never the customer wallet
+    assert await db.payroll_ledger.count_documents({"booking_id": bid}) == payroll0  # never payroll
+    assert not [f for f in mcs.inv.check_booking(d) if f["code"] in ("D1", "D4")]
+    assert await db.booking_adjustments.count_documents({"booking_id": bid, "kind": "legacy_correction", "code": "D1"}) == 1
+    async with h.client() as c:
+        again = await c.post(f"{PAYROLL}/{bid}/fix", json={"code": "D1"}, headers=admin["h"])
+    assert again.json()["data"]["status"] == "already_correct"  # a second click changes nothing
+    assert float((await db.captain_wallets.find_one({"captain_id": s["cap"]["id"]}))["balance"]) == wallet1
+
+
+async def test_the_handed_in_correction_refuses_when_the_receipt_is_void(db):
+    from types import SimpleNamespace
+
+    from app.services.payroll_service import PayrollService
+
+    s = await fb.rig(db)
+    admin = await h.admin(db)
+    bid, bill = await _cash_job(db, s)
+    actor = SimpleNamespace(id=admin["id"], role="admin", service_center_id=None)
+    rec = await PayrollService(db).receive_cash(s["cap"]["id"], int(round(bill * 100)), bid, "handed over", f"void-{bid}", actor)
+    await db.bookings.update_one({"_id": ObjectId(bid)}, {"$set": {"total_amount": bill - 9, "amount_paid": bill - 9, "amount_due": 0.0, "manager_discount": 9.0, "discount_amount": 9.0}})
+    await db.captain_cash_receipts.update_one({"_id": ObjectId(rec["id"])}, {"$set": {"kind": "payment", "invoice_id": "inv-1"}})  # set against a payment
+    async with h.client() as c:
+        r = await c.post(f"{PAYROLL}/{bid}/fix", json={"code": "D1"}, headers=admin["h"])
+    assert r.json()["data"]["status"] == "refused" and "Receipt" in r.json()["data"]["message"]
+    d = await fb.doc(db, bid)
+    assert d["paid_cash"] == bill and d["captain_cash_returned"] == bill  # nothing moved

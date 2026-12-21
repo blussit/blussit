@@ -11,7 +11,40 @@ export const PERIODS = [
   { key: "30d", label: "Last 30 Days" },
   { key: "this_month", label: "This Month" },
   { key: "last_month", label: "Last Month" },
+  { key: "this_year", label: "This Year" },
 ] as const;
+
+/** The same period as the Finance page's from/to days (IST). Analytics names a period; Finance sends two days — the Earned →
+ *  Received bridge on both pages must read the identical window, so every named period maps to ONE pair of days here. */
+export function periodDays(key: string, today: string, custom?: { start: string; end: string }): { from: string; to: string } {
+  const shift = (iso: string, days: number) => {
+    const d = new Date(`${iso}T12:00:00Z`);
+    d.setUTCDate(d.getUTCDate() + days);
+    return d.toISOString().slice(0, 10);
+  };
+  const [y, m] = today.split("-").map(Number);
+  const pad = (n: number) => String(n).padStart(2, "0");
+  switch (key) {
+    case "yesterday":
+      return { from: shift(today, -1), to: shift(today, -1) };
+    case "7d":
+      return { from: shift(today, -6), to: today };
+    case "30d":
+      return { from: shift(today, -29), to: today };
+    case "this_month":
+      return { from: `${y}-${pad(m)}-01`, to: today };
+    case "last_month": {
+      const last = shift(`${y}-${pad(m)}-01`, -1);
+      return { from: `${last.slice(0, 8)}01`, to: last };
+    }
+    case "this_year":
+      return { from: `${y}-01-01`, to: today };
+    case "custom":
+      return custom && custom.start && custom.end ? { from: custom.start, to: custom.end } : { from: shift(today, -29), to: today };
+    default:
+      return { from: today, to: today };
+  }
+}
 
 export type RevenueScope = "combined" | "bookings" | "plans";
 

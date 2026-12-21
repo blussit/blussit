@@ -5,7 +5,7 @@ The two are different measures by design (billed value completed in the period v
 they are not always equal — but every rupee of the difference must sit on a named line, and the Earned side must be the
 very number Analytics shows. These tests pin both."""
 import random
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 
 import pytest
 from bson import ObjectId
@@ -214,9 +214,13 @@ async def _discount_after_payment(db, center, number, **kw):
     discount path uses. Returns (booking_id, wallet ledger rows for it)."""
     from app.services.money_service import MoneyService
 
+    gateway = kw.pop("gateway", False)
     doc = _b(center, number, total=1809, **kw)
     doc["total_amount"] = 1809.0
     inserted = await db.bookings.insert_one(doc)
+    if gateway:  # online money that really came through Razorpay (a paid order names the booking)
+        await db.payment_orders.insert_one({"purpose": "booking", "kind": "link", "status": "paid", "booking_id": str(inserted.inserted_id),
+                                            "amount_paise": 180900, "created_at": datetime.now(timezone.utc), "test_tag": str(inserted.inserted_id)})
     before = await db.bookings.find_one({"_id": inserted.inserted_id})
     after = {**before, "total_amount": 1800.0}
     res = await MoneyService(db).settle_after_discount(before, after, discount_drop=9.0, actor={"id": "admin1", "role": "admin"}, reason="on the spot")
@@ -225,7 +229,7 @@ async def _discount_after_payment(db, center, number, **kw):
     return str(before["_id"]), wallet
 
 
-@pytest.mark.parametrize("case", ["captain_holds_cash", "cash_handed_in", "manager_done", "paid_online"])
+@pytest.mark.parametrize("case", ["captain_holds_cash", "cash_handed_in", "manager_done", "paid_online", "staff_typed_online"])
 async def test_a_discount_after_payment_never_leaves_phantom_received_money(db, clean, cleanup, case):
     center = await make_service_center(db)
     cleanup.append(("service_centers", {"_id": ObjectId(center)}))
@@ -238,7 +242,9 @@ async def test_a_discount_after_payment_never_leaves_phantom_received_money(db, 
         kw = {"cash": 1809, "captain_id": captain, "captain_cash_collected": 1809, "captain_cash_returned": 1809}
     elif case == "manager_done":
         kw = {"cash": 1809, "completed_by_role": "manager", "completed_by_actor_role": "manager"}
-    else:
+    elif case == "paid_online":
+        kw = {"online": 1809, "captain_id": captain, "payment_method": "online", "gateway": True}
+    else:  # staff_typed_online: no paid gateway order — the figure was only typed by staff, nobody really received it
         kw = {"online": 1809, "captain_id": captain, "payment_method": "online"}
     booking_id, wallet_rows = await _discount_after_payment(db, center, case, **kw)
     b = await db.bookings.find_one({"_id": ObjectId(booking_id)})
@@ -292,16 +298,29 @@ async def test_repair_lists_and_fixes_received_above_the_bill_and_the_ledger_goe
 
 async def test_repair_leaves_wallet_online_and_refund_cases_for_a_decision(db, clean, cleanup):
     center, bid, svc = await _repair_rig(db, cleanup)
-    # (a) the customer already has wallet money for it
-    await db.customer_wallet_ledger.insert_one({"booking_id": bid, "key": f"price:{bid}:1", "amount": 9.0, "customer_id": "c"})
+    # (a) the customer still has wallet money for it (the credit is only "already credited" while it is really in the wallet)
+    cid = str((await db.bookings.find_one({"_id": ObjectId(bid)})).get("customer_id") or "c")
+    await db.bookings.update_one({"_id": ObjectId(bid)}, {"$set": {"customer_id": cid}})
+    await db.customer_wallet_ledger.insert_one({"booking_id": bid, "key": f"price:{bid}:1", "amount": 9.0, "customer_id": cid})
+    await db.customer_wallets.update_one({"customer_id": cid}, {"$set": {"customer_id": cid, "balance": 9.0}}, upsert=True)
+    cleanup.append(("customer_wallets", {"customer_id": cid}))
     preview = await svc.preview(center_id=center, days=20000)
     assert not preview["fixable"] and preview["needs_decision"][0]["reason"] == "wallet_credited"
+    assert "Still Has ₹9 In Their Wallet" in preview["needs_decision"][0]["reason_text"]
+    # …and once the admin took it back (balance 0) the same booking is a plain fix again
+    await db.customer_wallets.update_one({"customer_id": cid}, {"$set": {"balance": 0.0}})
+    assert [r["booking_id"] for r in (await svc.preview(center_id=center, days=20000))["fixable"]] == [bid]
     await db.customer_wallet_ledger.delete_many({"booking_id": bid})
     # (b) a refund is already marked due
     await db.bookings.update_one({"_id": ObjectId(bid)}, {"$set": {"refund_due_amount": 9.0}})
     assert (await svc.preview(center_id=center, days=20000))["needs_decision"][0]["reason"] == "refund_due"
     await db.bookings.update_one({"_id": ObjectId(bid)}, {"$unset": {"refund_due_amount": ""}, "$set": {"paid_cash": 0.0, "paid_online": 1809.0}})
-    # (c) the extra is online money
-    assert (await svc.preview(center_id=center, days=20000))["needs_decision"][0]["reason"] == "online_surplus"
+    # (c) the extra is online money: typed by staff (no gateway payment) → lower it in Needs Review; a paid gateway order → a refund to decide
+    assert (await svc.preview(center_id=center, days=20000))["needs_decision"][0]["reason"] == "online_typed"
+    await db.payment_orders.insert_one({"purpose": "booking", "status": "paid", "booking_id": bid, "amount_paise": 180900, "test_tag": bid})
+    try:
+        assert (await svc.preview(center_id=center, days=20000))["needs_decision"][0]["reason"] == "online_surplus"
+    finally:
+        await db.payment_orders.delete_many({"test_tag": bid})
     res = await svc.apply([bid], {"id": "admin1", "role": "admin"})
     assert not res["fixed"] and res["needs_decision"] and (await db.bookings.find_one({"_id": ObjectId(bid)}))["paid_online"] == 1809.0

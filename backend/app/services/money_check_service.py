@@ -50,7 +50,7 @@ PAYROLL_CODES = frozenset({"D10", "X2"})
 _BOOKING_IS_EXPECTED = frozenset({"X1", "X2", "X3", "X4", "X6", "X9"})
 FIX_LABELS = {
     "D1": "Fix Received Money", "D2": "Fix Amount Due", "D4": "Fix Captain Cash", "D9": "Fix Tip Bucket",
-    "D11": "Fix Captain Wallet", "X1": "Fix Captain Wallet",
+    "D11": "Fix Captain Wallet", "X1": "Fix Captain Wallet", "X5": "Record Online Payment",
 }
 _CHIP_ORDER = ("clean", "check", "fix", "decide")
 MAX_PAGE = 50
@@ -103,6 +103,8 @@ def is_acked(booking: dict, finding: dict) -> bool:
 
 
 def chip_of(findings: list[dict]) -> str:
+    # X7 (changed since its last history row) is background information shown in the drawer, never a reason to flag a row.
+    findings = [f for f in findings if f.get("code") != "X7"]
     if any(f["severity"] == inv.DECIDE or f.get("needs_decision") for f in findings):
         return "decide"
     if any(f["severity"] == inv.FIX for f in findings):
@@ -138,7 +140,7 @@ def present(booking: dict, finding: dict) -> dict:
         "booking_says": booking_says, "other_says": other_says,
         "other_label": "Other Table Shows" if code in _BOOKING_IS_EXPECTED else "It Should Be",
         "needs_decision": bool(finding.get("needs_decision")), "acked": acked,
-        "fix": {"available": True, "label": FIX_LABELS[fixer]} if fixer and not acked else None,
+        "fix": {"available": True, "label": finding.get("fix_label") or FIX_LABELS[fixer]} if fixer and not acked else None,
         "can_leave": bool(finding.get("needs_decision")) and code not in PAYROLL_CODES and not acked,
     }
 
@@ -227,8 +229,20 @@ class MoneyCheckService:
                 out.setdefault(r["booking_id"], {}).setdefault("wallet_transactions", []).append(r)
         for i in ids:
             out[i]["customer_wallet_ledger"] = []
+        credited_customers: dict[str, set[str]] = {}
         async for r in db.customer_wallet_ledger.find({"booking_id": {"$in": ids}}, {"booking_id": 1, "kind": 1, "amount": 1, "key": 1}):
             out.setdefault(r["booking_id"], {}).setdefault("customer_wallet_ledger", []).append(r)
+        if any(out[i]["customer_wallet_ledger"] for i in ids):
+            # A credit an admin already took back with an unlinked wallet adjustment is not "still in the wallet": cap each booking's
+            # credit by the customer's CURRENT balance — one query for the whole page, only for customers that have a credit row.
+            owners = {str(b["_id"]): str(b.get("customer_id") or "") for b in bookings if out[str(b["_id"])]["customer_wallet_ledger"]}
+            for bid, cid in owners.items():
+                if cid:
+                    credited_customers.setdefault(cid, set()).add(bid)
+            balances = {w["customer_id"]: float(w.get("balance") or 0) async for w in db.customer_wallets.find({"customer_id": {"$in": list(credited_customers)}}, {"customer_id": 1, "balance": 1})}
+            for cid, bids in credited_customers.items():
+                for bid in bids:
+                    out[bid]["customer_wallet_balance"] = balances.get(cid, 0.0)
         commission = [str(b["_id"]) for b in bookings if b.get("commission_captain_id")]
         if commission:
             for i in commission:
@@ -599,11 +613,23 @@ class MoneyCheckService:
         over = r2(float(finding["found"]) - float(finding["expected"]))
         if over <= EPSILON:
             return {"ok": False, "message": "Nothing To Take Off."}
-        done = await correct_received(self.db, booking, over, actor={"id": actor["id"], "role": actor["role"]}, via="legacy_correction", session=session)
+        if finding.get("handed_in"):
+            from app.services.captain_cash_reconcile_service import correct_handed_in
+
+            done = await correct_handed_in(self.db, booking, r2(float(finding["handed_in"])), actor={"id": actor["id"], "role": actor["role"]}, session=session)
+            if not done["ok"]:
+                return {"ok": False, "message": done.get("message") or "The Booking Changed While You Were Looking. Check Again."}
+            return {"ok": True, "was": done["was"], "now": done["now"], "history_written": True, "audit_written": True,
+                    "note": f"Cash corrected from {_inr(done['was'])} to {_inr(done['now'])} — the discount was never received, so the captain's hand-in and its receipt come down too (his wallet does not change)"}
+        # `online`: the check proved no paid gateway order names this booking — the online figure was only typed by staff. The
+        # transaction re-verifies that before it writes (a payment may have landed since the screen was opened).
+        done = await correct_received(self.db, booking, over, actor={"id": actor["id"], "role": actor["role"]}, via="legacy_correction", session=session,
+                                      allow_online=bool(finding.get("online")))
         if not done["ok"]:
             return {"ok": False}
+        why = "the online amount had no gateway payment behind it" if finding.get("online") else f"a discount of {_inr(over)} was recorded after payment"
         return {"ok": True, "was": done["was"], "now": done["now"], "history_written": True, "audit_written": True,
-                "note": f"Received money corrected from {_inr(done['was'])} to {_inr(done['now'])} — a discount of {_inr(over)} was recorded after payment"}
+                "note": f"Received money corrected from {_inr(done['was'])} to {_inr(done['now'])} — {why}"}
 
     async def _fix_d4(self, booking: dict, finding: dict, related: dict, actor: dict, session=None) -> dict:
         from app.services.captain_cash_reconcile_service import correct_booking, stale_over
@@ -616,6 +642,26 @@ class MoneyCheckService:
             return {"ok": False}
         return {"ok": True, "was": done["held_before"], "now": done["held_after"], "history_written": True, "audit_written": True,
                 "note": f"Captain cash corrected from {_inr(done['held_before'])} to {_inr(done['held_after'])} — on-the-spot discount of {_inr(over)}"}
+
+    async def _fix_x5(self, booking: dict, finding: dict, related: dict, actor: dict, session=None) -> dict:
+        """A gateway-paid booking that never recorded its online amount: record what the paid order proves, and nothing else."""
+        from app.services import money_events
+
+        amount = bm.amount_paid_of(booking)
+        if amount <= inv.TOL or r2(booking.get("paid_cash")) + r2(booking.get("paid_online")) > inv.TOL:
+            return {"ok": False, "message": "Nothing To Record."}
+        guard: dict = {"_id": booking["_id"], "money_rev": booking.get("money_rev") if booking.get("money_rev") is not None else {"$in": [None]}}
+        for field in ("amount_paid", "paid_cash", "paid_online"):
+            guard[field] = booking.get(field) if booking.get(field) is not None else {"$in": [None]}
+        hit = await self.db.bookings.update_one(
+            guard, {"$set": {"paid_online": amount, "paid_cash": r2(booking.get("paid_cash")), "updated_at": datetime.now(timezone.utc)}, "$inc": {"money_rev": 1}},
+            session=session,
+        )
+        if not hit.matched_count:
+            return {"ok": False}
+        await money_events.record_write(self.db, session, booking, str(booking["_id"]), "legacy_correction", actor=actor,
+                                        detail={"source": "legacy_correction", "code": "X5"})
+        return {"ok": True, "was": 0.0, "now": amount, "note": f"{_inr(amount)} recorded as received online — the gateway order for it is paid"}
 
     async def _fix_d2(self, booking: dict, finding: dict, related: dict, actor: dict, session=None) -> dict:
         view = bm.money_view(booking)
