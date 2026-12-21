@@ -28,7 +28,9 @@ from bson import ObjectId
 from motor.motor_asyncio import AsyncIOMotorDatabase
 
 from app.core.exceptions import BadRequestException
-from app.services.subscription_service import PLAN_ORDER_PURPOSES, custom_plan_refunds
+from app.services import report_buckets
+from app.services.report_buckets import PLAN_KEPT, PLAN_ORDER_PURPOSES, plan_money
+from app.services.subscription_service import custom_plan_refunds
 from app.services.discount_report_service import plan_discount_totals
 from app.utils.timezone import now_ist
 
@@ -162,26 +164,13 @@ def _truthy(field: str) -> dict:
     return {"$and": [field, {"$ne": [field, ""]}]}
 
 
-def _between(expr, s, e) -> dict:
-    return {"$and": [{"$gte": [expr, s]}, {"$lt": [expr, e]}]}
-
-
-def _created_in(s, e) -> dict:
-    return _between("$created_at", s, e)
-
-
-def _completed_in(s, e) -> dict:
-    """Revenue is recognized on the COMPLETION date (AUDIT.md M3); a
-    completed booking without closed_at falls back to created_at."""
-    return {"$and": [{"$eq": ["$status", "completed"]}, _between({"$ifNull": ["$closed_at", "$created_at"]}, s, e)]}
-
-
-def _count_if(cond) -> dict:
-    return {"$sum": {"$cond": [cond, 1, 0]}}
-
-
-def _sum_if(cond, value) -> dict:
-    return {"$sum": {"$cond": [cond, value, 0]}}
+# One definition of the report windows / buckets (report_buckets.py) — Collections, Finance, the manager dashboard and the
+# Discounts report import the same ones.
+_between = report_buckets.between
+_created_in = report_buckets.created_in
+_completed_in = report_buckets.completed_in
+_count_if = report_buckets.count_if
+_sum_if = report_buckets.sum_if
 
 
 def _not_null(field: str) -> dict:
@@ -194,24 +183,7 @@ def _minutes_between(start: str, end: str) -> dict:
     return {"$divide": [{"$subtract": [end, start]}, 60000]}
 
 
-def _window_match(s, e, extra: dict | None = None) -> dict:
-    """Bookings CREATED in the window, plus bookings COMPLETED in the window
-    (so revenue lands on the completion date even when the booking was
-    created earlier).
-
-    The shared predicates are repeated inside each branch on purpose: a
-    ROOTED $or is planned branch by branch (SUBPLAN), each on its best index
-    (created_at_-1 / status_1_closed_at_-1, or their service_center_id
-    twins). With the predicates outside, the planner enumerated a capped set
-    of whole-query plans and, measured at 100k bookings, scanned every
-    completed booking of a center for the second branch."""
-    common: dict = {"is_deleted": {"$ne": True}, **(extra or {})}
-    return {
-        "$or": [
-            {"created_at": {"$gte": s, "$lt": e}, **common},
-            {"status": "completed", "closed_at": {"$gte": s, "$lt": e}, **common},
-        ]
-    }
+_window_match = report_buckets.window_match
 
 
 _CHUNK = 2000
@@ -247,7 +219,7 @@ class KpiService:
                 "_id": None,
                 "bookings": _count_if(created),
                 "completed": _count_if(completed),
-                "revenue": _sum_if(completed, "$total_amount"),
+                "revenue": report_buckets.sum_bucket("earned", completed),
                 "cancelled": _count_if({"$and": [created, {"$eq": ["$status", "cancelled"]}]}),
                 "captain_cancelled": _count_if({"$and": [created, {"$eq": ["$cancelled_by_role", "captain"]}]}),
                 "started": _count_if({"$and": [created, _truthy("$captain_start_stage")]}),
@@ -261,8 +233,8 @@ class KpiService:
                 # Founder: a manager's discount and a tip both count in the
                 # job's total (so in revenue) and go to nobody's wallet —
                 # shown as their own lines so the admin sees them.
-                "manager_discounts": _sum_if(completed, {"$ifNull": ["$manager_discount", 0]}),
-                "tips": _sum_if(completed, {"$ifNull": ["$tip_amount", 0]}),
+                "manager_discounts": report_buckets.sum_bucket("manager_discount", completed),
+                "tips": report_buckets.sum_bucket("tip", completed),
             }},
         ])
         keys = ("bookings", "completed", "revenue", "cancelled", "captain_cancelled", "started", "on_time",
@@ -293,7 +265,7 @@ class KpiService:
         created, completed = _created_in(s, e), _completed_in(s, e)
         rows = await self.db.bookings.aggregate([
             {"$match": _window_match(s, e)},
-            {"$group": {"_id": "$customer_id", "created": _count_if(created), "revenue": _sum_if(completed, "$total_amount")}},
+            {"$group": {"_id": "$customer_id", "created": _count_if(created), "revenue": report_buckets.sum_bucket("earned", completed)}},
         ], allowDiskUse=True).to_list(length=None)
         prior = await self._customers_seen_before([r["_id"] for r in rows], s)
         created_rows = [r for r in rows if r["created"]]
@@ -315,22 +287,16 @@ class KpiService:
         return total, {r["_id"]: r["n"] for r in rows if r["_id"]}
 
     async def _plan_revenue(self, s, e) -> float:
-        """Money actually paid for a SUBSCRIPTION/PLAN in the window —
-        entirely separate from booking revenue (a plan is paid for once,
-        up front, never per-wash — see PaymentService.manager_subscription_offer).
-        Same source of truth and same `created_at` windowing PaymentService.
-        admin_collections already uses for its own subscriptions figure, so
-        this dashboard number and that report never disagree."""
-        rows = await self.db.payment_orders.aggregate([
-            {"$match": {"purpose": {"$in": PLAN_ORDER_PURPOSES}, "status": "paid", "created_at": {"$gte": s, "$lt": e}}},
-            {"$group": {"_id": None, "amount_paise": {"$sum": "$amount_paise"}}},
-        ]).to_list(length=1)
-        return _rupees((rows[0]["amount_paise"] if rows else 0) / 100)
+        """Money actually KEPT from a SUBSCRIPTION/PLAN sale in the window — entirely separate from booking revenue (a
+        plan is paid for once, up front, never per-wash — see PaymentService.manager_subscription_offer). One reader
+        (report_buckets.plan_money): what customers paid MINUS what Razorpay gave back, windowed by `created_at` exactly
+        as Finance's plan sales are, so this dashboard number and that report never disagree (PL1)."""
+        return _rupees((await plan_money(self.db, s, e))["kept_paise"] / 100)
 
     async def _plan_refunds(self, s, e, service_center_id: str | None = None) -> float:
         """Custom-plan cars refunded to the wallet in the window (PLANS-2) —
-        shown beside the gross plan revenue as `plan_refunds`, with
-        `plan_revenue_net` = plan_revenue − plan_refunds."""
+        shown beside plan revenue (which is already net of Razorpay refunds) as
+        `plan_refunds`, with `plan_revenue_net` = plan_revenue − plan_refunds."""
         return _rupees((await custom_plan_refunds(self.db, s, e, service_center_id))["amount"])
 
     async def _society_revenue(self, s, e, service_center_id: str | None = None) -> float:
@@ -402,7 +368,7 @@ class KpiService:
         )
 
         def money(block: dict, plan_rev: float, soc_rev: float, refunds: float, disc: dict) -> dict:
-            # plan_revenue / combined_revenue stay gross; refunds + net beside.
+            # plan_revenue = what plan sales KEPT (paid − Razorpay refunds); wallet refunds + net beside.
             # plan_revenue is what was CHARGED (net of every discount);
             # plan_list_value − plan_discount_given = what plans sold for.
             return {
@@ -552,7 +518,7 @@ class KpiService:
                         "label": "$vehicle_label",
                     },
                     "bookings": _count_if(created),
-                    "revenue": _sum_if(completed, "$total_amount"),
+                    "revenue": report_buckets.sum_bucket("earned", completed),
                 }},
             ], allowDiskUse=True).to_list(length=None),
             self.db.services.find({}, {"name": 1}).to_list(length=None),
@@ -675,7 +641,7 @@ class KpiService:
                 "first": {"$min": "$created_at"},
                 "last": {"$max": "$created_at"},
                 "first_two": {"$minN": {"input": "$created_at", "n": 2}},
-                "revenue": _sum_if({"$eq": ["$status", "completed"]}, "$total_amount"),
+                "revenue": report_buckets.sum_bucket("earned", {"$eq": ["$status", "completed"]}),
             }},
             {"$project": {
                 "n": 1, "first": 1, "last": 1, "revenue": 1,
@@ -1063,7 +1029,7 @@ class KpiService:
                     "sc": "$address_snapshot.city", "sp": "$address_snapshot.pincode",
                 },
                 "bookings": _count_if(created),
-                "revenue": _sum_if(completed, "$total_amount"),
+                "revenue": report_buckets.sum_bucket("earned", completed),
             }},
         ], allowDiskUse=True).to_list(length=None)
         def _snap(r: dict) -> dict | None:
@@ -1248,28 +1214,28 @@ class KpiService:
                         "vid": {"$cond": [_truthy("$vehicle_type"), None, "$vehicle_id"]},
                     },
                     "bookings": _count_if(created),
-                    "revenue": _sum_if(completed, "$total_amount"),
+                    "revenue": report_buckets.sum_bucket("earned", completed),
                 }},
             ], allowDiskUse=True).to_list(length=None),
             self.db.bookings.aggregate([
                 {"$match": _window_match(s, e, booking_filter)},
-                {"$group": {"_id": "$service_center_id", "bookings": _count_if(created), "revenue": _sum_if(completed, "$total_amount")}},
+                {"$group": {"_id": "$service_center_id", "bookings": _count_if(created), "revenue": report_buckets.sum_bucket("earned", completed)}},
             ], allowDiskUse=True).to_list(length=None),
             self.db.bookings.aggregate([
                 {"$match": _window_match(s, e, booking_filter)},
-                {"$group": {"_id": {"$ifNull": ["$source", "app"]}, "bookings": _count_if(created), "revenue": _sum_if(completed, "$total_amount")}},
+                {"$group": {"_id": {"$ifNull": ["$source", "app"]}, "bookings": _count_if(created), "revenue": report_buckets.sum_bucket("earned", completed)}},
             ], allowDiskUse=True).to_list(length=None),
             self.db.payment_orders.aggregate([
                 *plan_pipeline(plan_match),
-                {"$group": {"_id": day_of("$created_at"), "n": {"$sum": 1}, "paise": {"$sum": {"$ifNull": ["$amount_paise", 0]}}}},
+                {"$group": {"_id": day_of("$created_at"), "n": {"$sum": 1}, "paise": {"$sum": PLAN_KEPT}}},
             ], allowDiskUse=True).to_list(length=None),
             self.db.payment_orders.aggregate([
                 *plan_pipeline(plan_match),
-                {"$group": {"_id": "$plan_id", "n": {"$sum": 1}, "paise": {"$sum": {"$ifNull": ["$amount_paise", 0]}}}},
+                {"$group": {"_id": "$plan_id", "n": {"$sum": 1}, "paise": {"$sum": PLAN_KEPT}}},
             ], allowDiskUse=True).to_list(length=None),
             self._agg_one(self.db.payment_orders, [
                 *plan_pipeline(prev_plan_match),
-                {"$group": {"_id": None, "n": {"$sum": 1}, "paise": {"$sum": {"$ifNull": ["$amount_paise", 0]}}}},
+                {"$group": {"_id": None, "n": {"$sum": 1}, "paise": {"$sum": PLAN_KEPT}}},
             ]),
             self.db.services.find({}, {"name": 1}).to_list(length=500),
             self.db.vehicle_types.find({}, {"name": 1, "display_order": 1}).to_list(length=200),

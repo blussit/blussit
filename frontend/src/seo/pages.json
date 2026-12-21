@@ -41,7 +41,7 @@
     {
       "path": "/cancellation-policy",
       "title": "Cancellation Policy | Blussit",
-      "description": "Cancel a Blussit booking free up to 4 hours before your slot. Later cancellations have a small deduction of ₹50 to ₹100 — see the simple table.",
+      "description": "How cancelling a Blussit booking works: free well before your slot, with a small deduction for late cancellations. See the simple table of charges by time.",
       "changefreq": "monthly",
       "priority": "0.3"
     },
@@ -80,6 +80,13 @@
       "description": "Daily car washing for your housing society in Indore: a dedicated Blussit captain, one monthly plan per car. Request a plan for your society.",
       "changefreq": "weekly",
       "priority": "0.7"
+    },
+    {
+      "path": "/service-areas",
+      "title": "Cities We Serve | Doorstep Car Wash | Blussit",
+      "description": "See every city where Blussit washes cars and bikes at your doorstep, then pick yours to see local prices and book a wash in about two minutes.",
+      "changefreq": "weekly",
+      "priority": "0.6"
     }
   ]
 }

@@ -66,6 +66,11 @@ def _oid(value: str, what: str = "Order") -> ObjectId:
     return ObjectId(value)
 
 
+from app.services.customer_wallet_service import in_transaction  # noqa: E402
+
+REFUND_STALE_MINUTES = 5  # a refund still 'refunding' after this long was cut short: a retry may re-check and finish it
+
+
 class ShopOrderService:
     def __init__(self, db: AsyncIOMotorDatabase):
         self.db = db
@@ -202,30 +207,38 @@ class ShopOrderService:
         return q
 
     # ───────────── stock ─────────────
-    async def _move(self, pid: str, delta: int, reason: str, note: str, qty_after: int, ref: str) -> None:
-        await self.db.shop_stock_moves.insert_one({"product_id": pid, "delta": delta, "reason": reason, "note": note, "by": None, "qty_after": qty_after, "ref": ref, "created_at": now()})
+    async def _move(self, pid: str, delta: int, reason: str, note: str, qty_after: int, ref: str, session=None) -> None:
+        await self.db.shop_stock_moves.insert_one({"product_id": pid, "delta": delta, "reason": reason, "note": note, "by": None, "qty_after": qty_after, "ref": ref, "created_at": now()}, session=session)
 
-    async def _take_stock(self, lines: dict[str, int], order_no: str) -> None:
+    async def _take_stock(self, lines: dict[str, int], order_no: str, session=None) -> None:
+        """Take the stock for an order. Inside a caller's transaction (`session`) a failure rolls
+        everything back, so nothing is compensated by hand; on its own it gives back what it took."""
         taken: list[tuple[str, int]] = []
         try:
             for pid, qty in lines.items():
-                row = await self.db.shop_products.find_one_and_update({"_id": ObjectId(pid), "is_deleted": {"$ne": True}, "is_active": True, "stock_qty": {"$gte": qty}}, {"$inc": {"stock_qty": -qty}, "$set": {"updated_at": now()}}, return_document=ReturnDocument.AFTER)
+                row = await self.db.shop_products.find_one_and_update({"_id": ObjectId(pid), "is_deleted": {"$ne": True}, "is_active": True, "stock_qty": {"$gte": qty}}, {"$inc": {"stock_qty": -qty}, "$set": {"updated_at": now()}}, return_document=ReturnDocument.AFTER, session=session)
                 if not row:
-                    cur = await self.db.shop_products.find_one({"_id": ObjectId(pid)}, {"name": 1, "stock_qty": 1})
+                    cur = await self.db.shop_products.find_one({"_id": ObjectId(pid)}, {"name": 1, "stock_qty": 1}, session=session)
                     raise ConflictException(f"{(cur or {}).get('name', 'An item')} just sold out or has fewer units left - please update your cart")
                 taken.append((pid, qty))
-                await self._move(pid, -qty, "sale", f"Order {order_no}", int(row["stock_qty"]), order_no)
+                await self._move(pid, -qty, "sale", f"Order {order_no}", int(row["stock_qty"]), order_no, session=session)
         except Exception:
-            await self._give_back(dict(taken), order_no, "Order could not be placed")
+            if session is None:
+                await self._give_back(dict(taken), order_no, "Order could not be placed")
             raise
 
     async def _release_coupon(self, order: dict) -> None:
-        """Give the coupon use back, once (the flag is flipped atomically so a double cancel can't release twice)."""
+        """Give the coupon use back, once. The flag flip and the counter give-back are ONE transaction
+        (SH3): a crash between them can no longer lose the use, and a double cancel can't release twice."""
         if not order.get("coupon_id"):
             return
-        flipped = await self.db.shop_orders.update_one({"_id": order["_id"], "coupon_redeemed": True}, {"$set": {"coupon_redeemed": False}})
-        if flipped.modified_count:
-            await self.coupons.release(order["coupon_id"], order["customer_id"])
+
+        async def _release(session) -> None:
+            flipped = await self.db.shop_orders.update_one({"_id": order["_id"], "coupon_redeemed": True}, {"$set": {"coupon_redeemed": False}}, session=session)
+            if flipped.modified_count:
+                await self.coupons.release(order["coupon_id"], order["customer_id"], session=session)
+
+        await in_transaction(self.db, _release)
 
     async def _give_back(self, lines: dict[str, int], order_no: str, why: str) -> None:
         for pid, qty in lines.items():
@@ -283,14 +296,7 @@ class ShopOrderService:
         if q["issues"]:
             raise ConflictException(q["issues"][0]["message"])
         order_no = await self._next_number()
-        await self._take_stock(q["stock_lines"], order_no)
         coupon_doc = q.pop("_coupon_doc", None)
-        if coupon_doc:
-            try:
-                await self.coupons.redeem(coupon_doc, uid)
-            except Exception:
-                await self._give_back(q["stock_lines"], order_no, "Coupon could not be used")
-                raise
         online = p.payment_method == "online"
         ts = now()
         doc: dict[str, Any] = {
@@ -304,13 +310,15 @@ class ShopOrderService:
             "timeline": [{"status": "pending_payment" if online else "confirmed", "at": ts, "by": "customer", "note": ""}],
             "is_deleted": False, "created_at": ts, "updated_at": ts,
         }
-        try:
-            res = await self.db.shop_orders.insert_one(doc)
-        except Exception:
-            await self._give_back(q["stock_lines"], order_no, "Order could not be placed")
+        async def _place(session):
+            # Stock, coupon use and the order itself are ONE transaction (SH3): a failure at any step —
+            # or a crash between them — leaves no stock taken and no coupon spent for an order that doesn't exist.
+            await self._take_stock(q["stock_lines"], order_no, session=session)
             if coupon_doc:
-                await self.coupons.release(str(coupon_doc["_id"]), uid)
-            raise
+                await self.coupons.redeem(coupon_doc, uid, session=session)
+            return await self.db.shop_orders.insert_one(dict(doc), session=session)
+
+        res = await in_transaction(self.db, _place)
         oid = res.inserted_id
         checkout = None
         if online:
@@ -399,23 +407,28 @@ class ShopOrderService:
             return cur  # already settled (verify and webhook race)
         if cur["status"] == "cancelled" and cur.get("payment", {}).get("status") == "pending":
             # Paid after the hold lapsed. Take the stock again if it is still there, otherwise refund.
+            async def _revive(session):
+                # Stock, coupon use and the revival are ONE transaction (SH4).
+                await self._take_stock(cur.get("stock_lines") or {}, cur["order_no"], session=session)
+                if cur.get("coupon_id") and not cur.get("coupon_redeemed"):
+                    # The customer already paid with the code: honour it even if the limit was reached meanwhile.
+                    coupon = await self.db.shop_coupons.find_one({"_id": ObjectId(cur["coupon_id"])}, session=session)
+                    if coupon:
+                        await self.coupons.redeem(coupon, cur["customer_id"], force=True, session=session)
+                return await self.db.shop_orders.find_one_and_update(
+                    {"_id": cur["_id"], "status": "cancelled"},
+                    {"$set": {"coupon_redeemed": bool(cur.get("coupon_id")), "status": "confirmed", "stock_held": True, "payment.status": "paid", "payment.razorpay_payment_id": payment_id, "payment.paid_at": ts, "payment.via": via, "updated_at": ts}, "$push": {"timeline": {"status": "confirmed", "at": ts, "by": "payment", "note": "Paid after the hold expired"}}},
+                    return_document=ReturnDocument.AFTER,
+                    session=session,
+                )
+
             try:
-                await self._take_stock(cur.get("stock_lines") or {}, cur["order_no"])
+                revived = await in_transaction(self.db, _revive)
             except ConflictException:
                 await self.db.shop_orders.update_one({"_id": cur["_id"]}, {"$set": {"payment.razorpay_payment_id": payment_id, "payment.status": "paid", "payment.paid_at": ts, "updated_at": ts}})
                 cur = await self.db.shop_orders.find_one({"_id": cur["_id"]})
                 await self._refund(cur, "Order had expired and the items sold out")
                 return await self.db.shop_orders.find_one({"_id": cur["_id"]})
-            if cur.get("coupon_id") and not cur.get("coupon_redeemed"):
-                # The customer already paid with the code: honour it even if the limit was reached meanwhile.
-                coupon = await self.db.shop_coupons.find_one({"_id": ObjectId(cur["coupon_id"])})
-                if coupon:
-                    await self.coupons.redeem(coupon, cur["customer_id"], force=True)
-            revived = await self.db.shop_orders.find_one_and_update(
-                {"_id": cur["_id"], "status": "cancelled"},
-                {"$set": {"coupon_redeemed": bool(cur.get("coupon_id")), "status": "confirmed", "stock_held": True, "payment.status": "paid", "payment.razorpay_payment_id": payment_id, "payment.paid_at": ts, "payment.via": via, "updated_at": ts}, "$push": {"timeline": {"status": "confirmed", "at": ts, "by": "payment", "note": "Paid after the hold expired"}}},
-                return_document=ReturnDocument.AFTER,
-            )
             if revived:
                 await ShopCourierService(self.db).order_confirmed(revived)
             return revived or cur
@@ -431,9 +444,34 @@ class ShopOrderService:
         rupees = int(order["total"]) if amount is None else min(int(amount), int(order["total"]))
         if rupees <= 0:
             return
+        # Intent first (SH2): the claim below is what lets exactly ONE caller send the money back. The old
+        # order (gateway call first, local status after) could refund twice when the local write failed
+        # and the cancel/refund was retried. A crash between the gateway call and the final write leaves
+        # "refunding"; a retry then asks Razorpay what it already refunded before sending anything.
+        claimed = await self.db.shop_orders.find_one_and_update(
+            {"_id": order["_id"], "payment.status": "paid", "$or": [
+                {"payment.refund_status": {"$nin": ["refunding", "refunded"]}},
+                {"payment.refund_status": "refunding", "payment.refund_started_at": {"$lt": now() - timedelta(minutes=REFUND_STALE_MINUTES)}},
+            ]},
+            {"$set": {"payment.refund_status": "refunding", "payment.refund_started_at": now(), "payment.refund_amount": rupees}},
+            return_document=ReturnDocument.BEFORE,
+        )
+        if not claimed:
+            return  # someone else is refunding it, or it is already refunded
+        previously = (claimed.get("payment") or {}).get("refund_status")
+        total = int(order["total"])
         try:
-            r = await _rzp(_razorpay_client().payment.refund, pid, {"amount": rupees * 100, "notes": {"order_no": order["order_no"], "reason": why[:100]}})
-            upd = {"payment.status": "refunded", "payment.refund_id": r.get("id"), "payment.refund_status": "refunded", "payment.refunded_at": now()}
+            r = None
+            if previously in ("refunding", "refund_due"):
+                try:
+                    seen = await _rzp(_razorpay_client().payment.fetch, pid)
+                except Exception:  # noqa: BLE001 - can't tell: do not guess, a person decides
+                    raise RuntimeError("could not confirm what Razorpay already refunded") from None
+                if int(seen.get("amount_refunded") or 0) >= rupees * 100:
+                    r = {"id": (claimed.get("payment") or {}).get("refund_id")}
+            if r is None:
+                r = await _rzp(_razorpay_client().payment.refund, pid, {"amount": rupees * 100, "notes": {"order_no": order["order_no"], "reason": why[:100]}})
+            upd = {"payment.status": "refunded", "payment.refund_id": r.get("id"), "payment.refund_status": "refunded", "payment.refunded_at": now(), "payment.refund_amount": rupees, "payment.refund_partial": rupees < total}
         except Exception as exc:  # noqa: BLE001 - never lose the fact that money is owed back
             logger.exception("Refund failed for shop order %s", order["order_no"])
             upd = {"payment.refund_status": "refund_due", "needs_attention": f"Refund failed ({type(exc).__name__}) - refund ₹{rupees} manually"}

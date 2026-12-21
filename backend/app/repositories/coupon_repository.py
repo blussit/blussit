@@ -101,18 +101,28 @@ class CouponUserCounterRepository(BaseRepository):
     def _key(coupon_id: str, user_id: str) -> str:
         return f"{coupon_id}:{user_id}"
 
-    async def claim(self, coupon_id: str, user_id: str, limit: int, recorded_uses) -> bool:
-        """Spend one of this customer's uses; False when none is left.
-        `recorded_uses()` seeds a missing counter from the uses recorded
-        before counters existed (only called the first time)."""
+    async def seed(self, coupon_id: str, user_id: str, recorded_uses) -> None:
+        """Make sure the counter doc exists (idempotent). Kept OUTSIDE any
+        transaction: two transactions inserting the same new `_id` would
+        collide, and creating an empty counter is not money."""
         key = self._key(coupon_id, user_id)
         if not await self.collection.find_one({"_id": key}, {"_id": 1}):
             try:
                 await self.collection.insert_one({"_id": key, "coupon_id": coupon_id, "user_id": user_id, "used": await recorded_uses()})
             except DuplicateKeyError:
-                pass  # a concurrent first use created it — the guarded $inc below decides
-        result = await self.collection.update_one({"_id": key, "used": {"$lt": limit}}, {"$inc": {"used": 1}})
+                pass  # a concurrent first use created it
+
+    async def claim(self, coupon_id: str, user_id: str, limit: int, recorded_uses, session=None) -> bool:
+        """Spend one of this customer's uses; False when none is left.
+        `recorded_uses()` seeds a missing counter from the uses recorded
+        before counters existed (only called the first time)."""
+        key = self._key(coupon_id, user_id)
+        if session is None:
+            await self.seed(coupon_id, user_id, recorded_uses)
+        result = await self.collection.update_one({"_id": key, "used": {"$lt": limit}}, {"$inc": {"used": 1}}, session=session)
         return result.modified_count == 1
 
-    async def release(self, coupon_id: str, user_id: str) -> None:
-        await self.collection.update_one({"_id": self._key(coupon_id, user_id), "used": {"$gt": 0}}, {"$inc": {"used": -1}})
+    async def release(self, coupon_id: str, user_id: str, session=None) -> None:
+        await self.collection.update_one(
+            {"_id": self._key(coupon_id, user_id), "used": {"$gt": 0}}, {"$inc": {"used": -1}}, session=session,
+        )

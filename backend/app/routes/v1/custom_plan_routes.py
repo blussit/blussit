@@ -167,5 +167,5 @@ async def refund_custom_plan_car(
             "max_amount": refund.get("max_amount"), "washes": refund.get("washes"), "reason": payload.reason,
         })
     amount = (result["refund"] or {}).get("amount")
-    message = "Already refunded" if result["already"] else f"₹{amount} added to the customer's wallet"
+    message = "Already refunded" if result["already"] else f"₹{amount} refund queued — an admin decides where it goes"
     return success(result, message)

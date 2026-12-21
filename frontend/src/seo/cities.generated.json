@@ -1,0 +1,55 @@
+{
+  "generatedAt": "2026-12-21",
+  "cities": [
+    {
+      "slug": "delhi",
+      "name": "Delhi",
+      "path": "/car-wash-in-delhi",
+      "title": "Car Wash At Home In Delhi | Blussit",
+      "description": "Doorstep car wash in Delhi by Blussit. Choose Rubbing & Polishing, Deep Cleaning or Star Wash from ₹399. A trained captain comes to your home or office."
+    },
+    {
+      "slug": "faridabad",
+      "name": "Faridabad",
+      "path": "/car-wash-in-faridabad",
+      "title": "Car Wash At Home In Faridabad | Blussit",
+      "description": "Doorstep car wash in Faridabad by Blussit. Choose Rubbing & Polishing, Deep Cleaning or Star Wash from ₹399. A trained captain comes to your home or office."
+    },
+    {
+      "slug": "ghaziabad",
+      "name": "Ghaziabad",
+      "path": "/car-wash-in-ghaziabad",
+      "title": "Car Wash At Home In Ghaziabad | Blussit",
+      "description": "Doorstep car wash in Ghaziabad by Blussit. Choose Rubbing & Polishing, Deep Cleaning or Star Wash from ₹399. A trained captain comes to your home or office."
+    },
+    {
+      "slug": "greater-noida",
+      "name": "Greater Noida",
+      "path": "/car-wash-in-greater-noida",
+      "title": "Car Wash At Home In Greater Noida | Blussit",
+      "description": "Doorstep car wash in Greater Noida by Blussit. Choose Rubbing & Polishing, Deep Cleaning or Star Wash from ₹399. A trained captain comes to your home or office."
+    },
+    {
+      "slug": "gurugram",
+      "name": "Gurugram",
+      "path": "/car-wash-in-gurugram",
+      "title": "Car Wash At Home In Gurugram | Blussit",
+      "description": "Doorstep car wash in Gurugram by Blussit. Choose Rubbing & Polishing, Deep Cleaning or Star Wash from ₹399. A trained captain comes to your home or office."
+    },
+    {
+      "slug": "indore",
+      "name": "Indore",
+      "path": "/",
+      "title": "Car Wash At Home In Indore | Blussit",
+      "description": "Doorstep car wash in Indore by Blussit. Choose Rubbing & Polishing, Deep Cleaning or Waterless Service from ₹99. A trained captain comes to your home or office.",
+      "home": true
+    },
+    {
+      "slug": "noida",
+      "name": "Noida",
+      "path": "/car-wash-in-noida",
+      "title": "Car Wash At Home In Noida | Blussit",
+      "description": "Doorstep car wash in Noida by Blussit. Choose Rubbing & Polishing, Deep Cleaning or Star Wash from ₹399. A trained captain comes to your home or office."
+    }
+  ]
+}

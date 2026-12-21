@@ -379,6 +379,34 @@ def pass_claim_keys(
     return keys
 
 
+def plan_price_paid(sub: dict):
+    """What the customer actually PAID for a pass — the ONE derive-on-read
+    rule (PL8/PL9); nothing else re-derives it, and no stored copy is
+    trusted over it. Never just the plan's list price: a manager-sold plan
+    almost always differs from `purchased_price` (a discount, a coupon). A
+    genuine self-serve purchase never stamps `amount_paid`, so
+    `purchased_price` IS what they paid in that one case. None = unknown
+    (a staff-granted pass with no amount recorded). The list price is
+    `purchased_price`; the plan the money belongs to is the SALE order's
+    `plan_id`, never the pass's current `plan_id` (an upgrade changes that)."""
+    amount_paid = sub.get("amount_paid")
+    if amount_paid is None and not sub.get("service_center_id"):
+        amount_paid = sub.get("purchased_price")
+    return amount_paid
+
+
+# The same rule as an aggregation expression (0 for unknown) — kept next to
+# plan_price_paid so the Python and Mongo readers cannot drift apart.
+PLAN_PRICE_PAID_EXPR = {"$cond": [
+    {"$and": [
+        {"$eq": [{"$ifNull": ["$amount_paid", None]}, None]},
+        {"$not": [{"$and": ["$service_center_id", {"$ne": ["$service_center_id", ""]}]}]},
+    ]},
+    {"$ifNull": ["$purchased_price", 0]},
+    {"$ifNull": ["$amount_paid", 0]},
+]}
+
+
 class PassClaimConflict(BadRequestException):
     """Another live (or in-flight) pass already holds this identity."""
 
@@ -402,12 +430,16 @@ class PassClaim(NamedTuple):
     keys: list[str]
 
 
-async def claim_pass(db, keys: list[str], customer_id: str | None = None) -> PassClaim:
+async def claim_pass(db, keys: list[str], customer_id: str | None = None, *, token: str | None = None) -> PassClaim:
     """Claims every key for a pass about to be created (bind_pass_claim /
     release_pass_claim take the result). All or nothing: a key held by a
     live pass releases the ones already taken and raises PassClaimConflict.
-    Every read/write is by `_id` — no other index needed."""
-    token = secrets.token_hex(12)
+    Every read/write is by `_id` — no other index needed.
+
+    `token`: a caller that runs the claim inside a transaction that may be
+    replayed passes ONE token for the whole attempt; a key already held under
+    that same token is its own earlier claim, not a conflict."""
+    token = token or secrets.token_hex(12)
     taken: list[str] = []
     try:
         for key in keys:
@@ -433,6 +465,8 @@ async def _claim_one(db, key: str, token: str, customer_id: str | None) -> None:
         held = await claims.find_one({"_id": key})
         if held is None:
             continue  # released meanwhile — insert again
+        if held.get("token") == token:
+            return  # our own claim, taken by an earlier attempt of this same operation
         if await _claim_holder_live(db, held, now):
             raise PassClaimConflict()
         # Stale: take it over, guarded on the token we judged — a racer that
@@ -700,8 +734,9 @@ STAFF_ONLY_PASS_FIELDS = (
 )
 _NOT_SOCIETY = {"plan_type": {"$nin": list(HIDDEN_PLAN_TYPES)}}
 # payment_orders purposes that are plan money (KPIs, plan-sales lists): a
-# custom cart is ONE order for all its cars, so it counts once.
-PLAN_ORDER_PURPOSES = ["subscription", "custom_plan"]
+# custom cart is ONE order for all its cars, so it counts once. Defined once in
+# report_buckets (the one plan reader) and re-exported here for old imports.
+from app.services.report_buckets import PLAN_ORDER_PURPOSES  # noqa: E402,F401
 
 
 async def custom_plan_refunds(
@@ -1016,12 +1051,15 @@ class UserSubscriptionService:
     async def subscribe(
         self, customer_id: str, payload: SubscribeRequest, razorpay_subscription_id: str | None = None,
         *, service_center_id: str | None = None, expected_vehicle_type: str | None = None, amount_paid: float | None = None,
+        extra_fields: dict | None = None, in_txn=None,
     ) -> dict:
         """`expected_vehicle_type`: the vehicle type the payment was PRICED
         for (frozen on the order). If the car is a different type now, this
         raises PricedVehicleChanged and creates nothing (PAY-01).
         `amount_paid`: what the customer actually paid — stamped on the pass
-        so reports never show ₹0 or a re-priced figure (PAY-08/10)."""
+        so reports never show ₹0 or a re-priced figure (PAY-08/10).
+        `extra_fields` / `in_txn`: the money fields and the sale's ledger
+        write that must be born WITH the pass (see _create_subscription)."""
         # A purchase needs a signed-in customer (the route enforces that);
         # customers sign in by phone OTP, so there is no separate
         # verification gate here any more (2026-09 quick model).
@@ -1032,6 +1070,7 @@ class UserSubscriptionService:
             customer_id, payload.plan_id, payload.auto_renew, payload.vehicle_type, razorpay_subscription_id,
             vehicle_id=payload.vehicle_id, service_id=payload.service_id, service_center_id=service_center_id,
             expected_vehicle_type=expected_vehicle_type, amount_paid=amount_paid,
+            extra_fields=extra_fields, in_txn=in_txn,
         )
 
     async def validate_purchase(self, customer_id: str, payload: SubscribeRequest) -> None:
@@ -1081,6 +1120,7 @@ class UserSubscriptionService:
     async def assign(
         self, payload: AssignSubscriptionRequest, *, actor_center_id: str | None = None,
         expected_vehicle_type: str | None = None, amount_paid: float | None = None,
+        extra_fields: dict | None = None, in_txn=None,
     ) -> dict:
         """Manager/admin granting a subscription to a customer directly —
         same validation as self-purchase, just with an explicit target
@@ -1094,6 +1134,7 @@ class UserSubscriptionService:
             payload.customer_id, payload.plan_id, payload.auto_renew, payload.vehicle_type,
             vehicle_id=payload.vehicle_id, service_id=payload.service_id, service_center_id=actor_center_id,
             expected_vehicle_type=expected_vehicle_type, amount_paid=amount_paid,
+            extra_fields=extra_fields, in_txn=in_txn,
         )
 
     async def _create_subscription(
@@ -1109,6 +1150,8 @@ class UserSubscriptionService:
         *,
         expected_vehicle_type: str | None = None,
         amount_paid: float | None = None,
+        extra_fields: dict | None = None,
+        in_txn=None,
     ) -> dict:
         """A monthly pass names ONE car and ONE service (founder model): the
         car sets the vehicle type that prices it, the service is the only
@@ -1120,7 +1163,13 @@ class UserSubscriptionService:
 
         One live pass per identity is enforced by an insert-first claim
         (claim_pass) taken after every check and before the insert — so two
-        simultaneous sales/checkouts can never both create one."""
+        simultaneous sales/checkouts can never both create one.
+
+        `extra_fields` (what the sale paid: method, amount, discount, coupon,
+        who sold it) are part of the insert, so a pass is never born without
+        its money. `in_txn(session, created)` runs INSIDE the same
+        transaction as the insert — the sale's ledger row and the order's
+        link to the pass commit with the pass or not at all (ACID, A3/A8)."""
         plan = await self.plan_repo.find_by_id(plan_id)
         if not plan or not plan.get("is_active"):
             raise NotFoundException("Subscription plan not found or inactive")
@@ -1189,6 +1238,8 @@ class UserSubscriptionService:
         }
         if amount_paid is not None:
             doc["amount_paid"] = float(amount_paid)
+        if extra_fields:
+            doc.update(extra_fields)
         keys = pass_claim_keys(
             customer_id, plan_id=plan_id, vehicle_id=vehicle_id,
             vehicle_type=vehicle_type if service else None, service_id=service_id if service else None,
@@ -1201,11 +1252,26 @@ class UserSubscriptionService:
             await self._guard_duplicate_pass(customer_id, plan_id, plan, vehicle_id, vehicle_type, service_id if service else None)
             raise PassClaimConflict("This pass is already being set up — check your plans in a moment instead of buying it again.")
         try:
-            created = await self.repo.create(doc)
+            if in_txn is None:
+                created = await self.repo.create(doc)
+            else:
+                from app.services.customer_wallet_service import in_transaction
+
+                async def _insert(session):
+                    row = await self.repo.create(dict(doc), session=session)
+                    await in_txn(session, row)
+                    return row
+
+                created = await in_transaction(self.repo.db, _insert)
         except BaseException:
             await release_pass_claim(self.repo.db, claim)
             raise
         await bind_pass_claim(self.repo.db, claim, str(created["_id"]))
+        if in_txn is not None:
+            # The repo stays quiet inside a transaction; the pass is committed now.
+            from app.core.ws_manager import manager as ws_manager
+
+            await ws_manager.notify_changed("plan", users=[customer_id], center_id=service_center_id)
         result = _with_effective_status(created)
         # Denormalized for callers that want to show/send the plan name
         # without a second lookup (e.g. the purchase-confirmation ticket
@@ -1743,7 +1809,7 @@ class UserSubscriptionService:
                 return
         raise BadRequestException("Couldn't update this subscription right now — please try again.")
 
-    async def restore_consumption(self, subscription_id: str, consumption: dict) -> None:
+    async def restore_consumption(self, subscription_id: str, consumption: dict, session=None) -> None:
         """Reverses commit_consumption — called when a subscription-paid
         booking is cancelled, so the credit it consumed isn't permanently
         lost for a service that was never actually performed. Re-activates
@@ -1753,9 +1819,13 @@ class UserSubscriptionService:
         allows. Best-effort: cancel_booking must still succeed even if this
         can't win its optimistic lock after retries — a booking cancellation
         should never fail because of a subscription-credit bookkeeping
-        hiccup, so this silently gives up rather than raising."""
-        for _ in range(5):
-            sub = await self.repo.find_by_id(subscription_id)
+        hiccup, so this silently gives up rather than raising.
+
+        With a `session` (inside the cancel / delete transaction — audit A10) the give-back is part of THAT
+        transaction: it stands or falls with the cancel, a write conflict retries the whole transaction, and the
+        silent give-up is replaced by an error that undoes it (the wash is never marked handed back without being so)."""
+        for _ in range(1 if session is not None else 5):
+            sub = await self.repo.find_by_id(subscription_id, session=session)
             if not sub or sub.get("refund"):
                 # A refunded pass (custom plan, one car) was paid back for
                 # its unused washes — nothing to give back to.
@@ -1778,9 +1848,11 @@ class UserSubscriptionService:
             new_remaining = update_data.get("remaining_service_count", sub.get("remaining_service_count", 0))
             if sub["status"] == SubscriptionStatus.EXPIRED.value and new_remaining > 0:
                 update_data["status"] = SubscriptionStatus.ACTIVE.value
-            result = await self.repo.update_if(subscription_id, {"updated_at": sub["updated_at"]}, update_data)
+            result = await self.repo.update_if(subscription_id, {"updated_at": sub["updated_at"]}, update_data, session=session)
             if result is not None:
                 return
+        if session is not None:
+            raise BadRequestException("The pass changed while its wash was being given back — please try again.")
 
     @staticmethod
     def _apply_delta(sub: dict, consumption: dict, sign: int) -> dict:
@@ -2068,18 +2140,20 @@ class UserSubscriptionService:
 
     # -- Auto-pay (Razorpay mandate) lifecycle ---------------------------
 
-    async def apply_renewal_cycle(self, subscription_id: str, cycle_end: datetime | None = None) -> dict | None:
+    async def apply_renewal_cycle(self, subscription_id: str, cycle_end: datetime | None = None, session=None) -> dict | None:
         """A renewal charge landed at Razorpay — refresh the card for the new
         cycle: full quota again, end_date pushed out, status back to active.
         Unused visits from the old cycle are NOT carried over (a monthly plan
         is an allowance, not a wallet) — the same thing that happens when a
         cycle simply ends. Returns None when the subscription can't be
         renewed (gone, or cancelled by the customer), so the caller can park
-        the charge for a refund instead of silently reviving a dead plan."""
-        sub = await self.repo.find_by_id(subscription_id)
+        the charge for a refund instead of silently reviving a dead plan.
+        `session`: run inside the caller's transaction (the renewal and its
+        revenue row commit together)."""
+        sub = await self.repo.find_by_id(subscription_id, session=session)
         if not sub or sub.get("status") == SubscriptionStatus.CANCELLED.value:
             return None
-        plan = await self.plan_repo.find_by_id(sub["plan_id"])
+        plan = await self.plan_repo.find_by_id(sub["plan_id"], session=session)
         if not plan:
             return None
         quotas = plan.get("category_quotas") or {}
@@ -2117,6 +2191,7 @@ class UserSubscriptionService:
                 "used_up_notice_sent_at": None,
                 "autopay_state": None,
             },
+            session=session,
         )
         return _with_effective_status(updated) if updated else None
 
@@ -2397,12 +2472,7 @@ class UserSubscriptionService:
         """Per-plan counters over every subscription matching `base`."""
         active = SubscriptionStatus.ACTIVE.value
         effective = self._effective_status_expr(now)
-        no_center = {"$not": [{"$and": ["$service_center_id", {"$ne": ["$service_center_id", ""]}]}]}
-        paid = {"$cond": [
-            {"$and": [{"$eq": [{"$ifNull": ["$amount_paid", None]}, None]}, no_center]},
-            {"$ifNull": ["$purchased_price", 0]},
-            {"$ifNull": ["$amount_paid", 0]},
-        ]}
+        paid = PLAN_PRICE_PAID_EXPR
         return await self.repo.collection.aggregate([
             {"$match": base},
             {"$project": {"plan_id": 1, "end_date": 1, "eff": effective, "paid": paid}},
@@ -2465,15 +2535,7 @@ class UserSubscriptionService:
 
     @staticmethod
     def _amount_paid(s: dict):
-        # What the customer actually PAID — never just the plan's list
-        # price. A manager-sold plan almost always differs from
-        # purchased_price (a discount, a coupon); a genuine self-serve
-        # purchase never stamps amount_paid, so purchased_price IS what they
-        # paid in that one case.
-        amount_paid = s.get("amount_paid")
-        if amount_paid is None and not s.get("service_center_id"):
-            amount_paid = s.get("purchased_price")
-        return amount_paid
+        return plan_price_paid(s)
 
     @staticmethod
     def _meta(page: int, page_size: int, total: int) -> dict:
@@ -2683,44 +2745,23 @@ class UserSubscriptionService:
 
     @staticmethod
     def _center_orders(match: dict, service_center_id: str) -> list[dict]:
-        """payment_orders in `match` that belong to one center. A manager-
-        issued link or auto-pay order stamps service_center_id directly; a
-        cash sale, an autopay renewal row and a self-serve autopay checkout
-        never do — for those the center lives on the subscription the order
-        settled into, joined here server-side."""
-        own_center = {"$and": ["$service_center_id", {"$ne": ["$service_center_id", ""]}]}
-        return [
-            {"$match": match},
-            {"$addFields": {"_sub_oid": {"$cond": [
-                own_center, None,
-                {"$convert": {"input": "$subscription_id", "to": "objectId", "onError": None, "onNull": None}},
-            ]}}},
-            {"$lookup": {
-                "from": "user_subscriptions", "localField": "_sub_oid", "foreignField": "_id",
-                "pipeline": [{"$project": {"service_center_id": 1}}], "as": "_sub",
-            }},
-            {"$match": {"$expr": {"$eq": [
-                {"$cond": [own_center, "$service_center_id", {"$first": "$_sub.service_center_id"}]},
-                service_center_id,
-            ]}}},
-        ]
+        """payment_orders in `match` that belong to one center — one definition (report_buckets.center_orders)."""
+        from app.services.report_buckets import center_orders
+
+        return center_orders(match, service_center_id)
 
     async def center_plan_revenue(self, service_center_id: str, s: datetime, e: datetime) -> tuple[float, int]:
-        """This center's plan revenue + count of plans sold in the window —
-        the manager-KPI sibling of KpiService._plan_revenue (platform-
-        wide), resolved per order through _center_orders."""
-        match = {"purpose": {"$in": PLAN_ORDER_PURPOSES}, "status": "paid", "created_at": {"$gte": s, "$lt": e}}
-        rows = await self.repo.db.payment_orders.aggregate([
-            *self._center_orders(match, service_center_id),
-            {"$group": {"_id": None, "paise": {"$sum": {"$ifNull": ["$amount_paise", 0]}}, "n": {"$sum": 1}}},
-        ]).to_list(length=1)
-        if not rows:
-            return 0.0, 0
-        return round(rows[0]["paise"] / 100, 2), rows[0]["n"]
+        """This center's plan revenue + count of plans sold in the window — the manager-KPI sibling of
+        KpiService._plan_revenue (platform-wide), both through report_buckets.plan_money: what was KEPT (paid minus
+        Razorpay refunds, PL1), plans counted as sold."""
+        from app.services.report_buckets import plan_money
+
+        money = await plan_money(self.repo.db, s, e, service_center_id)
+        return round(money["kept_paise"] / 100, 2), money["count"]
 
     async def center_plan_refunds(self, service_center_id: str, s: datetime, e: datetime) -> float:
         """Custom-plan car refunds of this center's carts in the window —
-        shown beside center_plan_revenue (which stays gross)."""
+        shown beside center_plan_revenue (which is net of Razorpay refunds)."""
         return (await custom_plan_refunds(self.repo.db, s, e, service_center_id))["amount"]
 
     async def plan_purchases(
@@ -2887,9 +2928,15 @@ class UserSubscriptionService:
                         # cars (one row, counted once).
                         "custom_plan_id": o.get("custom_plan_id"),
                         "car_count": o.get("car_count"),
-                        "refunded_amount": refunded.get(o.get("custom_plan_id") or "", 0.0),
+                        # `refunded_amount` = given back at Razorpay + a custom cart's cars refunded to the wallet, so a
+                        # list's `net_amount` total ties to the plan-revenue tile (which keeps paid − Razorpay refunds)
+                        # and to Finance's plan sales (PL1/PL2).
+                        "refunded_amount": round(
+                            refunded.get(o.get("custom_plan_id") or "", 0.0) + min(o.get("refunded_amount_paise") or 0, o.get("amount_paise") or 0) / 100, 2
+                        ),
                         "net_amount": round(
-                            (o.get("amount_paise") or 0) / 100 - refunded.get(o.get("custom_plan_id") or "", 0.0), 2
+                            (o.get("amount_paise") or 0) / 100 - min(o.get("refunded_amount_paise") or 0, o.get("amount_paise") or 0) / 100
+                            - refunded.get(o.get("custom_plan_id") or "", 0.0), 2
                         ),
                         "created_at": o.get("created_at"),
                         **_sale(o),

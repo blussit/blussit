@@ -8,6 +8,8 @@ import { analyticsApi, staffDirectoryApi } from "../../api/admin";
 import { centerLabel } from "../../lib/centerLabel";
 import { reviewApi } from "../../api/engagement";
 import { Badge, Button, Card, DataTable, ErrorState, Select, StatusBadge } from "../../components/ui";
+import { MoneyChip, worstChip } from "../../components/money/MoneyChip";
+import { MoneyPageCheckButton } from "../../components/money/MoneyHealth";
 import type { Column } from "../../components/ui/DataTable";
 import { BookingFilterBar } from "../../components/shared/BookingFilterBar";
 import { BookingDetailDrawer } from "../../components/shared/BookingDetailDrawer";
@@ -173,17 +175,19 @@ function CenterBookings({ centerId, onBack, onShowRecycleBin }: { centerId: stri
   const [page, setPage] = useState(1);
   const debouncedSearch = useDebouncedValue(normalisePhoneSearch(search), 300);
   const [washType, setWashType] = useState("");
-  const filterKey = `${status}|${washType}|${debouncedSearch}|${dateFrom}|${dateTo}|${sortOrder}`;
+  const [moneyReview, setMoneyReview] = useState(false);
+  const filterKey = `${status}|${washType}|${moneyReview}|${debouncedSearch}|${dateFrom}|${dateTo}|${sortOrder}`;
   useEffect(() => setPage(1), [filterKey]);
 
   const { data, isLoading, isFetching, error, refetch } = useQuery({
-    queryKey: ["admin-center-bookings", centerId, status, washType, debouncedSearch, dateFrom, dateTo, sortOrder, page],
+    queryKey: ["admin-center-bookings", centerId, status, washType, moneyReview, debouncedSearch, dateFrom, dateTo, sortOrder, page],
     queryFn: () =>
       bookingApi.forCenter(centerId, {
         page,
         page_size: 50,
         status: status || undefined,
         service_id: washType || undefined,
+        needs_money_review: moneyReview || undefined,
         q: debouncedSearch || undefined,
         date_from: dateFrom || undefined,
         date_to: dateTo || undefined,
@@ -325,6 +329,7 @@ function CenterBookings({ centerId, onBack, onShowRecycleBin }: { centerId: stri
             <span className="rounded-full bg-amber-50 px-2 py-0.5 text-[11px] font-semibold text-amber-800">Part Paid</span>
           )}
           {slab.bookings.filter((x) => (x as StaffBooking).customer_edited_at).slice(0, 1).map((x) => <CustomerEditedChip key={x.id} booking={x as StaffBooking} />)}
+          <MoneyChip chip={worstChip(slab.bookings.map((x) => (x as StaffBooking).money_chip))} codes={[...new Set(slab.bookings.flatMap((x) => (x as StaffBooking).money_flags || []))]} />
         </div>
       ),
     },
@@ -362,6 +367,7 @@ function CenterBookings({ centerId, onBack, onShowRecycleBin }: { centerId: stri
           <p className="mt-1 text-sm text-[var(--color-text-secondary)]">Tap a booking to see it and act on it.</p>
         </div>
         <div className="flex flex-wrap gap-2">
+          <MoneyPageCheckButton bookings={slabs.flatMap((s) => s.bookings.map((b) => ({ id: b.id, number: b.booking_number })))} />
           <Button variant="outline" onClick={onShowRecycleBin}>
             <Trash2 className="h-4 w-4" /> Recycle Bin
           </Button>
@@ -381,10 +387,11 @@ function CenterBookings({ centerId, onBack, onShowRecycleBin }: { centerId: stri
           onDateFromChange={setDateFrom}
           dateTo={dateTo}
           onDateToChange={setDateTo}
-          extraActive={[status, washType].filter(Boolean).length}
+          extraActive={[status, washType, moneyReview].filter(Boolean).length}
           onExtraClear={() => {
             setStatus("");
             setWashType("");
+            setMoneyReview(false);
           }}
           extra={[
             <Select key="status" label="Status" value={status} onChange={(e) => setStatus(e.target.value)}>
@@ -399,6 +406,10 @@ function CenterBookings({ centerId, onBack, onShowRecycleBin }: { centerId: stri
               <option value="rescheduled">Rescheduled</option>
             </Select>,
             <WashTypeSelect key="wash" value={washType} onChange={setWashType} />,
+            <Select key="money" label="Money" value={moneyReview ? "review" : ""} onChange={(e) => setMoneyReview(e.target.value === "review")}>
+              <option value="">All Bookings</option>
+              <option value="review">Needs Money Review (As Of Last Scan)</option>
+            </Select>,
           ]}
         />
       </div>

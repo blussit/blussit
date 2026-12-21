@@ -80,14 +80,16 @@ async def test_refund_value_effect_and_messages(db, rig, gateway):
     assert row["status"] == "refunded" and row["refund"]["amount"] == expected and row["refund"]["reason"] == "Moving city"
     assert row["refund"]["by"] == rig["manager"] and row["refund"]["at"]
     assert view["status"] == "active"  # the other car still runs
-    # Wallet: one credit, the right key and note.
-    assert await _wallet(db, rig["customer"]) == expected
-    entry = await db.customer_wallet_ledger.find_one({"key": f"cp-refund:{cart['id']}:{rig['car_a']}"})
+    # Founder 2026-12-21: NOT the wallet. One refund-due row waits in the admin payment queue (the right key), for an admin to decide.
+    assert await _wallet(db, rig["customer"]) == 0
+    assert await db.customer_wallet_ledger.find_one({"key": f"cp-refund:{cart['id']}:{rig['car_a']}"}) is None
+    due = await db.payment_orders.find_one({"_id": f"refund_cp-refund:{cart['id']}:{rig['car_a']}"})
     plate = car["registration_number"]
-    assert entry and entry["amount"] == expected and entry["kind"] == "refund" and entry["booking_id"] is None
-    assert entry["note"] == f"Custom plan refund — {plate}"
-    # The customer is told (wallet_credited); the car is free for a new plan.
-    assert await db.notifications.find_one({"user_id": rig["customer"], "title": "Wallet Credited"})
+    assert due and due["kind"] == "refund_due" and due["amount_paise"] == int(expected) * 100 and due["customer_id"] == rig["customer"]
+    assert due["status"] == "paid_attention" and due["refund_status"] == "due" and plate in due["attention_reason"]
+    assert row["refund"]["settle"] == "review"
+    assert not await db.notifications.find_one({"user_id": rig["customer"], "title": "Wallet Credited"})  # nothing was credited
+    # The car is free for a new plan.
     assert not await subs._active_pass_for_vehicle(rig["customer"], rig["car_a"])
     # Booking the cancelled pass is refused.
     with pytest.raises(BadRequestException):
@@ -98,10 +100,11 @@ async def test_lower_amount_is_allowed(db, rig, gateway):
     cart = await activated_cash(db, rig)
     car_b = await vehicle_id_of(db, rig, rig["plate_b"])
     result = await CustomPlanService(db).refund_car(cart["id"], car_b, amount=10, reason="Goodwill", **mgr(rig))
-    assert result["refund"]["amount"] == 10 and await _wallet(db, rig["customer"]) == 10
+    assert result["refund"]["amount"] == 10 and await _wallet(db, rig["customer"]) == 0
+    assert (await db.payment_orders.find_one({"custom_plan_id": cart["id"], "kind": "refund_due"}))["amount_paise"] == 1000
 
 
-async def test_refund_double_tap_credits_once(db, rig, gateway):
+async def test_refund_double_tap_queues_one_refund_due(db, rig, gateway):
     cart = await activated_cash(db, rig)
     car = cart["cars"][0]
 
@@ -115,11 +118,12 @@ async def test_refund_double_tap_credits_once(db, rig, gateway):
     ok = [r for r in results if isinstance(r, dict)]
     assert ok, results
     assert len([r for r in ok if not r["already"]]) == 1
-    assert await db.customer_wallet_ledger.count_documents({"customer_id": rig["customer"]}) == 1
-    assert await _wallet(db, rig["customer"]) == math.floor(car["amount"])
+    assert await db.customer_wallet_ledger.count_documents({"customer_id": rig["customer"]}) == 0
+    assert await db.payment_orders.count_documents({"custom_plan_id": cart["id"], "kind": "refund_due"}) == 1
+    assert (await db.payment_orders.find_one({"custom_plan_id": cart["id"], "kind": "refund_due"}))["amount_paise"] == math.floor(car["amount"]) * 100
     # Once more, later: still once.
     again = await CustomPlanService(db).refund_car(cart["id"], "0", amount=None, reason="Again", **mgr(rig))
-    assert again["already"] and await _wallet(db, rig["customer"]) == math.floor(car["amount"])
+    assert again["already"] and await db.payment_orders.count_documents({"custom_plan_id": cart["id"], "kind": "refund_due"}) == 1
 
 
 async def test_refund_refused_while_a_booking_uses_the_pass(db, rig, gateway):

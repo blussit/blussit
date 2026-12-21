@@ -16,6 +16,8 @@ import { moneyOf, staffBookingApi, TIP_METHOD_LABELS, type ManagerPayback, type 
 import { PAYBACK_REASON_LABELS, PAYOUT_METHOD_LABELS, type PaybackReason, type PayoutMethod } from "../../api/customerWallet";
 import { PaybackDialog, paybackOption } from "./PaybackDialog";
 import { DiscountDialog } from "./DiscountDialog";
+import { RefundDueRow } from "./RefundDueRow";
+import { MoneyCheckSection } from "../money/MoneyCheckSection";
 import { RescheduleDialog } from "./RescheduleDialog";
 import { AdminEditPanel } from "./AdminEditPanel";
 import { CaptainMoneyDialog } from "./CaptainMoneyPanel";
@@ -507,6 +509,7 @@ export function BookingDetailDrawer({
                 }
               />
             )}
+            {isStaff && <RefundDueRow cars={cars} isAdmin={isAdmin} />}
             {isStaff && paybacks.length > 0 && (
               <div className="mt-1 space-y-1 border-t border-gray-100 pt-2" data-testid="drawer-paybacks">
                 {paybacks.map((p, i) => (
@@ -533,6 +536,8 @@ export function BookingDetailDrawer({
               </div>
             )}
           </Section>
+
+          {isStaff && <MoneyCheckSection cars={cars} isAdmin={isAdmin} />}
 
           <Section title={isVisit ? `Captain · ${carTag(car)}` : "Captain"} icon={UserCheck}>
             <Row label={doneByStaff ? "Washed By" : "Captain"} value={car.self_assigned && !doneByStaff ? `${captain} (Self)` : captain} />

@@ -18,6 +18,7 @@ import { execFileSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import path from "node:path";
 import seoConfig from "../src/seo/pages.json" with { type: "json" };
+import { readFileSync } from "node:fs";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const root = path.join(__dirname, "..");
@@ -63,7 +64,13 @@ function lastmod(pagePath) {
   }
 }
 
-const pages = seoConfig.pages.filter((p) => shopLive || !p.requiresShop);
+// One page per served city (src/seo/cities.generated.json, written just before this by scripts/generate-cities.mjs).
+// The home city has none — the home page is its page. A city switched off in Admin → City Pages is simply not in the file.
+const cityPages = JSON.parse(readFileSync(path.join(root, "src", "seo", "cities.generated.json"), "utf8")).cities
+  .filter((c) => !c.home)
+  .map((c) => ({ path: c.path, changefreq: "weekly", priority: "0.8" }));
+
+const pages = [...seoConfig.pages, ...cityPages].filter((p) => shopLive || !p.requiresShop);
 
 const urls = pages
   .map((p) => {

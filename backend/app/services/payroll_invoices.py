@@ -462,6 +462,9 @@ class InvoiceMixin(MonthsMixin):
             lines_sum = sum(int(l.get("amount_paise") or 0) for i in live for l in i.get("lines") or [] if l.get("settle")) + mark_rows.get(cid, 0)
             if lines_sum != settle_rows.get(cid, 0) or lines_sum != booking_settled.get(cid, 0):
                 bad(cid, "settled commission", lines_sum, booking_settled.get(cid, 0), f"settlement rows {settle_rows.get(cid, 0)}")
+        # Per booking (REPORT ONLY): the booking's own copies agree with the ledger and the settlements — the copies are
+        # caches (posted, settled), the rows are the truth. A difference is shown, never auto-fixed.
+        booked = await self._reconcile_bookings(captain_ids, bad)
         # Finance ↔ invoices, per center (franchise-managed centers write no Finance row).
         fin_flt = {"source": "payroll", "is_deleted": {"$ne": True}, **({"service_center_id": center_id} if center_id else {})}
         finance: dict = {}
@@ -478,9 +481,46 @@ class InvoiceMixin(MonthsMixin):
             if finance.get(c, 0) != inv_net.get(c, 0):
                 bad(None, "Finance debits = paid invoices (net of cash offset)", inv_net.get(c, 0), finance.get(c, 0), f"center {c}")
         return {
-            "ok": not mismatches, "captains_checked": len(captain_ids), "invoices_checked": len(invoices), "mismatches": mismatches,
+            "ok": not mismatches, "captains_checked": len(captain_ids), "invoices_checked": len(invoices), "bookings_checked": booked, "mismatches": mismatches,
             "truncated": len(ids) > len(captain_ids),
         }
+
+
+    async def _reconcile_bookings(self, captain_ids: list[str], bad, cap: int = 20000) -> int:
+        """Per-booking checks: `commission_posted_paise` == Σ the booking's commission ledger rows for its commission captain,
+        and `commission_settled_by[captain]` == Σ its settlement rows. Three queries however many bookings (indexed on
+        `booking_id` / `captain_id`); at most `cap` bookings and 50 reported differences."""
+        if not captain_ids:
+            return 0
+        led: dict[tuple[str, str], int] = {}
+        for r in await self.ledger.aggregate([
+            {"$match": {"captain_id": {"$in": captain_ids}, "kind": "commission", "booking_id": {"$type": "string"}}},
+            {"$group": {"_id": {"b": "$booking_id", "c": "$captain_id"}, "p": {"$sum": "$amount_paise"}}},
+        ]).to_list(length=None):
+            led[(r["_id"]["b"], r["_id"]["c"])] = int(r["p"] or 0)
+        settled: dict[tuple[str, str], int] = {}
+        for r in await self.db.payroll_settlements.aggregate([
+            {"$match": {"captain_id": {"$in": captain_ids}}}, {"$group": {"_id": {"b": "$booking_id", "c": "$captain_id"}, "p": {"$sum": "$amount_paise"}}},
+        ]).to_list(length=None):
+            settled[(r["_id"]["b"], r["_id"]["c"])] = int(r["p"] or 0)
+        docs = await self.bookings.find(
+            {"commission_captain_id": {"$in": captain_ids}},
+            {"commission_captain_id": 1, "commission_posted_paise": 1, "commission_settled_by": 1, "booking_number": 1},
+        ).limit(cap).to_list(length=cap)
+        reported = 0
+        for b in docs:
+            if reported >= 50:
+                break
+            bid, c = str(b["_id"]), b["commission_captain_id"]
+            copy_posted, rows_posted = int(b.get("commission_posted_paise") or 0), led.get((bid, c), 0)
+            if copy_posted != rows_posted:
+                bad(c, "booking posted = ledger commission rows", rows_posted, copy_posted, f"booking {b.get('booking_number')}")
+                reported += 1
+            copy_settled, rows_settled = int((b.get("commission_settled_by") or {}).get(c, 0)), settled.get((bid, c), 0)
+            if copy_settled != rows_settled and reported < 50:
+                bad(c, "booking settled = settlement rows", rows_settled, copy_settled, f"booking {b.get('booking_number')}")
+                reported += 1
+        return len(docs)
 
 
 def bm_plan_covered(booking: dict) -> bool:

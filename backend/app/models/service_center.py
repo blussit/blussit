@@ -20,6 +20,9 @@ class ServiceCenterLocation(BaseModel):
     longitude: Optional[float] = None
     service_pincodes: list[str] = []
     radius_km: float = 6.0
+    # The city names CUSTOMERS pick and see for this center (empty = its own `city`). `city` stays the management
+    # city: the key of its price sheets and city discount tiers (see city_pricing).
+    covered_cities: list[str] = []
 
 
 class ServiceCenterOperation(BaseModel):
@@ -63,6 +66,10 @@ class ServiceCenterModel(BusinessRecordBase):
     # takes no bookings until capacity is set — see
     # BookingService._default_slot_capacity. It used to mean 999 seats.
     default_slot_capacity: Optional[int] = None
+    # The customer distance charge of THIS center: km included free and ₹ per km beyond. None = the platform default
+    # (pricing_config customer_free_km / customer_per_km_rate) — see PricingService.travel_quote.
+    travel_free_km: Optional[float] = None
+    travel_per_km_rate: Optional[float] = None
     is_active: bool = True
     operation: Optional[ServiceCenterOperation] = None
     # Append-only: one row per change of type / share % / pay manager

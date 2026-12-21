@@ -78,7 +78,7 @@ export function RevenueDrillModal({
             {(
               [
                 { key: "bookings", label: "Bookings" },
-                { key: "plans", label: "Plans" },
+                { key: "plans", label: "Plan Sales Received" },
               ] as const
             ).map((t) => (
               <button

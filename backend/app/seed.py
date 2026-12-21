@@ -4,6 +4,12 @@ services, a sample service center, subscription plans, and landing-page
 content (FAQs, testimonials) so the app is demo-ready immediately.
 
 Run with:  python -m app.seed
+
+SAFETY (founder rule, 2026-12-20: a deploy/seed never overwrites the business's data): this is a LOCAL development
+tool. On a local database a re-run refreshes the demo catalogue. On any other database it refuses to run unless that
+database holds no catalogue yet (a brand-new empty environment) — it never touches a database that already has
+services, coupons, plans, FAQs or centers, because those are edited by the admin and live in the database.
+Nothing imports this module at runtime and no deploy script calls it.
 """
 import asyncio
 import os
@@ -73,6 +79,16 @@ async def seed() -> None:
     db = mongodb.db
 
     print("Seeding database:", settings.MONGO_DB_NAME)
+    if not settings.mongo_is_local:
+        # Business data lives in the database; a seed must never refresh/overwrite it. Only an EMPTY environment
+        # (first launch of a new cloud) may be seeded, and then everything below is a plain insert.
+        for name in ("services", "combo_offers", "coupons", "subscription_plans", "faqs", "service_centers", "vehicle_types", "categories"):
+            if await db[name].count_documents({}, limit=1):
+                await close_mongo_connection()
+                raise SystemExit(
+                    f"Refusing to seed: this is not a local database and it already has data in '{name}'. "
+                    "Seeding is for local development or a brand-new empty database only."
+                )
     staff_allowed = settings.mongo_is_local
     if not staff_allowed:
         print("Not a local database: demo staff accounts are NOT created (catalogue data only).")

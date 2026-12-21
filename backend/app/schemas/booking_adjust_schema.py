@@ -85,10 +85,13 @@ class BookingDiscountRequest(BaseModel):
     reason: str = Field(min_length=5, max_length=300)
     scope: Literal["booking", "visit"] = "booking"
     # What happens to money the customer ALREADY paid above the new bill:
-    # "wallet" returns it to their wallet (default); "none" is a discount
-    # only — nothing is credited, the bill just drops (the manager settles
-    # the difference with the customer directly).
-    payback: Literal["wallet", "none"] = "wallet"
+    # "auto" (default) takes it off the cash the captain still holds when he
+    # holds that cash for this booking (the customer simply paid less at the
+    # door), else returns it to their wallet; "captain" is the same with the
+    # captain's cash named outright; "wallet" always returns it to the
+    # wallet; "none" is a discount only — nothing is credited, the bill just
+    # drops (the manager settles the difference with the customer directly).
+    payback: Literal["auto", "captain", "wallet", "none"] = "auto"
     idempotency_key: Optional[str] = None
     expected_version: Optional[str] = Field(default=None, max_length=64)
     dry_run: bool = False
@@ -124,6 +127,31 @@ class BookingDiscountRequest(BaseModel):
         if self.amount is not None and not (0 <= self.amount <= MAX_RUPEES):
             raise ValueError(f"The discount must be between ₹0 and ₹{MAX_RUPEES:,}.")
         return self
+
+
+class CaptainDiscountRequest(BaseModel):
+    """The captain's on-the-spot discount at the final payment step: whole rupees off what the customer still owes for
+    the visit. `idempotency_key` is required — one tap, one discount: a repeat of the same key changes nothing."""
+    model_config = ConfigDict(extra="forbid")
+
+    amount: int
+    idempotency_key: str = Field(min_length=6, max_length=64)
+    dry_run: bool = False
+
+    @field_validator("amount", mode="before")
+    @classmethod
+    def _amount(cls, v):
+        n = _whole_rupees(v, field="The discount")
+        if n is None or n < 1:
+            raise ValueError("The discount must be at least ₹1.")
+        return n
+
+    @field_validator("idempotency_key")
+    @classmethod
+    def _idem(cls, v):
+        if not _KEY.match(v):
+            raise ValueError("The idempotency key must be 6-64 letters, digits or _ . : -")
+        return v
 
 
 class AdminAddress(BaseModel):
@@ -305,3 +333,18 @@ class AdminBookingEditRequest(BaseModel):
                 continue
             out.append(name)
         return out
+
+
+class RefundDueResolveRequest(BaseModel):
+    """An admin decides a refund due: `action` "manual" (Refund Manually — paid back by hand, the default), "wallet" (Add To
+    Customer Wallet — one explicit admin credit) or "none" (No Refund Needed). Nothing is ever added to a wallet unless
+    the admin picks "wallet". `note` says how / why."""
+    model_config = ConfigDict(extra="forbid")
+
+    note: str = Field(min_length=3, max_length=300)
+    action: Literal["manual", "wallet", "none"] = "manual"
+
+    @field_validator("note", mode="before")
+    @classmethod
+    def _note(cls, v):
+        return clean_text(v, min_len=3, max_len=300, field="The note")

@@ -36,6 +36,8 @@ const BOOKINGS = [
   "captain-perf", "captain-live-position",
   // Captain pay moves with a completed / edited booking and with every payroll write.
   "payroll-captains", "payroll-captain", "payroll-statement", "payroll-commissions", "payroll-ledger", "payroll-me",
+  // The cash a captain holds ("Take Cash") and what is owed follow a discount / edit made after he took it.
+  "payroll-cash", "payroll-owed", "payroll-booking-money", "payroll-pay-preview",
 ] as const;
 const PLANS = [
   "my-subscriptions", "my-custom-plans", "subscription-usage", "center-subscription-overview", "admin-subscriptions-overview",

@@ -114,7 +114,7 @@ async def test_the_confirmation_carries_the_service_code_and_the_total_and_v6_is
     assert confirm[3][5] == code and float(confirm[3][6]) == total and len(confirm[3]) == 7
     # The approved-or-not template: v8 is the preferred one (v6 plus the water-and-electricity line as its FOOTER —
     # in the body Meta rejected it as v7); v6 then v5 stay its fallbacks.
-    assert "keep water and electricity ready" in confirm[1]
+    assert "Keep water 💧 and electricity ⚡ ready" in confirm[1]
     assert EVENT_TEMPLATES["booking_confirmed"] == "blussit_booking_confirmed_v8"
     v8 = next(d for d in CURRENT_TEMPLATE_DEFS if d["name"] == "blussit_booking_confirmed_v8")
     assert "{{6}}" in v8["body"] and "{{7}}" in v8["body"] and "Total" in v8["body"] and "{{8}}" not in v8["body"]

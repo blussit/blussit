@@ -43,6 +43,7 @@ from app.services.auth_service import AuthService
 from app.services.booking_service import BookingService, redact_for_captain
 from app.services.purchase_confirmation_service import PurchaseConfirmationService
 from app.services.staff_directory_service import StaffDirectoryService
+from app.utils.water_notice import visit_needs_water_power
 
 
 class BookingController:
@@ -66,6 +67,9 @@ class BookingController:
         """The public /thank-you ticket. The booking is already saved — a
         failure here must not turn it into an error (FAIL-04)."""
         try:
+            # The thank-you page tells the customer to have water and power ready — unless the visit is waterless-only.
+            booking = await self.service.repo.find_by_id(reference_id)
+            payload = {**payload, "needs_water_power": await visit_needs_water_power(self.db, (booking or {}).get("service_ids") or [])}
             return await self.confirmations.issue("booking", reference_id, customer_id, payload)
         except Exception:  # noqa: BLE001
             logging.getLogger(__name__).exception("Could not issue the thank-you ticket for booking %s", reference_id)
@@ -668,6 +672,25 @@ class BookingController:
         if result.get("dry_run"):
             return success(result, "Preview — nothing saved")
         return success(result, result["message"] if result.get("changed") else "Nothing changed")
+
+    async def captain_discount(self, current_user: CurrentUser, booking_id: str, payload):
+        """The captain's own on-the-spot discount at the final payment (BookingAdjustService.captain_discount)."""
+        from app.services.booking_adjust_service import BookingAdjustService
+
+        actor = {"id": current_user.id, "role": current_user.role, "center": current_user.service_center_id}
+        result = await BookingAdjustService(self.db).captain_discount(booking_id, payload, actor)
+        if result.get("dry_run"):
+            return success(result, "Preview — nothing saved")
+        return success(result, result["message"])
+
+    async def resolve_refund_due(self, current_user: CurrentUser, booking_id: str, payload):
+        """An admin marks a discount refund as settled by hand (BookingAdjustService.resolve_refund_due)."""
+        from app.services.booking_adjust_service import BookingAdjustService
+
+        actor = {"id": current_user.id, "role": current_user.role, "center": current_user.service_center_id}
+        result = await BookingAdjustService(self.db).resolve_refund_due(booking_id, payload.note, actor, payload.action)
+        message = {"wallet": "Added to the customer's wallet", "none": "Marked as no refund needed"}.get(payload.action, "Refund marked as settled")
+        return success(result, message if result.get("changed") else "Nothing was due")
 
     async def adjustments(self, current_user: CurrentUser, booking_id: str):
         from app.services.booking_adjust_service import BookingAdjustService

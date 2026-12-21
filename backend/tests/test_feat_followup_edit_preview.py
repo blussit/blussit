@@ -82,9 +82,9 @@ async def test_preview_equals_save_for_a_prepaid_downgrade_with_wallet_credit(db
     await fb.pay_online(db, made["id"])
     paid = (await fb.doc(db, made["id"]))["total_amount"]
     preview, saved = await _preview_then_save(db, s, made["id"], {"service_ids": [await fb.get_star_wash_service_id(db)]})
-    assert 0 < preview["wallet_credit"] == pytest.approx(paid - preview["total_amount"])
+    assert preview["wallet_credit"] == 0 and 0 < preview["refund_due"] == pytest.approx(paid - preview["total_amount"])
     assert preview["amount_due"] == 0
-    assert await fb.balance(db, cu) == pytest.approx(saved["wallet_credit"])  # credited once — by the save
+    assert await fb.balance(db, cu) == 0 and saved["refund_due"] == pytest.approx(preview["refund_due"])  # a refund due — never the wallet
 
 
 async def test_preview_equals_save_for_an_address_change_with_a_travel_charge(db):

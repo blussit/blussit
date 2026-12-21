@@ -31,6 +31,7 @@ export function SlotBoard({
   maxAdvanceDays,
   heldSeconds,
   notice,
+  onStaleValue,
   holidayPopup,
   bookPath = "/book",
 }: {
@@ -43,6 +44,8 @@ export function SlotBoard({
   heldSeconds?: number | null;
   /** A message above the slots (e.g. the slot was lost). */
   notice?: string;
+  /** The picked time isn't one of this center's slots (the center changed under it): the board has cleared it. */
+  onStaleValue?: () => void;
   /** Also open the holiday popup (once per holiday per session) — the
    *  customer/public flow once the address has resolved to this center. */
   holidayPopup?: boolean;
@@ -104,6 +107,16 @@ export function SlotBoard({
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [centerId, dayIndex, value, results.map((r) => r.dataUpdatedAt).join(",")]);
+
+  // A time picked on another center (the city or address moved the visit) may not exist here: slot keys are per
+  // center. Once this day's list has arrived, drop a pick that isn't in it instead of holding a phantom seat.
+  const loadedKeys = dayIndex >= 0 && results[dayIndex]?.isSuccess && !results[dayIndex]?.isFetching ? results[dayIndex].data?.map((s) => s.key) : undefined;
+  useEffect(() => {
+    if (!value || !loadedKeys || !loadedKeys.length || loadedKeys.includes(value)) return;
+    onChange("");
+    onStaleValue?.();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [value, centerId, loadedKeys?.join(",")]);
 
   const strip = useRef<HTMLDivElement>(null);
   const scrollStrip = (dir: 1 | -1) => strip.current?.scrollBy({ left: dir * 240, behavior: "smooth" });
@@ -270,13 +283,13 @@ export function SlotBoard({
 
 function SlotChip({ slot }: { slot: SlotAvailability }) {
   if (slot.holiday)
-    return <span className="shrink-0 rounded-full bg-[#FFF6D6] px-2.5 py-1 text-[11px] font-semibold text-[#7A5B00] @2xl:ml-[30px]">Holiday</span>;
-  if (slot.status === "full") return <span className="shrink-0 rounded-full bg-[#EEF1F5] px-2.5 py-1 text-[11px] font-semibold text-[#8A93A3] @2xl:ml-[30px]">Full</span>;
+    return <span className="shrink-0 rounded-full bg-[#FFF6D6] px-2.5 py-1 text-[12px] font-semibold text-[#7A5B00] @2xl:ml-[30px]">Holiday</span>;
+  if (slot.status === "full") return <span className="shrink-0 rounded-full bg-[#EEF1F5] px-2.5 py-1 text-[12px] font-semibold text-[#8A93A3] @2xl:ml-[30px]">Full</span>;
   if (slot.status === "low" && slot.remaining != null)
     return (
-      <span className="shrink-0 rounded-full bg-[#FFF1D6] px-2.5 py-1 text-[11px] font-semibold text-[#A15C00] @2xl:ml-[30px]">
+      <span className="shrink-0 rounded-full bg-[#FFF1D6] px-2.5 py-1 text-[12px] font-semibold text-[#A15C00] @2xl:ml-[30px]">
         {slot.remaining} Left
       </span>
     );
-  return <span className="shrink-0 rounded-full bg-[#E5F6EC] px-2.5 py-1 text-[11px] font-semibold text-[#12804A] @2xl:ml-[30px]">Available</span>;
+  return <span className="shrink-0 rounded-full bg-[#E5F6EC] px-2.5 py-1 text-[12px] font-semibold text-[#12804A] @2xl:ml-[30px]">Available</span>;
 }

@@ -33,11 +33,11 @@ class PaymentController:
         await BookingService(self.db).captain_step_position(payload.booking_id, current_user.id, "collect_cash", payload.latitude, payload.longitude, payload.accuracy_m)
         await self.audit.log_action(
             current_user.id, current_user.role, "CASH_COLLECTED", "bookings", payload.booking_id,
-            {"amount": result.get("amount"), "wallet_credit": result.get("wallet_credit")},
+            {"amount": result.get("amount"), "refund_due": result.get("refund_due")},
         )
         message = f"Cash collected: {rupees(result.get('amount'))}."
-        if result.get("wallet_credit"):
-            message += f" {rupees(result['wallet_credit'])} of it is credit on the customer's wallet."
+        if result.get("refund_due"):
+            message += f" {rupees(result['refund_due'])} was paid online already — it is a refund due, an admin will review it."
         return success(result, message)
 
     async def collect_link(self, current_user: CurrentUser, payload: CollectPaymentRequest):

@@ -35,6 +35,11 @@ class BookingPolicyWithChargesUpdateRequest(BookingPolicyUpdateRequest):
     cancellation_fee_1_to_4h: Optional[float] = Field(default=None, ge=0, le=CANCELLATION_FEE_MAX)
     cancellation_fee_under_1h: Optional[float] = Field(default=None, ge=0, le=CANCELLATION_FEE_MAX)
     cancellation_fee_after_captain_left: Optional[float] = Field(default=None, ge=0, le=CANCELLATION_FEE_MAX)
+    # A new Slot Length moves the upcoming bookings of every center that uses the platform length to the new
+    # timings: preview first (POST /booking-policy/slot-change/preview), then confirm here with the preview's token.
+    move_bookings: Optional[bool] = None
+    plan_token: Optional[str] = Field(default=None, max_length=64)
+    notify_customers: Optional[bool] = None
 
     _fees = field_validator(
         "cancellation_fee_1_to_4h", "cancellation_fee_under_1h", "cancellation_fee_after_captain_left",

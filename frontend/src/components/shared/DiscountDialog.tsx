@@ -14,7 +14,7 @@ const rupees = (n: number) => `₹${(Number(n) || 0).toLocaleString("en-IN", { m
  * Manager / admin: give, raise, lower or remove a discount on a booking that
  * already exists. A target amount (or a percent of the bill) with a short
  * reason; a live preview shows the booking's total and amount due before and
- * after, and any money that goes back to the customer's wallet — then a
+ * after, and any refund due (a discount never goes to the wallet) — then a
  * confirm shows the same numbers once more. Retrying is safe (one idempotency
  * key per dialog); a booking that changed meanwhile is refused with a clear line.
  */
@@ -39,7 +39,7 @@ export function DiscountDialog({
   const [mode, setMode] = useState<"amount" | "percent">("amount");
   const [value, setValue] = useState("");
   const [reason, setReason] = useState("");
-  const [payback, setPayback] = useState<"wallet" | "none">("wallet");
+  const [payback, setPayback] = useState<"auto" | "none">("auto");
   const [error, setError] = useState("");
   const [preview, setPreview] = useState<DiscountResult | null>(null);
   const [previewing, setPreviewing] = useState(false);
@@ -48,6 +48,8 @@ export function DiscountDialog({
   const scoped = scope === "visit" ? cars : [car];
   const current = scoped.reduce((sum, c) => sum + (Number(c.manager_discount) || 0), 0);
   const total = scoped.reduce((sum, c) => sum + (Number(c.total_amount) || 0), 0);
+  // The captain still holds cash he took for this booking: the extra can come off it instead of going to the wallet.
+  const captainCash = (preview?.captain_cash_held ?? 0) > 0;
 
   useEffect(() => {
     if (!open) return;
@@ -55,7 +57,7 @@ export function DiscountDialog({
     setMode("amount");
     setValue("");
     setReason("");
-    setPayback("wallet");
+    setPayback("auto");
     setError("");
     setPreview(null);
     keyRef.current = newIdempotencyKey();
@@ -113,8 +115,8 @@ export function DiscountDialog({
       message:
         `Discount ${rupees(preview.discount_before)} → ${rupees(preview.discount_after)}. ` +
         `Total ${rupees(total)} → ${rupees(preview.total_after)}. Amount due → ${rupees(preview.amount_due_after)}.` +
-        (preview.wallet_credit > 0 ? ` ${rupees(preview.wallet_credit)} goes back to the customer's wallet (money they already paid).` : "") +
-        ((preview.not_credited ?? 0) > 0 ? ` ${rupees(preview.not_credited ?? 0)} is NOT added to the wallet — settle it with the customer yourself.` : "") +
+        ((preview.captain_cash_shift ?? 0) > 0 ? ` ${rupees(preview.captain_cash_shift ?? 0)} comes off the cash the captain holds.` : "") +
+        ((preview.refund_due ?? 0) > 0 ? ` ${rupees(preview.refund_due ?? 0)} was already paid online — it becomes a refund due, NOT wallet money.` : "") +
         " The customer is told.",
       confirmLabel: "Yes, Save It",
       tone: "default",
@@ -187,30 +189,29 @@ export function DiscountDialog({
           placeholder="Customer waited 40 minutes for the captain"
           hint="A short reason (at least 5 characters) — it stays in the booking's history."
         />
-        {preview && ((preview.wallet_credit ?? 0) > 0 || (preview.not_credited ?? 0) > 0) && (
+        {preview && ((preview.refund_due ?? 0) > 0 || (preview.not_credited ?? 0) > 0 || (preview.captain_cash_shift ?? 0) > 0) && (
           <div data-testid="discount-payback" className="space-y-2">
             <p className="text-sm font-medium text-[#0E1A33]">The Customer Has Already Paid — What About The Extra?</p>
-            <div className="grid grid-cols-2 gap-2" role="radiogroup" aria-label="Extra Money Already Paid">
-              {([
-                ["wallet", "Add To Wallet"],
-                ["none", "Discount Only"],
-              ] as const).map(([k, label]) => (
-                <button
-                  key={k}
-                  type="button"
-                  role="radio"
-                  aria-checked={payback === k}
-                  onClick={() => setPayback(k)}
-                  className={`min-h-11 rounded-xl border px-3 text-sm font-medium transition-colors ${payback === k ? "border-black bg-[var(--color-primary-light)] text-black" : "border-gray-200 text-gray-600 hover:border-gray-400"}`}
-                >
-                  {label}
-                </button>
-              ))}
-            </div>
+            {captainCash && (
+              <div className="grid grid-cols-2 gap-2" role="radiogroup" aria-label="Extra Money Already Paid">
+                {([["auto", "Captain's Cash"], ["none", "Discount Only"]] as const).map(([k, label]) => (
+                  <button
+                    key={k}
+                    type="button"
+                    role="radio"
+                    aria-checked={payback === k}
+                    onClick={() => setPayback(k)}
+                    className={`min-h-11 rounded-xl border px-3 text-sm font-medium transition-colors ${payback === k ? "border-black bg-[var(--color-primary-light)] text-black" : "border-gray-200 text-gray-600 hover:border-gray-400"}`}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
+            )}
             <p className="text-xs text-[var(--color-text-secondary)]">
-              {payback === "wallet"
-                ? "The extra they paid goes into their wallet."
-                : "Nothing is added to the wallet. The bill just drops — hand back any extra yourself (cash or UPI)."}
+              {payback === "auto" && captainCash
+                ? "The customer paid less at the door: the extra comes off the cash the captain holds, so Take Cash shows the new amount."
+                : "A discount is never added to the customer's wallet. The bill just drops; any extra they paid online is flagged as a refund for an admin to settle."}
             </p>
           </div>
         )}
@@ -224,14 +225,14 @@ export function DiscountDialog({
             <p>
               Amount Due <span className="font-mono-num font-semibold">{rupees(preview.amount_due_after)}</span>
             </p>
-            {preview.wallet_credit > 0 && (
+            {(preview.captain_cash_shift ?? 0) > 0 && (
               <p className="text-[var(--color-text-secondary)]">
-                {rupees(preview.wallet_credit)} goes back to the customer&apos;s wallet.
+                {rupees(preview.captain_cash_shift ?? 0)} comes off the cash the captain holds.
               </p>
             )}
-            {(preview.not_credited ?? 0) > 0 && (
+            {(preview.refund_due ?? 0) > 0 && (
               <p className="text-[var(--color-text-secondary)]">
-                {rupees(preview.not_credited ?? 0)} is not added to the wallet — discount only.
+                {rupees(preview.refund_due ?? 0)} was already paid online — a refund due, not added to the wallet.
               </p>
             )}
             {unchanged && <p className="text-[var(--color-text-secondary)]">That is already the discount.</p>}

@@ -335,9 +335,9 @@ async def test_a_second_order_is_refused_when_an_earlier_one_was_paid_unverified
     assert await db.payment_orders.count_documents({"customer_id": rig["customer_id"], "kind": None}) == 1
 
 
-async def test_two_orders_paid_for_one_booking_confirm_once_and_credit_the_second(rig, db, rzp, cleanup):
-    # Founder 2026-10-07 (wallet model, spec 1.5): the second payment is no
-    # longer parked for a refund — it is the customer's wallet credit.
+async def test_two_orders_paid_for_one_booking_confirm_once_and_park_the_second(rig, db, rzp, cleanup):
+    # Founder 2026-12-21: the second payment is NEVER credited to the wallet automatically — it waits in the admin attention
+    # queue as a refund due (Add To Customer Wallet / Refund Manually / No Refund Needed).
     from app.services.customer_wallet_service import CustomerWalletService
 
     booking = await _parked_booking(rig)
@@ -364,10 +364,11 @@ async def test_two_orders_paid_for_one_booking_confirm_once_and_credit_the_secon
     doc = await _booking(db, booking["id"])
     assert doc["razorpay_payment_id"] == p1 and doc["status"] == BookingStatus.PENDING.value
     assert doc["amount_paid"] == first["amount"] / 100
-    assert await CustomerWalletService(db).balance(rig["customer_id"]) == second["amount"] / 100
+    assert await CustomerWalletService(db).balance(rig["customer_id"]) == 0
     assert (await db.payment_orders.find_one({"razorpay_order_id": second["order_id"]}))["status"] == "paid"
-    assert (await svc.booking_payment_state(rig["customer_id"], booking["id"]))["attention"] is None
-    assert await db.notifications.count_documents({"user_id": rig["customer_id"], "title": "Wallet Credited"}) == 1
+    # the second payment found the booking already paid: all of it is a refund due ON THE BOOKING (an admin decides)
+    assert doc["refund_due_amount"] == second["amount"] / 100 and not doc.get("credited_to_wallet")
+    assert await db.notifications.count_documents({"user_id": rig["customer_id"], "title": "Wallet Credited"}) == 0
 
 
 async def test_one_order_paid_twice_records_the_extra_payment_once(rig, db, rzp):
@@ -383,16 +384,16 @@ async def test_one_order_paid_twice_records_the_extra_payment_once(rig, db, rzp)
     await svc.sync_pending_orders()
     assert (await _booking(db, booking["id"]))["razorpay_payment_id"] == p1
     dup = await db.payment_orders.find_one({"_id": f"dup_{p2}"})
-    # Booking money paid twice: recorded once, credited to the wallet (spec 1.5).
-    assert dup["booking_id"] == booking["id"] and dup["credited_to_wallet"] is True and dup["resolved_at"]
+    # Booking money paid twice: recorded once, parked as a refund due for an admin (never auto-credited to the wallet).
+    assert dup["booking_id"] == booking["id"] and not dup.get("credited_to_wallet") and dup["refund_status"] == "due" and not dup.get("resolved_at")
 
-    # Seen again (webhook, another pass): still one record, one credit.
+    # Seen again (webhook, another pass): still one record, no credit.
     await svc._apply_order_paid(await db.payment_orders.find_one({"razorpay_order_id": order["order_id"]}), p2, via="webhook")
     assert await db.payment_orders.count_documents({"kind": "duplicate_payment", "customer_id": rig["customer_id"]}) == 1
-    assert await CustomerWalletService(db).balance(rig["customer_id"]) == order["amount"] / 100
+    assert await CustomerWalletService(db).balance(rig["customer_id"]) == 0
 
 
-async def test_paying_after_a_cancellation_is_wallet_credit_not_applied(rig, db, rzp):
+async def test_paying_after_a_cancellation_is_a_refund_due_not_applied(rig, db, rzp):
     from app.services.customer_wallet_service import CustomerWalletService
 
     booking = await _parked_booking(rig)
@@ -408,8 +409,9 @@ async def test_paying_after_a_cancellation_is_wallet_credit_not_applied(rig, db,
     doc = await _booking(db, booking["id"])
     assert doc["status"] == BookingStatus.CANCELLED.value and doc["payment_status"] != "paid"
     settled = await db.payment_orders.find_one({"razorpay_order_id": order["order_id"]})
-    assert settled["status"] == "paid" and settled["wallet_credit"] == order["amount"] / 100
-    assert await CustomerWalletService(db).balance(rig["customer_id"]) == order["amount"] / 100
+    assert settled["status"] == "paid" and settled["wallet_credit"] == 0 and settled["refund_due_amount"] == order["amount"] / 100
+    assert doc["refund_due_amount"] == order["amount"] / 100  # a refund due on the booking — never put on the wallet
+    assert await CustomerWalletService(db).balance(rig["customer_id"]) == 0
 
 
 async def test_an_open_link_for_a_cancelled_booking_is_closed_by_the_sweep(rig, db, rzp):

@@ -18,7 +18,13 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const dist = path.join(root, "dist");
 const entry = path.join(root, "node_modules/.prerender/entry.js");
-const pages = JSON.parse(await fs.readFile(path.join(root, "src/seo/pages.json"), "utf8")).pages;
+// The fixed pages (pages.json) plus one page per served city (cities.generated.json, written by scripts/generate-cities.mjs
+// at the start of the build). The home city has no page of its own: the home page is its page.
+const cityFile = JSON.parse(await fs.readFile(path.join(root, "src/seo/cities.generated.json"), "utf8"));
+const pages = [
+  ...JSON.parse(await fs.readFile(path.join(root, "src/seo/pages.json"), "utf8")).pages,
+  ...cityFile.cities.filter((c) => !c.home).map((c) => ({ path: c.path })),
+];
 
 // The API client reads the login token from storage on every request; the
 // public calls made here are anonymous, so an empty store is exactly right.
@@ -43,7 +49,14 @@ globalThis.__SHOP_LIVE__ = process.env.SITEMAP_SHOP_LIVE === "true";
 
 const { render } = await import(pathToFileURL(entry).href);
 
-const shell = await fs.readFile(path.join(dist, "index.html"), "utf8");
+let shell = await fs.readFile(path.join(dist, "index.html"), "utf8");
+// The business's structured data names every city we serve — the same list /service-areas shows to visitors. (The static
+// index.html can't know the list; it only says Indore.)
+if (cityFile.cities.length) {
+  const AREA = /"areaServed":\s*\{\s*"@type":\s*"City",\s*"name":\s*"Indore"\s*\}/;
+  if (AREA.test(shell)) shell = shell.replace(AREA, `"areaServed": ${JSON.stringify(cityFile.cities.map((c) => ({ "@type": "City", name: c.name })))}`);
+  else console.warn("prerender: areaServed marker not found in index.html — the business data still names only Indore");
+}
 // The shell serves only private app routes (/app, /login…) and unknown
 // URLs (404) — never a page for the index. Public pages are written from
 // `shell` below and don't get this tag.

@@ -321,7 +321,11 @@ async def test_clearing_the_washer_means_done_personally(db, monkeypatch):
     assert shown["washer"] is None and shown["done_by"]["role"] == "admin"
 
 
-async def test_a_washer_whose_commission_is_on_a_paid_invoice_is_changed_with_a_reversal(db, monkeypatch):
+async def test_a_washer_whose_commission_is_on_a_paid_invoice_keeps_what_he_was_paid(db, monkeypatch):
+    """Paid payroll is never touched: the old washer keeps the 5,000 he was paid; the booking follows the new washer, who
+    earns the amount; what the old captain keeps is a Payroll Difference for an admin to decide (no silent recovery)."""
+    from app.services.payroll_difference import payroll_difference_map
+
     monkeypatch.setattr("app.services.booking_service._ist_today", lambda: "2999-12-31")
     s = await fb.rig(db)
     a = await commission_captain(db, s["center_id"])
@@ -332,10 +336,12 @@ async def test_a_washer_whose_commission_is_on_a_paid_invoice_is_changed_with_a_
     await edit(db, bid, captain_id=b2["id"])
     car = await fb.doc(db, bid)
     assert car["commission_captain_id"] == b2["id"]
-    # the old captain's 5000 posting is reversed (his dues go negative against what he was paid) and the new one earns from 0
-    assert sum(r["amount_paise"] for r in await ledger(db, a["id"], kind="commission")) == 0
+    # the paid captain's 5000 is NOT reversed behind his back; the new one earns from 0
+    assert sum(r["amount_paise"] for r in await ledger(db, a["id"], kind="commission")) == 5000
     assert sum(r["amount_paise"] for r in await ledger(db, b2["id"], kind="commission")) == 5000
     assert int(car.get("commission_settled_paise") or 0) == 0
+    diff = (await payroll_difference_map(db, [bid]))[bid]
+    assert {i["captain_id"]: i["difference_paise"] for i in diff["items"]}[a["id"]] == -5000
 
 
 async def test_a_manager_cannot_change_the_washer(db, monkeypatch):
@@ -391,7 +397,10 @@ async def _pay_terms(db, captain_id, **pay):
 
 
 async def test_invoice_then_change_then_reconcile_is_clean(db):
+    from app.core.dependencies import CurrentUser
+    from app.services.payroll_difference import add_dated_entry
     from tests.payroll_helpers import API
+
     from tests.test_payroll_invoices import preview, reconcile, today
 
     s, bid, amount = await _paid_commission_job(db)
@@ -400,7 +409,14 @@ async def test_invoice_then_change_then_reconcile_is_clean(db):
     await edit(db, bid, captain_id=cap2["id"])
     from tests.payroll_helpers import dues
 
-    assert await dues(db, s["cap"]["id"]) == -amount           # clawed back: a deduction on his next pay
+    # paid payroll is frozen: nothing is clawed back automatically …
+    assert await dues(db, s["cap"]["id"]) == 0
+    assert (await fb.doc(db, bid))["commission_captain_id"] == s["cap"]["id"]
+    # … the admin moves the earning to the new captain and recovers from the old one with two dated entries
+    admin = CurrentUser(id=s["admin"]["id"], role="admin")
+    await add_dated_entry(db, bid, cap2["id"], admin, "Washed by the other captain")
+    await add_dated_entry(db, bid, s["cap"]["id"], admin, "Recover what was paid for a job he did not do")
+    assert await dues(db, s["cap"]["id"]) == -amount           # a deduction on his next pay, by the admin's decision
     async with h.client() as c:
         pv = (await preview(c, s, kind="commission", **{"from": today(), "to": today()})).json()["data"]
         assert [(l["booking_id"], l["amount_paise"]) for l in pv["lines"]] == [(bid, -amount)]
@@ -419,7 +435,7 @@ async def test_changing_back_and_forth_never_double_counts(db):
     await _pay_terms(db, cap2["id"], commission={"mode": "percent", "percent": 40})
     await edit(db, bid, captain_id=cap2["id"])
     await edit(db, bid, captain_id=s["cap"]["id"], reason="It was the first captain after all")
-    # the first captain was paid `amount` once and is credited `amount` once again → net 0 owed either way
+    # the paid captain was never touched (the move to the second captain was frozen) and the change back posts nothing → net 0 owed
     assert await dues(db, s["cap"]["id"]) == 0
     assert await dues(db, cap2["id"]) == 0
     assert sum(r["amount_paise"] for r in await ledger(db, cap2["id"], kind="commission")) == 0
@@ -427,7 +443,7 @@ async def test_changing_back_and_forth_never_double_counts(db):
         assert (await reconcile(c, s))["ok"] is True
 
 
-async def test_a_partly_settled_commission_is_reversed_in_full_and_the_new_captain_starts_at_zero(db):
+async def test_a_partly_settled_commission_keeps_what_was_paid_and_only_the_unpaid_rest_is_reversed(db):
     from tests.payroll_helpers import dues
 
     s, bid, amount = await _paid_commission_job(db)
@@ -435,12 +451,15 @@ async def test_a_partly_settled_commission_is_reversed_in_full_and_the_new_capta
     await _pay_terms(db, cap2["id"])
     # only a part of it was settled by hand (e.g. an earlier partial payout)
     part = amount // 2
+    await db.payroll_settlements.delete_many({"booking_id": bid})      # (the invoice that really paid it all is taken out of the picture,
+    await db.payroll_invoices.delete_many({"lines.booking_id": bid})   #  so only the hand-written partial settlement below is left)
     await db.bookings.update_one({"_id": ObjectId(bid)}, {"$set": {"commission_settled_by": {s["cap"]["id"]: part}, "commission_settled_paise": part}})
     await edit(db, bid, captain_id=cap2["id"])
     car = await fb.doc(db, bid)
-    assert car["commission_captain_id"] == cap2["id"] and int(car["commission_settled_paise"] or 0) == 0
-    assert sum(r["amount_paise"] for r in await ledger(db, s["cap"]["id"], kind="commission")) == 0
-    assert await dues(db, s["cap"]["id"]) < 0            # he keeps what he was paid, so the reversal leaves him owing it back
+    # the paid part is frozen with the old captain; only the unpaid rest of his posting is reversed; the new captain waits for an admin
+    assert car["commission_captain_id"] == s["cap"]["id"] and car["commission_target_captain_id"] == cap2["id"]
+    assert sum(r["amount_paise"] for r in await ledger(db, s["cap"]["id"], kind="commission")) == part
+    assert await dues(db, s["cap"]["id"]) < 0            # he was paid `amount` against `part` earned — his difference is for an admin to decide
     # (no reconcile here: the partial settlement is written by hand without a real payment behind it)
 
 
@@ -452,4 +471,4 @@ async def test_a_job_moved_to_a_salary_captain_earns_him_no_commission(db):
     car = await fb.doc(db, bid)
     assert car["captain_id"] == salary["id"]
     assert sum(r["amount_paise"] for r in await ledger(db, salary["id"], kind="commission")) == 0    # salary pay isn't per booking
-    assert sum(r["amount_paise"] for r in await ledger(db, s["cap"]["id"], kind="commission")) == 0   # the old captain's posting is reversed
+    assert sum(r["amount_paise"] for r in await ledger(db, s["cap"]["id"], kind="commission")) == amount   # the paid captain keeps it (a Payroll Difference, not a silent recovery)

@@ -149,7 +149,7 @@ async def test_a_pin_in_another_served_city_books_that_team_at_its_prices_and_re
     assert (await db.users.find_one({"_id": user["_id"]}))["preferred_city"] == "Ztfar"
     texts = await _texts(db)
     assert not any("That location is in" in t or "Prices updated" in t for t in texts)  # no separate notice…
-    assert "🏢 Center:" in texts[0] and "(Ztfar)" in texts[0] and "777" in texts[0]  # …the confirmation names the center and shows ITS bill
+    assert "🏙 City: Ztfar" in texts[0] and "Center" not in texts[0] and "777" in texts[0]  # …the confirmation names the city and shows ITS bill
 
     await bot.handle_webhook(wa_payload(WA, reply="confirm:yes"))
     booking = await db.bookings.find_one({"customer_id": str(user["_id"])})
@@ -170,7 +170,7 @@ async def test_a_saved_address_in_another_city_routes_the_same_way(cities, db, c
     convo = await db.whatsapp_conversations.find_one({"wa_id": WA})
     assert convo["state"] == "confirm" and convo["data"]["center_id"] == cities["far_id"] and convo["city"] == "Ztfar"
     texts = await _texts(db)
-    assert "🏢 Center:" in texts[0] and "(Ztfar)" in texts[0] and not any("That location is in" in t for t in texts)
+    assert "🏙 City: Ztfar" in texts[0] and "Center" not in texts[0] and not any("That location is in" in t for t in texts)
 
 
 async def test_a_pin_outside_every_served_city_books_nothing_keeps_the_city_and_saves_a_lead(cities, db, cleanup):
@@ -215,7 +215,7 @@ async def _assert_far_confirmation(db, cities, user):
     assert convo["data"]["center_id"] == cities["far_id"] and convo["city"] == "Ztfar"
     assert (await db.users.find_one({"_id": user["_id"]}))["preferred_city"] == "Ztfar"
     texts = await _texts(db)
-    assert "🏢 Center:" in texts[0] and "(Ztfar)" in texts[0] and "777" in texts[0]
+    assert "🏙 City: Ztfar" in texts[0] and "Center" not in texts[0] and "777" in texts[0]
     assert not any("That location is in" in t or "Prices updated" in t for t in texts)
 
 

@@ -21,6 +21,8 @@ import {
   Wallet,
 } from "lucide-react";
 import { shopApi } from "../../api/shop";
+import { bookingPolicyApi } from "../../api/catalog";
+import { freeCancelText } from "../../lib/cancelCopy";
 import { BUSINESS } from "../../seo/content";
 import { PolicyCard, PolicyPage, Points } from "./PolicyKit";
 
@@ -58,6 +60,7 @@ export default function TermsPage() {
     return () => window.clearTimeout(t);
   }, [hash]);
   const { data: shop } = useQuery({ queryKey: ["shop-settings"], queryFn: shopApi.settings, staleTime: 5 * 60_000 });
+  const { data: bookingPolicy } = useQuery({ queryKey: ["booking-policy"], queryFn: bookingPolicyApi.get, staleTime: 5 * 60_000 });
   const fee = typeof shop?.cancel_fee === "number" && shop.cancel_fee >= 0 ? Math.round(shop.cancel_fee) : 100;
 
   return (
@@ -115,7 +118,7 @@ export default function TermsPage() {
         </PolicyCard>
 
         <PolicyCard as="h3" icon={CalendarX} title="Cancellation">
-          <p>Free up to 4 hours before your slot. Later than that, a small amount is deducted — see our {policyLink("/cancellation-policy", "Cancellation Policy")}.</p>
+          <p>Free up to {freeCancelText(bookingPolicy)} before your slot. Later than that, a small amount is deducted — see our {policyLink("/cancellation-policy", "Cancellation Policy")}.</p>
         </PolicyCard>
 
         <PolicyCard as="h3" icon={Repeat} title="Wash Plans">

@@ -289,7 +289,7 @@ export function BuildYourPlan({ id = "build-plan" }: { id?: string }) {
       await addressApi.create({
         label: "Home",
         line1: pin.formatted || [pin.area, pin.city].filter(Boolean).join(", ") || "Pinned location",
-        city: pin.city || quote?.city || "",
+        city: pin.city || quote?.display_city || quote?.city || "",
         state: pin.state || "",
         pincode: pin.pincode || pin6 || "",
         latitude: pin.latitude,
@@ -427,7 +427,7 @@ export function BuildYourPlan({ id = "build-plan" }: { id?: string }) {
           <PlanSummary quote={quote} pending={pending} error={quoteError} />
           {moved && quote && (
             <p role="status" className="-mt-3 text-[13.5px] font-semibold" style={{ color: "#B45309" }}>
-              {quote.city ? `Price Updated For ${quote.city}` : "Price Updated"}: {INR(firstTotal!)} → {INR(quote.total)}
+              {quote.display_city || quote.city ? `Price Updated For ${quote.display_city || quote.city}` : "Price Updated"}: {INR(firstTotal!)} → {INR(quote.total)}
             </p>
           )}
 
@@ -519,9 +519,9 @@ export function BuildYourPlan({ id = "build-plan" }: { id?: string }) {
                 )}
               </div>
             )}
-            {located && quote?.city && (
+            {located && (quote?.display_city || quote?.city) && (
               <p className="mt-2 text-[14px] font-semibold" style={{ color: MUTED }}>
-                {quote.center_name ? `${quote.center_name} · ${quote.city}` : quote.city}
+                {quote?.display_city || quote?.city}
               </p>
             )}
           </section>

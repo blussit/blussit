@@ -111,7 +111,8 @@ async def test_forty_parallel_different_discounts_leave_one_consistent_state(db)
 
 
 async def test_discount_cancel_conserves_money(db):
-    """Discount, undo, raise, then cancel: the customer ends with exactly what they paid."""
+    """Discount, undo, raise, then cancel: the customer is owed exactly what they paid — all of it a refund due on the booking
+    (the discount's part and the rest), never wallet money (2026-12-20, 2026-12-21)."""
     s = await fb.rig(db)
     b = await fb.book(db, s["cu"], s["when"], s["keys"][0])
     paid = bm.total_of(await fb.doc(db, b["id"]))
@@ -120,10 +121,15 @@ async def test_discount_cancel_conserves_money(db):
         await give(db, s, b["id"], amount)
     await BookingService(db).cancel_booking(b["id"], fb.cancel(), s["mgr"]["id"], "manager", s["center_id"])
     ledger = await db.customer_wallet_ledger.find({"booking_id": b["id"]}).to_list(None)
-    assert round(sum(r["amount"] for r in ledger), 2) == paid == await fb.balance(db, s["cu"]["id"])
+    owed = float((await fb.doc(db, b["id"])).get("refund_due_amount") or 0)
+    assert owed == paid
+    assert round(sum(r["amount"] for r in ledger), 2) == await fb.balance(db, s["cu"]["id"]) == 0
+    assert round(sum(r["amount"] for r in ledger) + owed, 2) == paid
 
 
-async def test_wallet_paid_booking_discount_returns_wallet_credit_never_more(db):
+async def test_wallet_paid_booking_discount_never_returns_wallet_credit(db):
+    """A booking paid with wallet balance, then discounted: the discount is not wallet money — the wallet-spent part that
+    is now above the bill is a refund due for an admin to settle by hand (2026-12-20)."""
     s = await fb.rig(db)
     await fb.credit(db, s["cu"]["id"], 1000)
     b = await fb.book(db, s["cu"], s["when"], s["keys"][0])
@@ -132,11 +138,13 @@ async def test_wallet_paid_booking_discount_returns_wallet_credit_never_more(db)
     assert bm.wallet_applied_of(doc) == total and await fb.balance(db, s["cu"]["id"]) == 1000 - total
     out = await give(db, s, b["id"], 100)
     after = await fb.doc(db, b["id"])
-    assert out["wallet_credit"] == 100 and await fb.balance(db, s["cu"]["id"]) == 1000 - total + 100
+    assert out["wallet_credit"] == 0 and out["refund_due"] == 100 and await fb.balance(db, s["cu"]["id"]) == 1000 - total
     assert after["wallet_applied"] == total - 100 and after["total_amount"] == total - 100 and after["amount_due"] == 0
-    # the whole bill: the customer gets every rupee of wallet back, not a paisa more
+    assert after["refund_due_amount"] == 100
+    # the whole bill: still no wallet credit; the refund due is exactly what the wallet paid for it
     await give(db, s, b["id"], int(total))
-    assert await fb.balance(db, s["cu"]["id"]) == 1000
+    assert await fb.balance(db, s["cu"]["id"]) == 1000 - total
+    assert (await fb.doc(db, b["id"]))["refund_due_amount"] == total
 
 
 async def test_discount_cannot_waive_a_carried_wallet_debt_or_the_tip(db, monkeypatch):
@@ -203,4 +211,4 @@ async def test_discount_racing_a_cancel_never_creates_money(db):
     assert any(not isinstance(r, Exception) for r in out)
     doc = await fb.doc(db, b["id"])
     assert doc["status"] == "cancelled"
-    assert await fb.balance(db, s["cu"]["id"]) == paid
+    assert await fb.balance(db, s["cu"]["id"]) == 0 and float(doc.get("refund_due_amount") or 0) == paid  # all of it a refund due

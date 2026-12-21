@@ -28,7 +28,9 @@ zero.
 The same config also carries the CUSTOMER distance charge, which is a
 different thing entirely: a visit that includes a `charges_travel` service
 pays `customer_per_km_rate` for every km beyond `customer_free_km`
-(travel_quote below — the one place that number is computed). It is
+(travel_quote below — the one place that number is computed). These are the
+platform DEFAULTS: each service center may set its own `travel_free_km` /
+`travel_per_km_rate` (center_travel_rates). It is
 platform revenue and never enters the captain split above.
 
 Settlement then depends on how the customer paid — see WalletService for
@@ -52,6 +54,9 @@ DEFAULT_PRICING_CONFIG = {
     "default_captain_service_fee": 40.0,
     "customer_free_km": 5.0,
     "customer_per_km_rate": 2.0,
+    # The most a captain may take off a visit's bill at the door (whole rupees, per visit). 0 switches it off. Read as a
+    # default in code while the admin has never set it — never written by a deploy or a seed.
+    "captain_onspot_discount_limit": 20,
 }
 
 
@@ -63,6 +68,15 @@ def compute_travel_quote(distance_km: float | None, free_km: float, per_km_rate:
     paise = Decimal(str(round(max(0.0, distance - free_km) * per_km_rate, 2)))
     charge = int(paise.quantize(Decimal("1"), rounding=ROUND_HALF_UP))
     return {"distance_km": round(distance, 2), "free_km": free_km, "per_km_rate": per_km_rate, "charge": charge}
+
+
+def center_travel_rates(config: dict, center: dict | None) -> tuple[float, float]:
+    """A center's own free km / ₹ per km over the platform default in `config` (each chosen independently)."""
+    own_free = (center or {}).get("travel_free_km")
+    own_rate = (center or {}).get("travel_per_km_rate")
+    free_km = float(config["customer_free_km"] if own_free is None else own_free)
+    per_km = float(config["customer_per_km_rate"] if own_rate is None else own_rate)
+    return free_km, per_km
 
 
 class PricingService:
@@ -85,6 +99,7 @@ class PricingService:
         updated_by: str | None = None,
         customer_free_km: float | None = None,
         customer_per_km_rate: float | None = None,
+        captain_onspot_discount_limit: int | None = None,
     ) -> dict:
         # Omitted customer fields keep their current value, so an older
         # client that only knows the captain fields can't wipe them.
@@ -96,14 +111,32 @@ class PricingService:
                 "default_captain_service_fee": default_captain_service_fee,
                 "customer_free_km": current["customer_free_km"] if customer_free_km is None else customer_free_km,
                 "customer_per_km_rate": current["customer_per_km_rate"] if customer_per_km_rate is None else customer_per_km_rate,
+                "captain_onspot_discount_limit": (
+                    current["captain_onspot_discount_limit"] if captain_onspot_discount_limit is None else int(captain_onspot_discount_limit)
+                ),
             },
             "Captain payout + customer distance charge configuration",
             updated_by=updated_by,
         )
 
-    async def travel_quote(self, distance_km: float | None) -> dict:
+    async def captain_onspot_discount_limit(self) -> int:
+        """Whole rupees a captain may take off one visit's bill at the door (0 = the feature is off)."""
+        try:
+            return max(0, int(float((await self.get_pricing_config()).get("captain_onspot_discount_limit"))))
+        except (TypeError, ValueError):
+            return int(DEFAULT_PRICING_CONFIG["captain_onspot_discount_limit"])
+
+    async def center_travel_rates(self, center: dict | None) -> tuple[float, float]:
+        """(free km, ₹ per km beyond) the SERVING center charges: its own numbers when set, else the platform default.
+        Each is chosen on its own — a center that sets only the rate keeps the default free distance."""
         config = await self.get_pricing_config()
-        return compute_travel_quote(distance_km, float(config["customer_free_km"]), float(config["customer_per_km_rate"]))
+        return center_travel_rates(config, center)
+
+    async def travel_quote(self, distance_km: float | None, center: dict | None = None) -> dict:
+        """The customer's distance charge for `distance_km` as `center` charges it (None = the platform default).
+        The one place that number is computed."""
+        free_km, per_km = await self.center_travel_rates(center)
+        return compute_travel_quote(distance_km, free_km, per_km)
 
     async def calculate_split(self, service_price: float, distance_km: float, service_doc: dict | None) -> dict:
         config = await self.get_pricing_config()

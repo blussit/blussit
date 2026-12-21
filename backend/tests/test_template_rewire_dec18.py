@@ -105,7 +105,8 @@ async def test_arrival_message_sends_the_service_code_last(db, monkeypatch):
     params = seen["kw"]["wa_params"]
     assert seen["kw"]["wa_event"] == "captain_arrived"
     assert len(params) == 6 and params[5] == "4821"
-    assert seen["message"] == "Your captain has arrived for BK1042."  # the in-app text is unchanged
+    # The in-app text is also the plain-text WhatsApp fallback — since 2026-12-20 it carries the code as well.
+    assert seen["message"] == "Your captain has arrived for BK1042. Your service code is 4821 — tell it to the captain."
 
 
 async def _send_arrived(db, cleanup, monkeypatch, phone, params):
@@ -135,8 +136,13 @@ async def test_arrival_template_with_a_code_slot_gets_all_six_parameters(db, cle
 
 async def test_an_older_arrival_template_without_the_slot_gets_the_first_five(db, cleanup, monkeypatch):
     await _row(db, cleanup, "blussit_captain_arrived_v1", "APPROVED", 5)
+    # Only the v1 row exists here (the later versions aren't in this database), and the plain-text update (which now
+    # carries the code) is refused — v1 is the last resort, trimmed to what it declares.
+    async def refused(self, *a, **kw):
+        return SendOutcome(False, reason="rejected")
+
+    monkeypatch.setattr(WhatsAppService, "send_generic_outcome", refused)
     sent = await _send_arrived(db, cleanup, monkeypatch, "6000000882", None)
-    # Only the v1 row exists here (the later versions aren't in this database): trimmed to what it declares.
     assert sent["name"] == "blussit_captain_arrived_v1" and len(sent["params"]) == 5 and "4821" not in sent["params"]
 
 

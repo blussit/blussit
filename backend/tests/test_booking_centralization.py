@@ -534,7 +534,7 @@ async def test_bot_confirm_total_is_the_booking_total_with_a_plan(rig, db, clean
     await bot.handle_webhook(wa_payload(wa_id, reply=f"addr:{address_id}"))
     summary = (await last_out(db, phone))["message"]
     # Plan covers the wash; the plan-covered car carries no distance charge.
-    assert "Your plan covers: −₹300" in summary and summary.rstrip().endswith("💰 ₹0")
+    assert "Your plan covers: −₹300" in summary and summary.split("💰 ₹0", 1)[1].strip().startswith("⚠️ Water")  # total, then only the notice
 
     await bot.handle_webhook(wa_payload(wa_id, reply="confirm:yes"))
     booking = await db.bookings.find_one({"customer_id": str(customer["_id"])})

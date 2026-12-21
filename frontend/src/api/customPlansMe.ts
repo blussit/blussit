@@ -24,8 +24,9 @@ export interface CustomPlanPassView {
   renewed_by_subscription_id?: string | null;
 }
 
-/** A car's refund (custom-plan car refunded to the wallet). */
+/** A car's refund. `settle: "review"` = queued for an admin to pay back (never auto-credited); absent = an older refund that went to the wallet. */
 export interface CustomPlanRefund {
+  settle?: "review" | null;
   amount?: number | null;
   at?: string | null;
   reason?: string | null;
@@ -70,6 +71,8 @@ export interface CustomPlanCart {
   service_center_id?: string | null;
   /** The city it was priced in (a plan built by the customer redeems only there). */
   service_city?: string | null;
+  /** The city the customer is told (never the center's own city name). */
+  display_city?: string | null;
   discount_percent?: number | null;
   /** "plan_builder" = the customer built it themselves. */
   source?: string | null;

@@ -65,15 +65,40 @@ export interface AddServicesResult {
   visit_amount_due: number;
 }
 
+/** The Add Discount block on the final payment screen (server decides; 0 limit = off). */
+export interface CaptainDiscountState {
+  enabled: boolean;
+  can_give: boolean;
+  /** Most the captain may take off one visit, and what he has already given on it. */
+  limit: number;
+  given: number;
+  /** Whole rupees he may still give right now (never more than leaves ₹1 to pay). */
+  remaining: number;
+  reason?: string | null;
+  amount_due: number;
+}
+
+export interface CaptainDiscountResult {
+  amount: number;
+  amount_due_before: number;
+  amount_due_after: number;
+  remaining: number;
+  already_applied?: boolean;
+  message: string;
+}
+
 export interface CollectState {
+  /** Present on the live status: whether he may add an on-the-spot discount. */
+  discount?: CaptainDiscountState;
   /** "paid" once nothing on the visit is owed. */
   payment_status: string;
   payment_method?: string | null;
   /** Rupees still owed by the visit (status) or just collected (cash). */
   amount?: number;
   vehicles?: number;
-  /** Cash only: the customer also paid online at the same moment — this much went to their wallet. */
+  /** Cash only: the customer also paid online at the same moment — this much is a refund due (an admin decides; never auto-credited). */
   wallet_credit?: number;
+  refund_due?: number;
 }
 
 export const captainOnsiteApi = {
@@ -87,6 +112,11 @@ export const captainOnsiteApi = {
   collectCash: async (bookingId: string, expectedAmount: number) =>
     apiClient
       .post<ApiSuccess<CollectState>>("/payments/collect/cash", { booking_id: bookingId, expected_amount: expectedAmount, ...(await quickPosition()) })
+      .then((r) => r.data.data),
+  /** The on-the-spot discount at the final payment. One `key` per tap — a repeat of the same key changes nothing. */
+  giveDiscount: (bookingId: string, amount: number, key: string) =>
+    apiClient
+      .post<ApiSuccess<CaptainDiscountResult>>(`/bookings/${bookingId}/captain-discount`, { amount, idempotency_key: key })
       .then((r) => r.data.data),
   /** The QR's target: a Razorpay link for exactly what the visit owes (a pending one is reused). */
   collectLink: (bookingId: string) =>

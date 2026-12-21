@@ -1,4 +1,5 @@
 from fastapi import APIRouter, Depends
+from pydantic import BaseModel, Field
 from motor.motor_asyncio import AsyncIOMotorDatabase
 
 from app.core.dependencies import CurrentUser, get_current_user, get_db, require_admin
@@ -35,11 +36,28 @@ async def set_booking_policy(
     db: AsyncIOMotorDatabase = Depends(get_db),
 ):
     changes = payload.model_dump(exclude_unset=True)
+    # The slot-timing move confirmation rides with the save but is never a policy value.
+    move_bookings = bool(changes.pop("move_bookings", False))
+    plan_token = changes.pop("plan_token", None)
+    notify = changes.pop("notify_customers", True) is not False
     service = BookingPolicyService(db)
     before = await service.get_policy()
-    result = await service.set_policy(dict(changes), updated_by=current_user.id)
+    result = await service.set_policy(
+        dict(changes), updated_by=current_user.id, move_bookings=move_bookings, plan_token=plan_token, notify=notify, actor=current_user,
+    )
     await AuditService(db).log_action(
         current_user.id, current_user.role, "UPDATE_BOOKING_POLICY", "settings", None,
         {**changes, "before": {k: before.get(k) for k in changes}, "after": {k: result.get(k) for k in changes}},
     )
     return success(result, "Booking policy updated")
+
+
+class SlotLengthPreviewRequest(BaseModel):
+    slot_duration_minutes: int = Field(ge=5, le=720)
+
+
+@router.post("/slot-change/preview", dependencies=[Depends(require_admin)])
+async def preview_slot_length_change(payload: SlotLengthPreviewRequest, db: AsyncIOMotorDatabase = Depends(get_db)):
+    """No writes — what saving this platform Slot Length would move, centre by centre (centers with a length of
+    their own are untouched). Send the `token` back with `move_bookings: true` on PUT /booking-policy."""
+    return success(await BookingPolicyService(db).preview_slot_length_change(payload.slot_duration_minutes))

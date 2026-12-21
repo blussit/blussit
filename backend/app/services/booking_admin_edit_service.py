@@ -46,9 +46,10 @@ from app.core.exceptions import BadRequestException, ForbiddenException, NotFoun
 from app.models.enums import BookingStatus, CustomerWalletEntryKind as Kind, NotificationType
 from app.schemas.booking_schema import BookingRescheduleRequest
 from app.services import booking_money as bm
-from app.services.city_pricing import center_city, city_key, localized
+from app.services.city_pricing import center_city, city_key, display_city_for, localized
 from app.services.booking_adjust_service import (
-    EPSILON, BookingAdjustService, StaleBooking, booking_version, discountable_rupees, money_snapshot, payback_cap,
+    EPSILON, BookingAdjustService, StaleBooking, booking_version, discount_cap_message, discount_stamp, discountable_rupees,
+    money_after_discount, money_snapshot, payback_cap,
 )
 from app.services.booking_money import r2
 from app.services.booking_service import (
@@ -133,7 +134,7 @@ class BookingAdminEditService:
             raise StaleBooking("This booking changed while you were editing it — refresh and try again.")
         if not payload.dry_run:
             await self.adj.throttle(actor["id"], 120)
-        if await self.adjustments.count_documents({"booking_id": booking_id, "kind": "admin_edit"}) >= MAX_ADMIN_EDITS:
+        if await self.adjustments.count_documents({"booking_id": booking_id, "kind": "admin_edit", "ledger_event": {"$ne": True}}) >= MAX_ADMIN_EDITS:
             raise BadRequestException("This booking has been edited too many times — review its history first.")
         visit = await self.svc._visit_cars(booking) if booking.get("status") != BookingStatus.CANCELLED.value else [booking]
         if not any(str(c["_id"]) == booking_id for c in visit):
@@ -168,7 +169,7 @@ class BookingAdminEditService:
                 "actor_id": actor["id"], "actor_role": "admin", "actor_name": who.get("name"), "reason": payload.reason,
                 "fields": fields_asked, "changes": result["changes"], "before": result["money"]["before"],
                 "after": result["money"]["after"], "wallet_credit": result["money"]["wallet_credit"],
-                "payment_adjustments": plan.payment_rows, "created_at": when, "result": result,
+                "refund_due": result["money"].get("refund_due", 0.0), "payment_adjustments": plan.payment_rows, "created_at": when, "result": result,
             }
             try:
                 await self.adjustments.insert_one(row, session=session)
@@ -201,8 +202,8 @@ class BookingAdminEditService:
         ])
         if cancelled and money_asked:
             raise BadRequestException(
-                "This booking was cancelled and its money already went back to the customer's wallet — "
-                "use the customer's wallet adjustment for money corrections."
+                "This booking was cancelled and its money is already settled (a refund due for an admin to decide) — "
+                "use the booking's refund due or the customer's wallet adjustment for money corrections."
             )
         if cancelled and p.status and p.status != "cancelled":
             raise BadRequestException("A cancelled booking can't be re-opened — make a new booking (or restore it from the recycle bin if it was deleted).")
@@ -324,6 +325,17 @@ class BookingAdminEditService:
         plan.changes_text.append(_change(booking, "scheduled_date", "Date", old_day, new_day))
         plan.changes_text.append(_change(booking, "scheduled_slot", "Time Slot", booking["scheduled_slot"], slot))
 
+    @staticmethod
+    def _moved_city(new_center: dict | None, car: dict) -> dict:
+        """The city fields when a booking moves to another center: the price city of the new center, and the city the
+        customer is told — their pick when the new center covers it, else the address's own city."""
+        if not new_center:
+            return {}
+        return {
+            "service_city": center_city(new_center),
+            "display_city": display_city_for(new_center, car.get("display_city"), car.get("address_snapshot")),
+        }
+
     async def _plan_address(self, plan, booking, visit, p, center, customer_id, status) -> None:
         old = await self.svc._address_of(booking) or {}
         probe = None
@@ -373,9 +385,10 @@ class BookingAdminEditService:
             terms = self.svc._car_terms(services, bool(booking.get("subscription_id")))
             target = {**old, **(new_address or {})}
             charge_km, source = await self.svc.charge_distance_km(plan.new_center or center, target, float(distance_km or booking.get("distance_km") or 0))
-            quote = await self.svc.pricing_service.travel_quote(charge_km)
+            quote = await self.svc.pricing_service.travel_quote(charge_km, plan.new_center or center)
             new_travel = float(quote["charge"]) if terms["charges_travel"] else 0.0
-            plan.travel = {"charge": new_travel, "km": quote["distance_km"], "source": source, "distance_km": float(distance_km or 0)}
+            plan.travel = {"charge": new_travel, "km": quote["distance_km"], "source": source, "distance_km": float(distance_km or 0),
+                           "free_km": quote["free_km"], "per_km_rate": quote["per_km_rate"]}
             plan.changes_text.append(_change(booking, "travel_charge", "Travel Charge", r2(booking.get("travel_charge")), new_travel))
 
     async def _plan_services(self, plan, booking, p, customer_id) -> None:
@@ -650,6 +663,8 @@ class BookingAdminEditService:
             target_set.update({
                 "travel_charge": plan.travel["charge"], "travel_charge_km": plan.travel["km"] if plan.travel["charge"] else None,
                 "travel_charge_source": plan.travel["source"] if plan.travel["charge"] else None,
+                "travel_free_km": plan.travel.get("free_km") if plan.travel["charge"] else None,
+                "travel_per_km_rate": plan.travel.get("per_km_rate") if plan.travel["charge"] else None,
             })
 
         # -- seat moves: schedule, then center
@@ -676,14 +691,14 @@ class BookingAdminEditService:
                 for cid, car in fresh.items():
                     if car.get("status") in (BookingStatus.CANCELLED.value, BookingStatus.COMPLETED.value):
                         continue
-                    sets[cid].update({"service_center_id": center_id, **({"service_city": center_city(plan.new_center)} if plan.new_center else {})})
+                    sets[cid].update({"service_center_id": center_id, **self._moved_city(plan.new_center, car)})
                     if car.get("status") in (BookingStatus.ASSIGNED.value,):
                         sets[cid].update({"captain_id": None, "status": BookingStatus.PENDING.value, "assigned_at": None, "estimated_start_at": None})
             else:
                 for cid in visit_ids:
                     if (fresh.get(cid) or {}).get("status") == BookingStatus.COMPLETED.value:
                         continue  # a finished job never changes center
-                    sets[cid].update({"service_center_id": center_id, **({"service_city": center_city(plan.new_center)} if plan.new_center else {})})
+                    sets[cid].update({"service_center_id": center_id, **self._moved_city(plan.new_center, fresh.get(cid) or {})})
 
         # -- captain
         if plan.captain is not None:
@@ -732,6 +747,8 @@ class BookingAdminEditService:
 
         # -- washer: who did a job the manager / admin did personally (its commission captain)
         if plan.washer is not None:
+            from app.services.payroll_base import ist_day
+            from app.services.payroll_difference import paid_floor
             from app.services.payroll_service import PayrollService
 
             W = plan.washer
@@ -746,11 +763,15 @@ class BookingAdminEditService:
                     rev0 = int(car.get("commission_rev") or 0)
                     posted = int(car.get("commission_posted_paise") or 0)
                     old = car.get("commission_captain_id")
-                    if old and posted != 0:
+                    # Paid payroll is never touched (founder rule): what payroll already covered stays with the old
+                    # captain (it shows as a Payroll Difference for an admin to decide); only the unpaid part is reversed.
+                    paid = await paid_floor(self.db, car, old, session) if (old and posted != 0) else 0
+                    if old and posted - paid > 0:
                         await PayrollService(self.db).post({
-                            "captain_id": old, "service_center_id": car.get("service_center_id"), "kind": "commission", "amount_paise": -posted,
+                            "captain_id": old, "service_center_id": car.get("service_center_id"), "kind": "commission", "amount_paise": -(posted - paid),
                             "booking_id": cid, "booking_number": car.get("booking_number"), "key": f"cm:{cid}:{rev0 + 1}",
                             "note": f"Commission reversed — booking {car.get('booking_number')} (captain changed by an admin)",
+                            "rule": "reversal", "corr": f"mr{int(car.get('money_rev') or 0)}", **({"event_day": ist_day(car.get("completed_at"))} if ist_day(car.get("completed_at")) else {}),
                             "actor_id": who.get("id"), "actor_name": who.get("name"), "actor_role": "admin",
                         }, session=session)
                         rev0 += 1
@@ -900,7 +921,7 @@ class BookingAdminEditService:
         due_up = r2(max(0.0, after["amount_due"] - before["amount_due"]))
         if plan.cancel:
             refund = bm.refundable(after_doc)
-            warnings = [*plan.warnings, f"It will be cancelled (no charge) and ₹{refund:g} returned to the customer's wallet."]
+            warnings = [*plan.warnings, f"It will be cancelled (no charge) and ₹{refund:g} becomes a refund due to the customer (an admin decides — not added to their wallet automatically)."]
         else:
             refund = 0.0
             warnings = list(plan.warnings)
@@ -910,9 +931,11 @@ class BookingAdminEditService:
             "money": {
                 "before": before, "after": after, "customer_owes": due_up, "wallet_credit": credit,
                 "wallet_refund_on_cancel": refund, "captain_wallet_delta": captain_delta,
+                "captain_cash_shift": r2((money_result or {}).get("captain_cash_shift")),
+                "refund_due": r2((money_result or {}).get("refund_due")),
             },
             "version": booking_version(after_doc), "already_applied": False,
-            "message": self._summary(before, after, credit, due_up, plan.cancel),
+            "message": self._summary(before, after, credit, due_up, plan.cancel, r2((money_result or {}).get("captain_cash_shift")), r2((money_result or {}).get("refund_due"))),
         }
         plan.money_result = money_result
         plan.after_doc = after_doc
@@ -1012,7 +1035,7 @@ class BookingAdminEditService:
             if plan.md_target is None:
                 md = min(old_md, float(limit))
             elif plan.md_target > limit:
-                raise BadRequestException(f"The discount can't be more than the bill (₹{limit:g}).")
+                raise BadRequestException(discount_cap_message(limit))
             else:
                 md = float(plan.md_target)
         discount_total = round(coupon_part + md, 2) if reprice else total_disc_old
@@ -1024,10 +1047,8 @@ class BookingAdminEditService:
             raise BadRequestException("That would make the total negative.")
         total_new = max(0.0, total_new)
         if plan.md_target is not None or abs(md - old_md) > EPSILON:
-            target_set.update({
-                "manager_discount": md, "manager_discount_by": who.get("id"), "manager_discount_at": when,
-                "manager_discount_reason": p.reason,
-            })
+            # the SAME stamp (and captain-share clamp) as Give Discount — one place builds it
+            target_set.update(discount_stamp(lead, md, by=who.get("id"), when=when, reason=p.reason))
             changes.append(_change(lead, "manager_discount", "Discount", old_md, md))
         if plan.service_fields or plan.md_target is not None or plan.coupon_discount_new is not None:
             target_set["discount_amount"] = discount_total
@@ -1043,10 +1064,8 @@ class BookingAdminEditService:
             target_set["tip_method"] = None
             if lead.get("tip_received"):
                 target_set["tip_received"] = False
-        target_set.update({
-            "total_amount": total_new,
-            "platform_earning": r2(r2(lead.get("platform_earning")) + (total_new - total_old) - (earning_new - earning_old)),
-        })
+        # the bill and the platform's share: the SAME formula as Give Discount (this edit also moves other price lines)
+        target_set.update(money_after_discount(lead, md, total_new=total_new, earning_delta=earning_new - earning_old))
         if abs(total_new - total_old) > EPSILON:
             changes.append(_change(lead, "total_amount", "Total", total_old, total_new))
         # money received: the tip handed over with a manager's bill, then the admin's corrections
@@ -1055,13 +1074,8 @@ class BookingAdminEditService:
         manager_done = lead.get("completed_by_role") == "manager" or bool(lead.get("tip_received"))
         paid_adjust = 0.0
         if manager_done and abs(d_tip) > EPSILON:
-            old_bucket = "paid_online" if (lead.get("tip_method") == "online") else "paid_cash"
-            if lead.get("tip_method") is None:
-                old_bucket = "paid_cash" if lead.get("payment_method") == "cash" else "paid_online"
-            buckets = {"paid_cash": cash, "paid_online": online}
-            buckets[old_bucket] = r2(buckets[old_bucket] - old_tip)
-            buckets["paid_online" if method == "online" else "paid_cash"] = r2(buckets["paid_online" if method == "online" else "paid_cash"] + tip_new)
-            cash, online = buckets["paid_cash"], buckets["paid_online"]
+            # the tip moves between the two received-money buckets by the ONE rule (booking_money), the same as the tip intent
+            cash, online = bm.move_tip_buckets(lead, old_tip, tip_new, method)
             paid_adjust += d_tip
         rows = []
         cap_cash = r2(lead.get("captain_cash_collected")) if lead.get("captain_cash_collected") is not None else bm.captain_cash_held(lead)
@@ -1083,11 +1097,22 @@ class BookingAdminEditService:
         if cash < -EPSILON or online < -EPSILON:
             raise BadRequestException("That would take more out of the cash or online payments than was ever received.")
         cap = max(0.0, r2(bm.paid_by_customer(lead) + paid_adjust - r2(lead.get("paid_back_total"))))
-        money = await self.money.on_price_change(
+        # A price cut after the captain took the cash: the surplus comes off the cash he still holds (the manager's
+        # "Take Cash" follows the bill) unless the admin is correcting the payments by hand in the same edit.
+        # A discount NEVER credits the wallet: whatever part of this price cut is a bigger discount (the manager
+        # discount or a coupon) comes off the captain's cash or becomes a refund due; only a removed service / a lower
+        # price can still go back to the wallet, under `cap`.
+        discount_drop = max(0.0, r2(discount_total - total_disc_old)) if reprice else 0.0
+        money = await self.money.settle_after_discount(
             lead, {**merged, "total_amount": total_new}, actor=who, reason="Edited by an admin", session=session,
-            paid_adjust=paid_adjust, credit_cap=cap, kind=Kind.ADJUSTMENT,
+            paid_adjust=paid_adjust, credit_cap=cap, kind=Kind.ADJUSTMENT, captain_cash_follows=not plan.adjustments,
+            discount_drop=discount_drop, refund_cap=cap,
+            discount_lowered=max(0.0, r2(total_disc_old - discount_total)) if reprice else 0.0,
         )
         target_set.update(money["fields"])
+        # What the customer gave less of (a discount after payment) leaves the recorded money received with it.
+        cash = r2(cash - money.get("received_cut_cash", money.get("captain_cash_shift", 0.0)))
+        online = r2(online - money.get("received_cut_online", 0.0) + money.get("restored_online", 0.0))
         target_set.update({"paid_cash": max(0.0, cash), "paid_online": max(0.0, online)})
         if plan.adjustments and any(a.affects_captain_cash for a in plan.adjustments):
             target_set["captain_cash_collected"] = max(0.0, cap_cash)
@@ -1098,12 +1123,16 @@ class BookingAdminEditService:
         return money
 
     @staticmethod
-    def _summary(before: dict, after: dict, credit: float, due_up: float, cancel: bool) -> str:
+    def _summary(before: dict, after: dict, credit: float, due_up: float, cancel: bool, captain_cash: float = 0.0, refund_due: float = 0.0) -> str:
         bits = [f"Total ₹{before['total']:g} → ₹{after['total']:g}"]
         if after["amount_due"] != before["amount_due"]:
             bits.append(f"amount due ₹{before['amount_due']:g} → ₹{after['amount_due']:g}")
+        if captain_cash > EPSILON:
+            bits.append(f"₹{captain_cash:g} comes off the cash the captain holds")
         if credit > EPSILON:
-            bits.append(f"₹{credit:g} goes back to the customer's wallet")
+            bits.append(f"₹{credit:g} of the wallet balance spent on it goes back to the customer's wallet")
+        if refund_due > EPSILON:
+            bits.append(f"₹{refund_due:g} was already paid — a refund due to the customer (an admin decides; not added to their wallet automatically)")
         if due_up > EPSILON:
             bits.append(f"the customer owes ₹{due_up:g} more")
         if cancel:
@@ -1144,7 +1173,12 @@ class BookingAdminEditService:
             service_center_id=lead.get("service_center_id"),
         ))
         credit = r2(result["money"]["wallet_credit"])
-        line = f"Edited by admin {who.get('name') or ''} — {payload.reason}".strip() + (f" · ₹{credit:g} back to the wallet" if credit > EPSILON else "")
+        refund_due = r2(result["money"].get("refund_due"))
+        line = f"Edited by admin {who.get('name') or ''} — {payload.reason}".strip() + (f" · ₹{credit:g} back to the wallet" if credit > EPSILON else "") + (
+            f" · ₹{refund_due:g} refund due to the customer (paid online) — not added to the wallet" if refund_due > EPSILON else ""
+        )
+        if refund_due > EPSILON:
+            await post("refund due notice", lead, self.adj._tell_refund_due(booking, lead.get("booking_number"), refund_due))
         if plan.forced:
             line += " · status forced by admin (steps skipped)"
         await post("history row", lead, svc._record_history(
@@ -1194,8 +1228,6 @@ class BookingAdminEditService:
                 line = f"A Discount Of ₹{new_d:g} Was Applied To Your Booking {number}. New Amount Due: ₹{due:g}"
             else:
                 line = f"Your Booking {number} Discount Is Now ₹{new_d:g}. New Amount Due: ₹{due:g}"
-            if money["wallet_credit"] > EPSILON:
-                line += f". ₹{money['wallet_credit']:g} Was Added To Your Wallet"
             await svc.notifications.notify(
                 lead["customer_id"], "Discount Applied" if new_d > 0 else "Discount Removed", line, NotificationType.BOOKING,
                 str(booking["_id"]), send_whatsapp=True, background=True,
@@ -1209,7 +1241,9 @@ class BookingAdminEditService:
             if money["after"]["amount_due"] > EPSILON:
                 line += f" Amount Due: ₹{money['after']['amount_due']:g}."
             if money["wallet_credit"] > EPSILON:
-                line += f" ₹{money['wallet_credit']:g} Was Added To Your Wallet."
+                line += f" ₹{money['wallet_credit']:g} Of Your Wallet Balance Was Returned."
+            if (money.get("refund_due") or 0) > EPSILON:
+                line += f" ₹{money['refund_due']:g} Will Be Refunded After We Review It."
             await svc.notifications.notify(
                 lead["customer_id"], "Booking Updated", line, NotificationType.BOOKING, str(booking["_id"]), send_whatsapp=False, background=True,
             )
@@ -1237,10 +1271,25 @@ class BookingAdminEditService:
             )
         if lead.get("captain_id") and lead.get("captain_id") != old_captain:
             done = lead.get("status") == BookingStatus.COMPLETED.value
+            # A REAL new job (not a completed one credited afterwards) reaches the captain on WhatsApp too, in the
+            # same six-field template as a manager's assignment.
+            live_job = lead.get("status") not in (BookingStatus.COMPLETED.value, BookingStatus.CANCELLED.value)
+            wa = {"wa_event": "captain_new_job", "wa_params": await svc._captain_job_params(lead)} if live_job else {}
             await svc.notifications.notify(
                 lead["captain_id"], "Job Credited To You" if done else "New Job",
                 f"{number} was credited to you by an admin — it now shows in your completed jobs and earnings." if done else f"{number} was assigned to you by an admin.",
-                NotificationType.BOOKING, str(booking["_id"]), send_whatsapp=False, background=True,
+                NotificationType.BOOKING, str(booking["_id"]), send_whatsapp=live_job, background=True, **wa,
+            )
+        elif (
+            lead.get("captain_id") and lead.get("captain_id") == old_captain
+            and lead.get("status") not in (BookingStatus.COMPLETED.value, BookingStatus.CANCELLED.value)
+            and {"Date", "Time Slot", "Services", "Car Type", "Total", "Address"} & {c["label"] for c in result["changes"]}
+        ):
+            # The captain keeps the job but what he was told changed: one "Job updated" with the new details.
+            await svc.notifications.notify(
+                lead["captain_id"], "Job Changed", f"{number} was changed by an admin — check the new details.",
+                NotificationType.BOOKING, str(booking["_id"]), background=True,
+                wa_event="captain_job_changed", wa_params=await svc._captain_job_params(lead),
             )
 
     # ------------------------------------------------------------------
@@ -1248,7 +1297,7 @@ class BookingAdminEditService:
     # ------------------------------------------------------------------
 
     async def history(self, booking_id: str, limit: int = 100) -> list[dict]:
-        rows = await self.adjustments.find({"booking_id": booking_id}).sort([("created_at", -1), ("_id", -1)]).limit(limit).to_list(length=limit)
+        rows = await self.adjustments.find({"booking_id": booking_id, "ledger_event": {"$ne": True}}).sort([("created_at", -1), ("_id", -1)]).limit(limit).to_list(length=limit)
         return [BookingAdjustService.adjustment_view(r) for r in rows]
 
 

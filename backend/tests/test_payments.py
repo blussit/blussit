@@ -290,7 +290,7 @@ async def test_hack_paying_a_cancelled_or_drifted_booking_is_parked(db, cleanup,
     svc = PaymentService(db)
     wallet = CustomerWalletService(db)
 
-    # Case 1: cancelled between order and verify — the payment is wallet credit.
+    # Case 1: cancelled between order and verify — the payment is a refund due on the booking (never wallet credit, 2026-12-21).
     b1 = await _seed_booking(db, customer_id)
     cleanup.append(("bookings", {"_id": ObjectId(b1)}))
     order1 = await svc.create_order(customer_id, CreateOrderRequest(purpose="booking", booking_id=b1))
@@ -299,7 +299,7 @@ async def test_hack_paying_a_cancelled_or_drifted_booking_is_parked(db, cleanup,
     await svc.verify_payment(customer_id, VerifyPaymentRequest(razorpay_order_id=order1["order_id"], razorpay_payment_id="pay_c1", razorpay_signature=sig1))
     fresh1 = await db.bookings.find_one({"_id": ObjectId(b1)})
     assert fresh1["payment_status"] == "pending"  # a cancelled booking never becomes "paid"
-    assert await wallet.balance(customer_id) == order1["amount"] / 100
+    assert await wallet.balance(customer_id) == 0 and fresh1["refund_due_amount"] == order1["amount"] / 100
     assert (await db.payment_orders.find_one({"razorpay_order_id": order1["order_id"]}))["status"] == "paid"
 
     # Case 2: total raised between order and verify — applied as a part payment.
@@ -314,7 +314,7 @@ async def test_hack_paying_a_cancelled_or_drifted_booking_is_parked(db, cleanup,
     assert fresh2["amount_due"] == round(999.0 - order2["amount"] / 100, 2)
 
     # Case 3: online payment races the captain's cash tap — cash stands, the
-    # online money is the customer's wallet credit.
+    # online money is a refund due on the booking (never wallet credit, 2026-12-21).
     center_id = await make_service_center(db)
     cleanup.append(("service_centers", {"_id": ObjectId(center_id)}))
     from tests.factories import make_captain
@@ -332,12 +332,12 @@ async def test_hack_paying_a_cancelled_or_drifted_booking_is_parked(db, cleanup,
     await svc.verify_payment(customer_id, VerifyPaymentRequest(razorpay_order_id=order3["order_id"], razorpay_payment_id="pay_c3", razorpay_signature=sig3))
     fresh3 = await db.bookings.find_one({"_id": ObjectId(b3)})
     assert fresh3["payment_method"] == "cash"  # the first settlement stands untouched
-    assert await wallet.balance(customer_id) == before + order3["amount"] / 100
+    assert await wallet.balance(customer_id) == before and fresh3["refund_due_amount"] == order3["amount"] / 100
 
 
 async def test_hack_link_paid_after_cancellation_never_pings_customer(db, cleanup, monkeypatch):
     """A link paid after its booking was cancelled: no "payment received ✅"
-    for the booking — the money is the customer's wallet credit (spec 1.5)."""
+    for the booking — the money is a refund due on it (never auto-credited to the wallet, 2026-12-21)."""
     from app.services.customer_wallet_service import CustomerWalletService
 
     customer_id = await make_customer(db)
@@ -364,7 +364,8 @@ async def test_hack_link_paid_after_cancellation_never_pings_customer(db, cleanu
     await svc.sync_pending_links(notify)
     assert notified == []
     assert (await db.bookings.find_one({"_id": ObjectId(booking_id)}))["payment_status"] == "pending"
-    assert await CustomerWalletService(db).balance(customer_id) == link["amount_paise"] / 100  # link amount: rupees, paise named
+    assert await CustomerWalletService(db).balance(customer_id) == 0  # never wallet money (2026-12-21)
+    assert (await db.bookings.find_one({"_id": ObjectId(booking_id)}))["refund_due_amount"] == link["amount_paise"] / 100  # link amount: rupees, paise named
     assert await db.notifications.count_documents({"user_id": customer_id, "title": "Payment Received"}) == 0
 
 

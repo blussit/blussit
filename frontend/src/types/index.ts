@@ -460,6 +460,8 @@ export interface Booking {
   booking_group_id?: string | null;
   /** City of the center doing the job: whose prices and services apply to it. */
   service_city?: string | null;
+  /** The city the customer is told ("Noida") — never the serving center's own city name. */
+  display_city?: string | null;
   /** Set when an admin sent the job back (captain released / progress reset): it may be assigned even though its slot has passed. */
   admin_reopened_at?: string | null;
   /** Minutes after the slot start this car begins — 0 for the first. */
@@ -582,6 +584,8 @@ export interface Booking {
   geo_override?: boolean;
   geo_refusals?: number;
   captain_earning?: number | null;
+  /** Cash he still holds for this job (took − handed in): the manager's Take Cash figure, sent by the server. */
+  captain_cash_held?: number;
   platform_earning?: number | null;
   wallet_settled?: boolean;
   // Set when the MANAGER did the job himself (logged directly, or marked
@@ -700,6 +704,8 @@ export interface PricingConfig {
   customer_free_km: number;
   /** Customer distance charge: ₹ per km beyond customer_free_km. */
   customer_per_km_rate: number;
+  /** The most a captain may take off one visit's bill at the door (whole rupees); 0 = the feature is off. */
+  captain_onspot_discount_limit?: number;
   updated_at?: string;
 }
 
@@ -870,7 +876,12 @@ export interface ServiceCenter {
     longitude?: number | null;
     service_pincodes: string[];
     radius_km: number;
+    /** The city names customers pick and see for this center (empty = its own city). `city` stays the management city. */
+    covered_cities?: string[];
   };
+  /** This center's distance charge: km included free / ₹ per km beyond. null = the platform default (Pricing). */
+  travel_free_km?: number | null;
+  travel_per_km_rate?: number | null;
   manager_id?: string | null;
   /** Who runs it (name only); null = "No Manager Yet". */
   manager?: { id: string; full_name: string | null } | null;

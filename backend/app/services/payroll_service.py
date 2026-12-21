@@ -80,7 +80,13 @@ class PayrollService(CashMixin):
             {"$group": {"_id": {"c": "$captain_id", "k": "$kind"}, "p": {"$sum": "$amount_paise"}}},
         ]).to_list(length=None)
         month_rows = await self.ledger.aggregate([
-            {"$match": {"captain_id": {"$in": captain_ids}, "entry_date": {"$gte": first, "$lte": last}}},
+            # A month's figures follow the DAY THE JOB WAS DONE for automatic commission rows (`event_day`, set on every new
+            # row), so a discount given on 2 Jan for a 30 Dec job stays in December. Everything else — salary, payments, hand
+            # entries, legacy rows without an event_day, and a dated correction made after payment — follows the day it was posted.
+            {"$match": {"captain_id": {"$in": captain_ids}, "$or": [
+                {"event_day": {"$gte": first, "$lte": last}, "rule": {"$ne": "dated_correction"}},
+                {"$or": [{"event_day": {"$exists": False}}, {"rule": "dated_correction"}], "entry_date": {"$gte": first, "$lte": last}},
+            ]}},
             {"$group": {"_id": {"c": "$captain_id", "k": "$kind"}, "p": {"$sum": "$amount_paise"}}},
         ]).to_list(length=None)
         pending_rows = await self.bookings.aggregate([

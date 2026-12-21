@@ -90,12 +90,13 @@ export const paymentApi = {
   // Admin: a parked payment was refunded/activated — take it off the queue.
   // `outcome: "refunded"` records the refund itself (refund_amount for a
   // partial one, else all of it) — the booking then reads "Refunded".
-  resolveAttention: (id: string, note: string, outcome?: "refunded" | "activated" | "other", refundAmount?: number) =>
+  // `outcome: "wallet"` is the admin's explicit "Add To Customer Wallet" — the only way paid money reaches a wallet.
+  resolveAttention: (id: string, note: string, outcome?: "refunded" | "activated" | "other" | "wallet", refundAmount?: number) =>
     apiClient
       .post<ApiSuccess<{ id: string; resolved: boolean }>>(`/payments/attention/${encodeURIComponent(id)}/resolve`, {
         note,
         ...(outcome ? { outcome } : {}),
-        ...(outcome === "refunded" && refundAmount ? { refund_amount: refundAmount } : {}),
+        ...((outcome === "refunded" || outcome === "wallet") && refundAmount ? { refund_amount: refundAmount } : {}),
       })
       .then((r) => r.data.data),
   // Captain doorstep settlement lives in captainOnsiteApi (collectLink /

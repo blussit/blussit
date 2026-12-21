@@ -77,6 +77,7 @@ DEDICATED_SETTING_ENDPOINTS = {
     "booking_policy": "PUT /booking-policy",
     "pricing_config": "PUT /pricing-config",
     "homepage_config": "PUT /homepage-config",
+    "city_pages": "PUT /content/city-pages/{slug}",
 }
 
 # The ONLY keys PUT /settings may write, each with the schema its value must

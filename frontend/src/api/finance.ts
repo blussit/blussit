@@ -60,6 +60,11 @@ export interface FinanceSummary {
   net_other_paise: number;
   net_period_paise: number;
   total_balance_paise: number;
+  /** What the total covers and what it does not — it is not a bank balance. */
+  total_balance_definition?: string;
+  /** Money Razorpay received that no total has applied yet (open "needs attention" payments). */
+  gateway_unapplied_paise?: number;
+  gateway_unapplied_count?: number;
   plan_sales_paise: number;
   plan_sales_note: string;
   all_time: { bookings_earning_paise: number; plan_sales_paise: number; credits_paise: number; debits_paise: number };
@@ -74,6 +79,39 @@ export interface FinanceSummary {
 
 const clean = (f: FinanceFilters) => Object.fromEntries(Object.entries(f).filter(([, v]) => v !== "" && v !== undefined && v !== false));
 
+/** One line of "Earned → Received" (rupees, not paise). `amount` is signed: what it adds to Earned to reach Received. */
+export interface RevenueLine {
+  key: "paid_ahead" | "completed_off_day" | "wallet" | "not_collected" | "above_bill";
+  label: string;
+  hint: string;
+  amount: number;
+  count: number;
+}
+export interface RevenueReconciliation {
+  period: { from?: string | null; to?: string | null };
+  earned: number;
+  received_gross: number;
+  paid_back: number;
+  /** Money handed back to customers on refunded bookings (taken off Money Received). */
+  refunded?: number;
+  received_net: number;
+  lines: RevenueLine[];
+  /** Named facts outside the Earned → Received arithmetic (cash handed in before a discount; money at the gateway not yet applied). */
+  memo_lines?: { key: string; label: string; hint: string; amount: number; count: number }[];
+  /** What the lines fail to account for — always 0; anything else is a bug worth reporting. */
+  unexplained: number;
+}
+export interface RevenueLineBooking {
+  booking_id: string;
+  booking_number?: string | null;
+  status?: string | null;
+  scheduled_date?: string | null;
+  total: number;
+  received: number;
+  wallet: number;
+  difference: number;
+}
+
 export const financeApi = {
   list: (filters: FinanceFilters & { page?: number; page_size?: number }) =>
     apiClient.get<ApiPaginated<FinanceEntry>>("/admin/finance/entries", { params: clean(filters) }).then((r) => r.data),
@@ -84,6 +122,10 @@ export const financeApi = {
     apiClient.post<ApiSuccess<FinanceEntry>>(`/admin/finance/entries/${id}/void`, { reason }).then((r) => r.data.data),
   summary: (from: string, to: string) =>
     apiClient.get<ApiSuccess<FinanceSummary>>("/admin/finance/summary", { params: { from, to } }).then((r) => r.data.data),
+  reconciliation: (from: string, to: string) =>
+    apiClient.get<ApiSuccess<RevenueReconciliation>>("/admin/finance/reconciliation", { params: { from, to } }).then((r) => r.data.data),
+  reconciliationLine: (line: string, from: string, to: string) =>
+    apiClient.get<ApiSuccess<RevenueLineBooking[]>>(`/admin/finance/reconciliation/lines/${line}`, { params: { from, to } }).then((r) => r.data.data),
   categories: () =>
     apiClient.get<ApiSuccess<{ suggested: string[]; used: string[]; all: string[] }>>("/admin/finance/categories").then((r) => r.data.data),
   exportCsv: (filters: FinanceFilters) =>

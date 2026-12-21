@@ -1,6 +1,6 @@
 from typing import Annotated, Optional
 
-from pydantic import BaseModel, EmailStr, Field, StringConstraints, field_validator
+from pydantic import BaseModel, ConfigDict, EmailStr, Field, StringConstraints, field_validator
 
 
 # FAQ + testimonial limits. They are what the landing page can show without
@@ -126,3 +126,18 @@ class HomepageConfigUpdateRequest(BaseModel):
     featured_combo_ids: Optional[list[str]] = None
     banner_active: Optional[bool] = None
     banner_text: Optional[str] = None
+
+
+class CityPageFaq(BaseModel):
+    q: str = Field(min_length=3, max_length=140)
+    a: str = Field(min_length=3, max_length=500)
+
+
+class CityPageUpdateRequest(BaseModel):
+    """One city's landing page (all fields optional — only what is sent changes)."""
+    model_config = ConfigDict(extra="forbid")
+
+    enabled: Optional[bool] = None
+    intro: Optional[str] = Field(default=None, max_length=800)
+    extra_faqs: Optional[list[CityPageFaq]] = Field(default=None, max_length=6)
+    areas: Optional[list[str]] = Field(default=None, max_length=30)

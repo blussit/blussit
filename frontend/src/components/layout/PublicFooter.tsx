@@ -47,6 +47,7 @@ const COLUMNS = [
       { label: "Car Wash In Indore", href: "/" },
       { label: "Book A Wash", href: "/book" },
       { label: "Offers And Coupons", href: "/offers" },
+      { label: "Service Areas", href: "/service-areas" },
     ],
   },
   {

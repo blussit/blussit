@@ -102,8 +102,10 @@ async def test_paid_booking_price_down_credits_wallet_price_up_becomes_due(db):
     out = await BookingService(db).edit_booking(made["id"], edit(service_ids=[star]), cu, "customer")
     d = await fb.doc(db, made["id"])
     assert d["total_amount"] < paid_total
-    assert out["wallet_credit"] == pytest.approx(paid_total - d["total_amount"])
-    assert await fb.balance(db, cu) == pytest.approx(paid_total - d["total_amount"])
+    # The price went down after it was paid: the difference is a REFUND DUE (an admin decides), never auto-credited to the wallet.
+    assert out["wallet_credit"] == 0 and out["refund_due"] == pytest.approx(paid_total - d["total_amount"])
+    assert await fb.balance(db, cu) == 0
+    assert d["refund_due_amount"] == pytest.approx(paid_total - d["total_amount"])
     assert d["payment_status"] == "paid" and out["amount_due"] == 0
     # ... and back up: the difference is DUE (part-paid), nothing taken from the wallet.
     bal = await fb.balance(db, cu)

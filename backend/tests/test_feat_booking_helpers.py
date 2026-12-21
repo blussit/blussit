@@ -56,7 +56,7 @@ async def balance(db, customer_id: str) -> float:
 
 async def credit(db, customer_id: str, amount: float) -> None:
     """Give the customer wallet credit (+) or a debt (−) — an admin adjustment row."""
-    await CustomerWalletService(db).post(customer_id, amount, "adjustment", key=f"test_adj:{customer_id}:{next(_KEY)}", note="test")
+    await CustomerWalletService(db).post(customer_id, amount, "adjustment", key=f"test_adj:{customer_id}:{next(_KEY)}", actor_id="seed-admin", actor_role="admin", note="test")
 
 
 async def pay_online(db, booking_ids: list[str] | str, amount: float | None = None) -> dict:

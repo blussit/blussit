@@ -59,11 +59,11 @@ async def test_the_summary_has_three_buttons_and_a_valid_code_changes_the_total(
     out = await say(bot, db, wa_id, phone, text=f"  {code[:3].lower()} {code[3:].lower()} ")
     assert "Coupon applied" in out["message"] and f"Coupon {code}: −₹100" in out["message"]
     assert ids(out) == ["confirm:yes", "confirm:remove", "confirm:no"]
-    assert before.rstrip().endswith("💰 ₹349") and out["message"].rstrip().endswith("💰 ₹249")
+    assert before.split("\n\n⚠️")[0].rstrip().endswith("💰 ₹349") and out["message"].split("\n\n⚠️")[0].rstrip().endswith("💰 ₹249")
     assert (await db.coupons.find_one({"code": code}))["total_used"] == 0  # a preview, nothing consumed
 
     out = await say(bot, db, wa_id, phone, reply="confirm:remove")
-    assert ids(out) == ["confirm:yes", "confirm:coupon", "confirm:no"] and out["message"].rstrip().endswith("💰 ₹349")
+    assert ids(out) == ["confirm:yes", "confirm:coupon", "confirm:no"] and out["message"].split("\n\n⚠️")[0].rstrip().endswith("💰 ₹349")
 
     await say(bot, db, wa_id, phone, reply="confirm:coupon")
     await say(bot, db, wa_id, phone, text=code)

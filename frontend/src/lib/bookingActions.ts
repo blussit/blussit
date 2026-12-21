@@ -60,17 +60,14 @@ export function visitActions<T extends Booking>(cars: T[]) {
   };
 }
 
-/** What a manager discount may still take off this car (the server's rule). */
-export const discountableRupees = (c: StaffBooking) =>
-  Math.max(
-    0,
-    Math.floor((Number(c.total_amount) || 0) + (Number(c.manager_discount) || 0) - (Number(c.tip_amount) || 0) - (Number(c.wallet_due_carried) || 0) + 1e-9),
-  );
+/** What a discount may still take off this car — the SERVER's rule (`discountable` on every staff booking row);
+ *  nothing here restates it, so the cap can never drift from the API. */
+export const discountableRupees = (c: StaffBooking) => Math.max(0, Math.floor(Number(c.discountable) || 0));
 
-/** The cars a discount can be given on: an admin any that isn't cancelled, a
- *  manager only those not completed yet. */
+/** The cars a discount can be given on, as the server says: an admin any that isn't cancelled, a manager only
+ *  those not completed yet (`discount_admin_open` / `discount_manager_open`). */
 export function discountCars(cars: StaffBooking[], admin: boolean): StaffBooking[] {
-  return cars.filter((c) => c.status !== "cancelled" && (admin || c.status !== "completed"));
+  return cars.filter((c) => (admin ? c.discount_admin_open : c.discount_manager_open) === true);
 }
 
 /** Actions on ONE car of a visit. */

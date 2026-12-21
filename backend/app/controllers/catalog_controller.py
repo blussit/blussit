@@ -15,7 +15,7 @@ from app.schemas.catalog_schema import (
     ServiceUpdateRequest,
 )
 from app.core.exceptions import NotFoundException
-from app.services.city_pricing import localized, offered_in, primary_listed
+from app.services.city_pricing import localized, offered_in, price_city_of, primary_listed
 from app.services.audit_service import AuditService, field_changes
 from app.services.catalog_service import CategoryService, ComboOfferService, ServiceCatalogService, public_for_city, public_service
 from app.services.service_include_service import ServiceIncludeItemService
@@ -51,17 +51,20 @@ class CategoryController:
 
 class ServiceController:
     def __init__(self, db: AsyncIOMotorDatabase):
+        self.db = db
         self.service = ServiceCatalogService(db)
         self.audit = AuditService(db)
 
     async def list(self, pagination: PaginationParams, category_id: str | None, vehicle_type: str | None, active_only: bool = True, public: bool = False, city: str | None = None):
         items, total = await self.service.list_services(pagination.page, pagination.page_size, pagination.search, category_id, vehicle_type, active_only)
         if public:
-            items = public_for_city(items, city)
+            items = public_for_city(items, await price_city_of(self.db, city))
         return paginated(items, pagination.page, pagination.page_size, total)
 
     async def get(self, service_id: str, public: bool = False, city: str | None = None):
         service = await self.service.get(service_id)
+        if public:
+            city = await price_city_of(self.db, city)
         if public and not primary_listed(service) and not offered_in(service, city):
             raise NotFoundException("Service not found")
         return success(public_service(localized(service, city)) if public else service)
@@ -98,15 +101,18 @@ class ServiceController:
 
 class ComboOfferController:
     def __init__(self, db: AsyncIOMotorDatabase):
+        self.db = db
         self.service = ComboOfferService(db)
         self.audit = AuditService(db)
 
     async def list(self, active_only: bool, public: bool = False, city: str | None = None):
         items = await self.service.list_all(active_only)
-        return success(public_for_city(items, city) if public else items)
+        return success(public_for_city(items, await price_city_of(self.db, city)) if public else items)
 
     async def get(self, combo_id: str, public: bool = False, city: str | None = None):
         combo = await self.service.get(combo_id)
+        if public:
+            city = await price_city_of(self.db, city)
         if public and not primary_listed(combo) and not offered_in(combo, city):
             raise NotFoundException("Combo offer not found")
         return success(public_service(localized(combo, city)) if public else combo)

@@ -1,3 +1,4 @@
+import type { CityPageContent } from "../lib/cityPages";
 import { apiClient, type ApiPaginated, type ApiSuccess } from "../lib/api-client";
 import { getPriceCity } from "../lib/city";
 import type { BookingPolicy, Category, CityPrice, ComboOffer, Service, ServiceCenter, ServiceIncludeItem, SlotAvailability, TravelQuote, VehicleTypeOption } from "../types";
@@ -33,8 +34,20 @@ export const planServicesQuery = () => ({
   select: (page: ApiPaginated<Service>) => ({ ...page, data: page.data.filter((s) => s.primary_listed !== false) }),
 });
 
+/** A city price list no service center files under any more (a renamed or removed city). */
+export interface UnusedCityList {
+  key: string;
+  /** The spelling a center remembers for it, else the title-cased key. */
+  city: string;
+  /** Services and combos it still sells. */
+  services: number;
+  total: number;
+}
+
 /** Admin: what one city sells. */
 export const cityAdminApi = {
+  /** Lists nobody files under (admin only) — offered as sources when copying prices. */
+  unusedLists: () => apiClient.get<ApiSuccess<UnusedCityList[]>>("/service-centers/cities/unused-lists").then((r) => r.data.data),
   /** `source` "" = the primary list. */
   copy: (city: string, source: string) =>
     apiClient.post<ApiSuccess<{ changed: number }>>(`/service-centers/cities/${encodeURIComponent(city)}/copy`, { source }).then((r) => r.data.data),
@@ -58,8 +71,16 @@ export const bookingPolicyApi = {
 };
 
 export const serviceCenterApi = {
-  /** Cities with a working service center. */
+  /** The MANAGEMENT cities (each center's own city) — admin screens: price sheets, copy city, discount tiers. */
   cities: () => apiClient.get<ApiSuccess<string[]>>("/service-centers/cities").then((r) => r.data.data),
+  /** The cities a customer can pick: what each center covers (its covered cities, else its own city). */
+  publicCities: () => apiClient.get<ApiSuccess<string[]>>("/service-centers/cities/public").then((r) => r.data.data),
+  /** Which center serves a picked city (the page shows ITS time slots before any address). `center_id` is null for an
+   *  unknown city or one two centers share; only the customer-facing spelling comes back. */
+  centerOfCity: (city: string) =>
+    apiClient
+      .get<ApiSuccess<{ center_id: string | null; display: string; ambiguous: boolean }>>("/service-centers/cities/center", { params: { city } })
+      .then((r) => r.data.data),
   lookupByPincode: (pincode: string) =>
     apiClient.get<ApiSuccess<ServiceCenter[]>>("/service-centers/lookup", { params: { pincode } }).then((r) => r.data.data),
   // Never exposes raw capacity — see SlotAvailability. Short refetchInterval
@@ -75,6 +96,11 @@ export const coverageLeadPublicApi = {
   // coverage check, before any account exists (see backend route docstring).
   capture: (payload: { name: string; phone: string; pincode: string; city_area?: string; service_interest?: string }) =>
     apiClient.post<ApiSuccess<null>>("/coverage-leads", payload).then((r) => r.data),
+};
+
+/** The SEO city pages' words (intro, extra questions, areas, hours) — public; edited in Admin → Website → City Pages. */
+export const cityPagesApi = {
+  list: () => apiClient.get<ApiSuccess<CityPageContent[]>>("/content/city-pages").then((r) => r.data.data),
 };
 
 export const contentApi = {
@@ -139,9 +165,20 @@ export const slotHoldApi = {
 export const coverageApi = {
   /** The coordinates behind a shared Google Maps short link. */
   resolveMapLink: (url: string) => apiClient.post<ApiSuccess<{ lat: number; lng: number }>>("/service-zones/map-link", { url }).then((r) => r.data.data),
-  check: (payload: { latitude?: number; longitude?: number; pincode?: string }) =>
+  /** `city` = the city the visitor picked; `address_city` = the pin's own city (from the map). */
+  check: (payload: { latitude?: number; longitude?: number; pincode?: string; city?: string; address_city?: string }) =>
     apiClient
-      .post<ApiSuccess<{ covered: boolean; center: { id: string; name: string; city: string | null; state: string | null } | null; distance_km?: number; travel?: TravelQuote }>>(
+      .post<ApiSuccess<{
+        covered: boolean;
+        /** `city` is the center's own (pricing) city — an internal key; show `display_city` to customers. */
+        center: { id: string; name: string; city: string | null; state: string | null } | null;
+        /** The city the customer is told: their pick when the center covers it, else the location's own city. */
+        display_city?: string;
+        /** True when the location belongs to a different city than the one picked. */
+        rerouted?: boolean;
+        distance_km?: number;
+        travel?: TravelQuote;
+      }>>(
         "/service-zones/coverage-check",
         payload,
       )

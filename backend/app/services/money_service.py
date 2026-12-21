@@ -11,13 +11,17 @@ customer wallet and the captain wallet goes through here.
                           link, captain QR, cash) lands on bookings: split
                           over the cars' amount_due, idempotent on its key,
                           one transaction; anything beyond what is due is a
-                          wallet credit (overpayment), never parked.
-  on_booking_cancelled    inside the cancel transaction — credit what was
-                          paid + wallet credit spent, minus the charge (a
-                          debit when the charge is bigger).
+                          REFUND DUE on the booking (never auto-credited).
+  on_booking_cancelled    inside the cancel transaction — the wallet balance
+                          the booking spent goes back to the wallet; what the
+                          customer paid is a refund due (the charge kept
+                          from it first; a debit when it is bigger).
   on_price_change         inside an edit / add-on transaction — recompute
-                          due and status; an overpaid booking credits the
-                          wallet; returns the fields to write.
+                          due and status; an overpaid booking returns its
+                          spent wallet balance and books the rest as a refund
+                          due; returns the fields to write.
+  NO AUTOMATIC WALLET CREDIT (founder 2026-12-21): only an admin's explicit
+  "Add To Customer Wallet" puts paid money on a wallet.
   settle_captain_wallet   posts only the delta between what a booking should
                           leave on its captain's wallet (earning once done −
                           cash he holds) and what was already posted.
@@ -25,6 +29,7 @@ customer wallet and the captain wallet goes through here.
 from __future__ import annotations
 
 import logging
+import uuid
 from datetime import datetime, timezone
 
 from bson import ObjectId
@@ -33,13 +38,14 @@ from pymongo import ReturnDocument
 from app.core.exceptions import BadRequestException
 from app.models.enums import CustomerWalletEntryKind as Kind
 from app.services import booking_money as bm
+from app.services import money_events
 from app.services.booking_money import EPSILON, r2
 from app.services.customer_wallet_service import CustomerWalletService, in_transaction
 
 logger = logging.getLogger(__name__)
 
-CASH = "cash"
-ONLINE = "online"
+CASH = bm.CASH
+ONLINE = bm.ONLINE
 
 
 def _now() -> datetime:
@@ -51,19 +57,33 @@ def _oid(value) -> ObjectId | None:
     return ObjectId(value) if ObjectId.is_valid(value) else None
 
 
-def received_by_method(booking: dict) -> tuple[float, float]:
-    """(cash, online) received for this booking — for collections. Legacy
-    bookings: the whole total under their payment method when paid."""
+# Re-exported: the one definition lives in booking_money (many callers import it from here).
+received_by_method = bm.received_by_method
+
+
+def captain_cash_shift(booking: dict, over: float) -> float:
+    """How much of `over` (money the customer paid above the new, lower bill) comes off the cash the booking's captain
+    still holds — never more than he holds unreturned (cash the manager already took stays taken), never more than the
+    cash received for the booking, and nothing for a booking no captain is wallet-answerable for (a manager's own job)."""
     booking = booking or {}
-    if booking.get("paid_cash") is not None or booking.get("paid_online") is not None:
-        return r2(booking.get("paid_cash")), r2(booking.get("paid_online"))
-    if booking.get("amount_paid") is None and booking.get("payment_status") in ("paid", "refund_due", "refunded"):
-        total = bm.amount_paid_of(booking)
-        if booking.get("payment_method") == CASH:
-            return total, 0.0
-        if booking.get("payment_method") in (ONLINE, "online_placeholder", "subscription"):
-            return 0.0, total
-    return 0.0, 0.0
+    if bm.captain_wallet_exempt(booking):
+        return 0.0
+    held = bm.captain_cash_held(booking)
+    unreturned = r2(held - min(held, r2(booking.get("captain_cash_returned"))))
+    if unreturned <= EPSILON:
+        return 0.0
+    cash_in, _online = received_by_method(booking)
+    if booking.get("paid_cash") is None and booking.get("paid_online") is None:
+        cash_in = held  # an older booking: the cash the captain holds IS the cash it received
+    return r2(max(0.0, min(over, unreturned, cash_in)))
+
+
+# Every intent that may start a money transaction (a new writer adds its name here — a test pins the list).
+INTENTS = frozenset({
+    "apply_payment", "cancel", "price_change", "settle_captain_wallet", "record_tip", "logged_discount", "logged_job", "restore",
+})
+# The ones that change what Finance / Analytics show.
+REVENUE_INTENTS = frozenset({"apply_payment", "cancel", "price_change", "record_tip", "logged_discount", "logged_job", "restore"})
 
 
 class MoneyService:
@@ -71,6 +91,69 @@ class MoneyService:
         self.db = db
         self.bookings = db.bookings
         self.wallet = CustomerWalletService(db)
+
+    # ------------------------------------------------------------------
+    # The one commit (docs/MONEY_SINGLE_SOURCE.md S1.2, §6.2)
+    # ------------------------------------------------------------------
+
+    async def commit(
+        self, intent: str, body, *, session=None, settle_booking_ids=None, payroll_booking_ids=None, post=None,
+        touch=None, actor: dict | None = None,
+    ):
+        """Run one money INTENT as ONE ACID transaction: `body(session)` (the intent's reads, guarded writes, wallet
+        postings), then — still inside the same transaction — the obligations the intent names:
+          settle_booking_ids   the captain wallet follows (`settle_captain_wallet`)
+          payroll_booking_ids  commission / franchise share are re-evaluated (`after_booking_money_change`)
+        (each a list, or a callable of the body's result returning one; both default to none, so an intent that never had
+        them behaves exactly as before). After the commit — only when this call opened the transaction, never inside a
+        caller's — `post(result)` runs (broadcast, announcements: soft side effects, they may fail without undoing money)
+        and the Finance roll-up cache is dropped for an intent that moves revenue, so the next screen read is fresh.
+        No other code starts a money transaction; every writer passes through here."""
+        if intent not in INTENTS:
+            raise ValueError(f"Unknown money intent {intent!r}")
+
+        async def _do(s):
+            # The event log (Stage 2, docs/MONEY_SINGLE_SOURCE.md §6): while its admin switch is on, remember how the touched
+            # bookings looked BEFORE the body wrote, and write the ledger events of the change in THIS transaction.
+            on = await money_events.enabled(self.db)
+            scope, token = money_events.open_scope(on)
+            try:
+                ids_touched = (touch(s) if callable(touch) else touch) if touch else None
+                if on and ids_touched:
+                    await money_events.capture(self.db, s, scope, ids_touched)
+                result = await body(s)
+                ids = settle_booking_ids(result) if callable(settle_booking_ids) else settle_booking_ids
+                if ids:
+                    await self.settle_captain_wallet([str(i) for i in ids], session=s)
+                ids = payroll_booking_ids(result) if callable(payroll_booking_ids) else payroll_booking_ids
+                if ids:
+                    from app.services.payroll_hooks import after_bookings_money_change
+
+                    await after_bookings_money_change(self.db, [str(i) for i in ids], session=s)
+                if on and ids_touched:
+                    corr = uuid.uuid4().hex
+                    for bid in ids_touched:
+                        await money_events.sync_after(self.db, s, bid, intent, actor=actor, corr=corr)
+                return result
+            finally:
+                money_events.close_scope(token)
+
+        result = await in_transaction(self.db, _do, session)
+        if session is None:
+            if intent in REVENUE_INTENTS:
+                self._drop_report_cache()
+            if post is not None:
+                await post(result)
+        return result
+
+    @staticmethod
+    def _drop_report_cache() -> None:
+        try:
+            from app.services import finance_service
+
+            finance_service.clear_cache()
+        except Exception:  # noqa: BLE001 — a cache is never worth failing a payment for
+            logger.debug("Could not drop the Finance cache", exc_info=True)
 
     # ------------------------------------------------------------------
     # Create
@@ -168,12 +251,12 @@ class MoneyService:
         cars, split over what each still owes (visit order). One
         transaction; idempotent on `key` (a payment already on a car is a
         no-op). Cancelled / deleted / already-paid cars take nothing — what
-        no car owes is credited to the customer's wallet (overpayment).
+        no car owes is a REFUND DUE on the first car (`refund_due_amount`, an admin decides) — never credited to the wallet.
         `captain_cash_by`: the captain who took this cash at the door (the
         captain wallet then owes it — see settle_captain_wallet).
 
-        Returns {"already", "applied", "excess", "newly_paid" (ids that are
-        now fully paid), "cars" (docs after), "customer_id", "wallet_entry"}."""
+        Returns {"already", "applied", "excess" (= "refund_due"), "newly_paid" (ids that are
+        now fully paid), "cars" (docs after), "customer_id", "wallet_entry" (always None now)}."""
         amount = r2(amount)
         oids = [o for o in (_oid(i) for i in booking_ids) if o is not None]
         if not oids:
@@ -211,21 +294,23 @@ class MoneyService:
                 extra: dict = {"paid_cash" if method == CASH else "paid_online": remaining}
                 if method == CASH and captain_cash_by:
                     extra["captain_cash_collected"] = remaining
-                await self.bookings.update_one({"_id": lead["_id"]}, {"$inc": extra}, session=s)
-                after_docs[0] = await self.bookings.find_one({"_id": lead["_id"]}, session=s)
-                entry = await self.wallet.post(
-                    customer_id, remaining, Kind.OVERPAYMENT.value, key=f"over:{key}", booking_id=str(lead["_id"]),
-                    booking_number=lead.get("booking_number"), actor_id=actor_id, actor_role=actor_role, session=s,
-                    note=note or f"Paid ₹{amount:g} ({method}) when ₹{r2(amount - remaining):g} was due",
-                    meta={"method": method, "payment_key": key},
+                # What no car owes is a REFUND DUE on the lead car (staff-only, an admin decides: wallet / by hand / none) —
+                # never put on the customer's wallet automatically (founder 2026-12-21).
+                await self.bookings.update_one(
+                    {"_id": lead["_id"]},
+                    {"$inc": {**extra, "refund_due_amount": remaining, "refund_due_held": remaining},
+                     "$set": {"refund_due_at": now, "refund_due_reason": note or f"Paid ₹{amount:g} ({method}) when ₹{r2(amount - remaining):g} was due"}},
+                    session=s,
                 )
-            return {"already": False, "applied": r2(amount - remaining), "excess": remaining, "newly_paid": newly_paid,
-                    "cars": after_docs, "customer_id": customer_id, "wallet_entry": entry}
+                after_docs[0] = await self.bookings.find_one({"_id": lead["_id"]}, session=s)
+            return {"already": False, "applied": r2(amount - remaining), "excess": remaining, "refund_due": remaining,
+                    "newly_paid": newly_paid, "cars": after_docs, "customer_id": customer_id, "wallet_entry": entry, "method": method,
+                    "lead_number": cars[0].get("booking_number")}
 
-        result = await in_transaction(self.db, _do, session)
-        if session is None:
-            await self.after_payment(result)
-        return result
+        return await self.commit(
+            "apply_payment", _do, session=session, post=self.after_payment, touch=[str(i) for i in booking_ids],
+            actor={"id": actor_id, "role": actor_role},
+        )
 
     async def _write_payment(
         self, car: dict, take: float, *, method: str, key: str, now, session, actor_id, actor_role,
@@ -269,6 +354,8 @@ class MoneyService:
         # this booking's money covers it (debt first).
         carried = r2(car.get("wallet_due_carried"))
         clear = carried > EPSILON and not car.get("wallet_due_cleared") and paid_after + EPSILON >= carried
+        if status == bm.PAID and r2(car.get("discount_absorbed")) > EPSILON:
+            fields["discount_absorbed"] = 0.0  # the money now matches the discounted bill: nothing left to match
         if clear:
             fields["wallet_due_cleared"] = True
             fields["wallet_due_cleared_at"] = now
@@ -301,6 +388,16 @@ class MoneyService:
         entry = result.get("wallet_entry")
         if entry and entry.get("created"):
             await self.wallet.announce(result.get("customer_id"), entry)
+        if (result.get("refund_due") or 0) > EPSILON:
+            # Money received above the bill: a refund due for an admin to decide — never silent.
+            try:
+                from app.services.payment_service import PaymentService
+
+                await PaymentService(self.db)._alert_admins(
+                    "Refund Due", f"₹{result['refund_due']:g} was paid above the bill on {result.get('lead_number') or 'a booking'} — open it and decide.",
+                )
+            except Exception:  # noqa: BLE001 — the booking row carries the refund due either way
+                logger.exception("Could not alert admins about a refund due on %s", result.get("lead_number"))
         # Paid / part-paid / wallet-credited: the customer's booking page and
         # lists, the captain's job and the center's queue and dashboard show
         # the new money now (cash at the door, an online payment, a link).
@@ -344,9 +441,9 @@ class MoneyService:
         a payment that committed a moment before is included and one after
         sees "cancelled" (it then goes to the wallet as an overpayment).
 
-        Money (spec 1.2): what was paid + wallet credit spent − the charge
-        is credited (a debit when the charge is bigger; an unpaid booking
-        cancelled late is a debit of the charge). A previous balance carried
+        Money (founder 2026-12-21): the wallet credit the booking spent goes back to the wallet; what the customer PAID is a
+        refund due on the booking (the charge is kept from it first; whatever it cannot cover is a debit of the wallet; an
+        unpaid booking cancelled late is a debit of the charge). Nothing paid is ever credited to the wallet. A previous balance carried
         by an unpaid car goes back onto the wallet's open debt. Plan cars
         carry no charge (BOOKING passes charge_amount already decided for
         the visit); their paid extras are returned like any payment.
@@ -369,53 +466,87 @@ class MoneyService:
             customer_id = pending[0].get("customer_id")
             refunds: dict[str, float] = {}
             now = _now()
+            # What the cancel gives back splits in two (founder 2026-12-21: a wallet is never credited automatically):
+            #  - the customer's OWN wallet balance spent on the booking comes straight back to the wallet (a restoration), and
+            #  - the money they PAID (cash / online) is a REFUND DUE on the booking (staff-only; an admin decides: add to
+            #    wallet / refunded by hand / none) — the cancellation charge is kept from it first.
+            charge_left = charge
+            wallet_total = 0.0
+            due_total = 0.0
+            paid_total = 0.0
             for car in pending:
                 back = bm.refundable(car)
-                refunds[str(car["_id"])] = back
+                wallet_part = r2(min(bm.wallet_applied_of(car), back))
+                paid_part = r2(back - wallet_part)
+                kept = r2(min(charge_left, paid_part))
+                charge_left = r2(charge_left - kept)
+                due = r2(paid_part - kept)
+                refunds[str(car["_id"])] = due
+                wallet_total = r2(wallet_total + wallet_part)
+                due_total = r2(due_total + due)
+                paid_total = r2(paid_total + paid_part)
                 carried = r2(car.get("wallet_due_carried"))
                 if carried > EPSILON and not car.get("wallet_due_cleared") and customer_id:
                     await self.wallet.release_carry(customer_id, carried, s)
                 fields: dict = {"cancel_money_settled": True, "cancel_money_settled_at": now, "amount_due": 0.0, "updated_at": now}
-                if back > EPSILON:
+                if due > EPSILON:
                     fields.update({
-                        "payment_status": bm.REFUNDED, "refunded_to": "wallet", "refunded_amount": back, "refunded_at": now,
+                        "payment_status": bm.REFUND_DUE, "refund_due_at": now, "refund_due_reason": "booking cancelled after it was paid",
+                        "refund_due_amount": r2(r2(car.get("refund_due_amount")) + due),
+                    })
+                    if wallet_part > EPSILON:
+                        fields.update({"refunded_to": "wallet", "refunded_amount": wallet_part, "refunded_at": now})
+                elif back > EPSILON:
+                    fields.update({
+                        "payment_status": bm.REFUNDED, "refunded_to": "wallet" if wallet_part > EPSILON else "cancellation_charge",
+                        "refunded_amount": wallet_part, "refunded_at": now,
                     })
                 await self.bookings.update_one({"_id": car["_id"], "cancel_money_settled": {"$ne": True}}, {"$set": fields}, session=s)
-            credited = r2(sum(refunds.values()))
-            net = r2(credited - charge)
+            credited = r2(wallet_total + due_total + max(0.0, charge - charge_left))
+            # The wallet moves only by its own money back, less any charge the paid money could not cover.
+            net = r2(wallet_total - charge_left)
             entry = None
             cancel_key = "cancel:" + ",".join(sorted(str(c["_id"]) for c in pending))
             if customer_id and abs(net) > EPSILON:
                 numbers = " + ".join(str(c.get("booking_number") or "") for c in pending)
                 parts = []
-                if credited > EPSILON:
-                    parts.append(f"₹{credited:g} paid back")
-                if charge > EPSILON:
-                    parts.append(f"₹{charge:g} cancellation charge")
+                if wallet_total > EPSILON:
+                    parts.append(f"₹{wallet_total:g} of your wallet balance returned")
+                if charge_left > EPSILON:
+                    parts.append(f"₹{charge_left:g} cancellation charge")
                 entry = await self.wallet.post(
-                    customer_id, net, Kind.CANCELLATION.value if credited > EPSILON else Kind.CANCELLATION_CHARGE.value,
+                    customer_id, net, Kind.BOOKING_PAYMENT.value if net > 0 else Kind.CANCELLATION_CHARGE.value,
                     key=cancel_key, booking_id=str(pending[0]["_id"]), booking_number=numbers,
                     actor_id=actor.get("id"), actor_role=actor.get("role"), actor_name=actor.get("name"), session=s,
                     note=f"{numbers} cancelled — " + ", ".join(parts) + (f" ({reason})" if reason else ""),
-                    meta={"charge": charge, "credited": credited, "charge_id": charge_id, "plan_car_ids": plan_car_ids or []},
+                    meta={"charge": charge, "charge_from_wallet": charge_left, "wallet_returned": wallet_total, "refund_due": due_total,
+                          "charge_id": charge_id, "plan_car_ids": plan_car_ids or []},
                 )
             if charge_id and _oid(charge_id) is not None:
                 await self.db.customer_charges.update_one(
                     {"_id": _oid(charge_id)},
-                    {"$set": {"status": "settled", "settled_via": "wallet", "wallet_key": cancel_key if entry else None,
-                              "updated_at": now}},
+                    {"$set": {"status": "settled", "settled_via": "wallet" if entry else "paid_money",
+                              # what the WALLET really paid of this charge (the rest came out of the booking's paid money):
+                              # a later waiver restores only this much to the wallet; the rest is owed back as a refund due
+                              "wallet_debited": r2(charge_left) if entry else 0.0,
+                              "wallet_key": cancel_key if entry else None, "updated_at": now}},
                     session=s,
                 )
             balance = (entry or {}).get("balance")
             if balance is None and customer_id:
                 balance = await self.wallet.balance(customer_id, session=s)
+            line = CustomerWalletService.wallet_line(net, balance or 0.0) if abs(net) > EPSILON else ""
+            if due_total > EPSILON:
+                line = (line + " " if line else "") + f"Your ₹{due_total:g} refund will be reviewed — we'll contact you."
             return {
-                "credited": credited, "charge": charge, "net": net, "balance": balance,
-                "wallet_line": CustomerWalletService.wallet_line(net, balance or 0.0) if abs(net) > EPSILON else "",
-                "refunds": refunds, "entry": entry, "customer_id": customer_id,
+                "credited": credited, "charge": charge, "net": net, "balance": balance, "wallet_line": line,
+                "refunds": refunds, "refund_due": due_total, "wallet_returned": wallet_total, "entry": entry, "customer_id": customer_id,
             }
 
-        return await in_transaction(self.db, _do, session)
+        return await self.commit(
+            "cancel", _do, session=session, actor=actor,
+            touch=[str(c["_id"]) if isinstance(c, dict) else str(c) for c in cars],
+        )
 
     # ------------------------------------------------------------------
     # Price changes (customer edit, on-site add-on, manager discount / tip)
@@ -424,13 +555,15 @@ class MoneyService:
     async def on_price_change(
         self, booking_before: dict, booking_after: dict, *, actor: dict | None = None, reason: str = "", session=None,
         paid_adjust: float = 0.0, credit_cap: float | None = None, kind: Kind = Kind.PRICE_REDUCED, allow_cancelled: bool = False,
+        captain_cash_follows: bool = False, discount_drop: float = 0.0, refund_cap: float | None = None,
+        discount_lowered: float = 0.0,
     ) -> dict:
         """Inside BOOKING's edit / add-on transaction. `booking_after` carries
         the NEW total_amount (which must still include wallet_due_carried and
         any legacy cancellation_charge). Re-reads the booking in `session`
         for its money, then:
-          - paid + wallet credit spent > new total → the difference is
-            credited to the wallet (wallet credit spent is returned first);
+          - paid + wallet credit spent > new total → the wallet balance the booking spent goes back to the wallet; the money
+            the customer PAID above the new bill is a refund due (`refund_due_amount`, an admin decides — never auto-credited);
           - otherwise the difference becomes due.
         Returns {"fields": {...to $set on the booking...}, "wallet_credit",
         "amount_due", "due_delta", "entry", "booking_id"}. BOOKING writes
@@ -444,7 +577,22 @@ class MoneyService:
         customer actually paid for THIS booking, less what a manager already
         paid back; the rest of the surplus just stops counting as received);
         `kind` — the ledger row's kind; `allow_cancelled` — read-only maths on
-        a cancelled booking (never used to move money)."""
+        a cancelled booking (never used to move money).
+
+        `captain_cash_follows` (a discount / price cut AFTER the captain took
+        the cash): the customer paid less at the door, so the part of the
+        surplus the captain still holds (cash he has not handed in) comes off
+        his held cash instead of going to the customer's wallet — the same
+        figure the manager's "Take Cash" shows. Cash already handed in is
+        never touched; whatever the captain's hands don't cover still goes to
+        the wallet as before. Returned as `captain_cash_shift`.
+
+        `discount_drop` (founder 2026-12-20: a DISCOUNT NEVER CREDITS THE CUSTOMER'S WALLET): the part of this price
+        reduction that is a discount (a manager / admin / captain discount, a bigger coupon). Money the customer
+        already paid for that part is never posted to the wallet — it comes off the captain's cash if he holds it,
+        else it is a `refund_due` the admin settles by hand (booked on the booking as `refund_due_amount`, no wallet
+        movement). Only the rest of the reduction (a removed service, a lower price) can still go back to the wallet,
+        under `credit_cap`. Every discount path goes through `settle_after_discount`, which sets this."""
         actor = actor or {"id": "system", "role": "system"}
         booking_id = str(booking_before.get("_id") or booking_before.get("id"))
 
@@ -462,23 +610,95 @@ class MoneyService:
             excess = r2(applied + paid - new_total)
             entry = None
             credited = 0.0
+            shift = 0.0
+            refund_due = 0.0
+            over_for_held = 0.0
+            cut_cash = cut_online = 0.0
+            restored_online = 0.0
+            # A discount raised while something was still due only shrank that due (no money to match it against yet): it is
+            # remembered (`discount_absorbed`) so that when the bill later falls below the money received — a service
+            # removed — that part of the surplus is still the discount's, never wallet money (C4).
+            absorbed_before = r2(fresh.get("discount_absorbed"))
+            absorbed_after = absorbed_before
             if excess > EPSILON:
                 give_back = r2(min(applied, excess))
                 applied = r2(applied - give_back)
-                paid = r2(paid - (excess - give_back))
-                credited = excess if credit_cap is None else r2(min(excess, max(0.0, credit_cap)))
+                over = r2(excess - give_back)
+                over_for_held = over
+                if captain_cash_follows and over > EPSILON:
+                    shift = captain_cash_shift(fresh, over)
+                paid = r2(paid - over)
+                pool = r2(excess - shift)
+                eff_drop = r2(max(0.0, discount_drop) + absorbed_before)
+                # What the discount covers is never wallet money: the captain's cash took it first, the rest is a refund
+                # due (admin-settled by hand), so only `pool - discount_left` can ever go to the wallet.
+                discount_left = r2(max(0.0, min(excess, eff_drop) - shift))
+                absorbed_after = r2(max(0.0, eff_drop - min(excess, eff_drop)))
+                wallet_room = r2(max(0.0, pool - discount_left))
+                ceiling = wallet_room if credit_cap is None else min(wallet_room, max(0.0, credit_cap))
+                credited = r2(ceiling)
+                # What the customer simply GAVE LESS of at the door (cash — the captain's, or a manager's own job) leaves the
+                # recorded money RECEIVED with the discount, so received == the new total and Finance counts no phantom
+                # money. Only money that really arrived another way is a refund due (online gateway money, or the wallet
+                # balance spent on the booking); the discount never credits the wallet.
+                d_total = r2(min(excess, eff_drop))
+                give_back_d = r2(min(give_back, d_total))
+                d_over = r2(min(over, max(0.0, d_total - give_back_d)))
+                cut = r2(max(shift, d_over))
+                cash_in, online_in = received_by_method(fresh)
+                # The tip is received money in its own bucket and is never part of what a discount gives back (C1): the
+                # cut comes off the service money in each bucket first; only if that is not enough does it reach a tip.
+                tip_in, tip_amount = bm.tip_bucket(fresh)
+                free_cash = r2(max(0.0, cash_in - (tip_amount if tip_in == "paid_cash" else 0.0)))
+                free_online = r2(max(0.0, online_in - (tip_amount if tip_in == "paid_online" else 0.0)))
+                cut_cash = r2(min(cut, max(free_cash, shift)))
+                cut_online = r2(min(cut - cut_cash, free_online))
+                spill = r2(cut - cut_cash - cut_online)  # beyond all service money: the old rule (cash first, then online)
+                if spill > EPSILON:
+                    extra_cash = r2(min(spill, max(0.0, cash_in - cut_cash)))
+                    cut_cash = r2(cut_cash + extra_cash)
+                    cut_online = r2(cut_online + spill - extra_cash)
+                refund_due = r2(give_back_d + (cut_online if d_over > EPSILON else 0.0))
+                if refund_cap is not None:
+                    # Never more than the customer really paid for this booking (less what a manager already paid back).
+                    refund_due = r2(min(refund_due, max(0.0, refund_cap)))
                 rev = int(fresh.get("money_rev") or 0)
                 if credited > EPSILON:
+                    # Founder 2026-12-21: money the customer PAID above the new bill is never put on the wallet by the system —
+                    # it is a refund due (an admin decides). Only the customer's OWN wallet balance spent on this booking goes
+                    # back to the wallet (a restoration, not new money).
+                    wallet_back = r2(min(credited, max(0.0, give_back - give_back_d)))
+                    extra_due = r2(credited - wallet_back)
+                    if extra_due > EPSILON:
+                        refund_due = r2(refund_due + extra_due)
+                    credited = wallet_back
+                if credited > EPSILON:
                     entry = await self.wallet.post(
-                        fresh["customer_id"], credited, kind.value, key=f"price:{booking_id}:{rev}",
+                        fresh["customer_id"], credited, Kind.BOOKING_PAYMENT.value, key=f"price:{booking_id}:{rev}",
                         booking_id=booking_id, booking_number=fresh.get("booking_number"),
                         actor_id=actor.get("id"), actor_role=actor.get("role"), actor_name=actor.get("name"), session=s,
-                        note=f"{fresh.get('booking_number')}: ₹{old['total']:g} → ₹{new_total:g}" + (f" ({reason})" if reason else ""),
+                        note=f"{fresh.get('booking_number')}: ₹{old['total']:g} → ₹{new_total:g} — wallet balance returned" + (f" ({reason})" if reason else ""),
+                        meta={"price_kind": kind.value},
                     )
             else:
                 excess = 0.0
+                absorbed_after = r2(absorbed_before + (max(0.0, discount_drop) if applied + paid > EPSILON else 0.0))
+                # A refund due the customer is still owed (they paid online above a discounted bill) is used up by a discount
+                # that is lowered or removed: they already paid that money, so nothing is owed any more.
+                prev_rd = r2(fresh.get("refund_due_amount"))
+                if prev_rd > EPSILON and discount_lowered > EPSILON and new_total > old["total"] + EPSILON:
+                    due_after_rise = max(0.0, r2(new_total - applied - paid))
+                    restore = r2(min(prev_rd, max(0.0, due_after_rise - old["amount_due"]), discount_lowered))
+                    if restore > EPSILON:
+                        paid = r2(paid + restore)
+                        restored_online = restore
             status = bm.status_for(new_total, applied, paid)
             due = max(0.0, r2(new_total - applied - paid))
+            if discount_lowered > EPSILON:
+                absorbed_after = r2(max(0.0, absorbed_after - discount_lowered))
+            current_md = booking_after.get("manager_discount")
+            if current_md is not None:
+                absorbed_after = r2(min(absorbed_after, max(0.0, float(current_md or 0))))
             fields = {
                 "wallet_applied": applied,
                 "amount_paid": paid,
@@ -491,13 +711,54 @@ class MoneyService:
             }
             if fresh.get("paid_cash") is None and fresh.get("paid_online") is None:
                 fields["paid_cash"], fields["paid_online"] = received_by_method(fresh)
+            if abs(absorbed_after - absorbed_before) > EPSILON:
+                fields["discount_absorbed"] = absorbed_after  # staff-only bookkeeping, never shown (see booking_service hidden fields)
+            # By-method money (paid_cash + paid_online) is the money that really came in; `amount_paid` just dropped by `over`
+            # and the by-method money was cut by `cut_cash + cut_online` (a discount's part, already a liability). What stays above
+            # `amount_paid` is money still in our hands that is owed back: tracked in `refund_due_held` so check D1 can name it.
+            held_delta = r2(max(0.0, over_for_held - cut_cash - cut_online)) if excess > EPSILON else 0.0
+            if held_delta > EPSILON:
+                fields["refund_due_held"] = r2(r2(fresh.get("refund_due_held")) + held_delta)
+            if refund_due > EPSILON or restored_online > EPSILON:
+                # Visible to staff only (never serialised to a customer or a captain): money the customer already
+                # paid above the discounted bill — no wallet credit, the admin settles it by hand.
+                fields["refund_due_amount"] = r2(max(0.0, r2(fresh.get("refund_due_amount")) - restored_online + refund_due))
+                if refund_due > EPSILON:
+                    fields["refund_due_at"] = _now()
+                    fields["refund_due_reason"] = (reason or "price changed after it was paid")[:200]
+            if restored_online > EPSILON:
+                cash_in, online_in = received_by_method(fresh)
+                fields["paid_cash"], fields["paid_online"] = cash_in, r2(online_in + restored_online)
+            if cut_cash > EPSILON or cut_online > EPSILON:
+                cash_in, online_in = received_by_method(fresh)
+                fields["paid_cash"] = r2(max(0.0, cash_in - cut_cash))
+                fields["paid_online"] = r2(max(0.0, online_in - cut_online))
+            if shift > EPSILON:
+                fields["captain_cash_collected"] = r2(bm.captain_cash_held(fresh) - shift)
             return {
                 "booking_id": booking_id, "fields": fields, "wallet_credit": credited, "surplus": excess, "amount_due": due,
+                "captain_cash_shift": shift, "refund_due": refund_due, "refund_due_online": bool(cut_online > EPSILON or (refund_due > EPSILON and give_back > EPSILON)),
+                "received_cut_cash": cut_cash, "received_cut_online": cut_online, "restored_online": restored_online,
                 "amount_paid": paid, "wallet_applied": applied, "payment_status": status,
                 "due_delta": r2(due - old["amount_due"]), "entry": entry, "customer_id": fresh.get("customer_id"),
             }
 
-        return await in_transaction(self.db, _do, session)
+        return await self.commit("price_change", _do, session=session)
+
+    async def settle_after_discount(
+        self, booking_before: dict, booking_after: dict, *, discount_drop: float, actor: dict | None = None, reason: str = "",
+        session=None, captain_cash_follows: bool = True, credit_cap: float | None = 0.0, **kw,
+    ) -> dict:
+        """THE one money step of every discount path (manager / admin Give Discount, the captain's on-the-spot
+        discount, an admin edit that adds a discount): a discount NEVER credits the customer's wallet — the customer
+        simply paid less at the door, an adjustment on our side. Money already paid above the discounted bill comes off
+        the cash the captain holds when he holds it, else it becomes `refund_due_amount` on the booking (admin settles
+        it by hand; online refunds stay manual). `credit_cap` defaults to 0 (no wallet at all); an admin edit that also
+        REMOVES a paid service passes the cap for that part only, and the removed-service refund keeps its rules."""
+        return await self.on_price_change(
+            booking_before, booking_after, actor=actor, reason=reason, session=session, credit_cap=credit_cap,
+            captain_cash_follows=captain_cash_follows, discount_drop=max(0.0, float(discount_drop or 0.0)), **kw,
+        )
 
     async def after_price_change(self, results: list[dict] | dict, reason: str = "Booking price changed") -> None:
         """Post-commit for on_price_change: void the open payment links made
@@ -524,6 +785,157 @@ class MoneyService:
                     await BookingService(self.db).confirm_awaiting_payment_booking(r["booking_id"], "Confirmed — nothing left to pay")
                 except Exception:  # noqa: BLE001
                     logger.exception("Could not confirm %s after a price change", r.get("booking_id"))
+
+    # ------------------------------------------------------------------
+    # Tips (docs/MONEY_SINGLE_SOURCE.md S1.4) — the ONE writer of a tip
+    # ------------------------------------------------------------------
+
+    async def record_tip(
+        self, primary_id: str, visit_ids: list[str], amount: float, actor_id: str, tip_method: str = "cash",
+        share: float | None = None, share_captain_id: str | None = None, session=None,
+    ) -> dict | None:
+        """The tip intent: set the visit's tip on `primary_id` (never on a second car), how it was handed over
+        (`tip_method`, cash | online) and how much of it belongs to the job's captain (`share` rupees: None = keep the
+        share it has, 0 = none). Returns the primary car's booking AFTER the write (None when no car was found).
+
+        The tip is business revenue on EVERY completed job: it joins the total and `platform_earning` together
+        (total = captain earning + platform earning still holds) and is received money in the bucket of ITS method,
+        so nothing is due because of it. It is never the captain's money except the explicit share: his earning, his
+        commission base (`bm.commission_base_paise` excludes the tip) and his cash in hand stay as they were. The
+        share moves from the platform's part to his on a captain job; a manager-done job's `platform_earning` stays the
+        gross and the share is paid through payroll (the caller's `_apply_tip_share`, in the same transaction).
+        Guarded on what was read — two quick edits, or a payment landing in between, retry and never lose money."""
+        from app.utils.timezone import now_ist
+
+        tip_method = "online" if tip_method == "online" else "cash"
+
+        async def _do(s):
+            now = now_ist()
+            updated = None
+            for vid in dict.fromkeys([*visit_ids, primary_id]):
+                oid = _oid(vid)
+                car = await self.bookings.find_one({"_id": oid, "is_deleted": {"$ne": True}}, session=s) if oid else None
+                if not car:
+                    continue
+                old = float(car.get("tip_amount") or 0)
+                target = float(amount) if vid == primary_id else 0.0
+                new_method = tip_method if target > 0 else None
+                old_share = float(car.get("tip_captain_share") or 0)
+                if vid == primary_id:
+                    new_share = old_share if share is None else float(share)
+                    if target <= 0:
+                        new_share = 0.0
+                    if new_share > target + 1e-9:
+                        raise BadRequestException("The captain's share can't be more than the tip.")
+                    if new_share > 0 and not share_captain_id:
+                        raise BadRequestException("There is no captain on this job to share the tip with.")
+                else:
+                    new_share = 0.0  # a tip never sits on a second car
+                share_delta = round(new_share - old_share, 2)
+                if old == target and vid != primary_id and share_delta == 0:
+                    continue
+                delta = round(target - old, 2)
+                inc = {"total_amount": delta}
+                fields = {"tip_amount": target, "tip_method": new_method, "tip_updated_by": actor_id, "tip_updated_at": now, "updated_at": now}
+                guard = {"_id": car["_id"], "tip_amount": car.get("tip_amount"), "tip_method": car.get("tip_method"),
+                         "tip_captain_share": car.get("tip_captain_share")}
+                if share_delta != 0 or new_share != old_share:
+                    fields["tip_captain_share"] = new_share
+                    fields["tip_share_captain_id"] = share_captain_id if new_share > 0 else None
+                    fields["tip_shared_by"] = actor_id
+                    inc["tip_share_rev"] = 1
+                if car.get("completed_by_role") != "manager":
+                    inc["platform_earning"] = round(delta - share_delta, 2)
+                    if share_delta:
+                        inc["captain_earning"] = share_delta
+                    fields["tip_received"] = target > 0
+                    if car.get("captain_id") and car.get("captain_cash_collected") is None:
+                        # Freeze the captain's cash at its pre-tip value: the legacy fallback (bm.captain_cash_held)
+                        # reads the whole total, which would otherwise pull the tip into his wallet debt next time.
+                        fields["captain_cash_collected"] = bm.captain_cash_held(car)
+                else:
+                    inc["platform_earning"] = delta
+                received_before = bm.amount_paid_of(car)
+                if car.get("amount_paid") is not None:
+                    inc["amount_paid"] = delta
+                else:
+                    fields["amount_paid"] = max(0.0, round(received_before + delta, 2))
+                cash, online = bm.move_tip_buckets(car, old, target, new_method)
+                fields.update({"paid_cash": max(0.0, round(cash, 2)), "paid_online": max(0.0, round(online, 2))})
+                guard.update({"paid_cash": car.get("paid_cash"), "paid_online": car.get("paid_online")})
+                if abs(delta) > bm.EPSILON and car.get("payment_status") not in (bm.REFUND_DUE, bm.REFUNDED):
+                    fields["payment_status"] = bm.status_for(
+                        bm.total_of(car) + delta, bm.wallet_applied_of(car), received_before + delta,
+                    )
+                result = await self.bookings.find_one_and_update(
+                    guard, {"$set": fields, "$inc": inc}, return_document=ReturnDocument.AFTER, session=s,
+                )
+                if result is None:
+                    raise BadRequestException("This job's tip just changed — refresh and try again.")
+                if vid == primary_id:
+                    updated = result
+            return updated
+
+        return await self.commit("record_tip", _do, session=session, touch=[str(i) for i in visit_ids], actor={"id": actor_id})
+
+    # ------------------------------------------------------------------
+    # A bill re-stated in one step (restore from the recycle bin, logged job)
+    # ------------------------------------------------------------------
+
+    async def restate_bill(self, car: dict, fields: dict, *, unset: dict | None = None, session=None) -> dict:
+        """Write `fields` (a bill computed by the pure helpers in booking_money — `restored_after_delete_fields`,
+        `reclaimed_charge_fields`) onto the booking, bumping `money_rev` so the optimistic guards and the per-revision
+        wallet / payroll keys see the change, inside the caller's transaction. `car` is updated in place and returned.
+        The one write path for these two bills; the formulas live in booking_money, not in the caller."""
+        async def _do(s):
+            update: dict = {"$set": {**fields, "updated_at": _now()}, "$inc": {"money_rev": 1}}
+            if unset:
+                update["$unset"] = dict(unset)
+            await self.bookings.update_one({"_id": car["_id"]}, update, session=s)
+            car.update(fields)
+            car["money_rev"] = int(car.get("money_rev") or 0) + 1
+            return car
+
+        return await self.commit("restore", _do, session=session, touch=[str(car["_id"])])
+
+    async def logged_discount(self, car_ids: list[str], shares: list[float], actor_id: str | None, *, session=None) -> list[dict]:
+        """A manager gave the customer a discount on a LOGGED (already done, fully paid) visit: `shares[i]` whole
+        rupees off car i. Recorded as the booking's own manager discount — total, platform earning and the money the
+        manager took all show the discounted bill (`bm.logged_job_money`) — guarded on `money_rev` (a concurrent write
+        makes this retry, never overwrites) and bumping it. Returns the updated bookings (raw)."""
+        from app.utils.timezone import now_ist
+
+        async def _do(s):
+            now = now_ist()
+            out: list[dict] = []
+            for car_id, share in zip(car_ids, shares):
+                oid = _oid(car_id)
+                car = await self.bookings.find_one({"_id": oid}, session=s) if oid else None
+                if not car:
+                    raise BadRequestException("A booking of this visit is gone — try again.")
+                share = r2(share)
+                new_total = r2(r2(car.get("total_amount")) - share)
+                rev = int(car.get("money_rev") or 0)
+                fields = {
+                    "total_amount": new_total,
+                    # A logged job pays no captain (captain_earning 0): the discount comes off the platform's share only.
+                    "platform_earning": new_total,
+                    "discount_amount": r2(r2(car.get("discount_amount")) + share),
+                    "manager_discount": share,
+                    "manager_discount_by": actor_id,
+                    "manager_discount_at": now,
+                    **bm.logged_job_money(new_total, car.get("payment_method")),
+                    "money_rev": rev + 1,
+                    "updated_at": now,
+                }
+                guard = {"_id": oid, "money_rev": rev} if rev else {"_id": oid, "money_rev": {"$in": [None, 0]}}
+                updated = await self.bookings.find_one_and_update(guard, {"$set": fields}, return_document=ReturnDocument.AFTER, session=s)
+                if updated is None:
+                    raise BadRequestException("This job's money just changed — try again.")
+                out.append(updated)
+            return out
+
+        return await self.commit("logged_discount", _do, session=session, touch=[str(i) for i in car_ids], actor={"id": actor_id})
 
     # ------------------------------------------------------------------
     # Captain wallet: delta settlement
@@ -605,12 +1017,12 @@ class MoneyService:
                 return {"booking_id": str(oid), "captain_id": b["captain_id"], "delta": delta, "posted": target}
 
             try:
-                row = await in_transaction(self.db, _do, session)
+                row = await self.commit("settle_captain_wallet", _do, session=session)
             except BadRequestException:
                 if session is not None:
                     raise
                 # A concurrent settle moved it first: the re-run sees its result.
-                row = await in_transaction(self.db, _do, None)
+                row = await self.commit("settle_captain_wallet", _do, session=None)
             if row:
                 out.append(row)
         return out

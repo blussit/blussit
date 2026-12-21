@@ -38,6 +38,7 @@ const ACCESS: { path: string; any: SupervisorSection[] }[] = [
   { path: "/admin/contact-messages", any: ["customer_care"] },
   { path: "/admin/coverage-requests", any: ["customer_care"] },
   { path: "/admin/homepage", any: ["website"] },
+  { path: "/admin/city-pages", any: ["website"] },
   { path: "/admin/website-content", any: ["website"] },
   { path: "/admin/shop/orders", any: ["shop_orders"] },
   { path: "/admin/shop/products", any: ["shop_inventory"] },

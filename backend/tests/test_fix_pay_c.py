@@ -195,12 +195,10 @@ async def _paid_online_booking(db, cleanup, gw) -> tuple[str, dict, dict]:
     return customer_id, paid, order
 
 
-async def test_pay14_cancelled_paid_booking_is_refunded_to_the_wallet(db, cleanup, gw):
-    # Founder 2026-10-07 (wallet model, spec 1.2): a paid booking that is
-    # cancelled no longer waits on the admin refund queue ("refund_due") —
-    # what was paid is credited to the customer's wallet in the cancel's own
-    # transaction (the booking reads "refunded", to the wallet). A payout
-    # back to the bank is recorded from the wallet (manager/admin).
+async def test_pay14_cancelled_paid_booking_is_a_refund_due_never_the_wallet(db, cleanup, gw):
+    # Founder 2026-12-21 (replaces the 2026-10-07 wallet model): a paid booking that is cancelled reads "refund_due" with
+    # `refund_due_amount` on the booking — the admin decides (Add To Customer Wallet / Refund Manually / No Refund Needed);
+    # nothing is put on the customer's wallet automatically.
     from app.services.customer_wallet_service import CustomerWalletService
 
     customer_id, booking, _order = await _paid_online_booking(db, cleanup, gw)
@@ -208,21 +206,20 @@ async def test_pay14_cancelled_paid_booking_is_refunded_to_the_wallet(db, cleanu
     await BookingService(db).cancel_booking(booking_id, BookingCancelRequest(reason="Customer changed plans"), "admin-x", "admin")
 
     fresh = await db.bookings.find_one({"_id": booking["_id"]})
-    assert fresh["status"] == "cancelled" and fresh["payment_status"] == "refunded" and fresh["refunded_to"] == "wallet"
-    assert fresh["refunded_amount"] == booking["total_amount"]
-    assert await db.payment_orders.find_one({"kind": "refund_due", "booking_id": booking_id}) is None
-    assert await CustomerWalletService(db).balance(customer_id) == booking["total_amount"]
+    assert fresh["status"] == "cancelled" and fresh["payment_status"] == "refund_due"
+    assert fresh["refund_due_amount"] == booking["total_amount"] and not fresh.get("refunded_to")
+    assert await db.payment_orders.find_one({"kind": "refund_due", "booking_id": booking_id}) is None  # the booking itself is the record
+    assert await CustomerWalletService(db).balance(customer_id) == 0
     cleanup.append(("customer_wallets", {"customer_id": customer_id}))
     cleanup.append(("customer_wallet_ledger", {"customer_id": customer_id}))
 
     state = await PaymentService(db).booking_payment_state(customer_id, booking_id)
-    assert state["payment_status"] == "refunded" and state["refund"]["status"] == "refunded" and state["refund"]["to"] == "wallet"
+    assert state["payment_status"] == "refund_due"
 
 
-async def test_pay14_refund_webhook_for_wallet_refunded_booking_debits_the_wallet_once(db, cleanup, gw):
-    # The admin may still refund that payment at Razorpay (dashboard): the
-    # verified refund.processed webhook then takes it back off the wallet —
-    # once — so the customer is never paid back twice.
+async def test_pay14_refund_webhook_for_a_cancelled_paid_booking_settles_its_refund_due_once(db, cleanup, gw):
+    # The admin refunds that payment at Razorpay (dashboard): the verified refund.processed webhook marks the booking
+    # "refunded" and clears its refund due — once — and never touches a wallet (nothing was ever put there).
     from app.services.customer_wallet_service import CustomerWalletService
 
     customer_id, booking, order = await _paid_online_booking(db, cleanup, gw)
@@ -231,7 +228,7 @@ async def test_pay14_refund_webhook_for_wallet_refunded_booking_debits_the_walle
     cleanup.append(("customer_wallets", {"customer_id": customer_id}))
     cleanup.append(("customer_wallet_ledger", {"customer_id": customer_id}))
     wallet = CustomerWalletService(db)
-    assert await wallet.balance(customer_id) == booking["total_amount"]
+    assert await wallet.balance(customer_id) == 0
     payments = PaymentService(db)
     event = {"event": "refund.processed", "payload": {
         "refund": {"entity": {"id": "rfnd_fx_1", "payment_id": booking["razorpay_payment_id"], "amount": order["amount"], "status": "processed"}},
@@ -247,7 +244,7 @@ async def test_pay14_refund_webhook_for_wallet_refunded_booking_debits_the_walle
 
     assert await wallet.balance(customer_id) == 0
     fresh = await db.bookings.find_one({"_id": booking["_id"]})
-    assert fresh["payment_status"] == "refunded"
+    assert fresh["payment_status"] == "refunded" and fresh["refund_due_amount"] == 0
     assert (await db.payment_orders.find_one({"razorpay_order_id": order["order_id"]}))["refunded_amount_paise"] == order["amount"]
 
 

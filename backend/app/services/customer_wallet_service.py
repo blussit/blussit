@@ -9,10 +9,16 @@ are written in ONE transaction, and a key already on the ledger makes the
 post a no-op: a retried request, a replayed webhook or two racing paths can
 never credit or debit twice.
 
-Credits: a cancelled paid booking (net of its charge), a booking edited down,
-an overpayment, a reduced/waived charge, admin adjustments. Debits: an unpaid
-booking cancelled late (the charge), balance spent on a booking, a manager
-PAYBACK for a booking that went wrong (below), admin adjustments.
+NO AUTOMATIC CREDIT (founder 2026-12-21: "we don't generally give wallet refunds"). Money the customer paid and is
+owed back — a cancelled paid booking, a booking edited down, an overpayment, a second payment, a refunded plan car — is
+NEVER put on the wallet by the system: it is recorded as a REFUND DUE (`refund_due_amount` on the booking, or a row in
+the admin payment-attention queue) and an admin decides: Add To Customer Wallet (kind `admin_credit`), Refund Manually, or
+No Refund Needed. `post()` is the one choke point and refuses any other credit. What it still lets through are three
+RESTORATIONS of something the wallet itself gave or took — never new money: wallet balance spent on a booking coming back
+(`booking_payment`), a debt carried into a booking being cleared by its payment (`previous_balance_paid`), a late-cancel
+charge already taken from the wallet being reduced or waived (`charge_reduced`) — and the admin's own audited `adjust()`.
+Debits: an unpaid booking cancelled late (the charge), balance spent on a booking, a manager PAYBACK for a booking that
+went wrong (below), admin adjustments.
 
 Manager paybacks (founder 2026-10-07, MONEY-2). A manager never adds money
 to a wallet at will and never pays out "the balance": he pays money BACK for
@@ -79,7 +85,17 @@ KIND_LABELS = {
     Kind.PAYOUT.value: "Paid back to you",
     Kind.ADJUSTMENT.value: "Adjustment",
     Kind.REFUND.value: "Plan Refund",
+    Kind.ADMIN_CREDIT.value: "Added By Admin",
 }
+
+# The only credits `post()` accepts besides an admin's explicit decision: each RESTORES what the wallet itself gave or took
+# (never money the customer paid and is owed back — that is a refund due, see the module docstring).
+RESTORING_KINDS = frozenset({Kind.BOOKING_PAYMENT.value, Kind.PREVIOUS_BALANCE_PAID.value, Kind.CHARGE_REDUCED.value})
+ADMIN_ONLY_KINDS = frozenset({Kind.ADMIN_CREDIT.value, Kind.ADJUSTMENT.value})
+
+
+class WalletCreditNotAllowed(BadRequestException):
+    error_code = "WALLET_CREDIT_NOT_ALLOWED"
 
 
 class InsufficientWalletBalance(BadRequestException):
@@ -207,6 +223,20 @@ class CustomerWalletService:
 
     # -- the one write ------------------------------------------------------
 
+    @staticmethod
+    def assert_credit_allowed(kind: str, *, actor_role: str | None, actor_id: str | None, note: str | None) -> None:
+        """THE rule: the system never credits a wallet. Allowed: a restoration (wallet balance spent on a booking coming
+        back, a carried debt cleared by its payment, a charge already taken from the wallet reduced) and an explicit ADMIN
+        decision (`admin_credit`, or the audited `adjust()`) carrying who decided and why."""
+        kind = getattr(kind, "value", kind)
+        if kind in RESTORING_KINDS:
+            return
+        if kind in ADMIN_ONLY_KINDS and actor_role == "admin" and actor_id and len((note or "").strip()) >= 3:
+            return
+        raise WalletCreditNotAllowed(
+            "Money is never added to a customer's wallet automatically — record it as a refund due and let an admin decide."
+        )
+
     async def post(
         self,
         customer_id: str,
@@ -241,6 +271,8 @@ class CustomerWalletService:
                 return {**self.entry_view(existing), "created": False, "balance": r2(existing.get("balance_after"))}
             if abs(amount) < 0.005:
                 return {"created": False, "amount": 0.0, "balance": await self.balance(customer_id, session=s)}
+            if amount > 0:
+                self.assert_credit_allowed(kind, actor_role=actor_role, actor_id=actor_id, note=note)
             query: dict = {"customer_id": customer_id}
             if require_balance and amount < 0:
                 query["balance"] = {"$gte": r2(-amount) - EPSILON}
@@ -452,10 +484,13 @@ class CustomerWalletService:
             balance = await self.balance(customer_id, session=s)
             wallet_part = r2(min(amount, max(0.0, balance)))
             goodwill = r2(amount - wallet_part)
-            if goodwill > EPSILON and b.get("status") == "cancelled":
-                raise InsufficientWalletBalance(
-                    f"The wallet holds ₹{max(0.0, balance):g} — this booking's money already went back to the wallet, "
-                    "so only what is still there can be paid back."
+            owed = r2(b.get("refund_due_amount"))
+            if goodwill > EPSILON and b.get("status") == "cancelled" and goodwill > owed + EPSILON:
+                # A cancelled booking's paid money is a REFUND DUE on the booking (never on the wallet): a payback can only
+                # pay back what is still due on it.
+                raise PaybackTooMuch(
+                    f"Only ₹{owed:g} is still due back for {number} — everything else was already paid back or settled."
+                    if owed > EPSILON else f"Nothing is due back for {number} — its money was already settled."
                 )
             payback_id = ObjectId()
             entry = None
@@ -493,7 +528,9 @@ class CustomerWalletService:
             await self.db.customer_paybacks.insert_one(record, session=s)
             moved = await self.db.bookings.update_one(
                 {"_id": b["_id"], "paid_back_total": b.get("paid_back_total")},
-                {"$set": {"paid_back_total": r2(already + amount), "updated_at": now},
+                {"$set": {"paid_back_total": r2(already + amount), "updated_at": now,
+                          # What the customer got back by hand is no longer owed: it comes off the booking's refund due.
+                          **({"refund_due_amount": r2(max(0.0, owed - goodwill))} if goodwill > EPSILON and owed > EPSILON else {})},
                  "$push": {"manager_paybacks": {
                      "id": str(payback_id), "amount": amount, "wallet_amount": wallet_part, "goodwill_amount": goodwill,
                      "method": method, "reference": reference, "reason": reason, "reason_label": REASON_LABELS.get(reason or ""),
@@ -593,6 +630,23 @@ class CustomerWalletService:
             await self._audit(actor, "CUSTOMER_WALLET_ADJUST", customer_id, {"amount": amount, "note": note, "balance_after": entry["balance"]}, None)
             await self.announce(customer_id, entry)
         return entry
+
+    async def admin_credit(
+        self, customer_id: str, amount: float, *, reason: str, actor: dict, key: str, booking_id: str | None = None,
+        booking_number: str | None = None, session=None, meta: dict | None = None,
+    ) -> dict:
+        """An admin's explicit decision: "Add To Customer Wallet" on a refund due. One keyed ledger row (a replay is a
+        no-op), the admin's name on it; the caller audits and announces. Only an admin may call it."""
+        if actor.get("role") != "admin":
+            raise NotFoundException("Customer not found")
+        amount = r2(amount)
+        if amount <= 0:
+            raise BadRequestException("Enter an amount above ₹0 to add.")
+        return await self.post(
+            customer_id, amount, Kind.ADMIN_CREDIT.value, key=key, booking_id=booking_id, booking_number=booking_number,
+            actor_id=actor.get("id"), actor_role="admin", actor_name=await self._name(actor.get("id")),
+            note=(reason or "").strip() or None, session=session, meta=meta,
+        )
 
     async def payouts(
         self, page: int, page_size: int, center: str | None = None, date_from: str | None = None, date_to: str | None = None,
@@ -765,7 +819,7 @@ class CustomerWalletService:
         amount, balance = r2(amount), r2(balance)
         shown = f"₹{balance:g}" if balance >= 0 else f"−₹{-balance:g}, added to your next booking"
         if amount > 0:
-            return f"₹{amount:g} added to your Blussit wallet (balance {shown})."
+            return f"₹{amount:g} of your wallet balance returned (balance {shown})."
         if amount < 0:
             return f"₹{-amount:g} charged to your Blussit wallet (balance {shown})."
         return ""

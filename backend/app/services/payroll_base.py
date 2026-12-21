@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import logging
 from datetime import datetime, timezone
+from decimal import ROUND_HALF_UP, Decimal
 
 from bson import ObjectId
 from motor.motor_asyncio import AsyncIOMotorDatabase
@@ -59,25 +60,53 @@ def ist_day(dt) -> str | None:
     return from_stored(dt).date().isoformat()
 
 
+def share_of_paise(base_paise: int, percent: float) -> int:
+    """`percent` of `base_paise`, half-up to a whole paisa — the ONE rounding rule for the captain's
+    commission and the franchise partner's share, so the same booking never differs by a paisa between
+    the two (exact decimal arithmetic: the percent is read as typed, e.g. 12.35, never as a binary float)."""
+    if base_paise <= 0 or percent <= 0:
+        return 0
+    return int((Decimal(int(base_paise)) * Decimal(str(percent)) / Decimal(100)).quantize(Decimal(1), rounding=ROUND_HALF_UP))
+
+
 def split_by_weight(total: int, weights: list[int], caps: list[int] | None = None) -> list[int]:
     """Split whole paise in proportion to `weights`, adding up to exactly
-    `total` (largest remainder), each share ≤ its cap when given."""
+    `total` (largest remainder), each share ≤ its cap when given. A share that
+    would pass its cap is held at the cap and the excess is handed to the
+    shares that still have room (by weight, again largest remainder), so the
+    typed amount is never silently lost while the caps can hold it."""
     n = len(weights)
     if n == 0:
         return []
-    weight_sum = sum(weights)
-    if weight_sum <= 0:
-        shares = [total // n] * n
-        for i in range(total - sum(shares)):
-            shares[i] += 1
-    else:
-        raw = [total * w / weight_sum for w in weights]
-        shares = [int(x) for x in raw]
-        order = sorted(range(n), key=lambda i: raw[i] - shares[i], reverse=True)
-        for i in order[: total - sum(shares)]:
-            shares[i] += 1
-    if caps:
-        shares = [min(s, c) for s, c in zip(shares, caps)]
+
+    def spread(amount: int, wts: list[int], room: list[int] | None) -> list[int]:
+        count = len(wts)
+        wsum = sum(wts)
+        if wsum <= 0:
+            out = [amount // count] * count
+            for i in range(amount - sum(out)):
+                out[i] += 1
+        else:
+            raw = [amount * w / wsum for w in wts]
+            out = [int(x) for x in raw]
+            for i in sorted(range(count), key=lambda i: raw[i] - out[i], reverse=True)[: amount - sum(out)]:
+                out[i] += 1
+        return out
+
+    shares = spread(total, list(weights), None)
+    if not caps:
+        return shares
+    shares = [min(s, c) for s, c in zip(shares, caps)]
+    # Hand the excess to the shares that still have room until it is placed (or there is no room left).
+    for _ in range(n + 1):
+        excess = total - sum(shares)
+        room = [max(0, c - s) for s, c in zip(shares, caps)]
+        open_idx = [i for i in range(n) if room[i] > 0]
+        if excess <= 0 or not open_idx:
+            break
+        extra = spread(excess, [weights[i] if weights[i] > 0 else 1 for i in open_idx], None)
+        for i, add in zip(open_idx, extra):
+            shares[i] += min(add, room[i])
     return shares
 
 
@@ -193,13 +222,18 @@ class PayrollBase:
         for admin_id in await self.admin_ids():
             await self.notify(admin_id, title, message, reference_id, whatsapp=False)
 
-    async def audit(self, actor: dict, action: str, target_id: str | None, details: dict, service_center_id: str | None) -> None:
-        try:
-            from app.services.audit_service import AuditService
+    async def audit(self, actor: dict, action: str, target_id: str | None, details: dict, service_center_id: str | None, session=None) -> None:
+        """Audit-log one payroll action. Without a session it never fails the action (best effort, after the
+        money commit). WITH a session it is part of the money transaction: a failure aborts it, so money can
+        never move without its audit row."""
+        from app.services.audit_service import AuditService
 
+        try:
             await AuditService(self.db).log_action(
                 actor.get("id") or "system", actor.get("role") or "system", action, "payroll", target_id, details,
-                service_center_id=service_center_id,
+                service_center_id=service_center_id, session=session,
             )
         except Exception:  # noqa: BLE001
+            if session is not None:
+                raise
             logger.exception("Could not audit %s", action)

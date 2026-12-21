@@ -136,12 +136,25 @@ export default function CaptainProfilePage() {
     return e;
   };
   const errs = tried && !locked ? kycErrors() : {};
-  // The "fill in the red fields" line goes away once they're all filled.
-  const showFormError = !!formError && !(formError === t("captain.kyc.fixFields") && Object.keys(errs).length === 0);
+  // Every empty field turns red at once, but the line under them names ONE thing to do — the first one still missing, in the
+  // order they appear. Fill it and the line moves on to the next name by itself.
+  const KYC_ORDER = ["photo", "aadhaar", "pan", "aadhaarDoc", "panDoc", "local", "permanent"] as const;
+  const nextMissing = KYC_ORDER.find((k) => errs[k]);
+  const showFormError = !!formError && !(formError === t("captain.kyc.fixFields") && !nextMissing);
+  const nextMissingText = nextMissing ? t(`captain.kyc.next.${nextMissing}` as Parameters<typeof t>[0]) : "";
+  const scrollToKyc = (key: string) =>
+    window.setTimeout(() => {
+      const el = document.querySelector<HTMLElement>(`[data-kyc="${key}"]`);
+      el?.scrollIntoView({ block: "center", behavior: "smooth" });
+      el?.querySelector<HTMLElement>("input,textarea")?.focus({ preventScroll: true });
+    }, 50);
   const sendForReview = () => {
     setTried(true);
-    if (Object.keys(kycErrors()).length) {
+    const missing = kycErrors();
+    const first = KYC_ORDER.find((k) => missing[k]);
+    if (first) {
       setFormError(t("captain.kyc.fixFields"));
+      scrollToKyc(first);
       return;
     }
     setFormError("");
@@ -269,22 +282,33 @@ export default function CaptainProfilePage() {
               </p>
             )}
             {locked && <p className="text-sm font-semibold text-[#15803D]">{t("captain.v2.kycLocked")}</p>}
-            {errs.photo && <p className="rounded-xl bg-[#FDECEC] px-3.5 py-2.5 text-sm font-medium text-[#B91C1C]">{errs.photo}</p>}
-            <label className="block text-xs font-bold text-[#5F6878]">
+            {!locked && (
+              <div data-kyc="photo" className={`flex min-h-[56px] items-center justify-between gap-3 rounded-2xl border px-4 py-2 ${errs.photo ? "border-[#B91C1C]" : "border-[#E4E9F1]"}`}>
+                <div className="min-w-0">
+                  <p className="text-xs font-bold text-[#5F6878]">{t("captain.kyc.photoRow")}</p>
+                  {errs.photo && <p className="text-xs font-medium text-[#B91C1C]">{errs.photo}</p>}
+                  {!errs.photo && form.photo_url && <p className="text-xs font-semibold text-[#15803D]">✓</p>}
+                </div>
+                <button type="button" disabled={photoUploading} onClick={() => photoRef.current?.click()} className="min-h-[44px] rounded-xl border border-[#E4E9F1] px-4 text-sm font-bold text-[#0E1A33] active:bg-[#EEF3FA]">
+                  {photoUploading ? <Loader2 className="h-4 w-4 animate-spin" /> : t("captain.kyc.photoRowAction")}
+                </button>
+              </div>
+            )}
+            <label data-kyc="aadhaar" className="block text-xs font-bold text-[#5F6878]">
               {t("captain.profile.aadhaarNumber")}
               <input className={`${field} mt-1 h-12 ${errs.aadhaar ? RED : ""}`} inputMode="numeric" placeholder="12 digits" value={form.aadhaar_number || ""} disabled={locked}
                 aria-invalid={!!errs.aadhaar} onChange={(e) => set({ aadhaar_number: e.target.value.replace(/\D/g, "").slice(0, 12) })} />
               <FieldError text={errs.aadhaar} />
             </label>
-            <label className="block text-xs font-bold text-[#5F6878]">
+            <label data-kyc="pan" className="block text-xs font-bold text-[#5F6878]">
               {t("captain.profile.panNumber")}
               <input className={`${field} mt-1 h-12 ${errs.pan ? RED : ""}`} placeholder="ABCDE1234F" value={form.pan_number || ""} disabled={locked}
                 aria-invalid={!!errs.pan} onChange={(e) => set({ pan_number: e.target.value.toUpperCase().slice(0, 10) })} />
               <FieldError text={errs.pan} />
             </label>
-            <DocUpload label={t("captain.profile.aadhaarPhoto")} url={form.aadhaar_doc_url} disabled={locked} missing={errs.aadhaarDoc} onUploaded={(url) => set({ aadhaar_doc_url: url })} />
-            <DocUpload label={t("captain.profile.panPhoto")} url={form.pan_doc_url} disabled={locked} missing={errs.panDoc} onUploaded={(url) => set({ pan_doc_url: url })} />
-            <label className="block text-xs font-bold text-[#5F6878]">
+            <div data-kyc="aadhaarDoc"><DocUpload label={t("captain.profile.aadhaarPhoto")} url={form.aadhaar_doc_url} disabled={locked} missing={errs.aadhaarDoc} onUploaded={(url) => set({ aadhaar_doc_url: url })} /></div>
+            <div data-kyc="panDoc"><DocUpload label={t("captain.profile.panPhoto")} url={form.pan_doc_url} disabled={locked} missing={errs.panDoc} onUploaded={(url) => set({ pan_doc_url: url })} /></div>
+            <label data-kyc="local" className="block text-xs font-bold text-[#5F6878]">
               {t("captain.profile.localAddress")}
               <textarea className={`${field} mt-1 py-3 ${errs.local ? RED : ""}`} rows={2} value={form.local_address || ""} disabled={locked} aria-invalid={!!errs.local} onChange={(e) => set({ local_address: e.target.value })} />
               <FieldError text={errs.local} />
@@ -294,13 +318,17 @@ export default function CaptainProfilePage() {
               {t("captain.profile.sameAsLocalLabel")}
             </label>
             {!form.same_as_local && (
-              <label className="block text-xs font-bold text-[#5F6878]">
+              <label data-kyc="permanent" className="block text-xs font-bold text-[#5F6878]">
                 {t("captain.profile.permanentAddress")}
                 <textarea className={`${field} mt-1 py-3 ${errs.permanent ? RED : ""}`} rows={2} value={form.permanent_address || ""} disabled={locked} aria-invalid={!!errs.permanent} onChange={(e) => set({ permanent_address: e.target.value })} />
                 <FieldError text={errs.permanent} />
               </label>
             )}
-            {showFormError && <p className="text-sm font-medium text-[#B91C1C]">{formError}</p>}
+            {nextMissingText ? (
+              <p role="alert" className="text-sm font-semibold text-[#B91C1C]">{nextMissingText}</p>
+            ) : (
+              showFormError && <p className="text-sm font-medium text-[#B91C1C]">{formError}</p>
+            )}
             {saved && (
               <p className="flex items-center gap-1.5 text-sm font-semibold text-[#15803D]">
                 <Check className="h-4 w-4" /> {t("captain.v2.kycSent")}

@@ -1,5 +1,6 @@
 import { Helmet } from "react-helmet-async";
 import seoConfig from "../../seo/pages.json";
+import { CITY_ENTRIES, cityByPath } from "../../seo/cities";
 
 // Google picks sitelinks (the extra links shown under the main search result) itself, from site
 // structure and real click data — nothing here can force an exact set, but a clear
@@ -30,7 +31,8 @@ function HomeJsonLd() {
               name: "Doorstep vehicle cleaning",
               serviceType: "Car and bike cleaning at the customer's location",
               provider: { "@id": `${seoConfig.siteUrl}/#organization` },
-              areaServed: { "@type": "City", name: "Indore" },
+              // Every served city is listed on /service-areas (linked from the footer), so naming them here matches what a visitor can read.
+              areaServed: CITY_ENTRIES.length ? CITY_ENTRIES.map((c) => ({ "@type": "City", name: c.name })) : { "@type": "City", name: "Indore" },
             },
             ...HOME_NAV.map((n) => ({ "@type": "SiteNavigationElement", name: n.name, url: `${seoConfig.siteUrl}${n.path}` })),
           ],
@@ -62,7 +64,7 @@ function HomeJsonLd() {
  * top for the crawlers that DO run JS, which is pure upside.
  */
 export function PageSeo({ path }: { path: string }) {
-  const entry = seoConfig.pages.find((p) => p.path === path);
+  const entry = seoConfig.pages.find((p) => p.path === path) ?? cityByPath(path);
   const title = entry?.title ?? seoConfig.defaultTitle;
   const description = entry?.description ?? seoConfig.defaultDescription;
   const url = `${seoConfig.siteUrl}${path === "/" ? "/" : path}`;

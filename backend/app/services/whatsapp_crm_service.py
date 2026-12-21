@@ -87,6 +87,12 @@ EVENT_TEMPLATES = {
     "booking_cancelled": "blussit_booking_cancelled_v4",
     "payment_pending": "blussit_payment_pending_v4",
     "captain_released": "blussit_captain_released_v6",
+    # The captain's OWN alerts (sent to the captain, not the customer): six plain fields and nothing else —
+    # [customer, car type, service, date, time, total (no ₹)]; the button opens /captain/jobs/{booking id}. The v1
+    # templates (area + "open the app" text, no customer / total) are retired: no fallback to them — their parameters
+    # differ — so until v2 is approved new_job rides the generic update and job_changed is simply not sent.
+    "captain_new_job": "blussit_captain_new_job_v2",
+    "captain_job_changed": "blussit_captain_job_changed_v2",
     # Staff alert (to the center's managers) — v2 has an "Open Bookings"
     # button; v1 (no button) keeps working until v2 is approved.
     "manager_new_booking": "blussit_manager_new_booking_v2",
@@ -368,7 +374,11 @@ class WhatsAppCrmService:
         limit = max(1, min(limit, CONVERSATION_PAGE_MAX))
         query: dict = {"last_message_at": {"$ne": None}}  # bot-state-only docs have no traffic
         if city:
-            query["city"] = city
+            # A chat tagged with an old combined city name ("Noida/Greater Noida") counts under each city it names.
+            from app.services.city_pricing import matching_city_tags
+
+            tags = await matching_city_tags(self.db, "whatsapp_conversations", "city", city)
+            query["city"] = {"$in": tags} if len(tags) > 1 else city
         if before:
             try:
                 cursor_at = datetime.fromisoformat(before.replace("Z", "+00:00"))
@@ -1209,6 +1219,8 @@ BOOKING_LINK = f"{SITE}/app/bookings/{{{{1}}}}"  # "…/app/bookings/{{1}}", fil
 ORDER_LINK = f"{SITE}/app/shop/orders/{{{{1}}}}"  # "…/app/shop/orders/{{1}}", filled with the order id
 
 _BOOKING_EXAMPLE = ["Star Wash", "BK-1042", "12 Oct 2026", "9:00 AM – 12:00 PM", "Hatchback"]
+CAPTAIN_JOB_LINK = f"{SITE}/captain/jobs/{{{{1}}}}"  # "…/captain/jobs/{{1}}", filled with the booking id
+_CAPTAIN_JOB_EXAMPLE = ["Asha", "Hatchback", "Star Wash", "12 Oct 2026", "9:00 AM – 12:00 PM", "799"]
 _ORDER_EXAMPLE = ["ORD-00123", "999"]  # order_no, total (no ₹ — the template body already has the symbol)
 
 
@@ -1279,6 +1291,14 @@ CURRENT_TEMPLATE_DEFS: list[dict] = [
     _def("blussit_captain_released_v6", "UTILITY",
          "🧑‍🔧 Captain unavailable\n🚗 {{1}} ({{2}})\n📅 {{3}} · {{4}}\n🚙 {{5}}\nA replacement captain will be assigned.",
          _BOOKING_EXAMPLE, "View Booking", BOOKING_LINK),
+    # The captain's own job alerts (2026-12-20): customer, car type, service, date, time, total — nothing else.
+    # Meta refused the first wording ("parameters words ratio exceeds limit"), hence the labels.
+    _def("blussit_captain_new_job_v2", "UTILITY",
+         "🧑‍🔧 New job assigned\n👤 Customer: {{1}}\n🚗 Car: {{2}}\n🧽 Service: {{3}}\n📅 Date: {{4}}\n⏰ Time: {{5}}\n💰 Total: ₹{{6}}\nTap below to open the job.",
+         _CAPTAIN_JOB_EXAMPLE, "Open Job", CAPTAIN_JOB_LINK, "Sent to the captain. {{1}}..{{6}} = customer, car type, service, date, time, total (no ₹)"),
+    _def("blussit_captain_job_changed_v2", "UTILITY",
+         "🔁 Job updated\n👤 Customer: {{1}}\n🚗 Car: {{2}}\n🧽 Service: {{3}}\n📅 Date: {{4}}\n⏰ Time: {{5}}\n💰 Total: ₹{{6}}\nTap below to open the job.",
+         _CAPTAIN_JOB_EXAMPLE, "Open Job", CAPTAIN_JOB_LINK, "Sent to the captain still on the job after an edit"),
     # -- money -----------------------------------------------------------
     _def("blussit_payment_confirmation_v4", "UTILITY",
          "✅ Payment received\n🚗 {{1}} ({{2}})\n💰 ₹{{3}}\nCall us for any query.",
@@ -1388,6 +1408,11 @@ SUPERSEDED_TEMPLATE_NAMES = (
     # water/electricity line in the body (v8 moves it to the footer); the code-line captain versions used a bare
     # "Service code: ####" line (the sentence form in on_the_way_v8 / arrived_v3 passes).
     "blussit_booking_confirmed_v7",
+    # v9 (2026-12-20): the same line with ⚠️ 💧 ⚡ in the BODY ("Water and electricity needed at your location") was
+    # rejected at once as INCORRECT_CATEGORY too; Meta refuses emojis in a FOOTER outright ("can't have any newlines
+    # or emojis"). So v8 (plain-text footer) stays the live confirmation; the emoji notice lives in the website, the
+    # bot's messages and the thank-you page, not in the template.
+    "blussit_booking_confirmed_v9",
     "blussit_captain_on_the_way_v7",
     "blussit_captain_arrived_v2",
 )

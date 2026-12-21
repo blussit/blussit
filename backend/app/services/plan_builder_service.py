@@ -26,7 +26,7 @@ from app.core.authz import resolve_grant_center_id
 from app.core.exceptions import BadRequestException, ForbiddenException, NotFoundException
 from app.schemas.custom_plan_schema import CustomPlanCar, CustomPlanItem
 from app.services import plan_builder_settings as settings_store
-from app.services.city_pricing import center_city, city_key, served_cities
+from app.services.city_pricing import center_city, city_key, display_city_for, price_city_of, pricing_city, resolve_city
 from app.services.custom_plan_service import OPEN_STATUSES, CustomPlanService
 from app.utils.money import round_rupees
 from app.utils.timezone import now_ist
@@ -42,15 +42,14 @@ class PlanBuilderService:
         self.carts = CustomPlanService(db)
 
     async def config(self, city: str | None = None) -> dict:
-        return {"tiers": await settings_store.get_tiers(self.db, city), "max_per_service": settings_store.MAX_PER_SERVICE}
+        # A customer's city ("Noida") means the serving center's city ("Delhi/NCR"), whose tiers apply.
+        return {"tiers": await settings_store.get_tiers(self.db, await price_city_of(self.db, city)), "max_per_service": settings_store.MAX_PER_SERVICE}
 
     async def _served_city(self, name: str | None) -> str:
         """The visitor's city spelt as the served list spells it; a city we
         don't serve (or none) is "" — primary prices."""
-        key = city_key(name)
-        if not key:
-            return ""
-        return next((c for c in await served_cities(self.db) if city_key(c) == key), "")
+        # Accepts the customer-facing name ("Noida") or the center's own city; answers the city whose prices apply.
+        return await pricing_city(self.db, name)
 
     # ------------------------------------------------------------------
     # Which center — and so which city's prices
@@ -86,7 +85,7 @@ class PlanBuilderService:
             if not staff and city_only_ok:
                 return None  # a visitor still choosing: priced by their city, no center yet
             raise BadRequestException("Add your address to see your price." if not staff else "Pick the service center, or the customer's address.")
-        center, _km = await bookings._resolve_service_center(address, allow_pinless=staff)
+        center, _km = await bookings._resolve_service_center(address, allow_pinless=staff, city=getattr(payload, "city", None))
         return center
 
     # ------------------------------------------------------------------
@@ -125,8 +124,15 @@ class PlanBuilderService:
         )
         return priced, washes
 
-    async def _view(self, priced: dict, center: dict | None, washes: int, city: str | None = None) -> dict:
+    async def _view(self, priced: dict, center: dict | None, washes: int, city: str | None = None, *, picked: str | None = None, address: dict | None = None) -> dict:
         city = center_city(center) if center else (city or "")
+        # What the customer is told: their pick when the center covers it, else the location's own city — never the
+        # center's management name (`city` stays that key, for prices and staff screens).
+        if center:
+            shown = display_city_for(center, picked, address)
+        else:
+            found = await resolve_city(self.db, picked) if picked else None
+            shown = found["display"] if found else city
         car = priced["cars"][0]
         subtotal = int(round_rupees(priced["subtotal"]))
         discount = int(round_rupees(priced["discount_amount"]))
@@ -136,7 +142,7 @@ class PlanBuilderService:
         _p, nxt = settings_store.discount_for(tiers, washes)
         return {
             "service_center_id": str(center["_id"]) if center else None, "center_name": center.get("name") if center else None,
-            "city": city, "tiers": tiers,
+            "city": city, "display_city": shown, "tiers": tiers,
             "vehicle_type_id": car.get("vehicle_type"), "vehicle_type_name": car.get("vehicle_type_name"),
             "lines": [
                 {
@@ -157,6 +163,12 @@ class PlanBuilderService:
             "next_tier": {"min_washes": nxt["min_washes"], "percent": nxt["percent"], "more_washes": nxt["min_washes"] - washes} if nxt else None,
         }
 
+    @staticmethod
+    def _shown(payload) -> dict:
+        """What names the city the customer is told: their pick and their address's own city."""
+        a = getattr(payload, "address", None)
+        return {"picked": getattr(payload, "city", None), "address": {"city": getattr(a, "city", None)} if a is not None else None}
+
     async def quote(self, payload, *, actor_role: str | None = None, actor_center_id: str | None = None, customer_id: str | None = None) -> dict:
         center = await self.resolve_center(
             payload, actor_role=actor_role, actor_center_id=actor_center_id, customer_id=customer_id, city_only_ok=True,
@@ -166,7 +178,7 @@ class PlanBuilderService:
             payload, center, actor_role=actor_role or "customer", customer_id=None, resolve=False, saved_cars=False, city=city,
             extras=self._staff_extras(payload, actor_role),
         )
-        return await self._view(priced, center, washes, city)
+        return await self._view(priced, center, washes, city, **self._shown(payload))
 
     # ------------------------------------------------------------------
     # The car
@@ -208,7 +220,7 @@ class PlanBuilderService:
         center = await self.resolve_center(payload, actor_role="customer", actor_center_id=None, customer_id=customer_id)
         car = await self._car(payload, customer_id)
         priced, washes = await self._priced(payload, center, actor_role="customer", customer_id=customer_id, resolve=False, car=car)
-        quote = await self._view(priced, center, washes)
+        quote = await self._view(priced, center, washes, **self._shown(payload))
         self._ensure_total(quote, payload.expected_total)
         if quote["total"] <= 0:
             raise BadRequestException("This plan has nothing to pay — pick at least one wash.")
@@ -270,7 +282,7 @@ class PlanBuilderService:
         center = await self.resolve_center(payload, actor_role="customer", actor_center_id=None, customer_id=None)
         car = await self._car(payload, None)
         priced, washes = await self._priced(payload, center, actor_role="customer", customer_id=None, resolve=False, saved_cars=False, car=car)
-        quote = await self._view(priced, center, washes)
+        quote = await self._view(priced, center, washes, **self._shown(payload))
         self._ensure_total(quote, payload.expected_total)
         if quote["total"] <= 0:
             raise BadRequestException("This plan has nothing to pay — pick at least one wash.")
@@ -324,7 +336,7 @@ class PlanBuilderService:
         priced, washes = await self._priced(
             payload, center, actor_role=actor_role, customer_id=preview_id, resolve=False, saved_cars=saved_cars, car=car, extras=extras,
         )
-        quote = await self._view(priced, center, washes)
+        quote = await self._view(priced, center, washes, **self._shown(payload))
         self._ensure_total(quote, payload.expected_total)
         if payload.payment == "cash":
             online = [line["name"] for line in quote["lines"] if line["online_only"]]

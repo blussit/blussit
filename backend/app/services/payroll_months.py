@@ -167,6 +167,13 @@ class MonthsMixin(PayMixin):
         what the ledger already holds for `month` and the targets — the body of
         Finalize Month, shared with the salary invoice (§7.14)."""
         posted = []
+        # A month whose salary invoice is already PAID is closed for payroll (founder rule): a re-finalize (or the accrual
+        # inside a later payment) still posts the difference, but dated TODAY — the paid month's own figures never move.
+        # `period` stays the month, so the salary page still reads it as that month's accrual.
+        if await self.db.payroll_invoices.find_one(
+            {"captain_id": captain_id, "kind": "salary", "month": month, "status": "paid"}, {"_id": 1}, session=s,
+        ):
+            period_end = today_ist()
         for kind, component, target, prefix, note in (
             ("salary_accrual", None, target_salary, "sal", f"Salary for {month_label(month)}"),
             ("allowance", "petrol", target_petrol, "pet", f"Petrol for {month_label(month)}"),

@@ -373,9 +373,19 @@ class CustomerChargeService:
             wallet = CustomerWalletService(self.db)
             step = len(charge.get("history") or [])
             lowered: list[dict] = []
+            # Only money the wallet REALLY paid goes back to it (a restoration). A charge kept out of a PAID booking's own
+            # money (settled_via "paid_money", or the part of a mixed charge the booking's money covered) was never taken
+            # from the wallet: crediting it would create money. That part is owed back to the customer as a refund due on
+            # the booking, for the admin to decide (founder 2026-12-21: no automatic wallet credit).
+            restore, owed_back = self.wallet_split(charge, delta)
             # What went back to the wallet, kept on the charge itself
             # (view → wallet_credited) — same write as the history row.
-            charge_update["$inc"] = {"wallet_credited": delta}
+            charge_update["$inc"] = {"wallet_credited": restore}
+            if owed_back > 0:
+                charge_update["$inc"]["refund_due_raised"] = owed_back
+                charge_update["$push"]["history"]["note"] = (
+                    f"{(note + ' — ') if note else ''}₹{owed_back:g} is owed back from the booking's money (refund due)"
+                )
 
             async def _settled(session):
                 nonlocal wallet_entry
@@ -388,14 +398,17 @@ class CustomerChargeService:
                 # reduction (up to what it carries) and its reservation is
                 # released — the customer sees the lower price there instead
                 # of paying it and getting credit back later.
-                await self._lower_carriers(session, charge["customer_id"], delta, lowered)
-                wallet_entry = await wallet.post(
-                    charge["customer_id"], delta, "charge_reduced", key=f"charge_adjust:{charge['_id']}:{step}",
-                    booking_id=charge.get("source_booking_id"), booking_number=charge.get("source_booking_number"),
-                    actor_id=actor.get("id"), actor_role=actor.get("role"), actor_name=actor.get("name"), session=session,
-                    note=f"Cancellation charge for {charge.get('source_booking_number')} {action}: ₹{current:g} → ₹{amount:g}"
-                    + (f" — {note}" if note else ""),
-                )
+                if restore > 0:
+                    await self._lower_carriers(session, charge["customer_id"], restore, lowered, actor)
+                    wallet_entry = await wallet.post(
+                        charge["customer_id"], restore, "charge_reduced", key=f"charge_adjust:{charge['_id']}:{step}",
+                        booking_id=charge.get("source_booking_id"), booking_number=charge.get("source_booking_number"),
+                        actor_id=actor.get("id"), actor_role=actor.get("role"), actor_name=actor.get("name"), session=session,
+                        note=f"Cancellation charge for {charge.get('source_booking_number')} {action}: ₹{current:g} → ₹{amount:g}"
+                        + (f" — {note}" if note else ""),
+                    )
+                if owed_back > 0:
+                    await self._owe_back_on_source(session, charge, owed_back, action)
                 return done
 
             async with await self.db.client.start_session() as session:
@@ -473,7 +486,42 @@ class CustomerChargeService:
             await self._notify_adjusted(updated, current)
         return await self.view(updated)
 
-    async def _lower_carriers(self, session, customer_id: str, reduction: float, lowered: list[dict]) -> None:
+    @staticmethod
+    def wallet_split(charge: dict, delta: float) -> tuple[float, float]:
+        """(back to the wallet, owed back as a refund due) for a reduction of `delta` on a settled charge. The wallet gets back
+        at most what it really paid (`wallet_debited`, stored when the charge was settled; a charge settled before that field
+        existed was taken from the wallet in full). The rest of the reduction was kept out of the booking's own paid money."""
+        delta = round(float(delta or 0), 2)
+        if charge.get("settled_via") != "wallet":
+            return 0.0, delta
+        debited = charge.get("wallet_debited")
+        if debited is None:
+            return delta, 0.0
+        left = max(0.0, round(float(debited) - float(charge.get("wallet_credited") or 0), 2))
+        back = round(min(delta, left), 2)
+        return back, round(delta - back, 2)
+
+    async def _owe_back_on_source(self, session, charge: dict, amount: float, action: str) -> None:
+        """Inside the adjust transaction: money kept from the cancelled booking's PAID money for this charge is owed back to
+        the customer now — it becomes (more) refund due on that booking, through the one money writer (MoneyService
+        restate_bill: money_rev bump + event), for an admin to decide. Never a wallet credit."""
+        from app.services import booking_money as bm
+        from app.services.money_service import MoneyService
+
+        source_id = charge.get("source_booking_id")
+        car = await self.db.bookings.find_one({"_id": ObjectId(str(source_id))}, session=session) if source_id and ObjectId.is_valid(str(source_id)) else None
+        if car is None:
+            raise BadRequestException("The booking this charge was kept from was not found — it cannot be reduced right now.")
+        now = datetime.now(timezone.utc)
+        due = round(float(car.get("refund_due_amount") or 0) + amount, 2)
+        held = round(float(car.get("refund_due_held") or 0) + amount, 2)
+        fields = {
+            "payment_status": bm.REFUND_DUE, "refund_due_at": now, "refund_due_amount": due, "refund_due_held": held,
+            "refund_due_reason": f"cancellation charge {action} — the money kept from this booking is owed back",
+        }
+        await MoneyService(self.db).restate_bill(car, fields, session=session)
+
+    async def _lower_carriers(self, session, customer_id: str, reduction: float, lowered: list[dict], actor: dict | None = None) -> None:
         """Inside the adjust transaction: take `reduction` off the previous
         balance carried by this customer's unpaid (or part-paid) live
         bookings — oldest first, never more than each carries — and release
@@ -481,14 +529,25 @@ class CustomerChargeService:
         before (its debt cleared) is no longer one: the reduction then stays
         plain wallet credit. Writes are guarded on the booking's money
         revision, so a payment racing this conflicts and the transaction
-        retries against the paid booking."""
+        retries against the paid booking.
+
+        The money rule is NOT written here (docs/MONEY_SINGLE_SOURCE.md D1):
+        a cheaper bill is a price change, so `MoneyService.on_price_change`
+        decides what the booking has received / owes and what goes back to
+        the wallet (money received above the new bill is wallet credit; a
+        wallet balance spent on it is returned first) — the same single rule
+        every other price cut uses. This method only moves the carried-debt
+        bookkeeping (`wallet_due_carried`, the reservation, the cleared flag)."""
+        from app.models.enums import CustomerWalletEntryKind as Kind
         from app.services import booking_money as bm
         from app.services.customer_wallet_service import CustomerWalletService
+        from app.services.money_service import MoneyService
 
         remaining = round(float(reduction or 0), 2)
         if remaining <= 0:
             return
         wallet = CustomerWalletService(self.db)
+        money = MoneyService(self.db)
         carriers = await self.db.bookings.find(
             {"customer_id": customer_id, "wallet_due_carried": {"$gt": 0}, "wallet_due_cleared": {"$ne": True},
              "status": {"$ne": BookingStatus.CANCELLED.value}, "is_deleted": {"$ne": True}},
@@ -506,26 +565,20 @@ class CustomerChargeService:
                 continue
             new_carried = bm.r2(carried - shift)
             new_total = bm.r2(bm.total_of(car) - shift)
-            applied = bm.wallet_applied_of(car)
-            paid = bm.amount_paid_of(car)
-            fields: dict = {
+            await wallet.release_carry(customer_id, shift, session)
+            # The one money rule: what the booking has received / owes at the new price, and any surplus to the wallet.
+            res = await money.on_price_change(
+                car, {**car, "total_amount": new_total, "wallet_due_carried": new_carried}, actor=actor,
+                reason="the cancellation charge was reduced", session=session, kind=Kind.OVERPAYMENT,
+            )
+            fields: dict = dict(res["fields"])
+            fields.update({
                 "wallet_due_carried": new_carried,
                 "total_amount": new_total,
                 "platform_earning": bm.r2(float(car.get("platform_earning") or 0) - shift),
-                "money_rev": int(car.get("money_rev") or 0) + 1,
                 "updated_at": now,
-            }
-            await wallet.release_carry(customer_id, shift, session)
-            excess = bm.r2(applied + paid - new_total)
-            if excess > bm.EPSILON:
-                # Part-paid beyond the new price: the extra is wallet credit.
-                paid = bm.r2(paid - excess)
-                fields["amount_paid"] = paid
-                await wallet.post(
-                    customer_id, excess, "overpayment", key=f"carry_cut_over:{car['_id']}:{fields['money_rev']}",
-                    booking_id=str(car["_id"]), booking_number=car.get("booking_number"), session=session,
-                    note=f"{car.get('booking_number')} costs less after the charge was reduced",
-                )
+            })
+            paid = bm.r2(res["amount_paid"])
             if new_carried > 0 and paid + bm.EPSILON >= new_carried:
                 # What it already received now covers the smaller carried
                 # balance: settle that, as a payment would have.
@@ -536,9 +589,6 @@ class CustomerChargeService:
                     note=f"Previous balance paid with {car.get('booking_number')}",
                 )
                 fields.update({"wallet_due_cleared": True, "wallet_due_cleared_at": now})
-            status = bm.status_for(new_total, applied, paid)
-            fields["payment_status"] = status
-            fields["amount_due"] = max(0.0, bm.r2(new_total - applied - paid))
             done = await self.db.bookings.find_one_and_update(
                 {"_id": car["_id"], "money_rev": car.get("money_rev"), "wallet_due_cleared": {"$ne": True},
                  "status": {"$ne": BookingStatus.CANCELLED.value}},
@@ -546,7 +596,7 @@ class CustomerChargeService:
             )
             if done is None:
                 raise BadRequestException("That booking just changed — refresh and try again.")
-            lowered.append({"booking_id": str(car["_id"]), "amount_due": fields["amount_due"], "shift": shift, "doc": done})
+            lowered.append({"booking_id": str(car["_id"]), "amount_due": res["amount_due"], "shift": shift, "doc": done})
             remaining = bm.r2(remaining - shift)
 
     async def _notify_lowered(self, charge: dict, before_amount: float, lowered: list[dict]) -> None:

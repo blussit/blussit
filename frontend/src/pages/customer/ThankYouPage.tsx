@@ -3,6 +3,7 @@ import { useQuery } from "@tanstack/react-query";
 import { useLocation, useNavigate, useSearchParams } from "react-router-dom";
 import { motion, useReducedMotion, type Variants } from "framer-motion";
 import { CheckCircle2, CreditCard, Gift, Home, LayoutDashboard, LogIn, ReceiptText } from "lucide-react";
+import { WaterPowerNotice } from "../../components/shared/ServicePrepNotice";
 import { bookingPolicyApi } from "../../api/catalog";
 import { purchaseConfirmationApi, type PurchaseConfirmation } from "../../api/purchaseConfirmation";
 import { Button, Card, CardBody, PageLoader, Spinner } from "../../components/ui";
@@ -275,17 +276,16 @@ export default function ThankYouPage() {
             >
               {message}
             </motion.p>
-            {!isSubscription && (
-              <motion.p
+            {!isSubscription && (confirmed.payload as { needs_water_power?: boolean }).needs_water_power !== false && (
+              <motion.div
                 custom={0.34}
                 variants={contentVariants}
                 initial={shouldReduceMotion ? false : "hidden"}
                 animate="show"
-                className="mx-auto mt-3 flex max-w-xs items-start justify-center gap-2 rounded-xl bg-[#F7FAFF] px-3 py-2 text-left text-[13px] font-medium text-[#0E1A33]"
+                className="mx-auto mt-3 max-w-xs text-left"
               >
-                <span aria-hidden="true">💧</span>
-                Please keep water and electricity ready for the car wash.
-              </motion.p>
+                <WaterPowerNotice />
+              </motion.div>
             )}
             {isSubscription && autoPayFellBack && (
               <motion.p

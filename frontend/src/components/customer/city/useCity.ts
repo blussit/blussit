@@ -13,7 +13,7 @@ const same = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLow
 export function useCity() {
   const { user, refreshUser } = useAuth();
   const toast = useToast();
-  const served = useQuery({ queryKey: ["served-cities"], queryFn: serviceCenterApi.cities, staleTime: 10 * 60_000 });
+  const served = useQuery({ queryKey: ["served-cities"], queryFn: serviceCenterApi.publicCities, staleTime: 10 * 60_000 });
   const customer = user?.role === "customer";
   const local = useSyncExternalStore(subscribeCity, getLocalCity, () => "");
   const save = useMutation({

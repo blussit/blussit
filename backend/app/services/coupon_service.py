@@ -679,52 +679,82 @@ class CouponService:
         {"$lt": [{"$ifNull": ["$total_used", 0]}, "$total_usage_limit"]},
     ]}
 
-    async def record_usage(self, coupon_id: str, user_id: str, booking_id: str) -> None:
+    async def record_usage(self, coupon_id: str, user_id: str, booking_id: str, session=None) -> None:
         """Spends one use, atomically on BOTH limits: the customer's own
         (usage_limit_per_user, a guarded $inc on their counter doc — see
         CouponUserCounterRepository) and the coupon's total (a guarded $inc
-        on the coupon itself). A request that loses either race gets an
-        error and leaves nothing behind; only then is the usage row (the
-        per-booking record reverse_usage undoes) written."""
+        on the coupon itself).
+
+        ACID (audit A9/CP1): the usage row, the customer's counter and the
+        coupon's counter are ONE transaction — a request that loses either
+        race, or a crash half-way, leaves nothing behind (no counter bumped
+        without its row, so a use can never be silently burned). The row's
+        `_id` is `{coupon}:{booking}`, so the same booking recording twice
+        (a retry / replay) is a no-op, never a second use."""
+        from app.services.customer_wallet_service import in_transaction
+
         coupon = await self.repo.find_by_id(coupon_id)
         if not coupon:
             bundle_code = await self.codes.find_effective_by_id(coupon_id)
             if bundle_code:
-                await self._record_bundle_usage(bundle_code, user_id, booking_id)
+                await self._record_bundle_usage(bundle_code, user_id, booking_id, session)
                 return
             raise BadRequestException("Invalid coupon code")
         per_user = coupon.get("usage_limit_per_user", 1)
         per_user = 1 if per_user is None else int(per_user)
-        claimed = await self.user_counters.claim(
-            coupon_id, user_id, per_user, lambda: self.usage_repo.count_for_user(coupon_id, user_id)
-        )
-        if not claimed:
-            raise BadRequestException("You have already used this coupon the maximum number of times")
-        result = await self.repo.collection.update_one(
-            {"_id": self.repo._oid(coupon_id), "$expr": self._UNDER_TOTAL_LIMIT},
-            {"$inc": {"total_used": 1}},
-        )
-        if result.matched_count == 0:
-            await self.user_counters.release(coupon_id, user_id)
-            raise BadRequestException("This coupon has just reached its usage limit — please try a different code.")
-        await self.usage_repo.create({"coupon_id": coupon_id, "user_id": user_id, "booking_id": booking_id})
+        # Create the (empty) counter doc outside the transaction.
+        await self.user_counters.seed(coupon_id, user_id, lambda: self.usage_repo.count_for_user(coupon_id, user_id))
+        row_id = f"{coupon_id}:{booking_id}"
 
-    async def reverse_usage(self, coupon_code: str, user_id: str, booking_id: str) -> None:
+        async def _run(s):
+            if await self.usage_repo.collection.find_one(
+                {"coupon_id": coupon_id, "user_id": user_id, "booking_id": booking_id}, {"_id": 1}, session=s,
+            ):
+                return  # this booking already holds the use
+            claimed = await self.user_counters.claim(coupon_id, user_id, per_user, None, session=s)
+            if not claimed:
+                raise BadRequestException("You have already used this coupon the maximum number of times")
+            result = await self.repo.collection.update_one(
+                {"_id": self.repo._oid(coupon_id), "$expr": self._UNDER_TOTAL_LIMIT},
+                {"$inc": {"total_used": 1}}, session=s,
+            )
+            if result.matched_count == 0:
+                raise BadRequestException("This coupon has just reached its usage limit — please try a different code.")
+            now = datetime.now(timezone.utc)
+            await self.usage_repo.collection.insert_one({
+                "_id": row_id, "coupon_id": coupon_id, "user_id": user_id, "booking_id": booking_id,
+                "created_at": now, "updated_at": now, "is_deleted": False,
+            }, session=s)
+
+        await in_transaction(self.db, _run, session)
+
+    async def reverse_usage(self, coupon_code: str, user_id: str, booking_id: str, session=None) -> None:
         """Undoes record_usage — called when a coupon-paid booking is
         cancelled, so the coupon's capacity and the customer's own
         per-user allowance aren't permanently burned by a booking that
         never actually happened. Safe to call even if no usage row exists
-        (e.g. the booking predates this fix, or usage was never recorded)."""
+        (e.g. the booking predates this fix, or usage was never recorded).
+        The row's delete and both counters' decrements are one transaction:
+        only the call that really removed the row hands the use back, and a
+        crash between the steps can no longer lose or duplicate it."""
+        from app.services.customer_wallet_service import in_transaction
+
         coupon = await self.repo.find_by_code(coupon_code)
         if not coupon:
             return
         if coupon.get("_bundle_id"):
-            await self._reverse_bundle_usage(coupon, user_id, booking_id)
+            await self._reverse_bundle_usage(coupon, user_id, booking_id, session)
             return
-        deleted = await self.usage_repo.collection.delete_one({"coupon_id": str(coupon["_id"]), "user_id": user_id, "booking_id": booking_id})
-        if deleted.deleted_count:
-            await self.repo.collection.update_one({"_id": coupon["_id"]}, {"$inc": {"total_used": -1}})
-            await self.user_counters.release(str(coupon["_id"]), user_id)
+
+        async def _run(s):
+            deleted = await self.usage_repo.collection.delete_one(
+                {"coupon_id": str(coupon["_id"]), "user_id": user_id, "booking_id": booking_id}, session=s,
+            )
+            if deleted.deleted_count:
+                await self.repo.collection.update_one({"_id": coupon["_id"]}, {"$inc": {"total_used": -1}}, session=s)
+                await self.user_counters.release(str(coupon["_id"]), user_id, session=s)
+
+        await in_transaction(self.db, _run, session)
 
     # ------------------------------------------------------------------
     # Bundle codes. Spent with three guarded writes, in this order, each
@@ -738,56 +768,74 @@ class CouponService:
     #      requests for the last use exactly one matches.
     # ------------------------------------------------------------------
 
-    async def _record_bundle_usage(self, coupon: dict, user_id: str, booking_id: str) -> None:
+    async def _record_bundle_usage(self, coupon: dict, user_id: str, booking_id: str, session=None) -> None:
+        from app.services.customer_wallet_service import in_transaction
+
         code_id = str(coupon["_id"])
         limit = int(coupon["total_usage_limit"])
         per_user = int(coupon.get("usage_limit_per_user") or 1)
         now = datetime.now(timezone.utc)
         row_id = f"{code_id}:{booking_id}"
-        try:
-            await self.usage_repo.collection.insert_one({
-                "_id": row_id, "coupon_id": code_id, "user_id": user_id, "booking_id": booking_id,
-                "bundle_id": coupon["_bundle_id"], "created_at": now, "is_deleted": False,
-            })
-        except DuplicateKeyError:
-            return  # this booking already holds the use
+
         # Bundle codes have no pre-counter history: a missing counter starts
-        # at 0 (seeding it from usage rows would count the rows parallel
-        # claims inserted a moment ago, since the row is written first).
+        # at 0 (seeded outside the transaction; the row is written inside it).
         async def _no_history() -> int:
             return 0
 
-        claimed = await self.user_counters.claim(code_id, user_id, per_user, _no_history)
-        if not claimed:
-            await self.usage_repo.collection.delete_one({"_id": row_id})
-            raise BadRequestException("You have already used this coupon the maximum number of times")
-        result = await self.codes.collection.update_one(
-            {"_id": coupon["_id"], "used_count": {"$lt": limit}},
-            {"$inc": {"used_count": 1}, "$set": {
-                "last_used_at": now, "last_use": {"user_id": user_id, "booking_id": booking_id, "at": now},
-            }},
-        )
-        if result.matched_count == 0:
-            await self.user_counters.release(code_id, user_id)
-            await self.usage_repo.collection.delete_one({"_id": row_id})
-            raise BadRequestException(BUNDLE_USED)
+        await self.user_counters.seed(code_id, user_id, _no_history)
 
-    async def _reverse_bundle_usage(self, coupon: dict, user_id: str, booking_id: str) -> None:
+        # The three writes are ONE transaction (audit A9): the keyed usage row
+        # (a replay finds it and is a no-op), the customer's allowance and the
+        # code's `used_count` — a refused guard rolls the others back, no
+        # hand-written compensation to get wrong.
+        async def _run(s):
+            if await self.usage_repo.collection.find_one({"_id": row_id}, {"_id": 1}, session=s):
+                return  # this booking already holds the use
+            await self.usage_repo.collection.insert_one({
+                "_id": row_id, "coupon_id": code_id, "user_id": user_id, "booking_id": booking_id,
+                "bundle_id": coupon["_bundle_id"], "created_at": now, "is_deleted": False,
+            }, session=s)
+            claimed = await self.user_counters.claim(code_id, user_id, per_user, None, session=s)
+            if not claimed:
+                raise BadRequestException("You have already used this coupon the maximum number of times")
+            result = await self.codes.collection.update_one(
+                {"_id": coupon["_id"], "used_count": {"$lt": limit}},
+                {"$inc": {"used_count": 1}, "$set": {
+                    "last_used_at": now, "last_use": {"user_id": user_id, "booking_id": booking_id, "at": now},
+                }}, session=s,
+            )
+            if result.matched_count == 0:
+                raise BadRequestException(BUNDLE_USED)
+
+        await in_transaction(self.db, _run, session)
+
+    async def _reverse_bundle_usage(self, coupon: dict, user_id: str, booking_id: str, session=None) -> None:
         """Gives a bundle code's use back. The usage row's delete is the
         gate: only the call that actually removed it hands the use back, so
-        a cancel + a sweep (or a replay) can never restore it twice."""
+        a cancel + a sweep (or a replay) can never restore it twice. Row,
+        both counters and the "last used" pointer are ONE transaction."""
+        from app.services.customer_wallet_service import in_transaction
+
         code_id = str(coupon["_id"])
-        deleted = await self.usage_repo.collection.delete_one({"coupon_id": code_id, "user_id": user_id, "booking_id": booking_id})
-        if not deleted.deleted_count:
-            return
-        await self.codes.collection.update_one({"_id": coupon["_id"], "used_count": {"$gt": 0}}, {"$inc": {"used_count": -1}})
-        await self.user_counters.release(code_id, user_id)
-        # "Last used" follows the newest use still standing (none = unused).
-        latest = await self.usage_repo.collection.find_one({"coupon_id": code_id}, sort=[("created_at", -1)])
-        if latest:
-            await self.codes.collection.update_one({"_id": coupon["_id"]}, {"$set": {
-                "last_used_at": latest["created_at"],
-                "last_use": {"user_id": latest["user_id"], "booking_id": latest["booking_id"], "at": latest["created_at"]},
-            }})
-        else:
-            await self.codes.collection.update_one({"_id": coupon["_id"]}, {"$set": {"last_used_at": None, "last_use": None}})
+
+        async def _run(s):
+            deleted = await self.usage_repo.collection.delete_one(
+                {"coupon_id": code_id, "user_id": user_id, "booking_id": booking_id}, session=s,
+            )
+            if not deleted.deleted_count:
+                return
+            await self.codes.collection.update_one(
+                {"_id": coupon["_id"], "used_count": {"$gt": 0}}, {"$inc": {"used_count": -1}}, session=s,
+            )
+            await self.user_counters.release(code_id, user_id, session=s)
+            # "Last used" follows the newest use still standing (none = unused).
+            latest = await self.usage_repo.collection.find_one({"coupon_id": code_id}, sort=[("created_at", -1)], session=s)
+            if latest:
+                await self.codes.collection.update_one({"_id": coupon["_id"]}, {"$set": {
+                    "last_used_at": latest["created_at"],
+                    "last_use": {"user_id": latest["user_id"], "booking_id": latest["booking_id"], "at": latest["created_at"]},
+                }}, session=s)
+            else:
+                await self.codes.collection.update_one({"_id": coupon["_id"]}, {"$set": {"last_used_at": None, "last_use": None}}, session=s)
+
+        await in_transaction(self.db, _run, session)

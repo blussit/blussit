@@ -64,6 +64,8 @@ export interface QuickBookingPayload {
   /** The total the customer was shown (the live quote). The server refuses
    *  with 409 PRICE_CHANGED (and the new total) if its price differs. */
   expected_total?: number;
+  /** The customer ticked "I will provide Electricity & Water" (sent only when the visit needs them; the server ignores it today). */
+  utilities_ack?: boolean;
 }
 
 export type PhoneProof = Pick<QuickBookingPayload, "phone_otp" | "phone_access_token">;
@@ -320,6 +322,8 @@ export const bookingApi = {
     params?: {
       status?: string; page?: number; page_size?: number; period?: string; start?: string; end?: string; date_field?: "created" | "completed";
       scope?: CenterQueueScope; date_from?: string; date_to?: string; q?: string; sort?: CenterQueueSort; service_id?: string;
+      /** Admin Money Review: only the bookings the review scan marked (money that does not add up). */
+      needs_money_review?: boolean;
     },
   ) => apiClient.get<ApiPaginated<Booking>>(`/bookings/center/${serviceCenterId}`, { params }).then((r) => r.data),
 

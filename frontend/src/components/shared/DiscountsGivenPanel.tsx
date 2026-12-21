@@ -123,6 +123,11 @@ export function DiscountsGivenPanel({
         <StatCard label="City Discount" value={plans ? rupees(plans.tier_discount) : "—"} hint="Automatic, by number of washes" />
         <StatCard label="Booking Discounts" value={data ? rupees(data.bookings.amount) : "—"} hint={data ? `${data.bookings.count} Booking${data.bookings.count === 1 ? "" : "s"}` : undefined} />
       </div>
+      {data?.refund_due && data.refund_due.amount > 0 && (
+        <p className="mt-3 text-xs font-semibold text-amber-800" data-testid="discounts-refund-due">
+          Refund Due {rupees(data.refund_due.amount)} On {data.refund_due.count} Booking{data.refund_due.count === 1 ? "" : "s"} — paid online above a discounted bill. Never added to a wallet; settle it by hand.
+        </p>
+      )}
       {plans && plans.count > 0 && (
         <p className="mt-3 text-xs text-[var(--color-text-secondary)]" data-testid="discounts-plan-line">
           {plans.count} Plan{plans.count === 1 ? "" : "s"} Sold · List {rupees(plans.list_price)} − Discount {rupees(plans.discount_total)} = Charged {rupees(plans.net)}

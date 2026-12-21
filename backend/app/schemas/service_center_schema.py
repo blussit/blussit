@@ -37,6 +37,22 @@ class ServiceCenterLocationSchema(BaseModel):
     longitude: Optional[float] = None
     service_pincodes: list[str] = []
     radius_km: float = 6.0
+    # City names customers pick and see (a center may cover several: Delhi, Noida, Gurugram ...). Empty = the
+    # center's own city. `city` above stays the management city (price sheets, city discount tiers).
+    covered_cities: Optional[list[str]] = Field(default=None, max_length=40)
+
+    @field_validator("covered_cities")
+    @classmethod
+    def _covered(cls, v: Optional[list[str]]) -> Optional[list[str]]:
+        if v is None:
+            return v
+        from app.services.city_pricing import clean_city_names
+
+        names = clean_city_names(v)
+        for name in names:
+            if len(name) < 2 or len(name) > 60 or not re.match(r"^[A-Za-z][A-Za-z .'()/-]*$", name):
+                raise ValueError(f"'{name}' isn't a valid city name.")
+        return names
 
 
 class CenterManagerInput(BaseModel):
@@ -79,6 +95,9 @@ class ServiceCenterCreateRequest(BaseModel):
     slot_duration_minutes: Optional[int] = Field(default=None, ge=5, le=720)
     max_bookings_per_day: Optional[int] = Field(default=None, ge=0)
     default_slot_capacity: Optional[int] = Field(default=None, ge=0)
+    # This center's distance charge (None = the platform default).
+    travel_free_km: Optional[float] = Field(default=None, ge=0, le=500, allow_inf_nan=False)
+    travel_per_km_rate: Optional[float] = Field(default=None, ge=0, le=10000, allow_inf_nan=False)
     operation: Optional[OperationInput] = None
     # Optional: create the center's manager account in the same step.
     manager: Optional[CenterManagerInput] = None
@@ -103,7 +122,16 @@ class ServiceCenterUpdateRequest(BaseModel):
     max_bookings_per_day: Optional[int] = Field(default=None, ge=0)
     default_slot_capacity: Optional[int] = Field(default=None, ge=0)
     is_active: Optional[bool] = None
+    # Sent as null = back to the platform default.
+    travel_free_km: Optional[float] = Field(default=None, ge=0, le=500, allow_inf_nan=False)
+    travel_per_km_rate: Optional[float] = Field(default=None, ge=0, le=10000, allow_inf_nan=False)
     operation: Optional[OperationInput] = None
+    # Changing the hours / slot length moves the center's upcoming bookings to the new timings: the admin sees the
+    # plan first (POST /service-centers/{id}/slot-change/preview) and confirms it here. `plan_token` = the preview's
+    # token (the save is refused if the bookings changed since); `notify_customers` = tell customers and captains.
+    move_bookings: Optional[bool] = None
+    plan_token: Optional[str] = Field(default=None, max_length=64)
+    notify_customers: Optional[bool] = None
 
     _hours = field_validator("working_hours_start", "working_hours_end")(_hhmm)
 

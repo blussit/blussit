@@ -6,7 +6,7 @@ import { useMemo, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "react-router-dom";
 import { Archive, CalendarClock, KeyRound, LocateFixed, Pencil, Plus, Power, RotateCcw, UserPlus } from "lucide-react";
-import { adminServiceCenterApi, adminUserApi, type CenterManagerCredentials } from "../../api/admin";
+import { adminPricingApi, adminServiceCenterApi, adminUserApi, type CenterManagerCredentials, type CityRenamePlan, type SlotChangePlan, type SlotMoveConfirm } from "../../api/admin";
 import { Badge, Button, DataTable, Input, Modal, Select } from "../../components/ui";
 import {
   CenterOperationFields,
@@ -26,7 +26,10 @@ import { centerState } from "../../lib/centerLabel";
 import type { ServiceCenter } from "../../types";
 import { catalogApi, serviceCenterApi } from "../../api/catalog";
 import { CopyCityDialog } from "../../components/admin/city/CopyCityDialog";
+import { CityRenameDialog } from "../../components/admin/CityRenameDialog";
 import { cityKey } from "../../components/admin/city/cityPrices";
+import { CityChipsInput } from "../../components/admin/CityChipsInput";
+import { MoveBookingsDialog } from "../../components/admin/MoveBookingsDialog";
 
 const emptyForm = {
   name: "",
@@ -38,6 +41,9 @@ const emptyForm = {
   longitude: "",
   radius_km: "6",
   service_pincodes: "",
+  covered_cities: [] as string[],
+  travel_free_km: "",
+  travel_per_km_rate: "",
   contact_phone: "",
   contact_email: "",
   manager_id: "",
@@ -57,6 +63,8 @@ export default function AdminServiceCentersPage() {
   const queryClient = useQueryClient();
   const { push: pushToast } = useToast();
   const confirm = useConfirm();
+  // The platform default each center's own numbers fall back to (shown as the placeholder).
+  const { data: pricingDefaults } = useQuery({ queryKey: ["pricing-config"], queryFn: adminPricingApi.get, staleTime: 5 * 60_000 });
   // Archived centers are kept (every record stays) — hidden here unless asked for.
   const [showArchived, setShowArchived] = useState(false);
   const [city, setCity] = useState("");
@@ -119,7 +127,11 @@ export default function AdminServiceCentersPage() {
       longitude: form.longitude ? Number(form.longitude) : undefined,
       radius_km: Number(form.radius_km) || 6,
       service_pincodes: form.service_pincodes.split(",").map((p) => p.trim()).filter(Boolean),
+      covered_cities: form.covered_cities,
     },
+    // null (not undefined) so a cleared box goes back to the platform default on save.
+    travel_free_km: form.travel_free_km.trim() === "" ? null : Number(form.travel_free_km),
+    travel_per_km_rate: form.travel_per_km_rate.trim() === "" ? null : Number(form.travel_per_km_rate),
     // null (not undefined, which JSON drops) so a cleared contact or an
     // unassigned manager actually clears on save.
     contact_phone: form.contact_phone.trim() || null,
@@ -156,16 +168,86 @@ export default function AdminServiceCentersPage() {
     onError: (err) => setError(getErrorMessage(err)),
   });
 
+  // New opening hours / slot length: upcoming bookings sit in the old slots, so the admin first sees what would move
+  // (server preview) and confirms it; the save then writes the timings and moves the bookings in one go.
+  const [movePlan, setMovePlan] = useState<SlotChangePlan | null>(null);
+  const [moveError, setMoveError] = useState("");
+  const [previewing, setPreviewing] = useState(false);
+
   const updateMutation = useMutation({
-    mutationFn: () => adminServiceCenterApi.update(editing!.id, buildPayload()),
-    onSuccess: () => {
+    mutationFn: (confirmMove?: SlotMoveConfirm) => adminServiceCenterApi.update(editing!.id, { ...buildPayload(), ...(confirmMove ?? {}) }),
+    onSuccess: (_saved, confirmMove) => {
       queryClient.invalidateQueries({ queryKey: ["admin-centers"] });
       queryClient.invalidateQueries({ queryKey: ["franchise-centers"] });
-      pushToast({ tone: "success", title: "Service Center Saved" });
+      queryClient.invalidateQueries({ queryKey: ["bookings"] });
+      const moved = confirmMove ? movePlan?.bookings_count ?? 0 : 0;
+      pushToast({
+        tone: "success",
+        title: moved ? `Service Center Saved — ${moved} ${moved === 1 ? "Booking" : "Bookings"} Moved` : "Service Center Saved",
+      });
+      setMovePlan(null);
       closeModal();
     },
-    onError: (err) => setError(getErrorMessage(err)),
+    onError: (err, confirmMove) => {
+      if (confirmMove) setMoveError(getErrorMessage(err));
+      else setError(getErrorMessage(err));
+    },
   });
+
+  const slotShapeChanged = () => {
+    if (!editing) return false;
+    const newLength = form.slot_duration_minutes ? Number(form.slot_duration_minutes) : null;
+    return (
+      form.working_hours_start !== (editing.working_hours_start ?? form.working_hours_start) ||
+      form.working_hours_end !== (editing.working_hours_end ?? form.working_hours_end) ||
+      newLength !== (editing.slot_duration_minutes ?? null)
+    );
+  };
+
+  // A new city NAME carries the center's price lists to it: the admin sees what moves first, then the save goes on.
+  const [renamePlan, setRenamePlan] = useState<CityRenamePlan | null>(null);
+  const cityChanged = () => !!editing && cityKey(form.city) !== cityKey(editing.location.city);
+
+  const saveEdit = async () => {
+    if (cityChanged() && isAdmin) {
+      setPreviewing(true);
+      try {
+        const plan = await adminServiceCenterApi.previewCityRename(editing!.id, form.city);
+        if (plan.changes) {
+          setRenamePlan(plan);
+          return;
+        }
+      } catch (err) {
+        setError(getErrorMessage(err));
+        return;
+      } finally {
+        setPreviewing(false);
+      }
+    }
+    await continueSave();
+  };
+
+  const continueSave = async () => {
+    if (!slotShapeChanged()) return updateMutation.mutate(undefined);
+    setPreviewing(true);
+    try {
+      const plan = await adminServiceCenterApi.previewSlotChange(editing!.id, {
+        working_hours_start: form.working_hours_start,
+        working_hours_end: form.working_hours_end,
+        slot_duration_minutes: form.slot_duration_minutes ? Number(form.slot_duration_minutes) : null,
+      });
+      if (plan.needs_confirmation) {
+        setMoveError("");
+        setMovePlan(plan);
+      } else {
+        updateMutation.mutate(undefined);
+      }
+    } catch (err) {
+      setError(getErrorMessage(err));
+    } finally {
+      setPreviewing(false);
+    }
+  };
 
   const toggleActiveMutation = useMutation({
     mutationFn: (center: ServiceCenter) => adminServiceCenterApi.update(center.id, { is_active: !center.is_active }),
@@ -230,6 +312,9 @@ export default function AdminServiceCentersPage() {
       longitude: center.location.longitude != null ? String(center.location.longitude) : "",
       radius_km: String(center.location.radius_km ?? 6),
       service_pincodes: center.location.service_pincodes.join(", "),
+      covered_cities: center.location.covered_cities ?? [],
+      travel_free_km: center.travel_free_km != null ? String(center.travel_free_km) : "",
+      travel_per_km_rate: center.travel_per_km_rate != null ? String(center.travel_per_km_rate) : "",
       contact_phone: center.contact_phone || "",
       contact_email: center.contact_email || "",
       manager_id: center.manager_id || "",
@@ -302,7 +387,21 @@ export default function AdminServiceCentersPage() {
         columns={[
           { header: "Name", accessor: (c) => toTitle(c.name) },
           { header: "Code", accessor: (c) => <span className="font-mono-num">{c.code}</span> },
-          { header: "City", accessor: (c) => toTitle(c.location.city) },
+          {
+            header: "City",
+            accessor: (c) => (
+              <div className="space-y-1">
+                <span>{toTitle(c.location.city)}</span>
+                {(c.location.covered_cities?.length ?? 0) > 0 && (
+                  <div className="flex max-w-[260px] flex-wrap gap-1">
+                    {c.location.covered_cities!.map((name) => (
+                      <Badge key={name} tone="neutral">{name}</Badge>
+                    ))}
+                  </div>
+                )}
+              </div>
+            ),
+          },
           {
             header: "Manager",
             accessor: (c) =>
@@ -330,6 +429,18 @@ export default function AdminServiceCentersPage() {
                 </span>
               ) : (
                 <span className="text-xs text-[var(--color-text-secondary)]">Pincode Only</span>
+              ),
+          },
+          {
+            header: "Distance Charge",
+            accessor: (c) =>
+              c.travel_free_km != null || c.travel_per_km_rate != null ? (
+                <span className="text-xs">
+                  {c.travel_free_km != null ? `${c.travel_free_km} Km Free` : "Default Free Km"} ·{" "}
+                  {c.travel_per_km_rate != null ? `₹${c.travel_per_km_rate}/Km` : "Default Rate"}
+                </span>
+              ) : (
+                <span className="text-xs text-[var(--color-text-secondary)]">Platform Default</span>
               ),
           },
           {
@@ -505,16 +616,28 @@ export default function AdminServiceCentersPage() {
               if (newManager.full_name.trim().length < 2) return setError("Enter the manager's name, or choose Add Later.");
               if (!validateIndianMobile(newManager.phone)) return setError("Enter the manager's 10-digit mobile number, or choose Add Later.");
             }
-            editing ? updateMutation.mutate() : createMutation.mutate();
+            editing ? void saveEdit() : createMutation.mutate();
           }}
         >
           <Input label="Center Name" value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} required />
           <Input label="Address" value={form.address} onChange={(e) => setForm({ ...form, address: e.target.value })} required />
           <div className="grid grid-cols-2 gap-3">
-            <Input label="City" value={form.city} onChange={(e) => setForm({ ...form, city: e.target.value })} required />
+            <div>
+              <Input label="City" value={form.city} onChange={(e) => setForm({ ...form, city: e.target.value })} required />
+              {editing && (
+                <p className="mt-1 text-xs text-[var(--color-text-secondary)]">Price lists are saved under this name. Renaming moves them to the new name.</p>
+              )}
+            </div>
             <Input label="State" value={form.state} onChange={(e) => setForm({ ...form, state: e.target.value })} required />
           </div>
           <Input label="Pincode" value={form.pincode} onChange={(e) => setForm({ ...form, pincode: e.target.value })} required />
+          <CityChipsInput
+            label="Cities Covered"
+            value={form.covered_cities}
+            onChange={(next) => setForm({ ...form, covered_cities: next })}
+            hint="Customers see these city names. Leave empty to use the center's city."
+            suggestion={form.city}
+          />
 
           <div className="rounded-xl border border-dashed border-gray-300 p-4">
             <div className="mb-3 flex items-center justify-between">
@@ -545,9 +668,37 @@ export default function AdminServiceCentersPage() {
             label="Service Pincodes (Comma Separated)"
             value={form.service_pincodes}
             onChange={(e) => setForm({ ...form, service_pincodes: e.target.value })}
-            hint="e.g. 452001, 452002, 452010"
-            required
+            hint="Optional. The map pin decides who serves an address; a pincode that isn't listed never blocks a booking."
           />
+
+          <div className="rounded-xl border border-dashed border-gray-300 p-4">
+            <p className="mb-1 text-sm font-medium text-[var(--color-text-primary)]">Distance Charge</p>
+            <p className="mb-3 text-xs text-[var(--color-text-secondary)]">
+              Charged on road distance beyond the free km, once per visit, on washes that charge for distance. Leave a box empty to use the
+              platform default
+              {pricingDefaults ? ` (${pricingDefaults.customer_free_km} km free, ₹${pricingDefaults.customer_per_km_rate} per km)` : ""}.
+            </p>
+            <div className="grid grid-cols-2 gap-3">
+              <Input
+                label="Free Distance (Km)"
+                type="number"
+                min={0}
+                step="0.5"
+                placeholder={pricingDefaults ? String(pricingDefaults.customer_free_km) : "Default"}
+                value={form.travel_free_km}
+                onChange={(e) => setForm({ ...form, travel_free_km: e.target.value })}
+              />
+              <Input
+                label="Charge Per Km (₹)"
+                type="number"
+                min={0}
+                step="0.5"
+                placeholder={pricingDefaults ? String(pricingDefaults.customer_per_km_rate) : "Default"}
+                value={form.travel_per_km_rate}
+                onChange={(e) => setForm({ ...form, travel_per_km_rate: e.target.value })}
+              />
+            </div>
+          </div>
           <div className="grid grid-cols-2 gap-3">
             <Input label="Contact Phone" value={form.contact_phone} onChange={(e) => setForm({ ...form, contact_phone: e.target.value })} />
             <Input label="Contact Email" value={form.contact_email} onChange={(e) => setForm({ ...form, contact_email: e.target.value })} />
@@ -641,11 +792,30 @@ export default function AdminServiceCentersPage() {
           <CenterOperationFields value={op} onChange={setOp} center={editing} />
 
           {error && <p role="alert" className="text-sm text-[var(--color-error)]">{error}</p>}
-          <Button type="submit" className="w-full" isLoading={createMutation.isPending || updateMutation.isPending}>
+          <Button type="submit" className="w-full" isLoading={createMutation.isPending || (updateMutation.isPending && !movePlan) || previewing}>
             {editing ? "Save Changes" : "Add Service Center"}
           </Button>
         </form>
       </Modal>
+      <CityRenameDialog
+        plan={renamePlan}
+        busy={false}
+        error=""
+        onCancel={() => setRenamePlan(null)}
+        onConfirm={() => {
+          setRenamePlan(null);
+          void continueSave();
+        }}
+      />
+      <MoveBookingsDialog
+        open={!!movePlan}
+        plans={movePlan ? [movePlan] : []}
+        notify={movePlan?.notify ?? { customers: 0, captains: 0 }}
+        busy={updateMutation.isPending}
+        error={moveError}
+        onCancel={() => setMovePlan(null)}
+        onConfirm={(tell) => updateMutation.mutate({ move_bookings: true, plan_token: movePlan?.token ?? null, notify_customers: tell })}
+      />
     </div>
   );
 }

@@ -63,7 +63,7 @@ async def test_plan_with_one_extra_charges_only_the_extra_and_uses_one_wash(db, 
     out = await _finish(db, s)
     summary = out["summary"]["message"]
     assert "Covered by plan" in summary and "Add-ons (paid): ₹200" in summary and "Your plan covers" in summary
-    assert "➕ Exterior Polish" in summary and summary.rstrip().endswith("💰 ₹200")
+    assert "➕ Exterior Polish" in summary and summary.split("\n\n⚠️")[0].rstrip().endswith("💰 ₹200")
     booking = out["booking"]
     assert booking["subscription_id"] == sub and booking["total_amount"] == 200 and booking["source"] == "whatsapp"
     assert str(s["polish"]["_id"]) in booking["service_ids"]

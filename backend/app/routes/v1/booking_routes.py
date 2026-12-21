@@ -23,7 +23,7 @@ from app.core.dependencies import (
     require_staff,
 )
 from app.services.auth_service import AuthService
-from app.schemas.booking_adjust_schema import BookingDiscountRequest
+from app.schemas.booking_adjust_schema import BookingDiscountRequest, CaptainDiscountRequest, RefundDueResolveRequest
 from app.schemas.booking_schema import (
     AddServicesRequest,
     BookingEditRequest,
@@ -185,6 +185,7 @@ async def list_for_center(
     q: Optional[str] = Query(None, max_length=100),
     sort: Optional[Literal["scheduled_asc", "scheduled_desc", "created_desc"]] = None,
     service_id: Optional[str] = Query(None, pattern=r"^[0-9a-fA-F]{24}$"),
+    needs_money_review: bool = False,
     pagination: PaginationParams = Depends(),
     current_user: CurrentUser = Depends(get_current_user),
     db: AsyncIOMotorDatabase = Depends(get_db),
@@ -208,6 +209,8 @@ async def list_for_center(
         filters["status"] = status.value
     if service_id:
         filters["service_ids"] = service_id  # the queue's "Wash Type" filter
+    if needs_money_review:  # the bookings the admin's money review marked (a cache; see money_review_service)
+        filters["money_review.status"] = {"$in": ["fix", "decide"]}
     _apply_period_filters(filters, period, start, end, date_field)
     try:
         queue = await center_queue_filters(db, scope=scope, date_from=date_from, date_to=date_to, search=q)
@@ -232,6 +235,7 @@ async def list_all(
     service_id: Optional[str] = Query(None, pattern=r"^[0-9a-fA-F]{24}$"),
     vehicle_type: Optional[str] = Query(None, pattern=r"^[0-9a-fA-F]{24}$"),
     source: Optional[str] = Query(None, pattern=r"^[a-z_]{2,20}$"),
+    needs_money_review: bool = False,
     period: Optional[str] = None,
     start: Optional[str] = None,
     end: Optional[str] = None,
@@ -266,6 +270,8 @@ async def list_all(
         filters["vehicle_type"] = vehicle_type
     if source:
         filters["source"] = source
+    if needs_money_review:  # Money Review (stage 3): the bookings the admin's review scan marked — a cache, scoped like every other filter here
+        filters["money_review.status"] = {"$in": ["fix", "decide"]}
     _apply_period_filters(filters, period, start, end, date_field)
     return await BookingController(db).list_all(filters, pagination)
 
@@ -643,9 +649,36 @@ async def give_booking_discount(
     `scope` ("visit" spreads it over every car of the visit),
     `idempotency_key`, `expected_version` (409 when the booking moved on) and
     `dry_run` (the exact numbers, nothing saved). The total drops, so the
-    amount due drops; money the customer already paid beyond the new total
-    goes back to their wallet, never more than they paid for this booking."""
+    amount due drops. A discount NEVER credits the customer's wallet (founder
+    2026-12-20): money already paid beyond the new total comes off the cash
+    the captain holds, else it is flagged `refund_due_amount` for an admin to
+    settle by hand. `payback: "wallet"` is refused (400)."""
     return await BookingController(db).give_discount(current_user, booking_id, payload)
+
+
+@router.post("/{booking_id}/refund-due/resolve", dependencies=[Depends(require_admin)])
+async def resolve_booking_refund_due(
+    payload: RefundDueResolveRequest,
+    booking_id: str = Path(pattern=r"^[0-9a-fA-F]{24}$"),
+    current_user: CurrentUser = Depends(get_current_user),
+    db: AsyncIOMotorDatabase = Depends(get_db),
+):
+    """Admin: the refund due on this booking (customer paid online above a discounted bill) was settled by hand.
+    Clears the flag with a history row + audit entry; no wallet movement."""
+    return await BookingController(db).resolve_refund_due(current_user, booking_id, payload)
+
+
+@router.post("/{booking_id}/captain-discount", dependencies=[Depends(require_captain)])
+async def give_captain_discount(
+    payload: CaptainDiscountRequest,
+    booking_id: str = Path(pattern=r"^[0-9a-fA-F]{24}$"),
+    current_user: CurrentUser = Depends(get_current_user),
+    db: AsyncIOMotorDatabase = Depends(get_db),
+):
+    """The assigned captain's on-the-spot discount at the final payment step (whole rupees off what the customer still
+    owes for the visit, at most `captain_onspot_discount_limit` per visit in total — Admin → Pricing; 0 = off). One
+    `idempotency_key` per tap. Same money path as a manager's discount; the manager is told."""
+    return await BookingController(db).captain_discount(current_user, booking_id, payload)
 
 
 @router.get("/{booking_id}/adjustments", dependencies=[Depends(require_manager_or_admin)])
@@ -657,6 +690,28 @@ async def booking_adjustments(
     """The booking's money-change history (discounts, admin edits) — newest
     first. Staff only; a manager sees his own center's bookings."""
     return await BookingController(db).adjustments(current_user, booking_id)
+
+
+@router.get("/{booking_id}/money-check")
+async def booking_money_check(
+    booking_id: str = Path(pattern=r"^[0-9a-fA-F]{24}$"),
+    current_user: CurrentUser = Depends(get_current_user),
+    db: AsyncIOMotorDatabase = Depends(get_db),
+):
+    """Money Check for one booking (the drawer's section): every check D1–D11 / X1–X9 with what the booking says against what
+    the other table says, what can be fixed, and the payroll Difference. Reads only. Admin any booking; a manager his own
+    center's; a supervisor needs the Bookings or Finance section and his center scope (anything else: 404 / 403)."""
+    from app.core.exceptions import ForbiddenException
+    from app.services.money_check_service import MoneyCheckService
+
+    perms = current_user.permissions or {}
+    if current_user.role == "supervisor":
+        if not (perms.get("finance", {}).get("view") or perms.get("bookings", {}).get("view")):
+            raise ForbiddenException("You don't have view access to Bookings.")
+    elif current_user.role not in ("admin", "manager"):
+        raise ForbiddenException("Staff only.")
+    actor = {"id": current_user.id, "role": current_user.role, "center": current_user.service_center_id, "center_scope": current_user.center_scope}
+    return success(await MoneyCheckService(db).check(booking_id, actor))
 
 
 @router.patch("/{booking_id}/details", dependencies=[Depends(require_manager_or_admin)])

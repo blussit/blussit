@@ -31,8 +31,13 @@ import { Button, DiscountBadge, Input, Modal, OfferTag, Select, Spinner, Switch,
 import { Img } from "../ui/Img";
 import { LocationPicker, INDORE_CENTER, type LocationValue } from "../shared/LocationPicker";
 import { getPriceCity } from "../../lib/city";
+import { nextSlotCenter, previewSlotCenter } from "../../lib/slotCenter";
+import { useCity } from "../customer/city/useCity";
+import { useCityFromLink } from "../customer/city/useCityFromLink";
 import { WizardShell, WizardStepHeader } from "../shared/WizardShell";
 import { ServicePrepNotice } from "../shared/ServicePrepNotice";
+import { needsWaterPower } from "../../lib/waterNotice";
+import { UtilitiesAck } from "./UtilitiesAck";
 import { QtyStepper } from "../shared/QtyStepper";
 import { CustomerNamePhoneFields } from "../shared/CustomerNamePhoneFields";
 import { TipMethodToggle } from "../shared/TipModal";
@@ -191,6 +196,7 @@ export function QuickBookFlow({ mode, layout }: { mode: Mode; layout?: "page" | 
   const location = useLocation();
   const [searchParams, setSearchParams] = useSearchParams();
   const { user } = useAuth();
+  useCityFromLink();
   const { push: pushToast } = useToast();
   const queryClient = useQueryClient();
   const isCustomer = mode === "customer";
@@ -266,6 +272,8 @@ export function QuickBookFlow({ mode, layout }: { mode: Mode; layout?: "page" | 
   const [checkedPincode, setCheckedPincode] = useState("");
   const [centerId, setCenterId] = useState("");
   const [centerCity, setCenterCity] = useState("");
+  // The city the customer is told (their pick, or the pin's own city when it is in another city) — never the center's own name.
+  const [displayCity, setDisplayCity] = useState("");
   const [centerState, setCenterState] = useState("");
   // An admin books (or logs a done job) into a center they pick; everyone else gets the one serving the address.
   const isAdmin = isManager && user?.role === "admin";
@@ -308,6 +316,9 @@ export function QuickBookFlow({ mode, layout }: { mode: Mode; layout?: "page" | 
   const [couponDraft, setCouponDraft] = useState("");
   const [moreOpen, setMoreOpen] = useState(false);
   const [notes, setNotes] = useState("");
+  // "I will provide Electricity & Water" — required to book (not for a waterless-only visit).
+  const [utilitiesAck, setUtilitiesAck] = useState(false);
+  const [ackError, setAckError] = useState(false);
   const [altName, setAltName] = useState("");
   const [altPhone, setAltPhone] = useState("");
   const [submitting, setSubmitting] = useState(false);
@@ -1045,6 +1056,8 @@ export function QuickBookFlow({ mode, layout }: { mode: Mode; layout?: "page" | 
   const afterDiscount = Math.max(0, displayTotal - discountNum);
   const finalTotal = afterDiscount + tipNum;
   const allServices = lines.flatMap((l) => l.services);
+  const needsAck = !isManager && allServices.length > 0 && needsWaterPower(allServices);
+  const ackMissing = needsAck && !utilitiesAck;
   const step1Ready = lines.length > 0 && lines.every((l) => !!l.base) && (!draft.typeId || draftReady) && (!isAdmin || !!staffCenter);
 
   // The picked center wins over whatever the address check found: its slots, its city's prices.
@@ -1140,11 +1153,12 @@ export function QuickBookFlow({ mode, layout }: { mode: Mode; layout?: "page" | 
     clearSlotForAddress();
     setTravel(null);
     try {
-      const result = await coverageApi.check({ latitude: a.latitude ?? undefined, longitude: a.longitude ?? undefined, pincode: a.pincode });
+      const result = await coverageApi.check({ latitude: a.latitude ?? undefined, longitude: a.longitude ?? undefined, pincode: a.pincode, ...(getPriceCity() ? { city: getPriceCity() } : {}), address_city: a.city || undefined });
       if (seq !== addressSeq.current) return;
       if (result.covered && result.center) {
         setCenterId(result.center.id);
         setCenterCity(result.center.city || a.city);
+        setDisplayCity(result.display_city || "");
         setCenterState(result.center.state || a.state);
         setTravel(result.travel ?? null);
         setCoverage("covered");
@@ -1169,11 +1183,12 @@ export function QuickBookFlow({ mode, layout }: { mode: Mode; layout?: "page" | 
     clearSlotForAddress();
     setTravel(null);
     try {
-      const result = await coverageApi.check({ latitude: v.latitude, longitude: v.longitude, pincode: v.pincode });
+      const result = await coverageApi.check({ latitude: v.latitude, longitude: v.longitude, pincode: v.pincode, ...(getPriceCity() ? { city: getPriceCity() } : {}), address_city: v.city || undefined });
       if (seq !== addressSeq.current) return;
       if (result.covered && result.center) {
         setCenterId(result.center.id);
         setCenterCity(result.center.city || v.city);
+        setDisplayCity(result.display_city || "");
         setCenterState(result.center.state || v.state);
         setTravel(result.travel ?? null);
         setCoverage("covered");
@@ -1202,11 +1217,12 @@ export function QuickBookFlow({ mode, layout }: { mode: Mode; layout?: "page" | 
     setTravel(null);
     if (!isManager) {
       try {
-        const result = (await coverageApi.check({ pincode: pin })) as Awaited<ReturnType<typeof coverageApi.check>> & { pin_required?: boolean };
+        const result = (await coverageApi.check({ pincode: pin, ...(getPriceCity() ? { city: getPriceCity() } : {}) })) as Awaited<ReturnType<typeof coverageApi.check>> & { pin_required?: boolean };
         if (latestPincode.current !== pin || seq !== addressSeq.current) return;
         if (result.covered && result.center) {
           setCenterId(result.center.id);
           setCenterCity(result.center.city || "");
+          setDisplayCity(result.display_city || "");
           setCenterState(result.center.state || "");
           setCoverage("covered");
         } else {
@@ -1485,13 +1501,16 @@ export function QuickBookFlow({ mode, layout }: { mode: Mode; layout?: "page" | 
         alternate_contact_phone: altPhone.trim() ? validateIndianMobile(altPhone) || undefined : undefined,
         hold_key: getSlotHolderKey(),
         expected_total: expectedTotal,
+        ...(needsAck && utilitiesAck ? { utilities_ack: true } : {}),
+        // The city they picked: names the city in confirmation messages (a pin in another city is corrected by the server).
+        ...(!isManager && getPriceCity() ? { city: getPriceCity() } : {}),
         ...(extraNum > 0 ? { extra_charge: extraNum, extra_charge_note: extraNote.trim() || undefined } : {}),
       };
       if (savedAddressId) payload.address_id = savedAddressId;
       else
         payload.address = {
           line1: pinned ? pinned.formatted || [pinned.area, pinned.city].filter(Boolean).join(", ") : line1.trim(),
-          city: pinned?.city || centerCity || undefined,
+          city: pinned?.city || displayCity || centerCity || undefined,
           state: pinned?.state || centerState || undefined,
           // Optional with a pin: the backend falls back to the covering
           // center's pincode when the pin's geocode had none.
@@ -1749,9 +1768,19 @@ export function QuickBookFlow({ mode, layout }: { mode: Mode; layout?: "page" | 
   const stepRef = useRef(step);
   stepRef.current = step;
 
-  // Slots before any address: the center that serves central Indore. A
-  // customer's saved address (or a pin) replaces it with their own center
-  // as soon as its coverage check answers.
+  // Slots before any address: the center that serves the city the visitor picked (each city belongs to one center
+  // — its hours, slot length and capacity); only a visitor with no city sees the central-Indore center. A customer's
+  // saved address (or a pin) replaces it with their own center as soon as its coverage check answers.
+  // Nobody picked yet and only one city is served: that one (the same rule that picks the prices).
+  const { city: chosenCity, served: servedCities } = useCity();
+  const pickedCity = chosenCity || (servedCities.length === 1 ? servedCities[0] : "");
+  const { data: cityCenter, isFetched: cityFetched } = useQuery({
+    queryKey: ["city-center", pickedCity],
+    queryFn: () => serviceCenterApi.centerOfCity(pickedCity),
+    enabled: !isManager && !!pickedCity,
+    staleTime: 5 * 60 * 1000,
+    retry: 1,
+  });
   const { data: previewCenter, isFetched: previewFetched } = useQuery({
     queryKey: ["preview-center"],
     queryFn: async () => {
@@ -1767,16 +1796,28 @@ export function QuickBookFlow({ mode, layout }: { mode: Mode; layout?: "page" | 
   const savedPending =
     isCustomer &&
     (myAddresses === undefined ? !addressesFailed : myAddresses.length > 0 && savedAddressId !== "" && (coverage === "idle" || coverage === "checking"));
+  // null = still deciding (skeleton, never another city's slots); "" = no center found.
+  const preview = previewSlotCenter({
+    city: pickedCity,
+    cityFetched,
+    cityCenterId: cityCenter?.center_id || "",
+    fallbackFetched: previewFetched,
+    fallbackCenterId: previewCenter || "",
+  });
+  const slotFromPreview = useRef(true);
   useEffect(() => {
     if (isManager) return;
-    if (coverage === "covered" && centerId) {
-      setSlotCenter(centerId);
-      return;
-    }
-    // Otherwise keep whatever the slot was picked on while an address is (re)checked.
-    if (!slotCenter && !savedPending && previewCenter) setSlotCenter(previewCenter);
-  }, [isManager, coverage, centerId, slotCenter, savedPending, previewCenter]);
-  const slotsNeedAddress = !isManager && !slotCenter && !savedPending && previewFetched && !previewCenter;
+    const next = nextSlotCenter({
+      coveredCenterId: coverage === "covered" && centerId ? centerId : "",
+      current: { center: slotCenter, fromPreview: slotFromPreview.current },
+      savedPending,
+      preview,
+    });
+    if (!next) return;
+    slotFromPreview.current = next.fromPreview;
+    setSlotCenter(next.center);
+  }, [isManager, coverage, centerId, slotCenter, savedPending, preview]);
+  const slotsNeedAddress = !isManager && !slotCenter && !savedPending && preview === "";
 
   const hold = useSlotHold({
     centerId: slotCenter,
@@ -1892,9 +1933,17 @@ export function QuickBookFlow({ mode, layout }: { mode: Mode; layout?: "page" | 
     if (location.hash === CONFIRM_HASH) navigate({ search: location.search, hash: "" }, { replace: true });
   };
   const confirmBooking = () => {
+    if (ackMissing) setAckError(true);
     if (!validateStep2()) {
       if (!slot) setConfirmSlots(true);
       scrollToFirstError();
+      return;
+    }
+    if (ackMissing) {
+      // Show the visible copy of the box (the phone and wide layouts each render one).
+      const box = Array.from(document.querySelectorAll<HTMLElement>("[data-utilities-ack]")).find((el) => el.offsetParent !== null);
+      box?.scrollIntoView({ block: "center", behavior: "smooth" });
+      box?.querySelector<HTMLInputElement>("input")?.focus({ preventScroll: true });
       return;
     }
     void submit();
@@ -2008,7 +2057,7 @@ export function QuickBookFlow({ mode, layout }: { mode: Mode; layout?: "page" | 
           {pricePending ? (
             <span className="inline-block h-8 w-20 animate-pulse rounded-[8px] bg-[#EEF1F5] align-bottom" aria-label="Checking the price" />
           ) : (
-            <span className={`font-display text-[30px] font-extrabold leading-none tracking-[-0.02em] ${liveQuote ? "text-[#0E1A33]" : "text-[#C3CBD8]"}`}>{liveQuote ? INR(shownTotal) : "—"}</span>
+            <span className={`font-display text-[20px] font-extrabold leading-none tracking-[-0.01em] ${liveQuote ? "text-[#0E1A33]" : "text-[#C3CBD8]"}`}>{liveQuote ? INR(shownTotal) : "—"}</span>
           )}
         </span>
       </div>
@@ -2072,10 +2121,29 @@ export function QuickBookFlow({ mode, layout }: { mode: Mode; layout?: "page" | 
         Continue <ArrowRight className="h-5 w-5" />
       </button>
     ) : (
-      <button type="button" className={CTA} disabled={submitting || !priceConfirmed} aria-busy={submitting} onClick={confirmBooking}>
-        {submitting ? <Spinner className="h-5 w-5" /> : null}
-        {bookLabel} {!submitting && priceConfirmed && <ArrowRight className="h-5 w-5" />}
-      </button>
+      <div className="space-y-3">
+        {needsAck && (
+          <UtilitiesAck
+            checked={utilitiesAck}
+            onChange={(v) => {
+              setUtilitiesAck(v);
+              if (v) setAckError(false);
+            }}
+            showError={ackError}
+          />
+        )}
+        <button
+          type="button"
+          className={`${CTA} ${ackMissing ? "opacity-60" : ""}`}
+          disabled={submitting || !priceConfirmed}
+          aria-disabled={ackMissing || undefined}
+          aria-busy={submitting}
+          onClick={confirmBooking}
+        >
+          {submitting ? <Spinner className="h-5 w-5" /> : null}
+          {bookLabel} {!submitting && priceConfirmed && <ArrowRight className="h-5 w-5" />}
+        </button>
+      </div>
     );
 
   const summaryRow = (icon: ReactNode, label: string, value: ReactNode, muted = false) => (
@@ -2090,7 +2158,7 @@ export function QuickBookFlow({ mode, layout }: { mode: Mode; layout?: "page" | 
 
   const summaryCard = (
     <aside className={`${CARD} p-5`}>
-      <h2 className="font-display text-[19px] font-bold text-[#0E1A33]">Booking Summary</h2>
+      <h2 className="font-display text-[17px] font-bold text-[#0E1A33]">Booking Summary</h2>
       <div className="mt-4 flex h-[128px] items-center justify-center overflow-hidden rounded-[14px] bg-gradient-to-b from-[#F5F8FF] to-[#E6EEFC]">
         <Img eager src={heroVehicle.image} alt={firstType?.name || "Your vehicle"} className={`max-h-[108px] max-w-[84%] object-contain drop-shadow-[0_10px_12px_rgba(14,26,51,0.18)] ${firstType ? "" : "opacity-40 grayscale"}`} />
       </div>
@@ -2255,6 +2323,7 @@ export function QuickBookFlow({ mode, layout }: { mode: Mode; layout?: "page" | 
           maxAdvanceDays={policy?.max_advance_days}
           heldSeconds={hold.secondsLeft}
           notice={slotNotice}
+          onStaleValue={() => setSlotNotice("The open times are different at your location — please pick a time again.")}
           holidayPopup={coverage === "covered" && slotCenter === centerId}
           bookPath={isCustomer ? "/app/book" : "/book"}
         />
@@ -2419,7 +2488,7 @@ export function QuickBookFlow({ mode, layout }: { mode: Mode; layout?: "page" | 
                           </span>
                           <span className="min-w-0">
                             <span className="block text-[13px] font-semibold leading-tight text-[#0E1A33] sm:text-sm">{titleCase(t.name)}</span>
-                            {meta.examples && <span className="block truncate text-[11px] text-[#5F6878]">{meta.examples}</span>}
+                            {meta.examples && <span className="block truncate text-[12px] text-[#5F6878]">{meta.examples}</span>}
                           </span>
                         </button>
                       );
@@ -2477,9 +2546,9 @@ export function QuickBookFlow({ mode, layout }: { mode: Mode; layout?: "page" | 
                                   <span className="mt-1.5 flex flex-wrap items-center gap-1.5">
                                     <DiscountBadge percent={pct} />
                                     <OfferTag label={offerTag} />
-                                    {shown < price && <span className="text-[11px] text-[#5F6878]">First Wash</span>}
+                                    {shown < price && <span className="text-[12px] text-[#5F6878]">First Wash</span>}
                                     {inPlan && (
-                                      <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#0E1A33]">
+                                      <span className="inline-flex items-center gap-1 text-[12px] font-semibold text-[#0E1A33]">
                                         <BadgeCheck className="h-3 w-3" /> In Their Plan
                                       </span>
                                     )}
@@ -3151,14 +3220,14 @@ export function QuickBookFlow({ mode, layout }: { mode: Mode; layout?: "page" | 
                 <span className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
                   <span className="text-[14px] font-semibold text-[#0E1A33]">{titleCase(g.label)}</span>
                   {(g.primary.duration_minutes || g.variants.some((v) => v.prepaid_only)) && (
-                    <span className="text-[11px] text-[#8A93A3]">
+                    <span className="text-[12px] text-[#8A93A3]">
                       {g.primary.duration_minutes ? `${g.primary.duration_minutes} mins` : ""}
                       {g.variants.some((v) => v.prepaid_only) ? `${g.primary.duration_minutes ? " · " : ""}Pay Online` : ""}
                     </span>
                   )}
-                  {offerTag && <span className="rounded-full bg-[#FFDA05] px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide text-[#0E1A33]">{offerTag}</span>}
+                  {offerTag && <span className="rounded-full bg-[#FFDA05] px-2 py-0.5 text-[12px] font-bold uppercase tracking-wide text-[#0E1A33]">{offerTag}</span>}
                   {inPlan && (
-                    <span className="inline-flex items-center gap-1 rounded-full bg-[#E8F0FE] px-2 py-0.5 text-[10px] font-bold text-[#0A66F0]">
+                    <span className="inline-flex items-center gap-1 rounded-full bg-[#E8F0FE] px-2 py-0.5 text-[12px] font-bold text-[#0A66F0]">
                       <BadgeCheck className="h-3 w-3" /> In Your Plan
                     </span>
                   )}
@@ -3166,9 +3235,9 @@ export function QuickBookFlow({ mode, layout }: { mode: Mode; layout?: "page" | 
                 <WhatsIncludedButton onOpen={() => setInfoService(g.primary)} />
               </span>
               <span className="shrink-0 text-right">
-                {struck != null && struck > shown && <span className="block text-[11px] text-[#9AA3B2] line-through">{INR(struck)}</span>}
+                {struck != null && struck > shown && <span className="block text-[12px] text-[#9AA3B2] line-through">{INR(struck)}</span>}
                 <span className="font-display text-[15px] font-bold text-[#0E1A33]">
-                  {from ? <span className="mr-0.5 text-[11px] font-medium text-[#5F6878]">from</span> : null}
+                  {from ? <span className="mr-0.5 text-[12px] font-medium text-[#5F6878]">from</span> : null}
                   {INR(shown)}
                 </span>
               </span>
@@ -3293,7 +3362,7 @@ export function QuickBookFlow({ mode, layout }: { mode: Mode; layout?: "page" | 
               </button>
               <div className="min-w-0">
                 <p className="text-[12px] font-semibold uppercase tracking-[0.14em] text-[#0A66F0]">Step 2 of 2</p>
-                <h1 className="font-display text-[24px] font-extrabold leading-tight tracking-[-0.02em] text-[#0E1A33] sm:text-[30px]">Confirm &amp; Book</h1>
+                <h1 className="font-display text-[20px] font-extrabold leading-tight tracking-[-0.01em] text-[#0E1A33] sm:text-[22px]">Confirm &amp; Book</h1>
               </div>
             </div>
           )}
@@ -3524,17 +3593,6 @@ export function QuickBookFlow({ mode, layout }: { mode: Mode; layout?: "page" | 
                         )}
                       </div>
 
-                      {allServices.some((s) => !s.is_addon) && (
-                        <p className="mt-4 flex items-start gap-2 rounded-[12px] bg-[#F6F8FC] p-3 text-[12px] leading-relaxed text-[#5F6878]">
-                          <Info className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[#0A66F0]" aria-hidden="true" />
-                          <span>
-                            Please keep water and a power point near the vehicle.{" "}
-                            <a href="/service-policy" target="_blank" rel="noreferrer" className="font-semibold text-[#0A66F0] hover:underline">
-                              Read More
-                            </a>
-                          </span>
-                        </p>
-                      )}
                     </div>
 
                     {/* Phone / narrow: the bill and Book */}

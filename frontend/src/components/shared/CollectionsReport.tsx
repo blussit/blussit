@@ -22,7 +22,7 @@ type PresetKey = "today" | "week" | "month" | "30d" | "custom";
 type WalletMoney = { wallet_amount?: number; billed_amount?: number };
 /** MONEY-2 (2026-10-07): tips by their own method, manager paybacks, and
  *  what the center really kept (cash + online − paid back). */
-type PaybackMoney = { tips_cash?: number; tips_online?: number; paid_back_by_managers?: number; net_collected?: number };
+type PaybackMoney = { tips_cash?: number; tips_online?: number; paid_back_by_managers?: number; refunded_amount?: number; net_collected?: number };
 type PaidBackLine = { amount: number; count: number; wallet_amount: number; goodwill_amount: number; cash_amount: number; online_amount: number };
 type Row = BaseReport["rows"][number] & PaybackMoney;
 type Report = Omit<BaseReport, "totals" | "rows"> & {
@@ -286,9 +286,10 @@ export function CollectionsReportCard({
             <span className="font-mono-num">{money(back.cash_amount)}</span> cash · <span className="font-mono-num">{money(back.online_amount)}</span> online.
           </p>
         )}
-        {t?.net_collected != null && !!t?.paid_back_by_managers && (
+        {t?.net_collected != null && (!!t?.paid_back_by_managers || !!t?.refunded_amount) && (
           <p className="mt-1 text-sm text-[var(--color-text-secondary)]" data-testid="collections-net">
-            Net collected: <span className="font-mono-num font-bold text-[var(--color-text-primary)]">{money(t.net_collected)}</span> — cash + online, less paid back.
+            Net collected: <span className="font-mono-num font-bold text-[var(--color-text-primary)]">{money(t.net_collected)}</span> — cash + online, less paid back
+            {t.refunded_amount ? <> and <span className="font-mono-num">{money(t.refunded_amount)}</span> refunded to customers</> : null}.
           </p>
         )}
 
@@ -382,13 +383,13 @@ export function CollectionsReportCard({
 function AttentionRow({ item, queryKey }: { item: NonNullable<BaseReport["attention"]>[number]; queryKey: string }) {
   const queryClient = useQueryClient();
   const [note, setNote] = useState("");
-  const [outcome, setOutcome] = useState<"refunded" | "activated" | "other">(item.refund_status === "due" || item.refund_status === "failed" ? "refunded" : "other");
+  const [outcome, setOutcome] = useState<"refunded" | "activated" | "other" | "wallet">(item.refund_status === "due" || item.refund_status === "failed" ? "refunded" : "other");
   const [refund, setRefund] = useState("");
   const [open, setOpen] = useState(false);
   const refundNum = refund.trim() === "" ? undefined : Number(refund);
   const refundValid = refundNum === undefined || (Number.isFinite(refundNum) && refundNum > 0 && refundNum <= item.amount);
   const resolve = useMutation({
-    mutationFn: () => paymentApi.resolveAttention(item.id!, note.trim(), outcome, outcome === "refunded" ? refundNum : undefined),
+    mutationFn: () => paymentApi.resolveAttention(item.id!, note.trim(), outcome, outcome === "refunded" || outcome === "wallet" ? refundNum : undefined),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: [queryKey] });
       setOpen(false);
@@ -403,7 +404,7 @@ function AttentionRow({ item, queryKey }: { item: NonNullable<BaseReport["attent
           : item.purpose === "subscription"
             ? ` · ${[toTitle(item.plan_name) || "Plan", carAndService(item.vehicle_type_name, item.service_name)].filter(Boolean).join(" · ")}`
             : ""}{" "}
-        — {item.refund_status === "due" ? "Refund due (paid, then cancelled) — refund it in Razorpay" : item.reason}
+        — {item.refund_status === "due" ? "Refund due — decide: add to wallet, refund manually or no refund needed" : item.reason}
         {item.flagged_at ? ` (${formatDateTime(item.flagged_at)})` : ""}
         {item.payment_id ? <span className="font-mono-num"> · {item.payment_id}</span> : null}
         {item.id && !open && (
@@ -423,9 +424,12 @@ function AttentionRow({ item, queryKey }: { item: NonNullable<BaseReport["attent
             <legend className="mb-2 text-sm font-semibold text-[#0E1A33]">What Was Done?</legend>
             <div className="grid gap-2" role="radiogroup">
               {[
-                { value: "refunded" as const, label: "Refunded In Razorpay", sub: "The booking then reads Refunded" },
+                { value: "refunded" as const, label: "Refund Manually", sub: "Paid back in Razorpay or by hand — the booking then reads Refunded" },
+                ...(item.refund_status === "due"
+                  ? [{ value: "wallet" as const, label: "Add To Customer Wallet", sub: "Your decision — credits their wallet once, with your name on it" }]
+                  : []),
                 { value: "activated" as const, label: "Applied / Activated", sub: "The booking or plan was fixed by hand" },
-                { value: "other" as const, label: "Something Else", sub: "Explain in the note" },
+                { value: "other" as const, label: "No Refund Needed / Other", sub: "Explain in the note" },
               ].map((o) => (
                 <button
                   key={o.value}
@@ -441,15 +445,15 @@ function AttentionRow({ item, queryKey }: { item: NonNullable<BaseReport["attent
               ))}
             </div>
           </fieldset>
-          {outcome === "refunded" && (
+          {(outcome === "refunded" || outcome === "wallet") && (
             <Input
-              label="Refund Amount (₹)"
+              label={outcome === "wallet" ? "Amount To Add (₹)" : "Refund Amount (₹)"}
               inputMode="decimal"
               value={refund}
               onChange={(e) => setRefund(e.target.value.replace(/[^\d.]/g, "").slice(0, 9))}
               placeholder={String(item.amount)}
               error={!refundValid ? `Between ₹1 and ₹${item.amount}.` : undefined}
-              hint={`Leave empty for the full ₹${item.amount}; type less for a partial refund.`}
+              hint={`Leave empty for the full ₹${item.amount}; type less for a part.`}
             />
           )}
           <Input label="Note" value={note} maxLength={300} onChange={(e) => setNote(e.target.value)} placeholder="e.g. Refunded in Razorpay, ref rfnd_…" />

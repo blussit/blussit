@@ -16,7 +16,7 @@ export const PERIODS = [
 export type RevenueScope = "combined" | "bookings" | "plans";
 
 export const REVENUE_SCOPES: { key: RevenueScope; label: string }[] = [
-  { key: "combined", label: "Bookings + Plans" },
+  { key: "combined", label: "Bookings + Plan Sales" },
   { key: "bookings", label: "Bookings Only" },
-  { key: "plans", label: "Plans Only" },
+  { key: "plans", label: "Plan Sales Only" },
 ];

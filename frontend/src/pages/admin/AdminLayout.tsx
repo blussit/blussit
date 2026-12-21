@@ -113,6 +113,7 @@ const groups: NavGroup[] = [
     icon: Megaphone,
     children: [
       { label: "Homepage", to: "/admin/homepage", icon: Megaphone },
+      { label: "City Pages", to: "/admin/city-pages", icon: MapPin },
       { label: "Website Reviews & FAQs", to: "/admin/website-content", icon: MessageSquareQuote },
     ],
   },

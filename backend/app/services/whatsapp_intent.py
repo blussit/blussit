@@ -38,10 +38,16 @@ TIMING = "timing"
 HELP = "help"
 HUMAN = "human"
 THANKS = "thanks"
+CITIES = "cities"          # which cities do you operate in / do you serve X
+CHANGE_CITY = "change_city"
+SERVICES = "services"      # what services do you provide / what's included
+POLICY = "policy"          # cancellation / refund / reschedule policy
+PAYMENT = "payment"        # how can I pay
+HOW = "how"                # how does it work
 
 # Info intents are answered anywhere (and the current step is re-offered);
 # the rest move the customer to another flow.
-INFO_INTENTS = {PRICE, OFFER, PLAN_BUY, PLAN_STATUS, ADDRESS, TIMING, HELP, THANKS}
+INFO_INTENTS = {PRICE, OFFER, PLAN_BUY, PLAN_STATUS, ADDRESS, TIMING, HELP, THANKS, CITIES, CHANGE_CITY, SERVICES, POLICY, PAYMENT, HOW}
 
 
 def plan_link() -> str:
@@ -120,6 +126,36 @@ _ADDRESS = _rx(
     "address", "location", "where are you", "kahan", "kaha", "office", "branch", "centre", "center", "area", "areas", "serve",
     "serviceable", "coverage", "pincode", "pin code", "city", "cities", "visit", "shop", "pata",
 )
+# --- the founder's "basic questions" (2026-12-20): cities, changing city, services, policy, payment, how it works ---
+_CHANGE_CITY = _rx(
+    "change (?:my |the |our )?(?:city|town)", "(?:city|town) change", "(?:switch|choose|select|pick|set) (?:my |the |a |another |other |different )?(?:city|town)",
+    "(?:different|another|other) (?:city|town)", "(?:city|shehar|sheher) (?:badal\\w*|badlo|badal do)", "(?:shehar|sheher) badal\\w*", "change location city",
+)
+_CITIES = _rx(
+    "cities", "which city", "what city", "kaun s[ei] city", "kis city", "kaun se shehar", "(?:do|does|are|is) you(?:r)? (?:\\w+ )?(?:serve|serving|operate|operating|cover|covering|available|present|working|there|come|coming)",
+    "(?:serve|serving|operate|operating|cover|covering) (?:in |at |to )?\\w+", "(?:available|present|operate|operating) (?:in|at) \\w+",
+    "services? (?:in|at) (?!(?:my|your|the|a|an|our|this|that|home|office|society|apartment|parking|house|flat)(?!\\w))\\w+",
+    "areas? (?:you |do you )?(?:serve|cover|operate)", "service areas?", "coverage", "do you come to", "in which (?:city|cities|area|areas)",
+    "kya aap .{0,30}(?:me|mein|mai) (?:hai|ho|available|service)",
+)
+_SERVICES = _rx(
+    "services", "what services", "which services", "service list", "list of services", "services? (?:you )?(?:offer|provide|available|offered)",
+    "what (?:do|can) you (?:offer|provide)", "what do you (?:have|sell)", "what s included", "whats included", "what is included",
+    "what all", "types? of (?:wash|washes|services?)", "(?:wash|washes) types?", "kya kya (?:service|wash)", "kaun kaun si (?:service|wash)", "included in",
+)
+_POLICY = _rx(
+    "(?:cancel|cancellation|refund|reschedul\\w*|rescheduling) (?:policy|polices|policies|charges?|fees?|rules?|terms|conditions?)",
+    "(?:policy|policies|terms|rules) (?:for |of |on )?(?:cancel\\w*|refund\\w*)", "cancellation policy", "refund policy", "free cancellation", "cancellation charges?", "late cancel\\w*",
+)
+_PAYMENT = _rx(
+    "payment (?:methods?|options?|modes?|ways?|type)", "(?:how|kaise) (?:do|can|to|will|kare|karu|karein|karna)? ?(?:i |we )?pay\\w*", "pay (?:cash|online|by|in|via|through)",
+    "(?:accept|take|taking|support) (?:cash|upi|cards?|online|payments?)", "cash (?:on|payment|or online|after)", "upi", "payment kaise", "online payment",
+    "(?:cod|cash on service)", "pay later", "advance payment", "pay after",
+)
+_HOW = _rx(
+    "how (?:it|does it|this) works?", "how (?:it|does it|does this|this) (?:work|works)", "how does (?:blussit|the service|this service|it) work", "process", "how (?:to|do i|can i) book",
+    "kaise kaam", "kaise hota", "kaise work", "what happens", "step by step", "how will it happen",
+)
 _BOOK = re.compile(
     r"(?<!\w)book(?!ing)(?!\w)|(?<!\w)book (?:a |the |my |one )?(?:wash|service|slot|car|bike)|"
     r"(?:karwana|karvana|karwani|karvani|karwa do|karwao)|(?<!\w)chahiye(?!\w)|(?<!\w)chahie(?!\w)|"
@@ -144,8 +180,14 @@ def detect_intent(text: str) -> str | None:
         return None
     if _THANKS.match(t):
         return THANKS
+    # A policy question names its topic ("cancellation policy", "refund policy"): a question, not "cancel my booking"
+    # and not a complaint.
+    if _POLICY.search(t):
+        return POLICY
     if _HUMAN.search(t):
         return HUMAN
+    if _CHANGE_CITY.search(t):
+        return CHANGE_CITY
     if _PLAN_WORD.search(t):
         # Buying, renewing, a price or a bare "plan" is a purchase (the
         # website's job); "washes left" / "my plan" reads the customer's own.
@@ -160,6 +202,14 @@ def detect_intent(text: str) -> str | None:
         return STATUS
     if _PRICE_STRONG.search(t):
         return PRICE
+    if _PAYMENT.search(t):
+        return PAYMENT
+    if _CITIES.search(t):
+        return CITIES
+    if _SERVICES.search(t):
+        return SERVICES
+    if _HOW.search(t):
+        return HOW
     if _TIMING.search(t):
         return TIMING
     if _OFFER.search(t):

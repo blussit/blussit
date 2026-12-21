@@ -70,6 +70,7 @@ from app.models.enums import NotificationType, PaymentMethod, PaymentStatus
 from app.repositories.booking_repository import BookingRepository
 from app.repositories.subscription_repository import SubscriptionPlanRepository
 from app.services import booking_money as bm
+from app.services import report_buckets
 from app.schemas.payment_schema import CreateOrderRequest, VerifyPaymentRequest
 from app.utils.serializers import serialize_doc
 from app.utils.timezone import from_stored, now_ist
@@ -362,6 +363,9 @@ def _expected_subscription_signature(subscription_id: str, payment_id: str) -> s
     return hmac.new(
         settings.RAZORPAY_KEY_SECRET.encode(), f"{payment_id}|{subscription_id}".encode(), hashlib.sha256
     ).hexdigest()
+
+
+_REFUND_LEASE_SECONDS = 120  # how long one worker holds an unfinished refund before a retry may take it over
 
 
 class PaymentService:
@@ -895,9 +899,7 @@ class PaymentService:
                 result[key] = fresh[key]
         if fresh.get("razorpay_payment_id") and fresh["razorpay_payment_id"] != payment_id and fresh.get("status") in ("paid", "paid_attention"):
             outcome = await self._record_duplicate_payment(fresh, payment_id, via)
-            if outcome == "wallet":
-                # A booking paid twice: the second payment is the customer's
-                # wallet credit (spec 1.5) — nothing for anyone to fix.
+            if outcome == "wallet":  # legacy outcome only (rows credited before 2026-12-21); a second payment now always parks
                 return {**result, "status": "paid", "settled": True, "duplicate": True, "credited_to_wallet": True}
             return {**result, "status": "needs_attention", "settled": False, "duplicate": True}
         if fresh.get("status") != "paid":
@@ -926,6 +928,10 @@ class PaymentService:
 
         subs = UserSubscriptionService(self.db)
         try:
+            # Born complete (A8/PL4): what the pass reports as paid goes in
+            # with the insert, and the order's link to the pass commits in
+            # the same transaction — a crash can no longer leave a pass with
+            # no money fields, or an order that doesn't know its pass.
             sub = await subs.subscribe(
                 order["customer_id"],
                 SubscribeRequest(
@@ -933,12 +939,11 @@ class PaymentService:
                     service_id=order.get("service_id"), vehicle_type=order.get("vehicle_type"),
                 ),
                 expected_vehicle_type=self._priced_type(order), amount_paid=self._charged(order),
+                extra_fields=self._plan_money_fields(order), in_txn=self._link_order_to_pass(order),
             )
         except Exception as exc:  # noqa: BLE001 — deactivated/deleted/duplicate/retyped since the order was minted
             await self._flag_order_attention({"_id": order["_id"]}, self._activation_problem(exc, "paid but subscription could not be activated"))
             return None
-        await subs.repo.update_by_id(sub["id"], self._plan_money_fields(order))
-        await self.orders.update_one({"_id": order["_id"]}, {"$set": {"subscription_id": sub["id"]}})
         await self._announce_subscription(order["customer_id"], sub, renewed=False)
         return serialize_doc(sub) if "_id" in sub else sub
 
@@ -977,6 +982,13 @@ class PaymentService:
             fields["assigned_by"] = order["issued_by"]
         return {**fields, **extra}
 
+    def _link_order_to_pass(self, order: dict):
+        """The in-transaction hook for a pass bought through `order`: stamp
+        the order with the pass it bought, in the very write that creates it."""
+        async def _hook(session, created: dict) -> None:
+            await self.orders.update_one({"_id": order["_id"]}, {"$set": {"subscription_id": str(created["_id"])}}, session=session)
+        return _hook
+
     async def _subscription_view(self, subscription_id: str) -> dict | None:
         from app.services.subscription_service import UserSubscriptionService
 
@@ -1003,7 +1015,8 @@ class PaymentService:
         for an order that's already paid, or (kind amount_mismatch) one for
         a different amount. Its own ledger row (keyed on the payment id, so
         every path that notices it records it once) in the attention queue,
-        for a refund."""
+        as a REFUND DUE: an admin resolves it — Add To Customer Wallet,
+        Refund Manually, or No Refund Needed. Never auto-credited."""
         doc = {
             "_id": f"{'dup' if kind == 'duplicate_payment' else 'mismatch'}_{payment_id}",
             "kind": kind,
@@ -1023,27 +1036,13 @@ class PaymentService:
         for key in ("booking_id", "booking_ids", "booking_group_id", "booking_number", "receipt", "plan_id"):
             if order.get(key):
                 doc[key] = order[key]
-        to_wallet = kind == "duplicate_payment" and order.get("purpose") in ("booking", "booking_group") and bool(order.get("customer_id"))
-        if to_wallet:
-            # Booking money paid twice goes to the customer's wallet (spec
-            # 1.5) instead of a refund queue: the row stays as the record.
-            doc.update({"status": "paid", "refund_status": None, "credited_to_wallet": True, "resolved_at": now_ist(),
-                        "resolved_by": "system", "resolution": "wallet", "resolution_note": "Credited to the customer's wallet"})
+        # Founder 2026-12-21: a second payment is NEVER put on the customer's wallet automatically. It parks in the admin
+        # attention queue as a refund due, with the reason; the admin decides — Add To Customer Wallet, Refund Manually
+        # (at Razorpay) or No Refund Needed (`resolve_attention`). Exactly once: the row id is keyed on the payment.
         try:
             await self.orders.insert_one(doc)
         except DuplicateKeyError:
-            return "wallet" if to_wallet else "parked"
-        if to_wallet:
-            from app.services.customer_wallet_service import CustomerWalletService
-
-            wallet = CustomerWalletService(self.db)
-            entry = await wallet.post(
-                order["customer_id"], round(doc["amount_paise"] / 100, 2), "overpayment", key=f"dup:{payment_id}",
-                booking_id=order.get("booking_id"), booking_number=order.get("booking_number") or order.get("receipt"),
-                note=f"Second payment for {self._order_reference(order)}", meta={"method": "online", "payment_id": payment_id},
-            )
-            await wallet.announce(order["customer_id"], entry)
-            return "wallet"
+            return "parked"
         await self._alert_attention(doc)
         return "parked"
 
@@ -1054,6 +1053,8 @@ class PaymentService:
         or concurrent cancel records it once) — it used to vanish from every
         report instead, since collections skip cancelled bookings. Returns
         how many rows were added."""
+        from app.services.customer_wallet_service import in_transaction
+
         added = 0
         for car in cars:
             if car.get("payment_status") != PaymentStatus.PAID.value or car.get("payment_method") != PaymentMethod.ONLINE.value:
@@ -1082,60 +1083,81 @@ class PaymentService:
                 "created_at": now_ist(),
                 "flagged_at": now_ist(),
             }
+            # ONE transaction: the queue row, the booking's "refund due" status and the commission / franchise
+            # re-sync stand or fall together (a crash used to leave the row with the booking still "paid" — and a
+            # retry then hit the duplicate row and never marked it).
+            async def _flag(s, doc=doc, car_id=car_id):
+                await self.orders.insert_one(doc, session=s)
+                await self._mark_refund_due(car_id, session=s)
+
             try:
-                await self.orders.insert_one(doc)
+                await in_transaction(self.db, _flag)
             except DuplicateKeyError:
                 continue
             added += 1
-            await self._mark_refund_due(car_id)
             await self._alert_attention(doc)
         return added
 
-    async def _resync_pay(self, booking_ids) -> None:
+    async def _resync_pay(self, booking_ids, session=None) -> None:
         """A refund (or its undoing) changes what a completed job is worth:
-        re-run the captain commission and the franchise share for it. Best
-        effort — a failure is logged and the next booking change corrects it."""
-        try:
-            from app.services.payroll_hooks import after_bookings_money_change
+        re-run the captain commission and the franchise share for it — in the SAME transaction as the status flip
+        that caused it (pass `session`), and never swallowed: a re-sync that fails undoes the flip with it."""
+        from app.services.payroll_hooks import after_bookings_money_change
 
-            await after_bookings_money_change(self.db, [str(i) for i in booking_ids if i])
-        except Exception:  # noqa: BLE001
-            logger.exception("Pay re-sync after a refund change failed for %s", booking_ids)
+        await after_bookings_money_change(self.db, [str(i) for i in booking_ids if i], session=session)
 
-    async def _mark_refund_due(self, booking_id: str) -> None:
+    async def _mark_refund_due(self, booking_id: str, session=None) -> None:
         """The booking itself says the money is owed back — a cancelled (or
         recycle-binned) booking left "paid" read as money kept. Raw
         collection write: a deleted booking is a refund case too."""
+        from app.services.customer_wallet_service import in_transaction
+
         if ObjectId.is_valid(booking_id):
-            await self.booking_repo.collection.update_one(
-                {"_id": ObjectId(booking_id), "payment_status": PaymentStatus.PAID.value},
-                {"$set": {"payment_status": REFUND_DUE, "refund_due_at": now_ist(), "updated_at": now_ist()}},
-            )
-            await self._resync_pay([booking_id])
+            async def _do(s):
+                await self.booking_repo.collection.update_one(
+                    {"_id": ObjectId(booking_id), "payment_status": PaymentStatus.PAID.value},
+                    {"$set": {"payment_status": REFUND_DUE, "refund_due_at": now_ist(), "updated_at": now_ist()}},
+                    session=s,
+                )
+                await self._resync_pay([booking_id], session=s)
+
+            await in_transaction(self.db, _do, session)
 
     async def clear_refund_due(self, booking_ids: list[str], note: str) -> int:
         """For a booking that comes back to life (restored from the recycle
         bin) before its money was returned: it is paid again, and its open
         refund-due rows leave the queue. A refund already made is never
         undone here. Returns how many bookings went back to paid."""
+        from app.services.customer_wallet_service import in_transaction
+
         restored = 0
         for booking_id in booking_ids:
-            rows = await self.orders.find(
-                {"kind": "refund_due", "booking_id": booking_id, "refund_status": {"$ne": "refunded"}, "resolved_at": None}
-            ).to_list(length=10)
-            for row in rows:
-                await self.orders.update_one(
-                    {"_id": row["_id"], "resolved_at": None},
-                    {"$set": {"refund_status": "cancelled", "resolved_at": now_ist(), "resolved_by": "system", "resolution_note": note}},
-                )
-            if ObjectId.is_valid(booking_id):
+            # ONE transaction per booking: its queue rows leave, it is "paid" again, and the commission / franchise
+            # share follow — all or nothing.
+            async def _do(s, booking_id=booking_id):
+                rows = await self.orders.find(
+                    {"kind": "refund_due", "booking_id": booking_id, "refund_status": {"$ne": "refunded"}, "resolved_at": None},
+                    session=s,
+                ).to_list(length=10)
+                for row in rows:
+                    await self.orders.update_one(
+                        {"_id": row["_id"], "resolved_at": None},
+                        {"$set": {"refund_status": "cancelled", "resolved_at": now_ist(), "resolved_by": "system", "resolution_note": note}},
+                        session=s,
+                    )
+                if not ObjectId.is_valid(booking_id):
+                    return 0
                 result = await self.booking_repo.collection.update_one(
                     {"_id": ObjectId(booking_id), "payment_status": REFUND_DUE},
-                    {"$set": {"payment_status": PaymentStatus.PAID.value, "updated_at": now_ist()}, "$unset": {"refund_due_at": ""}},
+                    {"$set": {"payment_status": PaymentStatus.PAID.value, "refund_due_amount": 0.0, "updated_at": now_ist()},
+                     "$unset": {"refund_due_at": "", "refund_due_reason": ""}},
+                    session=s,
                 )
-                restored += result.modified_count
                 if result.modified_count:
-                    await self._resync_pay([booking_id])
+                    await self._resync_pay([booking_id], session=s)
+                return result.modified_count
+
+            restored += await in_transaction(self.db, _do)
         return restored
 
     # -- Auto-pay: Razorpay Subscriptions --------------------------------
@@ -1409,6 +1431,65 @@ class PaymentService:
             if remote is not None:
                 yield doc, remote
 
+    async def _apply_autopay_cycle(self, mandate: dict, applied: int, cycle_end_dt, subscriptions) -> tuple[str, dict | None]:
+        """Apply ONE charged auto-pay cycle atomically. Returns ("renewed",
+        pass) | ("no_pass", None) — cycle counted, nothing to renew — |
+        ("lost", None) — a concurrent sweeper already took it. The revenue
+        row's id is the cycle (`cycle_<mandate>_<n>`), so it can exist only
+        once however many times the sweep replays."""
+        from app.services.customer_wallet_service import in_transaction
+
+        mandate_id = mandate["razorpay_subscription_id"]
+
+        async def _do(session):
+            claimed = await self.orders.find_one_and_update(
+                {"_id": mandate["_id"], "cycles_applied": applied},
+                {"$set": {"cycles_applied": applied + 1, "last_cycle_at": now_ist()}},
+                session=session,
+            )
+            if not claimed:
+                return "lost", None
+            refreshed = await subscriptions.apply_renewal_cycle(mandate.get("subscription_id"), cycle_end_dt, session=session)
+            if not refreshed:
+                return "no_pass", None
+            # A ledger row per renewal, so the admin collections roll-up
+            # counts recurring revenue the same way it counts a first
+            # purchase. `mandate_id` (not razorpay_subscription_id) keeps
+            # these rows out of the mandate's unique index.
+            await self.orders.insert_one(
+                {
+                    "_id": f"cycle_{mandate_id}_{applied + 1}",
+                    "kind": "autopay_cycle",
+                    "mandate_id": mandate_id,
+                    "customer_id": mandate["customer_id"],
+                    "purpose": "subscription",
+                    "plan_id": mandate.get("plan_id"),
+                    "vehicle_type": mandate.get("vehicle_type"),
+                    "subscription_id": mandate.get("subscription_id"),
+                    "amount_paise": mandate.get("amount_paise", 0),
+                    "currency": "INR",
+                    "status": "paid",
+                    "cycle": applied + 1,
+                    "created_at": now_ist(),
+                    "paid_at": now_ist(),
+                },
+                session=session,
+            )
+            return "renewed", refreshed
+
+        try:
+            outcome, refreshed = await in_transaction(self.db, _do)
+        except DuplicateKeyError:
+            # The cycle's revenue row already exists (an earlier run got that
+            # far): only the counter is behind — move it on, once.
+            moved = await self.orders.find_one_and_update(
+                {"_id": mandate["_id"], "cycles_applied": applied}, {"$set": {"cycles_applied": applied + 1, "last_cycle_at": now_ist()}}
+            )
+            return ("renewed" if moved else "lost"), None
+        if outcome == "renewed" and refreshed:
+            await ws_manager.notify_changed("plan", users=[mandate["customer_id"]], center_id=refreshed.get("service_center_id"))
+        return outcome, refreshed
+
     async def sync_autopay_renewals(self) -> int:
         """Reminder-loop sweep: ask Razorpay how many cycles each live
         mandate has actually charged, and turn every charge we haven't
@@ -1458,20 +1539,16 @@ class PaymentService:
             cycle_end_dt = datetime.fromtimestamp(cycle_end, tz=timezone.utc) if cycle_end else None
 
             while paid_count > applied:
-                # Claim the cycle FIRST (atomic, guarded on the count we
-                # read) — if a second process is sweeping too, only one of us
-                # gets to apply it, and a crash mid-apply can't double-credit.
-                claimed = await self.orders.find_one_and_update(
-                    {"_id": mandate["_id"], "cycles_applied": applied},
-                    {"$set": {"cycles_applied": applied + 1, "last_cycle_at": now_ist()}},
-                )
-                if not claimed:
-                    break
+                # One transaction per cycle (A4/PL5): the cycle counter, the
+                # renewed pass and the revenue row commit together or not at
+                # all. A crash anywhere inside leaves the counter where it
+                # was, so the NEXT sweep applies the cycle — a charged
+                # renewal can no longer be lost between the three writes.
+                outcome, refreshed = await self._apply_autopay_cycle(mandate, applied, cycle_end_dt, subscriptions)
+                if outcome == "lost":
+                    break  # another sweeper claimed this cycle
                 applied += 1
-                refreshed = await subscriptions.apply_renewal_cycle(mandate.get("subscription_id"), cycle_end_dt)
-                if refreshed:
-                    await self._announce_subscription(mandate["customer_id"], refreshed, renewed=True)
-                if not refreshed:
+                if outcome == "no_pass":
                     # The plan is gone or the customer cancelled it and the
                     # gateway cancel didn't land — money in, nothing to give.
                     await self.cancel_autopay(mandate_id, at_cycle_end=False)
@@ -1479,27 +1556,8 @@ class PaymentService:
                         {"_id": mandate["_id"]}, "auto-pay renewal charged for a cancelled or missing subscription"
                     )
                     break
-                # A ledger row per renewal, so the admin collections roll-up
-                # counts recurring revenue the same way it counts a first
-                # purchase. `mandate_id` (not razorpay_subscription_id) keeps
-                # these rows out of the mandate's unique index.
-                await self.orders.insert_one(
-                    {
-                        "kind": "autopay_cycle",
-                        "mandate_id": mandate_id,
-                        "customer_id": mandate["customer_id"],
-                        "purpose": "subscription",
-                        "plan_id": mandate.get("plan_id"),
-                        "vehicle_type": mandate.get("vehicle_type"),
-                        "subscription_id": mandate.get("subscription_id"),
-                        "amount_paise": mandate.get("amount_paise", 0),
-                        "currency": "INR",
-                        "status": "paid",
-                        "cycle": applied,
-                        "created_at": now_ist(),
-                        "paid_at": now_ist(),
-                    }
-                )
+                if refreshed:
+                    await self._announce_subscription(mandate["customer_id"], refreshed, renewed=True)
                 renewed += 1
 
             remote_status = remote.get("status")
@@ -1605,9 +1663,8 @@ class PaymentService:
         MoneyService.apply_payment: one transaction, idempotent on the
         order, split over what each car it was for still owes. A car
         cancelled, deleted, re-priced down or paid another way meanwhile
-        takes only what it still owes; the rest is credited to the
-        customer's wallet (spec 1.5 — never parked for a refund, never
-        lost). A car this payment leaves fully paid is confirmed if it was
+        takes only what it still owes; the rest is a refund due on the
+        booking (an admin decides — never auto-credited to the wallet). A car this payment leaves fully paid is confirmed if it was
         waiting on it, and its other open links are voided."""
         from app.services.money_service import MoneyService
 
@@ -1622,17 +1679,10 @@ class PaymentService:
         existing = [i for i in car_ids if ObjectId.is_valid(i)]
         found = await self.booking_repo.collection.count_documents({"_id": {"$in": [ObjectId(i) for i in existing]}}) if existing else 0
         if not found:
-            # Nothing left to pay for at all — the money is the customer's.
-            if not order.get("customer_id"):
-                await self._flag_order_attention({"_id": order["_id"]}, "paid but the booking no longer exists")
-                return False
-            entry = await money.wallet.post(
-                order["customer_id"], amount, "overpayment", key=f"over:{key}",
-                note=f"Payment for {order.get('booking_number') or order.get('receipt') or 'a booking'} that no longer exists",
-                meta={"method": "online", "payment_key": key},
-            )
-            await money.wallet.announce(order["customer_id"], entry)
-            return True
+            # Nothing left to pay for at all — the money is the customer's, but it is never put on the wallet automatically:
+            # it waits in the admin attention queue as a refund due (an admin decides).
+            await self._flag_order_attention({"_id": order["_id"]}, "paid but the booking no longer exists — refund due")
+            return False
         set_fields: dict = {"razorpay_payment_id": payment_id}
         if gateway_order_id:
             set_fields["razorpay_order_id"] = gateway_order_id
@@ -1643,7 +1693,7 @@ class PaymentService:
             actor_id=order.get("customer_id"), actor_role="customer",
         )
         await self.orders.update_one({"_id": order["_id"]}, {"$set": {
-            "applied_amount": result.get("applied"), "wallet_credit": result.get("excess"),
+            "applied_amount": result.get("applied"), "refund_due_amount": result.get("excess"), "wallet_credit": 0.0,
         }})
         if result.get("newly_paid"):
             # A booking the customer chose to pay online for was parked as
@@ -2555,9 +2605,10 @@ class PaymentService:
             "payment_method": "cash",
             "amount": due,
             "vehicles": len(unpaid),
-            # Paid online at the same moment: this much is now the
-            # customer's wallet credit (the captain still hands it in).
-            "wallet_credit": result.get("excess") or 0.0,
+            # Paid online at the same moment: this much is a REFUND DUE to the customer (an admin decides; the captain still
+            # hands the cash in). Never auto-credited to the wallet.
+            "wallet_credit": 0.0,
+            "refund_due": result.get("excess") or 0.0,
         }
 
     async def captain_payment_link(self, booking_id: str, captain_id: str) -> dict:
@@ -2635,11 +2686,15 @@ class PaymentService:
                 booking = await self.booking_repo.find_by_id(booking_id)
                 cars = await self._visit_cars(booking)
         outstanding = self._unpaid(cars)
+        from app.services.booking_adjust_service import BookingAdjustService
+
         return {
             "payment_status": "pending" if outstanding else "paid",
             "payment_method": booking.get("payment_method"),
             "amount": round(sum(bm.amount_due(c) for c in outstanding), 2),
             "vehicles": len(cars),
+            # The Add Discount block on his final payment screen: whether to show it and how much he may still give.
+            "discount": await BookingAdjustService(self.db).captain_discount_state(cars),
         }
 
     # -- Collections reporting (manager surveillance / admin roll-up) ----
@@ -2662,80 +2717,24 @@ class PaymentService:
             raise BadRequestException("The 'from' day can't be after the 'to' day.")
         return {"$gte": start, "$lt": end}
 
-    # Money RECEIVED per booking (spec 1.5): `paid_cash` / `paid_online`
-    # (written by MoneyService.apply_payment, overpayments included — that
-    # money was taken by that method; the wallet line shows what is held for
-    # customers). Bookings from before partial payments fall back to "the
-    # whole total under its method, when paid". `total_amount` stays the
-    # billed value.
-    _RECEIVED = {"$in": ["$payment_status", ["paid", "refund_due", "refunded"]]}
-    _LEGACY_CASH = {"$cond": [{"$and": [{"$eq": ["$payment_status", "paid"]}, {"$eq": ["$payment_method", "cash"]}]}, "$total_amount", 0]}
-    _LEGACY_ONLINE = {"$cond": [{"$and": [{"$eq": ["$payment_status", "paid"]}, {"$in": ["$payment_method", ["online", "online_placeholder"]]}]}, "$total_amount", 0]}
-    _CASH = {"$ifNull": ["$paid_cash", _LEGACY_CASH]}
-    _ONLINE = {"$ifNull": ["$paid_online", _LEGACY_ONLINE]}
-    # amount_due as booking_money.amount_due computes it.
-    _DUE = {"$max": [0, {"$subtract": [
-        {"$subtract": [{"$ifNull": ["$total_amount", 0]}, {"$ifNull": ["$wallet_applied", 0]}]},
-        {"$cond": [
-            _RECEIVED,
-            {"$max": [{"$ifNull": ["$amount_paid", 0]}, {"$subtract": [{"$ifNull": ["$total_amount", 0]}, {"$ifNull": ["$wallet_applied", 0]}]}]},
-            {"$ifNull": ["$amount_paid", 0]},
-        ]},
-    ]}]}
-    _COLLECTION_GROUP = {
-        "cash_amount": {"$sum": _CASH},
-        "cash_count": {"$sum": {"$cond": [{"$gt": [_CASH, 0]}, 1, 0]}},
-        "online_amount": {"$sum": _ONLINE},
-        "online_count": {"$sum": {"$cond": [{"$gt": [_ONLINE, 0]}, 1, 0]}},
-        # Part of online_amount that did NOT go through Razorpay: UPI the
-        # manager recorded on a job he did himself — so the admin can
-        # reconcile online_amount against Razorpay's settlements.
-        "manual_online_amount": {"$sum": {"$cond": [{"$eq": ["$completed_by_role", "manager"]}, _ONLINE, 0]}},
-        # Wallet credit the customer spent on these bookings (not cash, not
-        # Razorpay — money received earlier and held for them).
-        "wallet_amount": {"$sum": {"$ifNull": ["$wallet_applied", 0]}},
-        # Completed with money still due — the surveillance number: a
-        # captain sitting on these has taken cash without tapping, or
-        # simply forgot to settle. Part-paid jobs count what is still owed.
-        "uncollected_amount": {"$sum": {"$cond": [{"$eq": ["$status", "completed"]}, _DUE, 0]}},
-        "uncollected_count": {"$sum": {"$cond": [{"$and": [{"$eq": ["$status", "completed"]}, {"$gt": [_DUE, 0.004]}]}, 1, 0]}},
-        # Billed value of the delivered jobs (what they cost, paid or not).
-        "billed_amount": {"$sum": {"$cond": [{"$eq": ["$status", "completed"]}, {"$ifNull": ["$total_amount", 0]}, 0]}},
-        # Washes actually delivered — separate from the money fields above
-        # since a plan-covered wash is usually ₹0 (paid up front when the
-        # plan itself was bought), so without this a captain who only did
-        # plan washes in the window had nothing in any money field and was
-        # silently dropped from the report entirely (see the skip-guard
-        # below, which now checks these too).
-        "washes_count": {"$sum": {"$cond": [{"$eq": ["$status", "completed"]}, 1, 0]}},
-        # $ifNull: a legacy row with NO subscription_id field compares as
-        # "missing", which $ne null counted as a plan wash (ADM-14).
-        "plan_washes_count": {"$sum": {"$cond": [{"$and": [{"$eq": ["$status", "completed"]}, {"$ne": [{"$ifNull": ["$subscription_id", None]}, None]}]}, 1, 0]}},
-        # Founder: manager discounts and tips count into the total (already
-        # inside the amounts above) and must be visible to admin on their own.
-        "manager_discount_amount": {"$sum": {"$cond": [{"$eq": ["$status", "completed"]}, {"$ifNull": ["$manager_discount", 0]}, 0]}},
-        "tip_amount": {"$sum": {"$cond": [{"$eq": ["$status", "completed"]}, {"$ifNull": ["$tip_amount", 0]}, 0]}},
-        # MONEY-2: a tip has its own method (tip_method), independent of how
-        # the job was paid — and it already sits in that bucket of
-        # cash_amount / online_amount. A tip saved before the field existed
-        # is cash.
-        "tips_cash": {"$sum": {"$cond": [
-            {"$and": [{"$eq": ["$status", "completed"]}, {"$ne": [{"$ifNull": ["$tip_method", "cash"]}, "online"]}]},
-            {"$ifNull": ["$tip_amount", 0]}, 0,
-        ]}},
-        "tips_online": {"$sum": {"$cond": [
-            {"$and": [{"$eq": ["$status", "completed"]}, {"$eq": ["$tip_method", "online"]}]},
-            {"$ifNull": ["$tip_amount", 0]}, 0,
-        ]}},
-    }
+    # Money RECEIVED / DUE / tips / discounts per booking: ONE definition in report_buckets (the same one KPI, the manager
+    # dashboard, the Discounts report and the Earned → Received reconciliation sum). Kept here as class attributes because
+    # revenue_ledger, the Take Cash code and several tests read them from PaymentService.
+    _RECEIVED = report_buckets.RECEIVED_STATUS
+    _LEGACY_CASH = report_buckets.LEGACY_CASH
+    _LEGACY_ONLINE = report_buckets.LEGACY_ONLINE
+    _CASH = report_buckets.CASH
+    _ONLINE = report_buckets.ONLINE
+    _DUE = report_buckets.DUE
+    _COLLECTION_GROUP = report_buckets.collection_group()
     _TOTAL_KEYS = (
         "cash_amount", "cash_count", "online_amount", "online_count", "manual_online_amount", "wallet_amount",
         "uncollected_amount", "uncollected_count", "billed_amount", "washes_count", "plan_washes_count",
-        "manager_discount_amount", "tip_amount", "tips_cash", "tips_online",
+        "manager_discount_amount", "tip_amount", "tips_cash", "tips_online", "refunded_amount",
     )
     _MONEY_KEYS = (
         "cash_amount", "online_amount", "manual_online_amount", "wallet_amount", "uncollected_amount", "billed_amount",
-        "manager_discount_amount", "tip_amount", "tips_cash", "tips_online", "paid_back_by_managers", "net_collected",
+        "manager_discount_amount", "tip_amount", "tips_cash", "tips_online", "refunded_amount", "paid_back_by_managers", "net_collected",
     )
 
     @classmethod
@@ -2799,7 +2798,7 @@ class PaymentService:
         # line (not per captain) that reduces what the center collected.
         paid_back = (await self._paid_back(date_from, date_to, service_center_id)).get(service_center_id) or self._empty_paid_back()
         totals["paid_back_by_managers"] = paid_back["amount"]
-        totals["net_collected"] = totals["cash_amount"] + totals["online_amount"] - paid_back["amount"]
+        totals["net_collected"] = totals["cash_amount"] + totals["online_amount"] - paid_back["amount"] - totals["refunded_amount"]
         # This center's custom-plan sales (same shape as the admin roll-up).
         # Customer wallets aren't center-scoped, so their totals stay on the
         # admin roll-up only — `wallet` is null here.
@@ -2818,29 +2817,18 @@ class PaymentService:
                 for op, bound in self._collections_window(date_from, date_to).items()}
 
     async def _custom_plan_line(self, window: dict, service_center_id: str | None = None) -> dict:
-        """Custom multi-car plan money in the window (payment link + cash
-        rows; refunded money is not revenue) — platform-wide, or for one
-        center (the orders carry the selling center's service_center_id)."""
-        kept = {"$subtract": ["$amount_paise", {"$ifNull": ["$refunded_amount_paise", 0]}]}
-        match: dict = {"purpose": "custom_plan", "status": "paid", "created_at": window}
-        if service_center_id is not None:
-            match["service_center_id"] = service_center_id
-        cp_rows = await self.orders.aggregate([
-            {"$match": match},
-            {"$group": {
-                "_id": None,
-                "amount_paise": {"$sum": kept},
-                "count": {"$sum": 1},
-                "cash_amount_paise": {"$sum": {"$cond": [{"$eq": ["$kind", "cash"]}, kept, 0]}},
-                "cash_count": {"$sum": {"$cond": [{"$eq": ["$kind", "cash"]}, 1, 0]}},
-            }},
-        ]).to_list(length=1)
-        cp = cp_rows[0] if cp_rows else {}
+        """Custom multi-car plan money in the window (payment link + cash rows; refunded money is not revenue) —
+        platform-wide, or for one center (the orders carry the selling center's service_center_id). Read through the one
+        plan reader (report_buckets.plan_money); `wallet_refunded` is what its cars gave back to customer wallets (PL2)."""
+        money = await report_buckets.plan_money(
+            self.db, window["$gte"], window["$lt"], None, purposes=["custom_plan"], direct_center_id=service_center_id,
+        )
         return {
-            "online_amount": round(((cp.get("amount_paise") or 0) - (cp.get("cash_amount_paise") or 0)) / 100, 2),
-            "cash_amount": round((cp.get("cash_amount_paise") or 0) / 100, 2),
-            "count": cp.get("count") or 0,
-            "cash_count": cp.get("cash_count") or 0,
+            "online_amount": round((money["kept_paise"] - money["cash_kept_paise"]) / 100, 2),
+            "cash_amount": round(money["cash_kept_paise"] / 100, 2),
+            "count": money["count"],
+            "cash_count": money["cash_count"],
+            "wallet_refunded": round(money["wallet_refunded_paise"] / 100, 2),
         }
 
     async def admin_collections(self, date_from: str | None, date_to: str | None) -> dict:
@@ -2882,7 +2870,7 @@ class PaymentService:
                 "center_name": centers.get(r["_id"] or "", "Unknown center"),
                 **{k: r[k] for k in totals},
                 "paid_back_by_managers": back,
-                "net_collected": r["cash_amount"] + r["online_amount"] - back,
+                "net_collected": r["cash_amount"] + r["online_amount"] - back - r["refunded_amount"],
             }))
             for k in totals:
                 totals[k] += r[k]
@@ -2893,7 +2881,7 @@ class PaymentService:
             for k in self._empty_paid_back()
         }
         totals["paid_back_by_managers"] = back_total
-        totals["net_collected"] = totals["cash_amount"] + totals["online_amount"] - back_total
+        totals["net_collected"] = totals["cash_amount"] + totals["online_amount"] - back_total - totals["refunded_amount"]
 
         # Subscription revenue (payment_orders is the source of truth —
         # subscriptions never touch a booking row). Split cash (a manager
@@ -2907,46 +2895,22 @@ class PaymentService:
 
         window = {op: bound.replace(tzinfo=IST).astimezone(timezone.utc).replace(tzinfo=None)
                   for op, bound in self._collections_window(date_from, date_to).items()}
-        # Money refunded since is not revenue (PAY-14).
-        kept = {"$subtract": ["$amount_paise", {"$ifNull": ["$refunded_amount_paise", 0]}]}
-        sub_rows = await self.orders.aggregate([
-            {"$match": {"purpose": "subscription", "status": "paid", "created_at": window}},
-            {"$group": {
-                "_id": None,
-                "amount_paise": {"$sum": kept},
-                "count": {"$sum": {"$cond": [{"$eq": ["$refund_status", "refunded"]}, 0, 1]}},
-                "cash_amount_paise": {"$sum": {"$cond": [{"$eq": ["$kind", "cash"]}, kept, 0]}},
-                "cash_count": {"$sum": {"$cond": [{"$eq": ["$kind", "cash"]}, 1, 0]}},
-            }},
-        ]).to_list(length=1)
-        row = sub_rows[0] if sub_rows else {}
-        cash_amount = round((row.get("cash_amount_paise") or 0) / 100, 2)
-        total_amount = round((row.get("amount_paise") or 0) / 100, 2)
+        # Money refunded since is not revenue (PAY-14) — one reader, report_buckets.plan_money (PL1).
+        sub = await report_buckets.plan_money(self.db, window["$gte"], window["$lt"], None, purposes=["subscription"])
         subscriptions = {
-            "online_amount": round(total_amount - cash_amount, 2),
-            "cash_amount": cash_amount,
-            "count": row.get("count") or 0,
-            "cash_count": row.get("cash_count") or 0,
+            "online_amount": round((sub["kept_paise"] - sub["cash_kept_paise"]) / 100, 2),
+            "cash_amount": round(sub["cash_kept_paise"] / 100, 2),
+            "count": sub["count_kept"],
+            "cash_count": sub["cash_count"],
         }
-        # Society plans have their own ledger (society_payments: one row per
-        # activation/renewal, cash or online) — it was missing from this
-        # roll-up entirely (SOC-1). Its own line, never mixed into bookings.
-        society_rows = await self.db.society_payments.aggregate([
-            {"$match": {"created_at": window}},
-            {"$group": {
-                "_id": None,
-                "amount": {"$sum": {"$ifNull": ["$amount", 0]}},
-                "count": {"$sum": 1},
-                "cash_amount": {"$sum": {"$cond": [{"$eq": ["$method", "cash"]}, {"$ifNull": ["$amount", 0]}, 0]}},
-                "cash_count": {"$sum": {"$cond": [{"$eq": ["$method", "cash"]}, 1, 0]}},
-            }},
-        ]).to_list(length=1)
-        srow = society_rows[0] if society_rows else {}
+        # Society plans have their own ledger (society_payments: one row per activation/renewal, cash or online) — its
+        # own line, never mixed into bookings; NET of Razorpay refunds (PL7), through the one society reader.
+        soc = await report_buckets.society_money(self.db, window["$gte"], window["$lt"])
         society = {
-            "online_amount": round(float(srow.get("amount") or 0) - float(srow.get("cash_amount") or 0), 2),
-            "cash_amount": round(float(srow.get("cash_amount") or 0), 2),
-            "count": srow.get("count") or 0,
-            "cash_count": srow.get("cash_count") or 0,
+            "online_amount": soc["online_amount"],
+            "cash_amount": soc["cash_amount"],
+            "count": soc["online_count"] + soc["cash_count"],
+            "cash_count": soc["cash_count"],
         }
         # Money owed back (refund due, not yet returned) and money returned
         # in the window — so neither looks like revenue.
@@ -2991,6 +2955,8 @@ class PaymentService:
         ]
         # Custom multi-car plans (manager cart): their own line, like society.
         custom_plans = await self._custom_plan_line(window)
+        # FN2: money Razorpay received that no total applied yet — counted in full (the list above shows only 50).
+        attention_total = await report_buckets.gateway_unapplied(self.db, _SIDE_LEDGER_KINDS)
         # Customer wallets (spec 1.1): credit held for customers (a
         # liability) and debt they owe (collected on their next booking).
         from app.services.money_service import MoneyService
@@ -2999,7 +2965,7 @@ class PaymentService:
         return {
             "rows": out_rows, "totals": self._round_row(totals), "subscriptions": subscriptions, "society": society,
             "custom_plans": custom_plans, "wallet": wallet, "refunds": refunds, "attention": attention,
-            "paid_back_by_managers": paid_back_line,
+            "attention_total": attention_total, "paid_back_by_managers": paid_back_line,
         }
 
     async def _attention_names(self, orders: list[dict]) -> dict[str, dict]:
@@ -3037,6 +3003,8 @@ class PaymentService:
         rupees): the row and the booking(s) it paid for read "refunded",
         and reports stop counting that money (PAY-14)."""
         key = ObjectId(order_id) if ObjectId.is_valid(order_id) else order_id
+        if outcome == "wallet":
+            return await self._resolve_to_wallet(key, order_id, actor_id, note, refund_amount)
         updated = await self.orders.find_one_and_update(
             {"_id": key, "status": "paid_attention", "resolved_at": None},
             {"$set": {"resolved_at": now_ist(), "resolved_by": actor_id, "resolution_note": note, "resolution": outcome}},
@@ -3044,12 +3012,52 @@ class PaymentService:
         )
         if not updated:
             raise NotFoundException("No open payment issue with that id")
+        if outcome != "refunded":
+            await self._settle_booking_refund_due(updated, "none" if outcome in (None, "other") else "manual", actor_id, note)
         if outcome == "refunded":
             paise = int(round(float(refund_amount) * 100)) if refund_amount is not None else int(updated.get("amount_paise") or 0)
             if paise <= 0 or paise > int(updated.get("amount_paise") or 0):
                 raise BadRequestException("The refund amount must be more than ₹0 and at most what was paid.")
             await self._mark_rows_refunded([updated], paise, via="admin", actor_id=actor_id, note=note)
         return {"id": order_id, "resolved": True, "outcome": outcome}
+
+    async def _resolve_to_wallet(self, key, order_id: str, actor_id: str, note: str, refund_amount: float | None) -> dict:
+        """The admin's explicit decision "Add To Customer Wallet" on a refund due: ONE transaction claims the open row and
+        posts ONE keyed `admin_credit` on the customer's wallet (a replay or a second click finds the row resolved — nothing
+        is credited twice). The only way money a customer paid ever reaches a wallet (founder 2026-12-21)."""
+        from app.services.customer_wallet_service import CustomerWalletService, in_transaction
+
+        row = await self.orders.find_one({"_id": key, "status": "paid_attention", "resolved_at": None})
+        if not row:
+            raise NotFoundException("No open payment issue with that id")
+        customer_id = row.get("customer_id")
+        if not customer_id:
+            raise BadRequestException("This payment has no customer account to add the money to.")
+        paise = int(round(float(refund_amount) * 100)) if refund_amount is not None else int(row.get("amount_paise") or 0)
+        if paise <= 0 or paise > int(row.get("amount_paise") or 0):
+            raise BadRequestException("The amount must be more than ₹0 and at most what was paid.")
+        wallet = CustomerWalletService(self.db)
+
+        async def _do(s):
+            claimed = await self.orders.find_one_and_update(
+                {"_id": key, "status": "paid_attention", "resolved_at": None},
+                {"$set": {"resolved_at": now_ist(), "resolved_by": actor_id, "resolution_note": note, "resolution": "wallet",
+                          "credited_to_wallet": True, "refund_status": None, "wallet_credit_paise": paise}},
+                return_document=ReturnDocument.AFTER, session=s,
+            )
+            if claimed is None:
+                raise NotFoundException("No open payment issue with that id")
+            await self._settle_booking_refund_due(row, "wallet", actor_id, note, session=s)
+            return await wallet.admin_credit(
+                customer_id, paise / 100, reason=note, actor={"id": actor_id, "role": "admin"}, key=f"attn-wallet:{order_id}",
+                booking_id=row.get("booking_id"), booking_number=row.get("booking_number"), session=s,
+                meta={"source": "refund_due", "payment_order_id": str(row["_id"]), "payment_id": row.get("razorpay_payment_id")},
+            )
+
+        entry = await in_transaction(self.db, _do)
+        if entry.get("created"):
+            await wallet.announce(customer_id, entry, reason="Refund added to your wallet")
+        return {"id": order_id, "resolved": True, "outcome": "wallet", "wallet": {"balance": entry.get("balance")}}
 
     async def record_refund(self, payment_id: str, amount_paise: int, *, refund_id: str | None, via: str) -> str:
         """Money Razorpay has returned for one of our payments (the
@@ -3058,38 +3066,86 @@ class PaymentService:
         parked rows first (each car of a cancelled visit has its own),
         otherwise on the order it paid — and the booking(s) it paid for
         read "refunded" once the whole of their money is back."""
+        marker: dict | None = None
         if refund_id:
-            try:
-                await self.db.razorpay_refunds.insert_one(
-                    {"_id": refund_id, "payment_id": payment_id, "amount_paise": amount_paise, "via": via, "at": now_ist()}
-                )
-            except DuplicateKeyError:
+            marker = await self._claim_refund_marker(refund_id, payment_id, amount_paise, via)
+            if marker is None:
                 return "duplicate_refund"
-        owed = await self.orders.find(
-            {"razorpay_payment_id": payment_id, "status": "paid_attention", "refund_status": {"$ne": "refunded"}}
-        ).sort("created_at", 1).to_list(length=20)
-        # Refund-due rows (a cancelled car's money) before parked orders.
-        owed.sort(key=lambda r: 0 if r.get("kind") in _SIDE_LEDGER_KINDS else 1)
-        remaining = amount_paise
-        marked = []
-        for row in owed:
-            row_paise = int(row.get("amount_paise") or 0)
-            if row_paise <= 0 or remaining < row_paise:
-                continue
-            marked.append(row)
-            remaining -= row_paise
+        try:
+            result = await self._apply_refund(payment_id, amount_paise, refund_id, via, marker)
+        except BaseException:
+            # Hand the claim back so the gateway's retry (or the next sweep)
+            # re-applies the effects instead of being told "duplicate".
+            if refund_id:
+                await self.db.razorpay_refunds.update_one({"_id": refund_id, "done": False}, {"$set": {"lease_until": None}})
+            raise
+        if refund_id:
+            await self.db.razorpay_refunds.update_one({"_id": refund_id}, {"$set": {"done": True, "done_at": now_ist(), "result": result}})
+        return result
+
+    async def _claim_refund_marker(self, refund_id: str, payment_id: str, amount_paise: int, via: str) -> dict | None:
+        """The once-per-refund-id guard (A7/RZ1). The marker is a CLAIM, not
+        proof the effects happened: it carries `done` (flipped only after the
+        last effect) and a short lease. A refund whose effects were cut short
+        (crash, DB error) is still `done: False`, so its retry re-applies
+        them; a finished one — or one in flight under a live lease — answers
+        None ("duplicate"). Markers written before this change carry no
+        `done` key and count as finished."""
+        now = now_ist()
+        lease = now + timedelta(seconds=_REFUND_LEASE_SECONDS)
+        doc = {"_id": refund_id, "payment_id": payment_id, "amount_paise": amount_paise, "via": via, "at": now, "done": False, "lease_until": lease}
+        try:
+            await self.db.razorpay_refunds.insert_one(doc)
+            return doc
+        except DuplicateKeyError:
+            pass
+        return await self.db.razorpay_refunds.find_one_and_update(
+            {"_id": refund_id, "done": False, "$or": [{"lease_until": None}, {"lease_until": {"$lt": now}}]},
+            {"$set": {"lease_until": lease, "via": via}},
+            return_document=ReturnDocument.AFTER,
+        )
+
+    async def _apply_refund(self, payment_id: str, amount_paise: int, refund_id: str | None, via: str, marker: dict | None) -> str:
+        """The effects of one refund. Re-runnable: every write is guarded or
+        idempotent, and the rows the first attempt chose are remembered on
+        the marker so a re-run can't mistake "already marked" for "nothing
+        to mark" (which would wrongly debit the wallet)."""
+        remembered = (marker or {}).get("marked_ids")
+        if remembered:
+            marked = await self.orders.find({"_id": {"$in": list(remembered)}}).to_list(length=20)
+        else:
+            owed = await self.orders.find(
+                {"razorpay_payment_id": payment_id, "status": "paid_attention", "refund_status": {"$ne": "refunded"}}
+            ).sort("created_at", 1).to_list(length=20)
+            # Refund-due rows (a cancelled car's money) before parked orders.
+            owed.sort(key=lambda r: 0 if r.get("kind") in _SIDE_LEDGER_KINDS else 1)
+            remaining = amount_paise
+            marked = []
+            for row in owed:
+                row_paise = int(row.get("amount_paise") or 0)
+                if row_paise <= 0 or remaining < row_paise:
+                    continue
+                marked.append(row)
+                remaining -= row_paise
+            if marked and refund_id:
+                await self.db.razorpay_refunds.update_one({"_id": refund_id}, {"$set": {"marked_ids": [r["_id"] for r in marked]}})
         if marked:
             await self._mark_rows_refunded(marked, None, via=via, refund_id=refund_id, note="Refunded at Razorpay")
         paid_order = await self.orders.find_one(
             {"razorpay_payment_id": payment_id, "kind": {"$in": [None, "link"]}}, sort=[("paid_at", -1)]
         )
         if paid_order:
+            # `$inc` is not idempotent: with a refund id the filter lets each
+            # refund add its amount to the order exactly once.
+            guard: dict = {"_id": paid_order["_id"]}
+            if refund_id:
+                guard["refund_ids"] = {"$ne": refund_id}
             refunded = await self.orders.find_one_and_update(
-                {"_id": paid_order["_id"]},
+                guard,
                 {"$inc": {"refunded_amount_paise": amount_paise}, "$set": {"refunded_at": now_ist()},
                  **({"$addToSet": {"refund_ids": refund_id}} if refund_id else {})},
                 return_document=ReturnDocument.AFTER,
-            )
+            ) or await self.orders.find_one({"_id": paid_order["_id"]})
             if int(refunded.get("refunded_amount_paise") or 0) >= int(refunded.get("amount_paise") or 0):
                 await self.orders.update_one({"_id": paid_order["_id"]}, {"$set": {"refund_status": "refunded"}})
                 if not marked:
@@ -3150,6 +3206,69 @@ class PaymentService:
             if row.get("kind") != "duplicate_payment" and row.get("kind") != "amount_mismatch" and paise >= int(row.get("amount_paise") or 0):
                 await self._mark_bookings_refunded(row, row.get("razorpay_payment_id"))
 
+    async def _settle_booking_refund_due(
+        self, row: dict, action: str, actor_id: str, note: str | None, session=None, *, whole: bool = False,
+    ) -> None:
+        """A refund-due queue row was decided: the booking(s) it is about stop owing THAT much — the booking's
+        `refund_due_amount` and its queue row are the same debt seen twice. ONLY a `refund_due` row represents such a debt (a
+        duplicate payment, an amount mismatch or any other parked row is a different payment: deciding it must never wipe a
+        booking's own refund due, e.g. a ₹50 discount surplus), and only by the row's own amount — not the whole balance —
+        unless the money was refunded in full at the gateway (`whole=True`: every rupee the booking held is back). The write
+        goes through the one money writer (`MoneyService.restate_bill`: `money_rev` bump + ledger event) with a booking history
+        row and an audit entry, all in the caller's transaction. The amount moves to `refund_due_held_resolved`, so by-method
+        money above what the booking received stays explained (check D1)."""
+        if not whole and row.get("kind") != "refund_due":
+            return
+        ids = [str(i) for i in (row.get("booking_ids") or [row.get("booking_id")]) if i and ObjectId.is_valid(str(i))]
+        if not ids:
+            return
+        from app.services import booking_money as bm
+        from app.services.audit_service import AuditService
+        from app.services.customer_wallet_service import in_transaction
+        from app.services.money_service import MoneyService
+
+        now = now_ist()
+        row_amount = round(int(row.get("amount_paise") or 0) / 100, 2)
+        who = "an admin" if actor_id not in ("razorpay", "system") else "Razorpay"
+        said = {"wallet": "added to the customer's wallet", "manual": "settled by hand (not added to the wallet)",
+                "none": "decided: no refund needed"}[action]
+        money = MoneyService(self.db)
+
+        async def _do(s):
+            for booking_id in ids:
+                car = await self.booking_repo.collection.find_one({"_id": ObjectId(booking_id), "refund_due_amount": {"$gt": 0}}, session=s)
+                if car is None:
+                    continue
+                due = round(float(car.get("refund_due_amount") or 0), 2)
+                take = due if (whole or row_amount <= 0) else round(min(due, row_amount), 2)
+                if take <= 0:
+                    continue
+                left = round(due - take, 2)
+                held_before = round(float(car.get("refund_due_held") or 0), 2)
+                held_taken = round(min(held_before, take), 2)
+                fields = {
+                    "refund_due_amount": left, "refund_due_held": round(held_before - held_taken, 2),
+                    "refund_due_held_resolved": round(float(car.get("refund_due_held_resolved") or 0) + held_taken, 2),
+                    "refund_due_action": action, "refund_due_note": note, "refund_due_settled_at": now, "refund_due_settled_by": actor_id,
+                }
+                await money.restate_bill(car, fields, session=s)
+                await self.history_repo_for_refund().create({
+                    "booking_id": booking_id, "status": car.get("status"), "changed_by": actor_id,
+                    "note": f"₹{take:g} refund due {said} by {who}" + (f" — {note}" if note else ""),
+                }, session=s)
+                await AuditService(self.db).log_action(
+                    actor_id, "admin", "SETTLE_REFUND_DUE", "bookings", booking_id,
+                    {"amount": take, "left": left, "note": note, "action": action, "via": "payment_queue"},
+                    service_center_id=car.get("service_center_id"), session=s,
+                )
+
+        await in_transaction(self.db, _do, session)
+
+    def history_repo_for_refund(self):
+        from app.repositories.booking_repository import BookingStatusHistoryRepository
+
+        return BookingStatusHistoryRepository(self.db)
+
     async def _mark_bookings_refunded(self, row: dict, payment_id: str | None) -> None:
         """The booking(s) this money paid for that are owed it back (or were
         paid by a payment refunded in full) read "refunded" — never one that
@@ -3160,16 +3279,24 @@ class PaymentService:
         query: dict = {"_id": {"$in": ids}, "payment_status": {"$in": [PaymentStatus.PAID.value, REFUND_DUE]}}
         if payment_id:
             query["razorpay_payment_id"] = payment_id
+        from app.services.customer_wallet_service import in_transaction
+
         now = now_ist()
         for car in await self.booking_repo.collection.find(query).to_list(length=20):
-            await self.booking_repo.collection.update_one(
-                {"_id": car["_id"], "payment_status": {"$in": [PaymentStatus.PAID.value, REFUND_DUE]}},
-                {"$set": {
-                    "payment_status": REFUNDED, "refunded_at": now,
-                    "refunded_amount": round(float(car.get("total_amount") or 0), 2), "updated_at": now,
-                }},
-            )
-            await self._resync_pay([car["_id"]])
+            # The "refunded" flip and the commission / franchise re-sync it causes: ONE transaction, errors not swallowed.
+            async def _do(s, car=car):
+                await self.booking_repo.collection.update_one(
+                    {"_id": car["_id"], "payment_status": {"$in": [PaymentStatus.PAID.value, REFUND_DUE]}},
+                    {"$set": {
+                        "payment_status": REFUNDED, "refunded_at": now,
+                        "refunded_amount": round(float(car.get("total_amount") or 0), 2), "updated_at": now,
+                    }},
+                    session=s,
+                )
+                await self._settle_booking_refund_due({"booking_id": str(car["_id"])}, "manual", "razorpay", "Refunded", session=s, whole=True)
+                await self._resync_pay([car["_id"]], session=s)
+
+            await in_transaction(self.db, _do)
             # "Refund Due" -> "Refunded" on the booking page, the customer's
             # list and the center's / admin's money views.
             await ws_manager.notify_changed(
@@ -3802,7 +3929,13 @@ class PaymentService:
         from app.services.subscription_service import UserSubscriptionService
 
         subs = UserSubscriptionService(self.db)
+        money_fields: dict = self._plan_money_fields(order)
+        if order.get("discount_paise"):
+            money_fields["discount_amount"] = round(order["discount_paise"] / 100, 2)
+        if order.get("coupon_code"):
+            money_fields["coupon_code"] = order["coupon_code"]
         try:
+            # Born complete (A8/PL4): see _activate_order_subscription.
             sub = await subs.subscribe(
                 order["customer_id"],
                 SubscribeRequest(
@@ -3811,6 +3944,7 @@ class PaymentService:
                 ),
                 service_center_id=order.get("service_center_id"),
                 expected_vehicle_type=self._priced_type(order), amount_paid=self._charged(order),
+                extra_fields=money_fields, in_txn=self._link_order_to_pass(order),
             )
         except Exception as exc:  # noqa: BLE001
             # Money is in but the plan can't be activated (deactivated
@@ -3819,25 +3953,7 @@ class PaymentService:
             await self._flag_order_attention({"_id": order["_id"]}, self._activation_problem(exc, "paid but subscription could not be activated"))
             return {"status": "needs_attention", "settled": False, "purpose": "subscription"}
 
-        money_fields: dict = self._plan_money_fields(order)
-        if order.get("discount_paise"):
-            money_fields["discount_amount"] = round(order["discount_paise"] / 100, 2)
-        if order.get("coupon_code"):
-            money_fields["coupon_code"] = order["coupon_code"]
-        await subs.repo.update_by_id(sub["id"], money_fields)
-
-        if order.get("coupon_code"):
-            try:
-                from app.services.coupon_service import CouponService
-
-                coupon_service = CouponService(self.db)
-                coupon = await coupon_service.repo.find_by_code(order["coupon_code"])
-                if coupon:
-                    await coupon_service.record_usage(str(coupon["_id"]), order["customer_id"], sub["id"])
-            except Exception:  # noqa: BLE001
-                logger.exception("Could not record coupon usage for subscription %s", sub["id"])
-
-        await self.orders.update_one({"_id": order["_id"]}, {"$set": {"subscription_id": sub["id"]}})
+        await self._spend_plan_coupon(order.get("coupon_code"), order["customer_id"], sub["id"], order["_id"])
         await self._announce_subscription(order["customer_id"], sub, renewed=False)
         return {"status": "paid", "settled": True, "purpose": "subscription", "subscription_id": sub["id"]}
 
@@ -4003,6 +4119,8 @@ class PaymentService:
             })
             if clash:
                 raise BadRequestException("This customer already has a pending or paid offer using this coupon.")
+            if not _coupon.get("_bundle_id"):
+                await self._ensure_coupon_headroom(_coupon, payload.coupon_code, [o["_id"] for o in open_offers])
             coupon_code = payload.coupon_code
         elif payload.discount_amount:
             discount = manual_plan_discount(payload.discount_amount, base_price, actor_role)
@@ -4123,6 +4241,43 @@ class PaymentService:
             "order_id": str(result.inserted_id), "amount": final_price,
         }
 
+    async def _spend_plan_coupon(self, coupon_code: str | None, customer_id: str, subscription_id: str, order_id) -> None:
+        """Count the coupon use of a plan sale. The discount was fixed (and
+        paid for) before this, so a failure must never cost the customer the
+        plan — but it is no longer swallowed silently: the order carries
+        `coupon_usage_error` so the sale shows up in a review instead of a
+        counter quietly sitting below the number of discounted plans (CP2)."""
+        if not coupon_code:
+            return
+        try:
+            from app.services.coupon_service import CouponService
+
+            coupon_service = CouponService(self.db)
+            coupon = await coupon_service.repo.find_by_code(coupon_code)
+            if coupon:
+                await coupon_service.record_usage(str(coupon["_id"]), customer_id, subscription_id)
+        except Exception as exc:  # noqa: BLE001
+            logger.exception("Could not record coupon usage for subscription %s", subscription_id)
+            await self.orders.update_one(
+                {"_id": order_id}, {"$set": {"coupon_usage_error": f"{coupon_code}: {getattr(exc, 'message', None) or type(exc).__name__}"}}
+            )
+
+    async def _ensure_coupon_headroom(self, coupon: dict, code: str, exclude_order_ids: list | None = None) -> None:
+        """A plan coupon with a total limit: the uses already spent PLUS the
+        offers already sent with this code (open links, paid-not-yet-counted)
+        must leave room for one more. Without this, 150 links could be minted
+        against a limit of 100 and every one of them paid at the discount
+        (CP2). Abandoned links stop counting once they are void / expired."""
+        limit = coupon.get("total_usage_limit")
+        if not limit:
+            return
+        pending = await self.orders.count_documents({
+            "purpose": "subscription", "coupon_code": code, "status": "created",
+            "_id": {"$nin": list(exclude_order_ids or [])},
+        })
+        if int(coupon.get("total_used") or 0) + pending >= int(limit):
+            raise BadRequestException("This coupon is fully claimed — offers already sent with it use up every remaining use.")
+
     async def _grant_cash_subscription(
         self, actor_id: str, customer_id: str, plan: dict, payload, base_price: float, discount: float, coupon_code: str | None, final_price: float,
         actor_center_id: str | None = None,
@@ -4131,12 +4286,6 @@ class PaymentService:
         from app.services.subscription_service import UserSubscriptionService
 
         subs = UserSubscriptionService(self.db)
-        # assign() re-runs the same duplicate-pass guard validate_purchase
-        # already checked — the last gate before the plan actually exists,
-        # exactly like every other creation path in this file.
-        sub = await subs.assign(AssignSubscriptionRequest(
-            customer_id=customer_id, plan_id=str(plan["_id"]), vehicle_type=payload.vehicle_type, service_id=payload.service_id,
-        ), actor_center_id=actor_center_id, amount_paid=final_price)
         money_fields: dict = {
             "payment_method": "cash", "amount_paid": final_price, "assigned_by": actor_id,
             "cash_collected_by": actor_id, "cash_collected_at": now_ist(),
@@ -4145,30 +4294,31 @@ class PaymentService:
             money_fields["discount_amount"] = round(discount, 2)
         if coupon_code:
             money_fields["coupon_code"] = coupon_code
-        await subs.repo.update_by_id(sub["id"], money_fields)
 
-        if coupon_code:
-            try:
-                from app.services.coupon_service import CouponService
+        async def _ledger(session, created: dict) -> None:
+            # A real ledger row — cash collected by a manager is revenue just
+            # like a Razorpay payment, and admin_collections reads this
+            # collection as the source of truth for subscription revenue.
+            # Written in the SAME transaction as the pass (A3/PL3), with an id
+            # derived from the pass: the cash, the plan and the revenue row
+            # exist together or not at all, and a replay can't double-count.
+            await self.orders.insert_one({
+                "_id": f"subcash_{created['_id']}",
+                "kind": "cash", "purpose": "subscription", "customer_id": customer_id, "plan_id": str(plan["_id"]),
+                "service_id": payload.service_id, "vehicle_type": payload.vehicle_type, "subscription_id": str(created["_id"]),
+                "base_amount_paise": int(round(base_price * 100)), "discount_paise": int(round(discount * 100)),
+                "coupon_code": coupon_code, "amount_paise": int(round(final_price * 100)), "currency": "INR",
+                "status": "paid", "paid_at": now_ist(), "channel": "manager_cash", "issued_by": actor_id,
+                "created_at": now_ist(),
+            }, session=session)
 
-                coupon_service = CouponService(self.db)
-                coupon = await coupon_service.repo.find_by_code(coupon_code)
-                if coupon:
-                    await coupon_service.record_usage(str(coupon["_id"]), customer_id, sub["id"])
-            except Exception:  # noqa: BLE001
-                logger.exception("Could not record coupon usage for subscription %s", sub["id"])
-
-        # A real ledger row — cash collected by a manager is revenue just
-        # like a Razorpay payment, and admin_collections reads this
-        # collection as the source of truth for subscription revenue.
-        await self.orders.insert_one({
-            "kind": "cash", "purpose": "subscription", "customer_id": customer_id, "plan_id": str(plan["_id"]),
-            "service_id": payload.service_id, "vehicle_type": payload.vehicle_type, "subscription_id": sub["id"],
-            "base_amount_paise": int(round(base_price * 100)), "discount_paise": int(round(discount * 100)),
-            "coupon_code": coupon_code, "amount_paise": int(round(final_price * 100)), "currency": "INR",
-            "status": "paid", "paid_at": now_ist(), "channel": "manager_cash", "issued_by": actor_id,
-            "created_at": now_ist(),
-        })
+        # assign() re-runs the same duplicate-pass guard validate_purchase
+        # already checked — the last gate before the plan actually exists,
+        # exactly like every other creation path in this file.
+        sub = await subs.assign(AssignSubscriptionRequest(
+            customer_id=customer_id, plan_id=str(plan["_id"]), vehicle_type=payload.vehicle_type, service_id=payload.service_id,
+        ), actor_center_id=actor_center_id, amount_paid=final_price, extra_fields=money_fields, in_txn=_ledger)
+        await self._spend_plan_coupon(coupon_code, customer_id, sub["id"], f"subcash_{sub['id']}")
         if payload.send_whatsapp:
             await self._announce_subscription(customer_id, sub, renewed=False)
         return {"kind": "cash", "recurring": False, "subscription": sub, "amount": final_price}

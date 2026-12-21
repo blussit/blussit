@@ -208,7 +208,7 @@ export function BusinessTab({ params }: { params: KpiPeriodParams }) {
               <Row label="New-Customer Revenue" value={formatINR(q.new_customer_revenue)} />
               <Row label="Repeat-Customer Revenue" value={formatINR(q.repeat_customer_revenue)} />
               <Row label="Repeat Revenue Share" value={pct(q.repeat_revenue_pct)} bold />
-              <Row label="Subscription-Covered" value={formatINR(q.subscription_revenue)} />
+              <Row label="Plan Washes Used (Value)" value={formatINR(q.subscription_revenue)} />
               {(q.plan_addon_revenue ?? 0) > 0 && <Row label="Plan Add-Ons (Paid)" value={formatINR(q.plan_addon_revenue ?? 0)} />}
               <Row label="One-Time" value={formatINR(q.one_time_revenue)} />
             </CardBody>

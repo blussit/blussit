@@ -1,5 +1,7 @@
 """The library of "what's included" tiles (a small picture + a tag) the admin picks from when
 adding a service, plus the defaults it ships with."""
+from datetime import datetime, timezone
+
 from bson import ObjectId
 from motor.motor_asyncio import AsyncIOMotorDatabase
 
@@ -182,15 +184,33 @@ class ServiceIncludeItemService:
         return [by_id[i] for i in ids if by_id.get(i)]
 
 
+# One done-marker (db.migrations) lists every default tile slug a deploy has already offered to this database. A
+# default is created ONCE, ever: an admin who renames it (its slug changes), switches it off or deletes it never sees it
+# come back with the next deploy.
+_INCLUDE_SEED_MARKER = "include_items_seeded_v1"
+
+
 async def seed_default_include_items(db: AsyncIOMotorDatabase) -> int:
-    """Boot task: add any default tile that is missing (by slug). Never touches one that exists,
-    so an admin's renamed or re-pictured tile stays as they left it."""
+    """Boot task: offer each shipped default tile to this database ONCE (insert-only). Never touches a tile that exists
+    and never recreates one an admin renamed, hid or deleted: the slugs already offered are remembered in
+    db.migrations, and a database that already holds system tiles from an earlier build (no marker yet) counts every
+    current default as already offered. A default added in a later release is the only thing that can appear."""
     repo = ServiceIncludeItemRepository(db)
+    marker = await db.migrations.find_one({"_id": _INCLUDE_SEED_MARKER})
+    offered: set[str] = set(marker.get("slugs") or []) if marker else set()
+    if marker is None and await db.service_include_items.find_one({"is_system": True}, {"_id": 1}):
+        offered = {slugify(name) for name, _image in DEFAULT_ITEMS}
     added = 0
     for order, (name, image) in enumerate(DEFAULT_ITEMS):
         slug = slugify(name)
-        if await repo.find_one({"slug": slug}):
+        if slug in offered:
+            continue
+        offered.add(slug)
+        if await repo.find_one({"slug": slug}, include_deleted=True):
             continue
         await repo.create({"name": name, "slug": slug, "image": image, "display_order": order, "is_active": True, "is_system": True})
         added += 1
+    await db.migrations.update_one(
+        {"_id": _INCLUDE_SEED_MARKER}, {"$set": {"slugs": sorted(offered), "done_at": datetime.now(timezone.utc)}}, upsert=True,
+    )
     return added

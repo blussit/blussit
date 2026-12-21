@@ -83,7 +83,7 @@ async def test_dry_run_shows_the_money_and_changes_nothing(db):
     total = bm.total_of(await fb.doc(db, b["id"]))
     await fb.pay_online(db, b["id"])
     out = await edit(db, b["id"], manager_discount=40, dry_run=True)
-    assert out["dry_run"] and out["money"]["wallet_credit"] == 40 and out["money"]["after"]["total"] == total - 40
+    assert out["dry_run"] and out["money"]["wallet_credit"] == 0 and out["money"]["refund_due"] == 40 and out["money"]["after"]["total"] == total - 40
     assert (await fb.doc(db, b["id"])).get("manager_discount") in (None, 0)
     assert await fb.balance(db, s["cu"]["id"]) == 0
     assert await db.booking_adjustments.count_documents({"booking_id": b["id"]}) == 0
@@ -99,9 +99,10 @@ async def test_discount_through_the_admin_edit_uses_the_same_money_model(db):
     after = await fb.doc(db, b["id"])
     assert after["total_amount"] == total - 55 and after["manager_discount"] == 55
     assert after["platform_earning"] == round(before["platform_earning"] - 55, 2) and after["captain_earning"] == before["captain_earning"]
-    assert out["money"]["wallet_credit"] == 55 and await fb.balance(db, s["cu"]["id"]) == 55
-    ledger = await db.customer_wallet_ledger.find_one({"booking_id": b["id"]}, sort=[("created_at", -1)])
-    assert ledger["kind"] == "adjustment" and ledger["actor_role"] == "admin"
+    # A discount never credits the wallet: the extra paid online is a refund due for an admin to settle by hand.
+    assert out["money"]["wallet_credit"] == 0 and out["money"]["refund_due"] == 55 and after["refund_due_amount"] == 55
+    assert await fb.balance(db, s["cu"]["id"]) == 0
+    assert not await db.customer_wallet_ledger.find_one({"booking_id": b["id"], "kind": {"$in": ["adjustment", "price_reduced"]}})
     rows = await db.booking_adjustments.find({"booking_id": b["id"]}).to_list(None)
     assert len(rows) == 1 and rows[0]["kind"] == "admin_edit" and rows[0]["reason"] and rows[0]["changes"]
     audit = await db.audit_logs.find_one({"action": "ADMIN_EDIT_BOOKING", "target_id": b["id"]})
@@ -203,14 +204,16 @@ async def test_payment_rows_are_append_only_and_corrections_are_adjustments(db):
     assert (await fb.doc(db, b["id"]))["amount_paid"] == 110
 
 
-async def test_more_payment_than_the_total_goes_to_the_wallet(db):
+async def test_more_payment_than_the_total_is_a_refund_due_not_wallet_money(db):
     s = await fb.rig(db)
     b = await fb.book(db, s["cu"], s["when"], s["keys"][0])
     total = bm.total_of(await fb.doc(db, b["id"]))
     out = await edit(db, b["id"], payment_adjustments=[{"delta": total + 25, "method": "cash", "note": "Customer overpaid in cash"}])
     after = await fb.doc(db, b["id"])
     assert after["amount_due"] == 0 and after["payment_status"] == "paid" and after["amount_paid"] == total
-    assert out["money"]["wallet_credit"] == 25 and await fb.balance(db, s["cu"]["id"]) == 25
+    # Founder 2026-12-21: never put on the wallet automatically — it is a refund due an admin decides.
+    assert out["money"]["wallet_credit"] == 0 and await fb.balance(db, s["cu"]["id"]) == 0
+    assert after["refund_due_amount"] == 25
 
 
 async def test_stale_version_and_idempotency(db):
@@ -241,12 +244,13 @@ async def test_status_rules_override_and_no_reopening_a_cancelled_booking(db):
     assert (await fb.doc(db, b["id"]))["status"] == "captain_on_the_way"
     await edit(db, b["id"], status="pending", force_status=True, clear_captain=True)
     assert (await fb.doc(db, b["id"]))["captain_id"] is None
-    # cancel through the real cancel flow: paid money returns to the wallet
+    # cancel through the real cancel flow: the paid money becomes a refund due (never auto-credited to the wallet)
     await fb.pay_online(db, b["id"])
     total = bm.total_of(await fb.doc(db, b["id"]))
     out = await edit(db, b["id"], status="cancelled")
     gone = await fb.doc(db, b["id"])
-    assert gone["status"] == "cancelled" and await fb.balance(db, s["cu"]["id"]) == total
+    assert gone["status"] == "cancelled" and await fb.balance(db, s["cu"]["id"]) == 0
+    assert gone["payment_status"] == "refund_due" and gone["refund_due_amount"] == total
     assert out["money"]["wallet_refund_on_cancel"] == total
     with pytest.raises(Exception) as exc:
         await edit(db, b["id"], status="pending", force_status=True)
@@ -271,11 +275,11 @@ async def test_completed_booking_edit_moves_customer_and_captain_wallets_by_new_
     cap_before = await db.captain_wallets.find_one({"captain_id": s["cap"]["id"]})
     rows_before = await db.wallet_transactions.count_documents({"booking_id": b["id"]})
     assert rows_before >= 1
-    # A discount after completion: the customer's money returns, the captain is untouched.
+    # A discount after completion: a refund due (never wallet money), the captain is untouched.
     await edit(db, b["id"], manager_discount=60)
     mid = await db.captain_wallets.find_one({"captain_id": s["cap"]["id"]})
     assert mid["balance"] == cap_before["balance"]
-    assert await fb.balance(db, s["cu"]["id"]) == 60
+    assert await fb.balance(db, s["cu"]["id"]) == 0 and (await fb.doc(db, b["id"]))["refund_due_amount"] == 60
     # A tip on a completed job: part of the total, platform money, due.
     out = await edit(db, b["id"], tip_amount=30, tip_method="cash")
     tipped = await fb.doc(db, b["id"])

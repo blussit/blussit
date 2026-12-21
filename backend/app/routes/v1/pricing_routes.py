@@ -31,6 +31,7 @@ async def set_pricing_config(
         updated_by=current_user.id,
         customer_free_km=payload.customer_free_km,
         customer_per_km_rate=payload.customer_per_km_rate,
+        captain_onspot_discount_limit=payload.captain_onspot_discount_limit,
     )
     await AuditService(db).log_action(current_user.id, current_user.role, "UPDATE_PRICING_CONFIG", "settings", None, payload.model_dump(exclude_none=True))
     # Return the flat config shape — same as GET — rather than the raw

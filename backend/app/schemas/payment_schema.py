@@ -102,8 +102,9 @@ class ResolveAttentionRequest(BaseModel):
     """What the admin did about a parked payment (refunded, activated…).
     `outcome="refunded"` records the refund itself: the payment row and the
     booking(s) it paid for then read "refunded" and reports stop counting
-    the money — `refund_amount` (rupees) for a partial refund, else all of it."""
+    the money — `refund_amount` (rupees) for a partial refund, else all of it. `outcome="wallet"` is the admin's explicit
+    "Add To Customer Wallet" (one keyed wallet credit, `refund_amount` or all of it)."""
 
     note: str = Field(min_length=3, max_length=300)
-    outcome: Optional[Literal["refunded", "activated", "other"]] = None
+    outcome: Optional[Literal["refunded", "activated", "other", "wallet"]] = None
     refund_amount: Optional[float] = Field(default=None, gt=0, le=1_000_000)

@@ -175,8 +175,12 @@ async def test_manager_summary_does_not_count_cancelled_bookings_today(db):
         {**base, "booking_number": "CLR-2", "status": "cancelled"},
         {**base, "booking_number": "CLR-3", "status": "cancelled"},
     ])
-    summary = await AnalyticsService(db).manager_summary(s["center_id"])
-    assert summary["bookings_today"] == 1 and summary["delayed_today"] == 1
+    try:
+        summary = await AnalyticsService(db).manager_summary(s["center_id"])
+        assert summary["bookings_today"] == 1 and summary["delayed_today"] == 1
+    finally:
+        # hand-built rows with no slot/customer: a later file's booking sweep would trip over them in the shared test DB
+        await db.bookings.delete_many({"booking_number": {"$in": ["CLR-1", "CLR-2", "CLR-3"]}})
 
 
 async def test_complaint_notifications_say_what_changed(db):

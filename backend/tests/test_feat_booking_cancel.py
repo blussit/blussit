@@ -120,7 +120,7 @@ async def test_cancel_vs_captain_heading_out_at_the_same_moment(db):
             assert final["status"] == "captain_on_the_way"
 
 
-async def test_prepaid_booking_cancelled_late_credits_paid_minus_charge(db):
+async def test_prepaid_booking_cancelled_late_owes_paid_minus_charge_as_a_refund_due(db):
     s = await fb.rig(db)
     cu = s["cu"]["id"]
     b = await fb.book(db, s["cu"], s["when"], s["keys"][0])
@@ -131,14 +131,15 @@ async def test_prepaid_booking_cancelled_late_credits_paid_minus_charge(db):
     out = await BookingService(db).cancel_booking(b["id"], fb.cancel(), cu, "customer")
     assert out["late_cancellation_charge"]["amount"] == 80
     assert out["wallet"]["credited"] == paid["total_amount"]
-    assert await fb.balance(db, cu) == pytest.approx(paid["total_amount"] - 80)
+    # Founder 2026-12-21: the charge is kept from the paid money and the rest is a REFUND DUE — nothing goes to the wallet.
+    assert await fb.balance(db, cu) == 0
     after = await fb.doc(db, b["id"])
-    assert after["payment_status"] == "refunded" and after["refunded_to"] == "wallet"
-    # No admin refund-queue row any more — the money is in the wallet.
+    assert after["payment_status"] == "refund_due" and after["refund_due_amount"] == pytest.approx(paid["total_amount"] - 80)
+    # The booking's own refund due is the record — no second admin-queue row.
     assert not await db.payment_orders.find_one({"kind": "refund_due", "booking_id": b["id"]})
-    # The customer's WhatsApp: the v5 cancel template with the wallet line.
+    # The customer's WhatsApp: the v5 cancel template says the refund will be reviewed (it never promises the wallet).
     [row] = await fb.queued(db, cu, "booking_cancelled_v5")
-    assert "Cancelled by you" in row["wa_params"][4] and "wallet" in row["wa_params"][4]
+    assert "Cancelled by you" in row["wa_params"][4] and "refund" in row["wa_params"][4] and "added to your" not in row["wa_params"][4]
     # Managers: in-app only.
     note = await fb.bell(db, s["mgr"]["id"], "Customer cancelled")
     assert note and "₹80" in note[0]["message"]
@@ -153,8 +154,8 @@ async def test_business_cancel_never_charges_and_returns_everything(db):
     await fb.slot_in(db, b["id"], 20)
     total = (await fb.doc(db, b["id"]))["total_amount"]
     out = await BookingService(db).cancel_booking(b["id"], fb.cancel("No captain available"), s["mgr"]["id"], "manager", s["center_id"])
-    assert out["late_cancellation_charge"] is None and out["wallet"]["credited"] == total
-    assert await fb.balance(db, cu) == total
+    assert out["late_cancellation_charge"] is None and out["wallet"]["credited"] == total and out["wallet"]["refund_due"] == total
+    assert await fb.balance(db, cu) == 0 and (await fb.doc(db, b["id"]))["refund_due_amount"] == total
     [row] = await fb.queued(db, cu, "booking_cancelled_v5")
     assert "Cancelled by us" in row["wa_params"][4]
 
@@ -242,7 +243,8 @@ async def test_preview_shows_the_customer_what_cancelling_costs(db):
     assert r.status_code == 200, r.text
     p = r.json()["data"]
     assert p["can_cancel"] is True and p["tier"] == "under_1h" and p["amount"] == 80
-    assert p["wallet_credit"] == total and p["net"] == pytest.approx(total - 80) and p["wallet_balance_after"] == pytest.approx(total - 80)
+    # only the customer's OWN wallet balance comes back to the wallet; what they paid (less the charge) is a refund due
+    assert p["wallet_credit"] == 0 and p["refund_due"] == pytest.approx(total - 80) and p["net"] == 0 and p["wallet_balance_after"] == 0
     await fb.hb.on_the_way(db, b["id"], s["cap"]["id"])
     async with h.client() as c:
         p2 = (await c.get(f"/api/v1/bookings/{b['id']}/cancellation-charge-preview", headers=s["cu"]["h"])).json()["data"]

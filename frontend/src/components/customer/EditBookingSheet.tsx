@@ -227,6 +227,7 @@ export function EditBookingSheet({
   const shownNew = confirmTotal ?? preview.data?.total_amount ?? null;
   const delta = shownNew == null ? null : Math.round(shownNew - currentTotal);
   const walletBack = Math.round(preview.data?.wallet_credit ?? 0);
+  const refundReview = Math.round(preview.data?.refund_due ?? 0);
   // The visit's distance charge after the edit, inside the new total — the
   // dry run's own figure (never the coverage check's estimate).
   const travelShown = Math.round(preview.data?.travel_charge ?? 0);
@@ -558,8 +559,9 @@ export function EditBookingSheet({
                 <span className="tabular-nums">₹{Math.round(shownNew ?? currentTotal)}</span>
               </div>
               {delta != null && delta > 0 && <p className="mt-2 font-semibold text-[#B25E00]">₹{delta} More To Pay</p>}
-              {delta != null && delta < 0 && walletBack > 0 && <p className="mt-2 font-semibold text-[#1E7B3C]">₹{walletBack} Will Be Added To Your Wallet</p>}
-              {delta != null && delta < 0 && walletBack === 0 && <p className="mt-2 font-semibold text-[#1E7B3C]">₹{-delta} Less To Pay</p>}
+              {delta != null && delta < 0 && walletBack > 0 && <p className="mt-2 font-semibold text-[#1E7B3C]">₹{walletBack} Of Your Wallet Balance Comes Back</p>}
+              {delta != null && delta < 0 && refundReview > 0 && <p className="mt-2 font-semibold text-[#1E7B3C]">₹{refundReview} You Paid Will Be Refunded After Review</p>}
+              {delta != null && delta < 0 && walletBack === 0 && refundReview === 0 && <p className="mt-2 font-semibold text-[#1E7B3C]">₹{-delta} Less To Pay</p>}
               {preview.data && preview.data.amount_due > 0 && confirmTotal == null && (
                 <p className="mt-1 text-[#0E1A33]">Amount Due After Saving: ₹{Math.round(preview.data.amount_due)}</p>
               )}
@@ -625,7 +627,8 @@ export function EditResultSheet({ result, onClose, onPay }: { result: BookingEdi
             {n}
           </p>
         ))}
-        {result.wallet_credit > 0 && <p className="text-sm font-semibold text-[#1E7B3C]">₹{Math.round(result.wallet_credit)} Added To Your Wallet</p>}
+        {result.wallet_credit > 0 && <p className="text-sm font-semibold text-[#1E7B3C]">₹{Math.round(result.wallet_credit)} Of Your Wallet Balance Returned</p>}
+        {(result.refund_due ?? 0) > 0 && <p className="text-sm font-semibold text-[#1E7B3C]">₹{Math.round(result.refund_due ?? 0)} You Paid Will Be Refunded After Review</p>}
         <div className="flex justify-between text-sm font-bold text-[#0E1A33]">
           <span>New Total</span>
           <span className="tabular-nums">₹{Math.round(result.total_amount)}</span>

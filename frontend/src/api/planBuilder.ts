@@ -48,8 +48,10 @@ export interface PlanBuildQuote {
   /** null while the visitor is priced by city only (no address yet). */
   service_center_id: string | null;
   center_name?: string | null;
-  /** "" = primary prices (no served city chosen). */
+  /** "" = primary prices (no served city chosen). The center's own city: an internal key — customers see `display_city`. */
   city: string;
+  /** The city the customer is told: their pick when the center covers it, else the location's own city. */
+  display_city?: string;
   /** The discount tiers of this city. */
   tiers: PlanTier[];
   vehicle_type_id: string;

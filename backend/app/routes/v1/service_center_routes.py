@@ -1,6 +1,6 @@
 from fastapi import APIRouter, Depends, Query
 from motor.motor_asyncio import AsyncIOMotorDatabase
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from app.controllers.service_center_controller import ServiceCenterController
 from app.core.authz import ensure_own_center
@@ -13,6 +13,8 @@ from app.services import city_pricing
 from app.services.audit_service import AuditService
 from app.services.booking_service import BookingService
 from app.services.capacity_policy_service import CapacityPolicyService
+from app.services.city_rename_service import unused_lists
+from app.services.service_center_service import ServiceCenterService
 
 router = APIRouter(prefix="/service-centers", tags=["Service Centers"])
 
@@ -57,8 +59,39 @@ async def lookup_by_pincode(pincode: str = Query(..., max_length=10), db: AsyncI
 
 @router.get("/cities")
 async def served_cities(db: AsyncIOMotorDatabase = Depends(get_db)):
-    """Public — the cities with a working service center, for the app's city picker."""
+    """The MANAGEMENT cities of the working service centers (each center's own city — the key of its price sheets and
+    city discount tiers). The admin screens use this; customer pickers use /cities/public."""
     return success(await city_pricing.served_cities(db))
+
+
+@router.get("/cities/public")
+async def public_cities(db: AsyncIOMotorDatabase = Depends(get_db)):
+    """Public — the cities a customer can pick: what each working center covers (its covered cities, else its own
+    city). A center's management name is never listed once it covers named cities."""
+    return success(await city_pricing.public_cities(db))
+
+
+@router.get("/cities/center")
+async def center_of_city(city: str = Query("", max_length=80), db: AsyncIOMotorDatabase = Depends(get_db)):
+    """Public — which working center serves the city a visitor picked, so the booking page can show THAT center's
+    time slots before any address exists. One center -> its id; two or more cover the name -> `ambiguous` and no id
+    (the address decides); unknown -> no id. Only the customer-facing spelling is returned — never the center's
+    management name or city."""
+    found = await city_pricing.resolve_city(db, city)
+    ids = (found or {}).get("center_ids") or []
+    return success({
+        "center_id": ids[0] if len(ids) == 1 else None,
+        "display": (found or {}).get("display") or "",
+        "ambiguous": len(ids) > 1,
+    })
+
+
+@router.get("/cities/unused-lists", dependencies=[Depends(require_admin)])
+async def unused_price_lists(db: AsyncIOMotorDatabase = Depends(get_db)):
+    """Admin — city price lists no service center files under any more (a renamed or removed city), each with how many
+    services it still sells. The "Copy Prices From" control offers them as sources so a list can be adopted by a
+    center's current city without renaming anything back."""
+    return success(await unused_lists(db))
 
 
 @router.post("/cities/{city:path}/copy", dependencies=[Depends(require_admin)])
@@ -216,6 +249,38 @@ async def reset_center_manager_password(
     db: AsyncIOMotorDatabase = Depends(get_db),
 ):
     return await ServiceCenterController(db).reset_manager_password(current_user, center_id)
+
+
+class CityRenamePreviewRequest(BaseModel):
+    city: str = Field(min_length=1, max_length=80)
+
+
+@router.post("/{center_id}/city-rename/preview", dependencies=[Depends(require_admin)])
+async def preview_city_rename(
+    center_id: str,
+    payload: CityRenamePreviewRequest,
+    current_user: CurrentUser = Depends(get_current_user),
+    db: AsyncIOMotorDatabase = Depends(get_db),
+):
+    """No writes — what renaming this center's city to `city` carries over: the price lists of its services and combos,
+    its city discount tiers, the plans bought for the old name and its bookings. `changes: false` = nothing moves (the
+    same city, or only the spelling changed). `mode`: move | copy (another center still files under the old name) |
+    join (another center already uses the new name — this center starts using that list)."""
+    return success(await ServiceCenterService(db).preview_city_rename(center_id, payload.city))
+
+
+@router.post("/{center_id}/slot-change/preview", dependencies=[Depends(allow_section("service_centers", "edit"))])
+async def preview_slot_change(
+    center_id: str,
+    payload: ServiceCenterUpdateRequest,
+    current_user: CurrentUser = Depends(get_current_user),
+    db: AsyncIOMotorDatabase = Depends(get_db),
+):
+    """No writes — what saving these opening hours / slot length would move: every upcoming booking (old -> new
+    time), over-capacity warnings, overrides / closures and scheduled capacity changes that follow, and a `token`
+    to send back with `move_bookings: true`. `needs_confirmation: false` = nothing live is affected, save as usual."""
+    ensure_center_in_scope(current_user, center_id)
+    return success(await ServiceCenterService(db).preview_slot_change(center_id, payload))
 
 
 @router.put("/{center_id}", dependencies=[Depends(allow_section("service_centers", "edit"))])

@@ -89,8 +89,18 @@ export interface BookingMoneyFields {
   /** Money a manager paid back for this booking, and the running total. */
   manager_paybacks?: ManagerPayback[] | null;
   paid_back_total?: number | null;
+  /** Staff only: money the customer paid above a discounted bill — a refund to settle by hand (never wallet money). */
+  refund_due_amount?: number | null;
+  refund_due_note?: string | null;
   /** Staff reads only: changes whenever the booking's money, schedule or status does (the edit's `expected_version`). */
   version?: string;
+  /** Staff only: the Money Check chip for this row (the D-checks over the booking alone) — never sent to a customer or captain. */
+  money_chip?: "clean" | "check" | "fix" | "decide";
+  money_flags?: string[];
+  /** Staff only: the server's Give Discount rule — rupees a discount may still take off this car, and who may change it now. */
+  discountable?: number;
+  discount_admin_open?: boolean;
+  discount_manager_open?: boolean;
   manager_discount_reason?: string | null;
   admin_notes?: string | null;
   /** The city whose prices this booking was made at. */
@@ -199,6 +209,11 @@ export interface DiscountResult {
   wallet_credit: number;
   /** Paid money above the new bill that was NOT put in the wallet (discount only). */
   not_credited?: number;
+  /** Of that, the part already paid online (or from the wallet) that is a refund due to the customer (admin settles it by hand). */
+  refund_due?: number;
+  /** Rupees that come off the cash the captain holds (his "Take Cash" figure), and the unreturned cash he holds for it. */
+  captain_cash_shift?: number;
+  captain_cash_held?: number;
   cars: DiscountCar[];
   message: string;
   version: string;
@@ -209,8 +224,12 @@ export interface DiscountInput {
   percent?: number;
   reason: string;
   scope?: "booking" | "visit";
-  /** "wallet" (default) returns already-paid money to the wallet; "none" is a discount only. */
-  payback?: "wallet" | "none";
+  /**
+   * What happens to money the customer already paid above the new bill. A discount NEVER goes to the customer's wallet:
+   * "auto" (default) takes it off the cash the captain still holds when he holds that cash for the booking, else it is a
+   * refund due for an admin to settle by hand; "captain" is the captain's cash by name; "none" is a discount only.
+   */
+  payback?: "auto" | "captain" | "none";
   idempotency_key?: string;
   expected_version?: string;
   dry_run?: boolean;
@@ -269,6 +288,8 @@ export interface AdminEditResult {
     wallet_credit: number;
     wallet_refund_on_cancel: number;
     captain_wallet_delta: number;
+    /** Paid above a bigger discount: a refund due to the customer, never added to their wallet. */
+    refund_due?: number;
   };
   version: string;
   message: string;
@@ -276,7 +297,13 @@ export interface AdminEditResult {
 
 export type AdminEditInput = Record<string, unknown> & { reason: string; dry_run?: boolean; expected_version?: string; idempotency_key?: string };
 
+export type RefundDueAction = "wallet" | "manual" | "none";
+
 export const adjustmentApi = {
+  /** Admin: decide the refund due on a booking — "wallet" (Add To Customer Wallet: the ONLY way it reaches a wallet),
+   *  "manual" (Refund Manually, the default) or "none" (No Refund Needed). */
+  settleRefundDue: (bookingId: string, note: string, action: RefundDueAction = "manual") =>
+    apiClient.post<ApiSuccess<{ booking_id: string; changed: boolean; settled?: number }>>(`/bookings/${bookingId}/refund-due/resolve`, { note, action }).then((r) => r.data.data),
   discount: (bookingId: string, input: DiscountInput) =>
     apiClient.post<ApiSuccess<DiscountResult>>(`/bookings/${bookingId}/discount`, input).then((r) => r.data.data),
   /** The booking's money-change history, newest first (manager: own center; admin: any). */

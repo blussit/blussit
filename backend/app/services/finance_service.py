@@ -49,10 +49,17 @@ def locked_message(entry: dict) -> str:
         return "Created by Franchise — void it there"
     if source == "payroll_deposit":
         return "Created by Captain Salary (deposit) — void it there"
+    if source == "wallet_withdrawal":
+        return "Created by a Captain Wallet Withdrawal — it can't be changed here"
     return LOCKED_MESSAGE
 BOOKINGS_EARNING_DEFINITION = (
-    "Money actually received for non-cancelled bookings (cash collected + paid online) minus what managers paid back "
+    "Money Received (Bookings): money actually received for non-cancelled bookings (cash collected + paid online) minus what managers paid back "
     "to customers — the Collections page's net collected. Not the billed value; plan and society sales are their own line."
+)
+TOTAL_BALANCE_DEFINITION = (
+    "Recorded Money Total (not a bank balance): all-time money received on bookings (net of paybacks and of refunds to customers) "
+    "+ plan, society and custom-plan sales (net of refunds) + manual credits − manual debits. Not in it: Razorpay fees, shop money, "
+    "money Razorpay received that is still waiting to be applied (see the Received At Gateway line), and credit held in customer wallets."
 )
 MAX_FUTURE_DAYS = 1
 MAX_PAST_DAYS = 5 * 365 + 1
@@ -357,11 +364,16 @@ class FinanceService:
                 (roll.get(k) or {}).get("online_amount", 0) + (roll.get(k) or {}).get("cash_amount", 0)
                 for k in ("subscriptions", "society", "custom_plans")
             )
+            # PL2: custom-plan cars refunded to a customer's WALLET are plan money given back (a wallet liability now).
+            plans -= (roll.get("custom_plans") or {}).get("wallet_refunded", 0)
             t = roll["totals"]
             paise = lambda k: int(round(float(t.get(k) or 0) * 100))  # noqa: E731
+            att = roll.get("attention_total") or {}
             value = {
                 "net_paise": paise("net_collected"),
                 "plan_paise": int(round(float(plans) * 100)),
+                "unapplied_paise": int(round(float(att.get("amount") or 0) * 100)),
+                "unapplied_count": int(att.get("count") or 0),
             }
             if len(_cache) > 64:
                 _cache.clear()
@@ -379,7 +391,10 @@ class FinanceService:
                 out[f"{r['_id']}_n"] = r["n"]
         return out
 
-    async def summary(self, date_from: str | None, date_to: str | None) -> dict:
+    @staticmethod
+    def period_days(date_from: str | None, date_to: str | None) -> tuple[str, str]:
+        """The Summary's period (default: this month to today), validated once, as ISO days — shared with the
+        reconciliation so both always look at the same days."""
         today = _today()
         lo = _parse_day(date_from, "from") or today.replace(day=1)
         hi = _parse_day(date_to, "to") or today
@@ -387,6 +402,11 @@ class FinanceService:
             raise BadRequestException("'from' can't be after 'to'.")
         if (hi - lo).days > MAX_RANGE_DAYS:
             raise BadRequestException("Pick a range of at most 5 years.")
+        return lo.isoformat(), hi.isoformat()
+
+    async def summary(self, date_from: str | None, date_to: str | None) -> dict:
+        lo_s0, hi_s0 = self.period_days(date_from, date_to)
+        lo, hi = date.fromisoformat(lo_s0), date.fromisoformat(hi_s0)
         lo_s, hi_s = lo.isoformat(), hi.isoformat()
         base = {"is_deleted": False}
         window = {**base, "entry_date": {"$gte": lo_s, "$lte": hi_s}}
@@ -449,8 +469,13 @@ class FinanceService:
                 "credits_paise": all_sums["credit"], "credits": rupees(all_sums["credit"]),
                 "debits_paise": all_sums["debit"], "debits": rupees(all_sums["debit"]),
             },
+            # FN2: money Razorpay received that no total applied yet (open "needs attention" payments) — a current-state
+            # figure, in no total above, shown so Finance can be reconciled to the Razorpay settlement report.
+            "gateway_unapplied_paise": book_all["unapplied_paise"], "gateway_unapplied": rupees(book_all["unapplied_paise"]),
+            "gateway_unapplied_count": book_all["unapplied_count"],
             "plan_sales_paise": book_period["plan_paise"], "plan_sales": rupees(book_period["plan_paise"]),
-            "plan_sales_note": "Subscription, society and custom-plan money received in the period (refunds taken off). Counted in the balance.",
+            "plan_sales_note": "Subscription, society and custom-plan money received in the period (refunds taken off, including cars refunded to a customer's wallet). Counted in the balance.",
+            "total_balance_definition": TOTAL_BALANCE_DEFINITION,
             "by_category": by_category,
             "series_unit": "day" if by_day else "month",
             "series": series_rows,

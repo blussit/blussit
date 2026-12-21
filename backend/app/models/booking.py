@@ -148,6 +148,9 @@ class BookingModel(BusinessRecordBase):
     travel_charge: float = 0
     travel_charge_km: Optional[float] = None
     travel_charge_source: Optional[str] = None
+    # What the serving center charged for that distance: km free and ₹ per km beyond.
+    travel_free_km: Optional[float] = None
+    travel_per_km_rate: Optional[float] = None
     # Staff-set variable amount for a request that isn't on the price list; inside total_amount.
     extra_charge: float = 0
     extra_charge_note: Optional[str] = None

@@ -66,7 +66,7 @@ from app.models.enums import CustomerWalletEntryKind, NotificationType, Subscrip
 from app.utils.money import round_rupees, split_whole_rupees
 from app.utils.text import normalize_plate
 from app.utils.timezone import day_label, from_stored, now_ist
-from app.services.city_pricing import center_city, localized, offered_in, primary_listed
+from app.services.city_pricing import center_city, city_phrase, display_city_for, localized, offered_in, primary_listed
 
 logger = logging.getLogger(__name__)
 
@@ -260,7 +260,7 @@ class CustomPlanService:
                     raise BadRequestException("Only active main services can go on a custom plan (add-ons are paid at the booking).")
                 if city:
                     if not offered_in(service, city):
-                        raise BadRequestException(f"{service.get('name')} isn't offered in {city} yet.")
+                        raise BadRequestException(f"{service.get('name')} isn't offered in {await city_phrase(self.db, city)} yet.")
                     service = localized(service, city)
                 elif not primary_listed(service):
                     raise BadRequestException("Only active main services can go on a custom plan (add-ons are paid at the booking).")
@@ -665,14 +665,14 @@ class CustomPlanService:
 
     async def refund_car(self, cart_id: str, car_ref: str, *, amount: int | None, reason: str, actor_id: str, actor_role: str,
                          actor_center_id: str | None) -> dict:
-        """Refund ONE car of a paid cart to the customer's wallet: at most
+        """Refund ONE car of a paid cart (a REFUND DUE the admin settles — never auto-credited to the wallet): at most
         `refundable_for` (its unused washes at the per-wash price it paid,
         or a skipped car's whole share); staff may refund less. In ONE
         transaction: the car's pass is cancelled with its washes zeroed (and
         its claim released — a scheduled renewal hands the car back to the
         pass it renewed), the car is marked `refunded` with {amount, by, at,
-        reason}, and the wallet is credited (key cp-refund:{cart}:{car}).
-        A double tap credits once (the second sees the car refunded:
+        reason}, and ONE refund-due row is queued for the admin (key cp-refund:{cart}:{car}).
+        A double tap queues once (the second sees the car refunded:
         `already`). A pass with a live booking on it is refused — those
         bookings are cancelled first. Returns {custom_plan, refund, already,
         wallet}."""
@@ -710,7 +710,7 @@ class CustomPlanService:
                 raise BadRequestException(f"At most ₹{value} can be refunded for {plate} ({washes} unused wash{'' if washes == 1 else 'es'}).")
             now = now_ist()
             refund = {"amount": paid_back, "max_amount": value, "washes": washes, "reason": reason, "by": actor_id, "by_role": actor_role,
-                      "at": now, "subscription_id": car.get("subscription_id"), "key": key}
+                      "at": now, "subscription_id": car.get("subscription_id"), "key": key, "settle": "review"}
             if sub is not None:
                 done = await self.db.user_subscriptions.update_one(
                     {"_id": sub["_id"], "status": sub.get("status"), "updated_at": sub.get("updated_at")},
@@ -744,11 +744,19 @@ class CustomPlanService:
             )
             if marked.modified_count != 1:
                 raise ConflictException("This plan just changed — reload and try again.")
-            entry = await wallets.post(
-                fresh["customer_id"], float(paid_back), CustomerWalletEntryKind.REFUND.value, key=key, booking_id=None, actor_id=actor_id, actor_role=actor_role,
-                note=f"Custom plan refund — {plate}", session=s,
-                meta={"custom_plan_id": str(fresh["_id"]), "vehicle_id": car.get("vehicle_id"), "subscription_id": car.get("subscription_id")},
-            )
+            # Founder 2026-12-21: the refund is NEVER put on the customer's wallet by the system. It becomes ONE refund-due
+            # row in the admin payment-attention queue (keyed on the car, so a double tap or a retry records it once), in
+            # the same transaction as the car's refund. The admin decides there: Add To Customer Wallet, Refund Manually
+            # (at Razorpay / by hand) or No Refund Needed.
+            now_due = now_ist()
+            await self.db.payment_orders.insert_one({
+                "_id": f"refund_{key}", "kind": "refund_due", "purpose": "custom_plan", "customer_id": fresh["customer_id"],
+                "custom_plan_id": str(fresh["_id"]), "service_center_id": fresh.get("service_center_id"),
+                "subscription_id": car.get("subscription_id"), "amount_paise": int(paid_back) * 100, "currency": "INR",
+                "status": "paid_attention", "refund_status": "due", "attention_reason": f"custom plan car {plate} refunded — pay it back",
+                "refund_key": key, "created_at": now_due, "flagged_at": now_due,
+            }, session=s)
+            entry = None
             return {"already": False, "refund": refund, "wallet": entry}
 
         async with await self.db.client.start_session() as session:
@@ -804,7 +812,9 @@ class CustomPlanService:
     def _refund_view(refund: dict | None, *, staff: bool) -> dict | None:
         if not refund:
             return None
-        view = {"amount": refund.get("amount"), "at": _iso(refund.get("at")), "reason": refund.get("reason"), "washes": refund.get("washes")}
+        view = {"amount": refund.get("amount"), "at": _iso(refund.get("at")), "reason": refund.get("reason"), "washes": refund.get("washes"),
+                # "review": the refund is queued for an admin (never auto-credited); absent on refunds made before 2026-12-21 (wallet).
+                "settle": refund.get("settle")}
         if staff:
             view.update({"by": refund.get("by"), "by_role": refund.get("by_role"), "max_amount": refund.get("max_amount")})
         return view
@@ -1399,8 +1409,14 @@ class CustomPlanService:
         customer_ids = [ObjectId(c["customer_id"]) for c in carts if ObjectId.is_valid(c.get("customer_id") or "")]
         users = {
             str(u["_id"]): u
-            for u in await self.db.users.find({"_id": {"$in": customer_ids}}, {"full_name": 1, "phone": 1}).to_list(length=len(customer_ids))
+            for u in await self.db.users.find({"_id": {"$in": customer_ids}}, {"full_name": 1, "phone": 1, "preferred_city": 1}).to_list(length=len(customer_ids))
         } if customer_ids else {}
+        # The city a customer is told ("Noida"), never the center's management city (`service_city` stays that key).
+        center_ids = [ObjectId(i) for i in {c.get("service_center_id") for c in carts} if i and ObjectId.is_valid(i)]
+        centers = {
+            str(c["_id"]): c
+            for c in await self.db.service_centers.find({"_id": {"$in": center_ids}}, {"location": 1}).to_list(length=len(center_ids))
+        } if center_ids else {}
         # Who gave a discount is staff detail (never in the customer's view).
         giver_ids = [ObjectId(g) for g in {c.get("discount_by") or c.get("created_by") for c in carts} if g and ObjectId.is_valid(g)] if staff else []
         givers = {
@@ -1501,6 +1517,8 @@ class CustomPlanService:
                 "customer_phone": holder.get("phone"),
                 "service_center_id": cart.get("service_center_id"),
                 "service_city": cart.get("service_city"),
+                "display_city": display_city_for(centers.get(str(cart.get("service_center_id") or "")), holder.get("preferred_city"), None)
+                if centers.get(str(cart.get("service_center_id") or "")) else cart.get("service_city"),
                 "discount_percent": cart.get("discount_percent"),
                 "source": cart.get("source"),
                 "plan_name": TEMPLATE_PLAN_NAME,

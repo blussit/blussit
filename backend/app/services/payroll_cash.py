@@ -375,6 +375,27 @@ class CashMixin(InvoiceMixin):
             raise BadRequestException("Change the amount or the note.")
         return await self._change_entry(ledger_id, amount_paise, note, reason, actor)
 
+    async def _ensure_entry_not_paid(self, orig: dict, new_amount: int, session) -> None:
+        """Paid payroll is never rewritten (founder rule): an entry that is already on a paid invoice, or an extra / cut
+        that a paid commission invoice already settled, is not edited or deleted — the correction is a NEW entry dated today."""
+        again = "Add A New Dated Entry Instead (a new bonus, deduction or commission extra / cut dated today)."
+        if orig["kind"] in ("bonus", "deduction", "allowance"):
+            if await self.db.payroll_invoices.find_one(
+                {"lines.ledger_id": str(orig["_id"]), "status": {"$in": ["paid", "issued"]}}, {"_id": 1}, session=session,
+            ):
+                raise BadRequestException(f"This entry is already on a paid invoice for the captain, so it can't be changed. {again}")
+        elif orig["kind"] == "commission_adjust" and orig.get("booking_id") and ObjectId.is_valid(orig["booking_id"]):
+            b = await self.bookings.find_one({"_id": ObjectId(orig["booking_id"])}, {"commission_settled_by": 1}, session=session)
+            settled = int(((b or {}).get("commission_settled_by") or {}).get(orig["captain_id"], 0))
+            if settled > 0:
+                totals = await self.ledger.aggregate([
+                    {"$match": {"booking_id": orig["booking_id"], "kind": {"$in": ["commission", "commission_adjust"]}, "captain_id": orig["captain_id"]}},
+                    {"$group": {"_id": None, "p": {"$sum": "$amount_paise"}}},
+                ], session=session).to_list(length=1)
+                total = int(totals[0]["p"]) if totals else 0
+                if total - int(orig["amount_paise"]) + int(new_amount) < settled:  # would reach into what payroll already paid
+                    raise BadRequestException(f"This extra / cut is already part of a paid commission, so it can't be changed. {again}")
+
     async def _change_entry(self, ledger_id: str, amount_paise: int | None, note: str | None, reason: str, actor) -> dict:
         who = await self.actor_info(actor)
         delete = amount_paise is None and note is None
@@ -388,6 +409,7 @@ class CashMixin(InvoiceMixin):
             cid = orig["captain_id"]
             sign = 1 if int(orig["amount_paise"]) >= 0 else -1
             new_amount = int(orig["amount_paise"]) if amount_paise is None else sign * int(amount_paise)
+            await self._ensure_entry_not_paid(orig, 0 if delete else new_amount, s)
             if orig["kind"] == "commission_adjust" and not delete and orig.get("booking_id"):
                 fresh = await self.bookings.find_one({"_id": ObjectId(orig["booking_id"])}, session=s)
                 base = bm.commission_base_paise(fresh or {})

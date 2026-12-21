@@ -40,6 +40,7 @@ from app.routes.v1 import (
     inventory_routes,
     notification_routes,
     booking_policy_routes,
+    city_pages_routes,
     homepage_config_routes,
     settings_history_routes,
     pricing_routes,
@@ -1366,6 +1367,16 @@ def _start_maintenance(coro) -> asyncio.Task:
     return task
 
 
+# DEPLOY SAFETY RULE (founder, 2026-12-20): a deploy NEVER changes what the business owns. Prices, offers (offer_tag,
+# MRP, per-city offer prices, coupons), services, "what's included" lists and tiles, add-ons, plans and tiers, policy and
+# pricing settings, FAQs/banners, service-center fields (covered cities, hours, capacity, km rates), vehicle types, shop
+# products and WhatsApp settings live in the database and are only ever written by an admin. A boot task may therefore
+# only (a) insert a row/field that is MISSING, with a neutral default, or (b) repair data that is not admin content
+# (bookings, users, wallets, files). It must never $set a value that is present, re-derive a stored price, or bring back
+# a row an admin deleted or renamed (remember "already offered" in db.migrations instead). Every new task is covered
+# automatically by tests/test_deploy_never_overwrites.py, which reads this list; add the collection you touch to that
+# test's admin-owned snapshot.
+#
 # Idempotent one-off migrations/backfills other modules provide, run by the
 # worker at boot AFTER the index build. Each entry is (label, candidates):
 # the first (module, function) that exists is called with the database; a
@@ -1443,13 +1454,9 @@ _OPTIONAL_BOOT_TASKS: tuple[tuple[str, tuple[tuple[str, str], ...]], ...] = (
         "admin inbox seen marks",
         (("app.services.admin_inbox_service", "backfill_inbox_seen"),),
     ),
-    (
-        # SETTINGS: the captain location boundary default is now 200 m
-        # (2026-11-27; it was 300, then 500): a stored 300 / 500 that no admin
-        # ever edited becomes 200.
-        "location boundary -> 200 m",
-        (("app.services.booking_policy_service", "migrate_geofence_radius_to_200"),),
-    ),
+    # (RETIRED 2026-12-20: "location boundary -> 200 m" rewrote a stored policy number at boot. It finished its job on
+    # 2026-11-27, and a deploy must never rewrite a setting an admin owns, so it is no longer a boot task. The function
+    # stays in booking_policy_service for a manual run on an old database.)
     (
         # Account emails stored lower-case (login is case-insensitive).
         "lower-case account emails",
@@ -1510,28 +1517,40 @@ async def _deferred_init() -> None:
         await create_indexes()
     except Exception:
         logger.exception("Index creation failed — queries still work, just unindexed until next boot")
+    await _run_boot_backfills(get_database())
+    if _stopping():
+        return
+    # DEP-04: pick up template approvals/pauses from Meta at boot (at
+    # most hourly across instances; _template_sync_loop keeps it fresh).
+    await _boxed("WhatsApp template sync", _TEMPLATE_SYNC_TIMEOUT_SECONDS, lambda: _sync_whatsapp_templates(get_database()))
+
+
+async def _run_boot_backfills(db) -> None:
+    """Every data step a boot runs after the indexes (no network, no Meta): the worker calls it from _deferred_init and
+    tests/test_deploy_never_overwrites.py calls it directly. See the DEPLOY SAFETY RULE above _OPTIONAL_BOOT_TASKS —
+    nothing here may overwrite data the business owns."""
     try:
         from app.core.kyc_migration import rewrite_local_document_urls
 
-        await rewrite_local_document_urls(get_database())
+        await rewrite_local_document_urls(db)
     except Exception:
         logger.exception("Local KYC document URL rewrite failed — retried next boot")
     try:
         from app.services.auth_service import assign_missing_employee_ids
 
-        await assign_missing_employee_ids(get_database())
+        await assign_missing_employee_ids(db)
     except Exception:
         logger.exception("Employee-id backfill failed")
     try:
         from app.services.coupon_service import CouponService
 
-        await CouponService(get_database()).ensure_default_launch_offer()
+        await CouponService(db).ensure_default_launch_offer()
     except Exception:
         logger.exception("Default launch offer initialization failed")
     try:
         from app.services.booking_service import backfill_last_completed_at
 
-        await backfill_last_completed_at(get_database())
+        await backfill_last_completed_at(db)
     except Exception:
         logger.exception("last_completed_at backfill failed — retried next boot")
     try:
@@ -1539,16 +1558,13 @@ async def _deferred_init() -> None:
         # (idempotent, marker seat_ownership_v1) — after the index build.
         from app.services.booking_service import backfill_seat_ownership
 
-        await backfill_seat_ownership(get_database())
+        await backfill_seat_ownership(db)
     except Exception:
         logger.exception("Seat-ownership backfill failed — retried next boot")
     for label, candidates in _OPTIONAL_BOOT_TASKS:
         if _stopping():
             return
-        await _run_optional_boot_task(label, candidates, get_database())
-    # DEP-04: pick up template approvals/pauses from Meta at boot (at
-    # most hourly across instances; _template_sync_loop keeps it fresh).
-    await _boxed("WhatsApp template sync", _TEMPLATE_SYNC_TIMEOUT_SECONDS, lambda: _sync_whatsapp_templates(get_database()))
+        await _run_optional_boot_task(label, candidates, db)
 
 
 # The long-running loops this process started, by name — /api/health reports
@@ -1922,6 +1938,7 @@ def include_business_routers(target: FastAPI) -> None:
     target.include_router(pricing_routes.pricing_section_router, prefix=api_prefix)
     target.include_router(booking_policy_routes.router, prefix=api_prefix)
     target.include_router(homepage_config_routes.router, prefix=api_prefix)
+    target.include_router(city_pages_routes.router, prefix=api_prefix)
     target.include_router(settings_history_routes.router, prefix=api_prefix)
     target.include_router(settings_history_routes.settings_history_section_router, prefix=api_prefix)
     target.include_router(ws_routes.router, prefix=api_prefix)

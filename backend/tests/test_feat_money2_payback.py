@@ -30,7 +30,7 @@ def _actor(s: dict) -> dict:
 
 async def _cancelled_paid(db, s: dict, slot: int = 0) -> tuple[dict, float]:
     """A booking paid online, then cancelled in time: the whole amount is
-    now credit in the customer's wallet. Returns (booking doc, paid)."""
+    now a REFUND DUE on the booking (never wallet credit — 2026-12-21). Returns (booking doc, paid)."""
     b = await fb.book(db, s["cu"], s["when"], s["keys"][slot])
     await fb.pay_online(db, b["id"])
     paid = bm.amount_paid_of(await fb.doc(db, b["id"]))
@@ -113,20 +113,19 @@ async def test_reason_must_match_and_other_needs_a_note(db):
 # ------------------------------------------------------------- wallet mode
 
 
-async def test_cancelled_booking_pays_the_wallet_credit_back(db):
+async def test_cancelled_booking_payback_settles_its_refund_due(db):
     s = await fb.rig(db)
     cid = s["cu"]["id"]
     doc, paid = await _cancelled_paid(db, s)
-    assert await fb.balance(db, cid) == paid > 0
+    assert await fb.balance(db, cid) == 0 and doc["refund_due_amount"] == paid > 0
     out = await _payback(db, s, cid, str(doc["_id"]), reason="cancelled", amount=paid, reference="UTR-CANCEL-1")
-    assert out["created"] and out["wallet_amount"] == paid and out["goodwill_amount"] == 0
+    # the money never sat on the wallet, so the manager's payback is a goodwill payback that clears the refund due
+    assert out["created"] and out["wallet_amount"] == 0 and out["goodwill_amount"] == paid
     assert await fb.balance(db, cid) == 0
-    row = await db.customer_wallet_ledger.find_one({"customer_id": cid, "kind": "payout"})
-    assert row["booking_id"] == str(doc["_id"]) and row["booking_number"] == doc["booking_number"]
-    assert row["note"].startswith("Paid By Manager") and row["amount"] == -paid
-    assert row["meta"]["reason"] == "cancelled" and row["meta"]["method"] == "upi"
+    assert await db.customer_wallet_ledger.find_one({"customer_id": cid, "kind": "payout"}) is None
     after = await fb.doc(db, str(doc["_id"]))
-    assert after["paid_back_total"] == paid and after["manager_paybacks"][0]["wallet_amount"] == paid
+    assert after["refund_due_amount"] == 0 and after["paid_back_total"] == paid
+    assert after["manager_paybacks"][0]["wallet_amount"] == 0 and after["manager_paybacks"][0]["goodwill_amount"] == paid
     assert await db.audit_logs.count_documents({"action": "CUSTOMER_PAYBACK", "target_id": cid}) == 1
     # A retry with the same reference records nothing new.
     again = await _payback(db, s, cid, str(doc["_id"]), reason="cancelled", amount=paid, reference="UTR-CANCEL-1")
@@ -137,15 +136,15 @@ async def test_cancelled_booking_pays_the_wallet_credit_back(db):
 
 
 async def test_cancelled_booking_never_gets_goodwill_on_top_of_its_refund(db):
-    """Its money already went back to the wallet: once that credit is spent,
-    paying cash for it again would refund it twice."""
+    """A cancelled booking's money is a refund due: once it is all paid back (or settled by an admin), paying more would refund
+    it twice."""
     s = await fb.rig(db)
     cid = s["cu"]["id"]
     doc, paid = await _cancelled_paid(db, s)
-    await CustomerWalletService(db).post(cid, -paid, "adjustment", key=f"spent:{cid}")
+    await _payback(db, s, cid, str(doc["_id"]), reason="cancelled", amount=paid, reference="UTR-X-0")
     with pytest.raises(BadRequestException) as err:
         await _payback(db, s, cid, str(doc["_id"]), reason="cancelled", amount=50, reference="UTR-X-1")
-    assert err.value.error_code == "WALLET_BALANCE_TOO_LOW"
+    assert err.value.error_code == "PAYBACK_TOO_MUCH"
 
 
 async def test_wallet_cap_is_what_was_paid_for_that_booking(db):
@@ -156,7 +155,7 @@ async def test_wallet_cap_is_what_was_paid_for_that_booking(db):
     with pytest.raises(BadRequestException) as err:
         await _payback(db, s, cid, str(doc["_id"]), reason="cancelled", amount=paid + 1, reference="UTR-CAP-1")
     assert err.value.error_code == "PAYBACK_TOO_MUCH"
-    assert await fb.balance(db, cid) == paid + 1000
+    assert await fb.balance(db, cid) == 1000  # the unrelated credit; the cancelled booking's money was never put on the wallet
 
 
 # ------------------------------------------------------------- goodwill mode
@@ -277,8 +276,9 @@ async def test_two_wallet_paybacks_racing_on_one_credit(db):
         return_exceptions=True,
     )
     assert sum(1 for o in outcome if not isinstance(o, Exception)) == 1, outcome
-    assert await fb.balance(db, cid) == bm.r2(paid - share)
-    assert await db.customer_wallet_ledger.count_documents({"customer_id": cid, "kind": "payout"}) == 1
+    assert await fb.balance(db, cid) == 0
+    assert (await fb.doc(db, str(doc["_id"])))["refund_due_amount"] == bm.r2(paid - share)  # exactly one payback came off the refund due
+    assert await db.customer_wallet_ledger.count_documents({"customer_id": cid, "kind": "payout"}) == 0
 
 
 async def test_payback_vs_a_booking_spending_the_same_credit(db):
@@ -335,7 +335,7 @@ async def test_admin_payouts_list_and_collections_line(db):
             assert x["reason"] and x["method"] and x["paid_by_name"] is not None and x["paid_by_role"] == "manager"
             assert x["source"] == "manager_payback" and x["mode"] in ("wallet", "goodwill")
         modes = {x["mode"] for x in rows}
-        assert modes == {"wallet", "goodwill"}
+        assert modes == {"goodwill"}  # nothing was ever on a wallet (2026-12-21): every payback is a goodwill payback
         today = h.day(0)
         r = await c.get(f"/api/v1/wallet/payouts?date_from={today}&date_to={today}", headers=admin["h"])
         assert r.status_code == 200 and len([x for x in r.json()["data"] if x["service_center_id"] in (a["center_id"], b["center_id"])]) == 3

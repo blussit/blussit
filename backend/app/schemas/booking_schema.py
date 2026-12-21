@@ -65,6 +65,7 @@ def _validate_alt_contact_phone(v: Optional[str]) -> Optional[str]:
 
 
 class BookingCreateRequest(BaseModel):
+    utilities_ack: Optional[bool] = None
     # Exactly one of these: a saved vehicle record (older flows) or just the
     # VEHICLE TYPE (quick booking — no plate, no brand/model).
     vehicle_id: Optional[str] = None
@@ -192,6 +193,11 @@ class QuickBookingRequest(BaseModel):
     phone_access_token: Optional[str] = Field(default=None, max_length=4000)
     # The visit total the customer was shown — see BookingCreateRequest.
     expected_total: Optional[float] = Field(default=None, ge=0)
+    # The website's required "I will provide Electricity & Water" tick (absent for waterless-only washes and for staff/bot bookings).
+    utilities_ack: Optional[bool] = None
+    # The city the customer picked ("Noida"). It names the city in confirmation messages (a pick the serving center
+    # doesn't cover is corrected to the location's city) and routes a pinless address when one center covers it.
+    city: Optional[str] = Field(default=None, max_length=60)
 
     _validate_alt_phone = field_validator("alternate_contact_phone")(_validate_alt_contact_phone)
 
@@ -538,6 +544,7 @@ class BookingGroupCreateRequest(BaseModel):
     cars are on it — same address, so the travel happens once."""
 
     vehicles: list[GroupVehicleRequest] = Field(min_length=1)
+    utilities_ack: Optional[bool] = None
     address_id: str
     # Always the plain IST day ("YYYY-MM-DD") once validated — see ist_calendar_day.
     scheduled_date: str

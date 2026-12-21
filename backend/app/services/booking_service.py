@@ -22,7 +22,7 @@ from app.repositories.catalog_repository import ComboOfferRepository, ServiceRep
 from app.repositories.inventory_repository import InventoryRepository
 from app.repositories.service_center_repository import ServiceCenterRepository
 from app.services.addon_rules import addon_allowed, ensure_addons_allowed
-from app.services.city_pricing import center_city, city_key, localized, offered_in
+from app.services.city_pricing import center_city, city_key, city_phrase, display_city_for, localized, offered_in, pricing_city, resolve_city
 from app.services.catalog_service import public_service, serialize_service
 from app.repositories.slot_capacity_repository import DailyCapacityRepository, SlotCapacityRepository
 from app.repositories.user_repository import UserRepository
@@ -32,6 +32,7 @@ from app.services.customer_location_service import note_booking_created
 from app.utils.coupon_codes import mask_code
 from app.utils.slots import format_slot_12h, format_time_12h, generate_slots
 from app.utils.text import normalize_plate
+from app.utils.water_notice import KEEP_READY, visit_needs_water_power
 from app.schemas.booking_schema import (
     BookingGroupCreateRequest,
     BookingAssignCaptainRequest,
@@ -442,6 +443,7 @@ _COMMISSION_FIELDS = (
     "commission_rate_snapshot", "commission_mode_snapshot", "commission_override_paise", "commission_override_percent",
     "commission_override_reason", "commission_override_by", "commission_override_at", "commission_state",
     "commission_plan_wash_paise", "commission_settled_paise", "commission_settled_by",
+    "commission_override_captain_id", "commission_target_captain_id",
     "captain_pay_mode", "captain_pay_mode_for",
 )
 _CUSTOMER_HIDDEN_FIELDS = (
@@ -471,6 +473,15 @@ _CUSTOMER_HIDDEN_FIELDS = (
     # payment corrections: between the staff and the books.
     "manager_discount_by", "manager_discount_reason", "manager_discount_by_name", "admin_notes", "admin_edit_rev",
     "admin_edited_at", "admin_edited_by", "payment_adjustments", "version",
+    # The Money Check chip and what an admin decided to leave as it is: between the staff and the books.
+    "money_flags", "money_chip", "money_ack", "money_review",
+    # The staff Give Discount rule (rupees left to discount, who may change it): staff only.
+    "discountable", "discount_admin_open", "discount_manager_open",
+    # How much of the discount the captain gave on the spot, and who: between the staff and the books.
+    "captain_discount", "captain_discount_by", "captain_discount_at",
+    # Money the customer paid above a discounted bill, to be settled by hand (never wallet money): staff only.
+    "refund_due_amount", "refund_due_at", "refund_due_note", "discount_absorbed",
+    "refund_due_reason", "refund_due_action", "refund_due_settled_at", "refund_due_settled_by", "refund_due_held", "refund_due_held_resolved",
     # An admin sent the job back (captain released, progress archived with photos/GPS): staff only.
     "admin_reopened_at", "progress_archive", "captain_change_log", "prev_cash_holders", "admin_forced", "admin_forced_at",
     "done_by", "washer", "completed_by_actor_role", "completed_by_id",
@@ -488,13 +499,15 @@ _CAPTAIN_HIDDEN_FIELDS = (
     "location_warning",
     "manager_discount", "manager_discount_by", "manager_discount_reason", "manager_discount_by_name", "manager_discount_at",
     "admin_notes", "admin_edit_rev", "admin_edited_at", "admin_edited_by", "payment_adjustments", "version",
+    "money_flags", "money_chip", "money_ack", "money_review", "discountable", "discount_admin_open", "discount_manager_open",
     "progress_archive", "captain_change_log", "prev_cash_holders", "admin_forced", "admin_forced_at",
     "done_by", "washer", "completed_by_actor_role", "completed_by_id",
     "payments", "payment_keys",
     # Money a manager paid BACK to the customer for this booking (MONEY-2):
     # between the center and the customer — the captain never sees it. The
     # customer's own view keeps it (it's their money).
-    "manager_paybacks", "paid_back_total",
+    "manager_paybacks", "paid_back_total", "refund_due_amount", "refund_due_at", "refund_due_note", "discount_absorbed",
+    "refund_due_reason", "refund_due_action", "refund_due_settled_at", "refund_due_settled_by", "refund_due_held", "refund_due_held_resolved",
     # Franchise partner share (FranchiseService): between Blussit and the partner.
     "franchise_share_percent", "franchise_share_paise", "franchise_posted_paise", "franchise_rev", "franchise_base_paise", "franchise_center_id",
     # Captain commission (PayrollService, §7.13): a captain's pay is between him and the
@@ -629,6 +642,12 @@ def _redact_financials(booking: dict, actor_role: str) -> dict:
     if actor_role in {"admin", "manager"}:
         return booking
     hidden = _CUSTOMER_HIDDEN_FIELDS if actor_role == "customer" else _CAPTAIN_HIDDEN_FIELDS
+    if actor_role == "captain":
+        # The cash he still holds for this job — the SAME figure the manager's Take Cash reads
+        # (PayrollService.booking_cash: collected − handed in), so the two screens cannot differ.
+        from app.services.payroll_cash import CashMixin
+
+        booking["captain_cash_held"] = round(CashMixin.booking_cash(booking)["held_paise"] / 100, 2)
     for field in hidden:
         booking.pop(field, None)
     if actor_role == "captain":
@@ -962,8 +981,12 @@ class BookingService:
         apply_charges: bool | None = None,
         extra_charge: float = 0.0,
         extra_charge_note: str | None = None,
+        _selected_city: str | None = None,
     ) -> dict:
-        """`extra_charge` / `extra_charge_note`: staff-set variable amount for a
+        """`_selected_city`: the city the customer picked (website / bot); it decides the city named in messages
+        (display_city_for) — a pick the serving center does not cover is corrected to the location's city.
+
+        `extra_charge` / `extra_charge_note`: staff-set variable amount for a
         request that is not on the price list ("x + distance + z"), added to this
         car's total and shown in its price breakup with the note. Only staff booking
         on a customer's behalf ever pass it; on a visit, the car that pays.
@@ -1072,7 +1095,9 @@ class BookingService:
         elif _forced_center:
             service_center, distance_km = _forced_center, self._distance_from(_forced_center, address)
         else:
-            service_center, distance_km = await self._resolve_service_center(address, allow_pinless=_allow_pinless)
+            service_center, distance_km = await self._resolve_service_center(
+                address, allow_pinless=_allow_pinless, city=_selected_city or customer.get("preferred_city"),
+            )
             _ensure_within_advance_window(payload.scheduled_date, policy)
             # A society pass's premium wash needs a day's notice on customer
             # channels (docs/SOCIETY_PLANS.md) — staff are exempt.
@@ -1144,7 +1169,7 @@ class BookingService:
         travel = None
         if visit_terms["charges_travel"] and carries_trip:
             charge_km, charge_source = await self.charge_distance_km(service_center, address, distance_km)
-            travel = {**await self.pricing_service.travel_quote(charge_km), "source": charge_source}
+            travel = {**await self.pricing_service.travel_quote(charge_km, service_center), "source": charge_source}
         travel_charge = float(travel["charge"]) if travel else 0.0
 
         tax_amount = 0.0
@@ -1282,6 +1307,8 @@ class BookingService:
             "address_snapshot": address_snapshot(address),
             "service_center_id": str(service_center["_id"]),
             "service_city": center_city(service_center),
+            # The city the CUSTOMER is told ("Noida"), never the center's own management name.
+            "display_city": display_city_for(service_center, _selected_city or customer.get("preferred_city"), address),
             "service_ids": service_ids,
             # Only quantities above 1 are stored — {sid: 3} means "×3".
             "service_quantities": {sid: q for sid, q in quantities.items() if q > 1},
@@ -1325,6 +1352,9 @@ class BookingService:
             "travel_charge": travel_charge,
             "travel_charge_km": travel["distance_km"] if travel else None,
             "travel_charge_source": travel["source"] if travel else None,
+            # What the serving center charged (km free, ₹ per km) — the charge is explainable later.
+            "travel_free_km": travel["free_km"] if travel else None,
+            "travel_per_km_rate": travel["per_km_rate"] if travel else None,
             "extra_charge": extra_charge,
             "extra_charge_note": (extra_charge_note or "").strip()[:120] or None if extra_charge else None,
             "prepaid_only": prepaid,
@@ -1337,6 +1367,9 @@ class BookingService:
             "coupon_code": coupon["code"] if coupon is not None and not payload.subscription_id else None,
             "subscription_consumption": subscription_consumption,
             "customer_notes": payload.customer_notes,
+            # The customer ticked "I will provide Electricity & Water" (website flow); None when the box was not needed or the
+            # booking came from staff / the bot.
+            "utilities_ack": True if getattr(payload, "utilities_ack", None) else None,
             "alternate_contact_name": payload.alternate_contact_name,
             "alternate_contact_phone": payload.alternate_contact_phone,
             "vehicle_registration_number": registration_number,
@@ -1384,11 +1417,8 @@ class BookingService:
                 "completed_by_role": "manager",
                 "completed_by_actor_role": _completed_by.get("role", "manager"),
                 "wallet_settled": True,
-                # The manager took the whole bill (spec 1.5 money fields).
-                "amount_paid": total_amount,
-                "amount_due": 0.0,
-                "paid_cash": total_amount if paid_cash else 0.0,
-                "paid_online": 0.0 if paid_cash else total_amount,
+                # The manager took the whole bill (spec 1.5 money fields) — the one rule: booking_money.logged_job_money.
+                **bm.logged_job_money(total_amount, booking_doc["payment_method"]),
                 **({"cash_collected_by": _completed_by["id"], "cash_collected_at": done_at} if paid_cash else {}),
             })
 
@@ -1460,7 +1490,15 @@ class BookingService:
                         "amount_due": final_state["due"],
                         "manager_notified_at": None if final_state["awaiting"] else (now_ist() if manager_id else None),
                     })
-            return await self.repo.create(booking_doc, session=session)
+            created_doc = await self.repo.create(booking_doc, session=session)
+            # Event log (Stage 2): a new booking's ledger starts at zero and its bill is the first event — same transaction.
+            from app.services import money_events
+
+            await money_events.record_change(
+                self.db, session, {}, booking_doc, "create",
+                actor={"id": getattr(payload, "created_by_id", None) or customer_id, "role": "customer"},
+            )
+            return created_doc
 
         # The coupon use is RESERVED before the booking exists, on the id
         # the booking is about to get: record_usage's atomic total-limit
@@ -1669,6 +1707,8 @@ class BookingService:
         reference = self._visit_numbers(cars) if len(cars) > 1 else booking["booking_number"]
         code = booking.get("service_code")
         code_line = f" Your service code is {code} — share it with the captain when they arrive." if code else ""
+        # Water and power are needed for a water-based wash; a waterless-only visit says nothing about them.
+        ready_line = f" {KEEP_READY}" if await visit_needs_water_power(self.db, [sid for c in cars for sid in c.get("service_ids") or []]) else ""
         total_line = f" Total ₹{self._wa_money(cars)}." if any(float(c.get("total_amount") or 0) > 0 for c in cars) else ""
         # Worded like every other customer message — "12 Oct 2026", the car
         # type, the service once (audit NTF-07: it read "Star Wash booked,
@@ -1684,7 +1724,7 @@ class BookingService:
         await self.notifications.notify(
             booking["customer_id"],
             "Booking confirmed",
-            f"{wa_services} for your {wa_vehicle} on {wa_date}, {wa_slot} is confirmed. ({reference}){total_line}{plan_line}{code_line} Please keep water and electricity ready for the wash.",
+            f"{wa_services} for your {wa_vehicle} on {wa_date}, {wa_slot} is confirmed. ({reference}){total_line}{plan_line}{code_line}{ready_line}",
             NotificationType.BOOKING,
             booking_id,
             wa_event="booking_confirmed",
@@ -2048,6 +2088,7 @@ class BookingService:
         self, customer_id: str, payload: BookingGroupCreateRequest, source: str = "app", allow_pinless: bool = False,
         notify_background: bool = True, apply_charges: bool | None = None,
         extra_charge: float = 0.0, extra_charge_note: str | None = None, forced_center: dict | None = None,
+        selected_city: str | None = None,
     ) -> dict:
         """Several of one customer's cars wash on ONE visit.
 
@@ -2127,6 +2168,7 @@ class BookingService:
                     # A coupon applies to the visit, not to every car on it.
                     coupon_code=payload.coupon_code if index == paying else None,
                     customer_notes=payload.customer_notes,
+                    utilities_ack=getattr(payload, "utilities_ack", None),
                     alternate_contact_name=payload.alternate_contact_name,
                     alternate_contact_phone=payload.alternate_contact_phone,
                 )
@@ -2140,6 +2182,7 @@ class BookingService:
                     source=source,
                     _allow_pinless=allow_pinless,
                     _forced_center=forced_center,
+                    _selected_city=selected_city,
                     extra_charge=extra_charge if index == paying else 0.0,
                     extra_charge_note=extra_charge_note if index == paying else None,
                     _group={
@@ -2277,7 +2320,7 @@ class BookingService:
             preview = await self.quote_visit(
                 customer_id=customer_id, phone=customer.get("phone"), lines=payload.lines, address=preview_address,
                 coupon_code=payload.coupon_code, source=source, scheduled_date=payload.scheduled_date, extra_charge=extra_charge,
-                center_id=str(forced_center["_id"]) if forced_center else None,
+                center_id=str(forced_center["_id"]) if forced_center else None, city=payload.city,
             )
             self._ensure_expected_total(payload.expected_total, preview["total_amount"], preview.get("previous_balance_due"))
 
@@ -2341,6 +2384,7 @@ class BookingService:
                     coupon_code=payload.coupon_code,
                     subscription_id=car.subscription_id,
                     customer_notes=payload.customer_notes,
+                    utilities_ack=getattr(payload, "utilities_ack", None),
                     alternate_contact_name=payload.alternate_contact_name,
                     alternate_contact_phone=payload.alternate_contact_phone,
                     hold_key=payload.hold_key,
@@ -2353,6 +2397,7 @@ class BookingService:
                 # (website/app, the WhatsApp bot, staff on their behalf).
                 apply_charges=True,
                 extra_charge=extra_charge, extra_charge_note=extra_charge_note,
+                _selected_city=payload.city,
             )
             raw_cars = [await self.repo.find_by_id(booking["id"])]
             service_code = booking.get("service_code")
@@ -2368,10 +2413,12 @@ class BookingService:
                     payment_method=payload.payment_method,
                     coupon_code=payload.coupon_code,
                     customer_notes=payload.customer_notes,
+                    utilities_ack=getattr(payload, "utilities_ack", None),
                     alternate_contact_name=payload.alternate_contact_name,
                     alternate_contact_phone=payload.alternate_contact_phone,
                 ),
                 forced_center=forced_center,
+                selected_city=payload.city,
                 source=source,
                 allow_pinless=allow_pinless,
                 notify_background=notify_background,
@@ -2441,18 +2488,20 @@ class BookingService:
         if payload.address is not None:
             addr = payload.address
             probe = {"latitude": addr.latitude, "longitude": addr.longitude, "pincode": (addr.pincode or "").strip()}
-            center, _ = await self._resolve_service_center(probe, allow_pinless=allow_pinless)
+            center, _ = await self._resolve_service_center(probe, allow_pinless=allow_pinless, city=getattr(payload, "city", None))
         else:
             saved = await self.address_repo.find_by_id(payload.address_id) if payload.address_id else None
             if not saved:
                 return  # create_quick_booking reports it, with the owner check
-            center, _ = await self._resolve_service_center(saved, allow_pinless=allow_pinless)
+            center, _ = await self._resolve_service_center(saved, allow_pinless=allow_pinless, city=getattr(payload, "city", None))
         city = center_city(center)
         for car in cars:
             services, combo, _quantities = await self._car_services(car)
             for item in ([combo] if combo else services):
                 if not offered_in(item, city):
-                    raise BadRequestException(f"{item.get('name')} isn't offered in {city} yet.")
+                    # The customer's own city name, never the center's management name.
+                    shown = display_city_for(center, getattr(payload, "city", None), {**probe, "city": payload.address.city} if payload.address is not None else saved)
+                    raise BadRequestException(f"{item.get('name')} isn't offered in {shown} yet.")
             if not combo:
                 ensure_addons_allowed(services, car.vehicle_type)
         self._ensure_prepaid_method(await self._visit_terms(cars, city), source, payload.payment_method)
@@ -2705,15 +2754,33 @@ class BookingService:
                 )
                 created.append(booking)
                 offset += int(booking.get("duration_minutes") or 60)
-            if payload.discount_amount > 0:
-                created = await self._apply_logged_discount(created, payload.discount_amount, manager_id)
-            if commission_spec:
-                # The commission can't exceed its cap on the FINAL bill — refused here, with the job unwound.
-                from app.services.payroll_service import PayrollService
+            car_ids = [b["id"] for b in created]
+            # The visit's discount split is pure (and refuses an impossible discount before any write).
+            shares = self._split_logged_discount(created, payload.discount_amount) if payload.discount_amount > 0 else None
 
-                PayrollService(self.db).done_job_fields(
-                    commission_spec, [c for c in [await self.repo.find_by_id(b["id"]) for b in created] if c],
-                )
+            # ONE transaction for everything the logged job does to money (audit A1): the discount, the commission cap
+            # check on the FINAL bill, the tip, the named captain's commission and the franchise share. Before, each was
+            # its own write — a failure after the discount left a done job with no tip / no commission and no detector.
+            async def _logged_money(s):
+                if shares is not None:
+                    await self._apply_logged_discount(created, payload.discount_amount, manager_id, session=s, shares=shares)
+                if commission_spec:
+                    # The commission can't exceed its cap on the FINAL bill — refused here, with the job unwound.
+                    from app.services.payroll_service import PayrollService
+
+                    PayrollService(self.db).done_job_fields(
+                        commission_spec, [c for c in [await self.repo.find_by_id(i, session=s) for i in car_ids] if c],
+                    )
+                if payload.tip_amount > 0:
+                    await self._record_tip(car_ids[0], car_ids, payload.tip_amount, manager_id, payload.tip_method, session=s)
+                # Commission for the named captain, then the franchise share — each car.
+                if commission_spec:
+                    from app.services.payroll_service import PayrollService
+
+                    await PayrollService(self.db).apply_done_job_commission(commission_spec, car_ids, session=s)
+                await after_bookings_money_change(self.db, car_ids, session=s)
+
+            await self.money.commit("logged_job", _logged_money, touch=car_ids, actor={"id": manager_id})
         except Exception:
             # All-or-nothing, like a real visit: nothing was announced, so
             # the half-logged cars are simply removed (and any pass value
@@ -2722,14 +2789,6 @@ class BookingService:
                 await self._discard_logged_booking(booking["id"])
             raise
 
-        if payload.tip_amount > 0:
-            await self._record_tip(created[0]["id"], [b["id"] for b in created], payload.tip_amount, manager_id, payload.tip_method)
-        # Commission for the named captain, then the franchise share — each car, its own transaction.
-        if commission_spec:
-            from app.services.payroll_service import PayrollService
-
-            await PayrollService(self.db).apply_done_job_commission(commission_spec, [b["id"] for b in created])
-        await after_bookings_money_change(self.db, [b["id"] for b in created])
         raw_cars = [c for c in [await self.repo.find_by_id(b["id"]) for b in created] if c]
         # A wash taken off the customer's pass is ALWAYS told to them (MGR-01)
         # — the "service done" message carries the plan note ("3 washes
@@ -2749,14 +2808,13 @@ class BookingService:
             "customer_id": customer_id,
         }
 
-    async def _apply_logged_discount(self, created: list[dict], discount: float, actor_id: str | None = None) -> list[dict]:
+    @staticmethod
+    def _split_logged_discount(created: list[dict], discount: float) -> list[float]:
         """The manager gave the customer `discount` rupees off this visit.
         Split across the cars in proportion to what each costs, in WHOLE
         rupees that add up to exactly the discount (₹50 on ₹349 + ₹499 is
-        ₹21 + ₹29, never ₹20.58 + ₹29.42), and recorded as the booking's own
-        discount so total, platform earning and the cash ledger all show
-        what was really paid. Runs before anything is announced; a refusal
-        here unwinds the whole visit like any other failure."""
+        ₹21 + ₹29, never ₹20.58 + ₹29.42). Pure; refuses an impossible
+        discount before anything is written."""
         totals = [round(float(b.get("total_amount") or 0), 2) for b in created]
         bill = round(sum(totals), 2)
         discount = round_rupees(discount)
@@ -2764,31 +2822,19 @@ class BookingService:
             raise BadRequestException(
                 f"The discount can't be more than the bill (₹{bill:g})." if bill > 0 else "There is nothing to discount on this job."
             )
-        shares = split_whole_rupees(discount, totals, caps=totals)
-        updated: list[dict] = []
-        now = now_ist()
-        for index, booking in enumerate(created):
-            share = float(shares[index])
-            new_total = round(totals[index] - share, 2)
-            # A logged job pays no captain (captain_earning 0): the discount
-            # comes off the platform's share only. Who gave it, and when, is
-            # recorded for the admin.
-            fields = {
-                "total_amount": new_total,
-                "platform_earning": new_total,
-                "discount_amount": round(float(booking.get("discount_amount") or 0) + share, 2),
-                "manager_discount": share,
-                "manager_discount_by": actor_id,
-                "manager_discount_at": now,
-                # What the manager actually took is the discounted bill.
-                "amount_paid": new_total,
-                "amount_due": 0.0,
-                "paid_cash": new_total if booking.get("payment_method") == PaymentMethod.CASH.value else 0.0,
-                "paid_online": 0.0 if booking.get("payment_method") == PaymentMethod.CASH.value else new_total,
-            }
-            await self.repo.update_by_id(booking["id"], fields)
-            updated.append({**booking, **fields})
-        return updated
+        return [float(s) for s in split_whole_rupees(discount, totals, caps=totals)]
+
+    async def _apply_logged_discount(
+        self, created: list[dict], discount: float, actor_id: str | None = None, *, session=None, shares: list[float] | None = None,
+    ) -> list[dict]:
+        """Record the visit's logged discount as each booking's own discount so total, platform earning and the cash
+        ledger all show what was really paid — through the ONE money writer (`MoneyService.logged_discount`: guarded
+        on `money_rev`, bumping it). Runs before anything is announced, inside the logged job's transaction; a
+        refusal here unwinds the whole visit like any other failure."""
+        shares = shares if shares is not None else self._split_logged_discount(created, discount)
+        rows = await self.money.logged_discount([b["id"] for b in created], shares, actor_id, session=session)
+        by_id = {str(r["_id"]): r for r in rows}
+        return [{**b, **{k: v for k, v in by_id[b["id"]].items() if k != "_id"}} for b in created if b["id"] in by_id]
 
     async def _discard_logged_booking(self, booking_id: str) -> None:
         try:
@@ -3589,7 +3635,7 @@ class BookingService:
         for item in ([combo] if combo else services):
             if str(item.get("_id")) not in kept_services and not offered_in(item, city):
                 raise BadRequestException(
-                    f"{item.get('name')} isn't offered in {city} yet." if city
+                    f"{item.get('name')} isn't offered in {await city_phrase(self.db, city)} yet." if city
                     else f"{item.get('name')} is sold only in some cities — choose your address first."
                 )
         if city:
@@ -3807,20 +3853,25 @@ class BookingService:
         # address's center, else the city the customer picked.
         quote_city = await self._city_of_center(center_id or (log_center_id if log_mode else None))
         center_warning = None
+        quote_center: dict | None = None
         if center_id and address:
             try:
-                usual, _km = await self._resolve_service_center(address, allow_pinless=True)
+                usual, _km = await self._resolve_service_center(address, allow_pinless=True, city=city)
                 if str(usual["_id"]) != center_id:
                     center_warning = f"This address is normally served by {usual.get('name')}."
             except BadRequestException:
                 center_warning = "This address is outside our service area."
+        if center_id:
+            quote_center = await self.center_repo.find_by_id(center_id) if ObjectId.is_valid(center_id) else None
         if not quote_city and address:
             try:
-                served, _km = await self._resolve_service_center(address, allow_pinless=True)
+                served, _km = await self._resolve_service_center(address, allow_pinless=True, city=city)
                 quote_city = center_city(served)
+                quote_center = served
             except BadRequestException:
                 pass
-        quote_city = quote_city or (city or "")
+        # The client's own pick ("Noida") means the serving center's price sheet ("Delhi/NCR").
+        quote_city = quote_city or (await pricing_city(self.db, city) if city else "")
         terms = dict(self._NO_TERMS) if log_mode else await self._visit_terms(cars, quote_city)
         coupon_error: str | None = None
         coupon_applied: str | None = None
@@ -3909,9 +3960,9 @@ class BookingService:
                 center = await self.chosen_center(center_id)
                 distance_km = self._distance_from(center, address)
             else:
-                center, distance_km = await self._resolve_service_center(address, allow_pinless=True)
+                center, distance_km = await self._resolve_service_center(address, allow_pinless=True, city=city)
             charge_km, _source = await self.charge_distance_km(center, address, distance_km)
-            travel = await self.pricing_service.travel_quote(charge_km)
+            travel = await self.pricing_service.travel_quote(charge_km, center)
         travel_charge = float(travel["charge"]) if travel else 0.0
 
         for row in line_rows:
@@ -3959,6 +4010,9 @@ class BookingService:
             "coupon_error": coupon_error,
             "travel": travel,
             "travel_charge": travel_charge,
+            # The city the customer is told ("Noida"): their pick when the serving center covers it, else the
+            # location's own city — never the center's management name.
+            "display_city": display_city_for(quote_center, city, address) if quote_center else "",
             "extra_charge": extra_charge,
             # The visit charges travel but no address was given to measure it.
             "center_warning": center_warning,
@@ -4798,7 +4852,12 @@ class BookingService:
             day_filter = {"service_center_id": service_center_id, "date": date_str}
             await self.daily_capacity_repo.increment_if(day_filter, {"booked_count": -1}, expr_guard=["$gt", "$booked_count", 0], session=session)
 
-    async def _resolve_service_center(self, address: dict, allow_pinless: bool = False) -> tuple[dict, float]:
+    async def _resolve_service_center(self, address: dict, allow_pinless: bool = False, city: str | None = None) -> tuple[dict, float]:
+        """The center that serves this address. The MAP PIN decides (drawn zones when they exist, else the nearest
+        center whose radius holds it). A pincode is only a last-resort hint when there is no pin, and it does NOT
+        have to be on a center's listed pincodes: a pinless address (where the caller allows one) falls back to
+        the city the customer picked when exactly one center covers it. A pin outside every zone/radius is still
+        refused."""
         from app.services.zone_service import ZoneService
         from app.utils.geo import haversine_km
 
@@ -4852,6 +4911,15 @@ class BookingService:
                 return centers[0], round(haversine_km(lat, lng, c_lat, c_lng), 2)
             return centers[0], 0.0
 
+        # No pin and a pincode nobody lists: the picked city decides, but only when exactly ONE center covers it,
+        # and never for a pin that was given (that pin is outside every radius — a real "not served").
+        if (lat is None or lng is None) and city and (allow_pinless or not zoned):
+            found = await resolve_city(self.db, city)
+            if found and len(found["center_ids"]) == 1:
+                picked = await self.center_repo.find_by_id(found["center_ids"][0])
+                if picked and picked.get("is_active", True):
+                    return picked, 0.0
+
         raise BadRequestException("Doorstep service is not yet available in your area")
 
     async def get_booking(self, booking_id: str) -> dict:
@@ -4871,6 +4939,8 @@ class BookingService:
             raise ForbiddenException("You don't have access to this booking")
         history = await self.history_repo.list_for_booking(booking_id)
         booking["status_history"] = serialize_list(history)
+        if actor_role == "customer":
+            await self._fill_display_city([booking])
         return _redact_financials(booking, actor_role)
 
     async def list_for_customer(self, customer_id: str, status: str | None, page: int, page_size: int):
@@ -4879,7 +4949,23 @@ class BookingService:
         # vehicle snapshot…) — the customer's own booking cards need the
         # real service names, not a "Service" fallback.
         enriched = await self._enrich_bookings(items)
+        await self._fill_display_city(enriched)
         return [_redact_financials(b, "customer") for b in enriched], total
+
+    async def _fill_display_city(self, bookings: list[dict]) -> None:
+        """Older bookings were filed under the center's own (management) city name and have no `display_city`: work out
+        the customer-facing city at read time from the serving center and address. Nothing is stored."""
+        from app.services.city_pricing import booking_display_city
+
+        missing = [b for b in bookings if not b.get("display_city")]
+        if not missing:
+            return
+        ids = {b["service_center_id"] for b in missing if b.get("service_center_id")}
+        centers = {str(c["_id"]): c for c in await self.center_repo.find_by_ids(list(ids))} if ids else {}
+        for b in missing:
+            shown = booking_display_city(b, centers.get(str(b.get("service_center_id") or "")))
+            if shown:
+                b["display_city"] = shown
 
     async def list_for_captain(self, captain_id: str, status: str | None, page: int, page_size: int, scope: str | None = None):
         items, total = await self.repo.list_for_captain(captain_id, status, page, page_size, scope=scope)
@@ -5052,6 +5138,7 @@ class BookingService:
         # A wash on a society pass reads "Star Wash · Society plan (Green
         # Acres)" everywhere a booking is listed (docs/SOCIETY_PLANS.md).
         from app.services.society_service import society_names_for_subscriptions, society_plan_label
+        from app.services.money_check_service import flags_for
 
         society_of = await society_names_for_subscriptions(self.repo.db, [b.get("subscription_id") for b in bookings if b.get("subscription_id")])
 
@@ -5177,9 +5264,13 @@ class BookingService:
                 ]
             doc["tip_updated_by_name"] = (captains.get(booking.get("tip_updated_by") or "") or {}).get("full_name")
             doc["manager_discount_by_name"] = (captains.get(booking.get("manager_discount_by") or "") or {}).get("full_name")
-            from app.services.booking_adjust_service import booking_version
+            from app.services.booking_adjust_service import booking_version, discount_state
 
             doc["version"] = booking_version(booking)
+            # The server's Give Discount rule for staff screens (the browser never restates it). Stripped for customers / captains.
+            doc.update(discount_state(booking))
+            # Money Check chip (staff lists): the D-checks over this row alone — zero queries. Stripped for customers / captains.
+            doc.update(flags_for(booking))
             results.append(doc)
         return results
 
@@ -5445,6 +5536,8 @@ class BookingService:
             for _car, result in done:
                 await self._release_seat(result, session)
                 await self.charges.release_for_booking(session, result, actor=actor, reason="cancelled")
+                # The plan wash goes back to the pass in THIS transaction (never a forfeited one) — audit A10.
+                await self._hand_back_pass_wash(result, session)
             charge = None
             if plan and done and not any(
                 c.get("status") != BookingStatus.CANCELLED.value and str(c["_id"]) not in {str(x["_id"]) for x, _r in done} for c in rows
@@ -5657,6 +5750,10 @@ class BookingService:
             f"{format_slot_12h(booking.get('scheduled_slot'))} on {to_ist(booking['scheduled_date']).strftime('%d %b')} ({reference})",
             NotificationType.BOOKING,
             booking_id,
+            # The captain's own WhatsApp: one clear template — customer, car, service, date, time, total.
+            wa_event="captain_new_job",
+            wa_params=await self._captain_job_params(booking, cars),
+            background=True,
         )
         if tell_customer:
             wa_services, wa_reference, wa_date, wa_slot, wa_vehicle, wa_code = await self._wa_details(booking, cars)
@@ -6310,7 +6407,8 @@ class BookingService:
                 await self._broadcast_booking_changed(sib_updated)
         wa_services, wa_reference, wa_date, wa_slot, wa_vehicle, wa_code = await self._wa_details(booking, visit)
         await self.notifications.notify(
-            booking["customer_id"], "Captain on the way", "Your captain has left for your location.",
+            booking["customer_id"], "Captain on the way",
+            "Your captain has left for your location." + (f" Your service code is {wa_code}." if wa_code not in ("", "-") else ""),
             NotificationType.BOOKING, booking_id, wa_event="captain_on_the_way",
             wa_params=[wa_services, wa_reference, wa_date, wa_slot, wa_vehicle, wa_code],
         )
@@ -6542,7 +6640,9 @@ class BookingService:
     async def _notify_captain_arrived(self, booking: dict, visit: list[dict]) -> None:
         wa_services, wa_reference, wa_date, wa_slot, wa_vehicle, wa_code = await self._wa_details(booking, visit)
         await self.notifications.notify(
-            booking["customer_id"], "Captain arrived", f"Your captain has arrived for {wa_reference}.",
+            # The in-app text is also the plain-text WhatsApp fallback — it carries the code too.
+            booking["customer_id"], "Captain arrived",
+            f"Your captain has arrived for {wa_reference}." + (f" Your service code is {wa_code} — tell it to the captain." if wa_code not in ("", "-") else ""),
             NotificationType.BOOKING, str(booking["_id"]),
             wa_event="captain_arrived",
             # The service code is the last parameter (arrived_v3+); the sender trims it for an older v1 template.
@@ -7272,7 +7372,7 @@ class BookingService:
             query["status"] = {"$ne": BookingStatus.CANCELLED.value}
         return await self.repo.collection.find(query, session=session).sort("group_offset_minutes", 1).to_list(length=20)
 
-    async def _claim_consumption_refund(self, booking_id: str) -> bool:
+    async def _claim_consumption_refund(self, booking_id: str, session=None) -> bool:
         """The pass wash a booking spent is handed back ONCE, whichever of
         cancel / recycle-bin delete gets there first: the flag is claimed
         atomically (deliberately not via update_if — a just-deleted booking
@@ -7283,8 +7383,21 @@ class BookingService:
             # A wash FORFEITED by a late cancel (spec 1.2) is never handed back.
             {"_id": ObjectId(booking_id), "consumption_restored": {"$ne": True}, "consumption_forfeited": {"$ne": True}},
             {"$set": {"consumption_restored": True}},
+            session=session,
         )
         return result.modified_count == 1
+
+    async def _hand_back_pass_wash(self, car: dict, session) -> bool:
+        """The pass wash this car spent goes back to the customer's pass — INSIDE the cancel / delete transaction
+        (audit A10: the 'wash restored' flag used to be set first and the counters restored after the commit, so a
+        failure between them lost the customer a wash for good and the failure was only logged). The flag and the
+        counters now move together or not at all; a forfeited wash, or one already handed back, is skipped."""
+        if not (car.get("subscription_id") and car.get("subscription_consumption")):
+            return False
+        if not await self._claim_consumption_refund(str(car["_id"]), session=session):
+            return False
+        await self.subscription_service.restore_consumption(car["subscription_id"], car["subscription_consumption"], session=session)
+        return True
 
     async def _flag_refunds_due(self, cars: list[dict], reason: str) -> None:
         """Hand cars that were paid online to the admin refund queue
@@ -7406,11 +7519,7 @@ class BookingService:
         booking_id = str(before["_id"])
         if before.get("coupon_code"):
             await self.coupon_service.reverse_usage(before["coupon_code"], before["customer_id"], booking_id)
-        if (
-            before.get("subscription_id") and before.get("subscription_consumption") and not after.get("consumption_forfeited")
-            and await self._claim_consumption_refund(booking_id)
-        ):
-            await self.subscription_service.restore_consumption(before["subscription_id"], before["subscription_consumption"])
+        # The pass wash was handed back inside the cancel's own transaction (`_hand_back_pass_wash`, audit A10).
         await self._void_payment_links([booking_id], "Booking cancelled")
         await self._record_history(booking_id, BookingStatus.CANCELLED, actor_id, reason)
 
@@ -7524,6 +7633,8 @@ class BookingService:
             # Legacy: late-cancellation charges this booking carried (the old
             # "added to the next booking" model) are settled on the wallet.
             await self.charges.release_for_booking(session, result, actor=actor, reason="cancelled")
+            # The plan wash goes back to the pass in THIS transaction (never a forfeited one) — audit A10.
+            await self._hand_back_pass_wash(result, session)
             charge = None
             if plan and not [r for r in rows if str(r["_id"]) != booking_id]:
                 charge = await self.charges.record_late_cancellation(
@@ -7573,7 +7684,7 @@ class BookingService:
         """What a cancel response says about the customer's wallet."""
         if not money:
             return None
-        return {k: money.get(k) for k in ("credited", "charge", "net", "balance", "wallet_line")}
+        return {k: money.get(k) for k in ("credited", "charge", "net", "balance", "wallet_line", "refund_due", "wallet_returned")}
 
     async def _audit_cancel(
         self, actor: dict, action: str, target_id: str, lead: dict, payload: BookingCancelRequest, *,
@@ -7706,8 +7817,10 @@ class BookingService:
         CUSTOMER's own rule — until the captain heads out); plan_covered,
         plan_wash_returned / plan_wash_forfeited_count (a plan wash
         cancelled inside its last hour is used up); and the wallet effect —
-        wallet_credit (what was paid + wallet credit spent), net (credit −
-        charge; negative = a debit) and wallet_balance_after."""
+        wallet_credit (the wallet balance the booking spent, coming back),
+        refund_due (what was paid, less the charge — reviewed by an admin, never
+        auto-credited), net (the wallet's own movement; negative = a debit) and
+        wallet_balance_after."""
         booking = await self.repo.find_by_id(booking_id)
         if not booking:
             raise NotFoundException("Booking not found")
@@ -7738,8 +7851,14 @@ class BookingService:
             cars, BookingCancelRequest(reason="preview", at_customer_request=True), "customer" if actor_role == "customer" else actor_role,
             only_if_unpaid=False,
         )
-        credit = round(sum(bm.refundable(c) for c in cars), 2)
-        net = round(credit - float(quote["amount"]), 2)
+        # Founder 2026-12-21: only the customer's OWN wallet balance goes back to the wallet; what they paid is a refund due
+        # (kept against the charge first) that an admin reviews — the same split MoneyService.on_booking_cancelled makes.
+        wallet_back = round(sum(min(bm.wallet_applied_of(c), bm.refundable(c)) for c in cars), 2)
+        paid_back = round(sum(bm.refundable(c) for c in cars) - wallet_back, 2)
+        charge_amount = float(quote["amount"])
+        refund_due = round(max(0.0, paid_back - charge_amount), 2)
+        net = round(wallet_back - max(0.0, charge_amount - paid_back), 2)
+        credit = wallet_back
         balance = await self.money.wallet.balance(booking["customer_id"]) if booking.get("customer_id") else 0.0
         return {
             **quote,
@@ -7750,6 +7869,7 @@ class BookingService:
             "plan_wash_forfeited_count": len(forfeits),
             "plan_wash_returned": any(c.get("subscription_id") for c in cars) and not forfeits,
             "wallet_credit": credit,
+            "refund_due": refund_due,
             "net": net,
             "wallet_balance_after": round(float(balance or 0) + net, 2),
         }
@@ -8361,7 +8481,7 @@ class BookingService:
         travel = None
         if reprice_travel and terms["charges_travel"]:
             charge_km, charge_source = await self.charge_distance_km(center, target_address, float(distance_km or 0))
-            travel = {**await self.pricing_service.travel_quote(charge_km), "source": charge_source}
+            travel = {**await self.pricing_service.travel_quote(charge_km, center), "source": charge_source}
 
         notices: list[str] = []
         dropped_coupons: list[dict] = []
@@ -8378,6 +8498,8 @@ class BookingService:
                     "travel_charge": new_travel,
                     "travel_charge_km": travel["distance_km"] if (travel and index == paying) else None,
                     "travel_charge_source": travel["source"] if (travel and index == paying) else None,
+                    "travel_free_km": travel["free_km"] if (travel and index == paying) else None,
+                    "travel_per_km_rate": travel["per_km_rate"] if (travel and index == paying) else None,
                 })
             subtotal = float(car.get("subtotal") or 0)
             discount = float(car.get("discount_amount") or 0)
@@ -8520,8 +8642,12 @@ class BookingService:
                         released[cid] = fresh["captain_id"]
                 fields.update({"customer_edited_at": now, "customer_edited_fields": fields_changed, "customer_edited_by_role": actor_role})
                 if "total_amount" in fields and abs(float(fields["total_amount"]) - float(fresh.get("total_amount") or 0)) > 0.004:
-                    result = await self.money.on_price_change(
+                    # A coupon that re-prices bigger is a discount: its part of the price cut never goes to the wallet
+                    # (a removed service's part still does).
+                    result = await self.money.settle_after_discount(
                         fresh, {**fresh, **fields}, actor=actor, reason="Booking changed by the customer", session=session,
+                        credit_cap=None, captain_cash_follows=False,
+                        discount_drop=max(0.0, float(fields.get("discount_amount", fresh.get("discount_amount") or 0)) - float(fresh.get("discount_amount") or 0)),
                     )
                     fields.update(result["fields"])
                     money_results.append(result)
@@ -8635,7 +8761,8 @@ class BookingService:
         await self._post_commit("edit audit", lead, AuditService(self.db).log_action(
             actor.get("id") or "system", actor_role, "CUSTOMER_EDIT_BOOKING", "bookings", target,
             {"changes": changes, "booking_numbers": [c.get("booking_number") for c in visit],
-             "wallet_credit": round(sum(float(r.get("wallet_credit") or 0) for r in money_results), 2)},
+             "wallet_credit": round(sum(float(r.get("wallet_credit") or 0) for r in money_results), 2),
+             "refund_due": round(sum(float(r.get("refund_due") or 0) for r in money_results), 2)},
             service_center_id=lead.get("service_center_id"),
         ))
         cars = sorted(written.values(), key=lambda c: int(c.get("group_offset_minutes") or 0))
@@ -8662,7 +8789,11 @@ class BookingService:
             for captain_id in {c.get("captain_id") for c in cars if c.get("captain_id")} - set(released.values()):
                 await self.notifications.notify(
                     captain_id, "Booking changed", f"The customer changed {numbers}: {line}",
-                    NotificationType.BOOKING, str(cars[0]["_id"]), background=True, send_whatsapp=False,
+                    NotificationType.BOOKING, str(cars[0]["_id"]), background=True,
+                    # WhatsApp: the approved "Job updated" template only (never a plain-text twin), and only when
+                    # something the captain plans around changed — a notes-only edit stays in the app.
+                    send_whatsapp=any(c.get("field") != "notes" for c in changes),
+                    wa_event="captain_job_changed", wa_params=await self._captain_job_params(cars[0], cars),
                 )
 
         await self._post_commit("captain edit notice", lead, _tell_captains())
@@ -8706,6 +8837,7 @@ class BookingService:
             "total_amount": round(sum(float(b.get("total_amount") or 0) for b in docs), 2),
             "amount_due": round(sum(bm.amount_due(b) for b in docs), 2),
             "wallet_credit": round(sum(float(r.get("wallet_credit") or 0) for r in money_results), 2),
+            "refund_due": round(sum(float(r.get("refund_due") or 0) for r in money_results), 2),
             # The visit's distance charge after the edit (it rides on the
             # visit's paying car — per car below, as stored).
             "travel_charge": round(sum(float(b.get("travel_charge") or 0) for b in docs), 2),
@@ -8845,7 +8977,7 @@ class BookingService:
                 raise BadRequestException("Only add-ons can be added to a booking you've made — book a new wash for another service.")
             city = await self._city_of_booking(booking)
             if not offered_in(svc, city):
-                raise BadRequestException(f"{svc.get('name')} isn't offered in {city} yet.")
+                raise BadRequestException(f"{svc.get('name')} isn't offered in {await city_phrase(self.db, city)} yet.")
             new_services.append(localized(svc, city))
         # The same mix rules as a booking (car vs bike, one pick per variant,
         # per-unit quantities, bike polish ≤ bikes) on the car as it will be
@@ -9138,116 +9270,18 @@ class BookingService:
     # rule) until backfill_booking_money moves it to cash.
     @staticmethod
     def _tip_bucket(car: dict) -> str:
-        """Where this car's current tip is counted: paid_cash / paid_online."""
-        method = car.get("tip_method")
-        if method is None:
-            method = "cash" if car.get("payment_method") == PaymentMethod.CASH.value else "online"
-        return "paid_online" if method == "online" else "paid_cash"
+        """Where this car's current tip is counted: paid_cash / paid_online (the one rule: booking_money)."""
+        return bm.tip_current_bucket(car)
 
     async def _record_tip(
         self, primary_id: str, visit_ids: list[str], amount: float, actor_id: str, tip_method: str = "cash",
         share: float | None = None, share_captain_id: str | None = None, session=None,
     ) -> dict | None:
-        """`share` = rupees of the tip that belong to the job's captain
-        (None = keep the share the tip already has, 0 = none). Only the car
-        holding the tip carries it. For a job a captain completed the share
-        moves from platform_earning to captain_earning in the SAME write
-        (total = captain + platform still holds); a manager-done job has no
-        captain_earning, its platform_earning stays the gross and the share
-        is paid through the payroll ledger (see _apply_tip_share)."""
-        from app.services.money_service import received_by_method
-
-        tip_method = "online" if tip_method == "online" else "cash"
-        now = now_ist()
-        updated = None
-        for vid in dict.fromkeys([*visit_ids, primary_id]):
-            car = await self.repo.find_by_id(vid, session=session)
-            if not car:
-                continue
-            old = float(car.get("tip_amount") or 0)
-            target = float(amount) if vid == primary_id else 0.0
-            new_method = tip_method if target > 0 else None
-            old_share = float(car.get("tip_captain_share") or 0)
-            if vid == primary_id:
-                new_share = old_share if share is None else float(share)
-                if target <= 0:
-                    new_share = 0.0
-                if new_share > target + 1e-9:
-                    raise BadRequestException("The captain's share can't be more than the tip.")
-                if new_share > 0 and not share_captain_id:
-                    raise BadRequestException("There is no captain on this job to share the tip with.")
-            else:
-                new_share = 0.0  # a tip never sits on a second car
-            share_delta = round(new_share - old_share, 2)
-            if old == target and vid != primary_id and share_delta == 0:
-                continue
-            delta = round(target - old, 2)
-            inc = {"total_amount": delta}
-            fields = {"tip_amount": target, "tip_method": new_method, "tip_updated_by": actor_id, "tip_updated_at": now, "updated_at": now}
-            guard = {"_id": car["_id"], "tip_amount": car.get("tip_amount"), "tip_method": car.get("tip_method"),
-                     "tip_captain_share": car.get("tip_captain_share")}
-            if share_delta != 0 or new_share != old_share:
-                fields["tip_captain_share"] = new_share
-                fields["tip_share_captain_id"] = share_captain_id if new_share > 0 else None
-                fields["tip_shared_by"] = actor_id
-                inc["tip_share_rev"] = 1
-            # The tip is business revenue on EVERY completed job: it is added
-            # to the total and to platform_earning together, so
-            # total = captain earning + platform earning still holds. It is
-            # never the captain's money: his earning, his commission base
-            # (bm.commission_base_paise excludes the tip) and his cash-in-hand
-            # (captain_cash_collected) stay exactly as they were. OPEN
-            # FOUNDER QUESTION: does the captain get the tip?
-            # The captain's share moves from the platform's part to his
-            # (captain jobs only — a manager-done job's platform_earning is
-            # the gross, his pay is an expense posted through payroll).
-            if car.get("completed_by_role") != "manager":
-                inc["platform_earning"] = round(delta - share_delta, 2)
-                if share_delta:
-                    inc["captain_earning"] = share_delta
-            else:
-                inc["platform_earning"] = delta
-            if car.get("completed_by_role") != "manager":
-                fields["tip_received"] = target > 0
-                if car.get("captain_id") and car.get("captain_cash_collected") is None:
-                    # Freeze the captain's cash at its pre-tip value: the
-                    # legacy fallback (bm.captain_cash_held) reads the whole
-                    # total, which would otherwise pull the tip into his
-                    # wallet debt on the next settlement.
-                    fields["captain_cash_collected"] = bm.captain_cash_held(car)
-            # The tip was handed over: it is money received — in the bucket
-            # of ITS method, not the job's — so nothing is due because of it.
-            received_before = bm.amount_paid_of(car)
-            if car.get("amount_paid") is not None:
-                inc["amount_paid"] = delta
-            else:
-                fields["amount_paid"] = max(0.0, round(received_before + delta, 2))
-            cash, online = received_by_method(car)
-            if car.get("paid_cash") is None and car.get("paid_online") is None:
-                # Written before the per-method fields: all it
-                # received sits under its payment method.
-                cash, online = (received_before, 0.0) if car.get("payment_method") == PaymentMethod.CASH.value else (0.0, received_before)
-            buckets = {"paid_cash": cash, "paid_online": online}
-            buckets[self._tip_bucket(car)] = round(buckets[self._tip_bucket(car)] - old, 2)
-            buckets["paid_online" if tip_method == "online" else "paid_cash"] += target
-            fields.update({k: max(0.0, round(v, 2)) for k, v in buckets.items()})
-            # Guarded on the buckets we read: a payment landing in
-            # between makes this edit retry, never lose its money.
-            guard.update({"paid_cash": car.get("paid_cash"), "paid_online": car.get("paid_online")})
-            if abs(delta) > bm.EPSILON and car.get("payment_status") not in (bm.REFUND_DUE, bm.REFUNDED):
-                fields["payment_status"] = bm.status_for(
-                    bm.total_of(car) + delta, bm.wallet_applied_of(car), received_before + delta,
-                )
-            # Guarded on the tip we read: two quick edits can't both add
-            # their difference to the total.
-            result = await self.repo.collection.find_one_and_update(
-                guard, {"$set": fields, "$inc": inc}, return_document=ReturnDocument.AFTER, session=session,
-            )
-            if result is None:
-                raise BadRequestException("This job's tip just changed — refresh and try again.")
-            if vid == primary_id:
-                updated = result
-        return updated
+        """Set the visit's tip — the money rules (total, platform/captain earning, received buckets, status, the
+        optimistic guards) live in ONE place, `MoneyService.record_tip`; this keeps the old name for its callers."""
+        return await self.money.record_tip(
+            primary_id, visit_ids, amount, actor_id, tip_method, share=share, share_captain_id=share_captain_id, session=session,
+        )
 
     @staticmethod
     def _tip_captain_of(car: dict) -> str | None:
@@ -9274,6 +9308,17 @@ class BookingService:
                 "This tip share is already on a paid invoice for the captain, so it can't be changed here. "
                 "Add a bonus or deduction for the difference on the captain's pay page instead."
             )
+        if ids:
+            # A commission captain's tip bonus is never a line of his commission invoice (only of a salary invoice), so the
+            # check above is blind for him: once the booking's commission was paid / invoiced, the share counts as paid too.
+            from app.services.payroll_difference import payroll_done_map
+
+            done = (await payroll_done_map(self.db, [booking_id])).get(booking_id) or {}
+            if captain_id in (done.get("settled_by") or {}) or captain_id in (done.get("invoiced_by") or []):
+                raise BadRequestException(
+                    "This booking's commission was already paid to the captain, so the tip share can't be changed here. "
+                    "Add a bonus or deduction for the difference on the captain's pay page instead."
+                )
 
     async def _apply_tip_share(self, car: dict, share_delta: float, captain_id: str, actor_id: str, session) -> None:
         """The captain-side money for a change of `share_delta` rupees in the
@@ -9514,6 +9559,8 @@ class BookingService:
                 await self.charges.release_for_booking(
                     session, result, actor={"id": actor_id, "role": "admin", "name": None}, reason="deleted",
                 )
+                # Once only (a CANCELLED car already handed its wash back), in THIS transaction — audit A10.
+                await self._hand_back_pass_wash(result, session)
             # Customer-wallet money on a deleted booking that was never paid
             # (spec 1.1): credit spent on it comes back, a previous balance it
             # carried goes back onto the wallet's open debt. (Money actually
@@ -9540,9 +9587,7 @@ class BookingService:
             claimed_cars = await session.with_transaction(_do_delete)
         for car in claimed_cars:
             car_id = str(car["_id"])
-            # Once only: a CANCELLED booking already handed its wash back.
-            if car.get("subscription_id") and car.get("subscription_consumption") and await self._claim_consumption_refund(car_id):
-                await UserSubscriptionService(self.db).restore_consumption(car["subscription_id"], car["subscription_consumption"])
+            # (the pass wash was handed back inside the delete transaction — audit A10)
             if car.get("coupon_code"):
                 await CouponService(self.db).reverse_usage(car["coupon_code"], car["customer_id"], car_id)
             await self._broadcast_booking_changed(car)
@@ -9760,26 +9805,10 @@ class BookingService:
         neither is counted twice. Its total drops by that carried balance."""
         if not car.get("delete_money_settled"):
             return
-        carried = round(float(car.get("wallet_due_carried") or 0), 2)
-        total = round(max(0.0, float(car.get("total_amount") or 0) - carried), 2)
-        # Only never-paid bookings had their wallet money returned on delete
-        # (its status now says "refunded" — that was the wallet credit).
-        paid = round(float(car.get("amount_paid") or 0), 2)
-        fields = {
-            "total_amount": total,
-            "platform_earning": round(float(car.get("platform_earning") or 0) - carried, 2),
-            "wallet_due_carried": 0.0,
-            "wallet_applied": 0.0,
-            "amount_due": max(0.0, round(total - paid, 2)),
-            "payment_status": bm.status_for(total, 0, paid),
-            "cancel_money_settled": False,
-            "delete_money_settled": False,
-            "updated_at": datetime.now(timezone.utc),
-        }
-        await self.repo.collection.update_one(
-            {"_id": car["_id"]}, {"$set": fields, "$unset": {"refunded_to": "", "refunded_amount": "", "refunded_at": ""}}, session=session,
+        # The bill is computed once, in booking_money, and written by the one money writer (money_rev bumped).
+        await self.money.restate_bill(
+            car, bm.restored_after_delete_fields(car), unset={"refunded_to": "", "refunded_amount": "", "refunded_at": ""}, session=session,
         )
-        car.update(fields)
 
     async def _reclaim_charges(self, car: dict, session) -> None:
         """A restored, still-open booking takes back the late-cancellation
@@ -9801,17 +9830,8 @@ class BookingService:
             # refund for a human, never a silent second charge.
             logger.warning("Restored paid booking %s carried ₹%s of charges, now ₹%s", car.get("booking_number"), before, carried)
             return
-        fields = {
-            "cancellation_charge": carried,
-            "cancellation_charge_ids": ids,
-            "total_amount": round(max(0.0, float(car.get("total_amount") or 0) + delta), 2),
-            "platform_earning": round(float(car.get("platform_earning") or 0) + delta, 2),
-            "updated_at": datetime.now(timezone.utc),
-        }
-        if fields["total_amount"] <= 0 and car.get("payment_method") == PaymentMethod.SUBSCRIPTION.value:
-            fields["payment_status"] = PaymentStatus.PAID.value
-        await self.repo.collection.update_one({"_id": car["_id"]}, {"$set": fields}, session=session)
-        car.update(fields)
+        # What is due follows the new total (derived in booking_money — it used to keep the old, now wrong, figure).
+        await self.money.restate_bill(car, bm.reclaimed_charge_fields(car, carried, ids), session=session)
 
     async def _return_to_bin(self, customer_id: str, cars: list[dict]) -> None:
         """Undo a restore that couldn't finish: the cars go back to the bin
@@ -10870,6 +10890,34 @@ class BookingService:
         total = round(sum(float(c.get("total_amount") or 0) for c in cars or []), 2)
         return f"{total:.0f}" if total == int(total) else f"{total:.2f}"
 
+    async def _captain_job_params(self, booking: dict, cars: list[dict] | None = None) -> list[str]:
+        """The six fields of the captain's job alert (captain_new_job / captain_job_changed), in template order:
+        customer, car type, service, date, time, total (no ₹). One alert per VISIT: a multi-car trip lists each
+        distinct car type / service once ("Hatchback ×2, SUV") and the total is the whole visit's. Best effort —
+        a notification must never block the change it describes."""
+        try:
+            cars = cars if cars is not None else await self._visit_cars(booking)
+            customer = await self.user_repo.find_by_id(booking["customer_id"])
+            name = " ".join(str((customer or {}).get("full_name") or "Customer").split())[:40]
+
+            def _joined(labels: list[str]) -> str:
+                counts: dict[str, int] = {}
+                for label in labels:
+                    counts[label] = counts.get(label, 0) + 1
+                return ", ".join(f"{k} ×{n}" if n > 1 else k for k, n in counts.items())
+
+            car_types = []
+            for car in cars:
+                vt = await self.vehicle_type_repo.find_by_id(car["vehicle_type"]) if car.get("vehicle_type") else None
+                car_types.append(str((vt or {}).get("name") or car.get("vehicle_type") or "Car"))
+            services = [await self._service_label(c) for c in cars]
+            date_value = booking.get("scheduled_date")
+            date = to_ist(date_value).strftime("%d %b %Y") if date_value else "-"
+            return [name, _joined(car_types), _joined(services), date, format_slot_12h(booking.get("scheduled_slot")) or "-", self._wa_money(cars)]
+        except Exception:  # noqa: BLE001
+            logger.exception("Could not build the captain job alert for booking %s", booking.get("booking_number"))
+            return ["Customer", "Car", "Service", "-", "-", self._wa_money([booking])]
+
     async def _wa_details(self, booking: dict, cars: list[dict] | None = None) -> tuple[str, str, str, str, str, str]:
         """Shared compact fields for service WhatsApp templates.
 
@@ -11021,7 +11069,9 @@ class BookingService:
 
     # -- Counter reconciliation (audit item 8 — the safety net) -----------
 
-    async def reconcile_slot_counters(self, repair: bool = False, *, actor_id: str = "system", actor_role: str = "system") -> dict:
+    async def reconcile_slot_counters(
+        self, repair: bool = False, *, actor_id: str = "system", actor_role: str = "system", center_id: str | None = None,
+    ) -> dict:
         """Recount, for today and every later date, how many bookings OWN a
         seat (holds_seat + seat_key) against each stored slot counter
         (booked_count), how many slot holds exist against held_count, and
@@ -11041,10 +11091,12 @@ class BookingService:
         legacy_rows = 0
         if repair:
             legacy_rows = (await backfill_seat_ownership(self.db, force=True))["bookings"]
+        # `center_id`: recount ONE center only (a slot-timing change re-files its seats — SlotChangeService).
+        scope = {"service_center_id": center_id} if center_id else {}
 
         owned: dict[tuple, int] = {}
         async for row in self.repo.collection.aggregate([
-            {"$match": {"holds_seat": True, "seat_key.date": {"$gte": today}}},
+            {"$match": {"holds_seat": True, "seat_key.date": {"$gte": today}, **({"seat_key.service_center_id": center_id} if center_id else {})}},
             {"$group": {"_id": {"c": "$seat_key.service_center_id", "d": "$seat_key.date", "s": "$seat_key.slot_key"}, "n": {"$sum": 1}}},
         ]):
             owned[(row["_id"]["c"], row["_id"]["d"], row["_id"]["s"])] = int(row["n"])
@@ -11062,13 +11114,13 @@ class BookingService:
                         owned[k] = owned.get(k, 0) + 1
         held: dict[tuple, int] = {}
         async for row in self.db.slot_holds.aggregate([
-            {"$match": {"date": {"$gte": today}}},
+            {"$match": {"date": {"$gte": today}, **scope}},
             {"$group": {"_id": {"c": "$service_center_id", "d": "$date", "s": "$slot_key"}, "n": {"$sum": 1}}},
         ]):
             held[(row["_id"]["c"], row["_id"]["d"], row["_id"]["s"])] = int(row["n"])
         counters = {
             (d["service_center_id"], d["date"], d["slot_key"]): d
-            for d in await self.slot_capacity_repo.collection.find({"date": {"$gte": today}}).to_list(length=None)
+            for d in await self.slot_capacity_repo.collection.find({"date": {"$gte": today}, **scope}).to_list(length=None)
         }
 
         drift: list[dict] = []
@@ -11085,7 +11137,7 @@ class BookingService:
         day_owned: dict[tuple, int] = {}
         for (center_id, day, _slot), n in owned.items():
             day_owned[(center_id, day)] = day_owned.get((center_id, day), 0) + n
-        for doc in await self.daily_capacity_repo.collection.find({"date": {"$gte": today}}).to_list(length=None):
+        for doc in await self.daily_capacity_repo.collection.find({"date": {"$gte": today}, **scope}).to_list(length=None):
             key = (doc["service_center_id"], doc["date"])
             if int(doc.get("booked_count") or 0) != day_owned.get(key, 0):
                 drift.append({"service_center_id": key[0], "date": key[1], "slot_key": None, "kind": "daily",

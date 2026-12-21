@@ -36,6 +36,11 @@ class CoverageCheckRequest(BaseModel):
     latitude: float | None = None
     longitude: float | None = None
     pincode: str | None = Field(default=None, max_length=10)
+    # The city the visitor picked ("Noida"): decides the city named back, and routes a pinless pincode nobody lists
+    # when exactly one center covers it.
+    city: str | None = Field(default=None, max_length=60)
+    # The pin's own city from the reverse-geocode — names the right city when the pin is outside the picked one.
+    address_city: str | None = Field(default=None, max_length=100)
 
 
 async def _zone_center_or_404(db: AsyncIOMotorDatabase, zone_id: str) -> str | None:
@@ -106,9 +111,11 @@ async def coverage_check(payload: CoverageCheckRequest, db: AsyncIOMotorDatabase
     from app.services.booking_service import BookingService
     from app.core.exceptions import BadRequestException
 
-    fake_address = {"latitude": payload.latitude, "longitude": payload.longitude, "pincode": payload.pincode or ""}
+    from app.services.city_pricing import city_key, display_city_for
+
+    fake_address = {"latitude": payload.latitude, "longitude": payload.longitude, "pincode": payload.pincode or "", "city": payload.address_city}
     try:
-        center, distance_km = await BookingService(db)._resolve_service_center(fake_address)
+        center, distance_km = await BookingService(db)._resolve_service_center(fake_address, city=payload.city)
     except BadRequestException as exc:
         pin_required = "[PIN_REQUIRED]" in (exc.message or "")
         return success({"covered": False, "center": None, "pin_required": pin_required})
@@ -117,11 +124,16 @@ async def coverage_check(payload: CoverageCheckRequest, db: AsyncIOMotorDatabase
     loc = center.get("location") or {}
     # What a visit here pays IF it includes a charges_travel service — by
     # ROAD, the same (cached) distance create_booking charges, so the
-    # wizard never guesses.
+    # wizard never guesses. At THIS center's own rate (free km, ₹ per km).
     charge_km, _source = await BookingService(db).charge_distance_km(center, fake_address, distance_km)
+    shown = display_city_for(center, payload.city, fake_address)
     return success({
         "covered": True,
+        # `city` is the center's pricing city (what ?city= price requests use) — an internal key; customer screens
+        # show `display_city`, and `rerouted` says the location belongs to a different city than the one picked.
         "center": {"id": str(center["_id"]), "name": center.get("name"), "city": loc.get("city"), "state": loc.get("state")},
+        "display_city": shown,
+        "rerouted": bool(payload.city) and city_key(shown) != city_key(payload.city),
         "distance_km": charge_km,
-        "travel": await PricingService(db).travel_quote(charge_km),
+        "travel": await PricingService(db).travel_quote(charge_km, center),
     })

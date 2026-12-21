@@ -3,18 +3,20 @@ from datetime import datetime, timezone
 from bson import ObjectId
 from motor.motor_asyncio import AsyncIOMotorDatabase
 
-from app.core.exceptions import BadRequestException, NotFoundException
+from app.core.exceptions import BadRequestException, ForbiddenException, NotFoundException
 from app.repositories.service_center_repository import STATUS_LABEL, ServiceCenterRepository, center_status
 from app.schemas.service_center_schema import ServiceCenterCreateRequest, ServiceCenterUpdateRequest, ensure_opens_before_closes
 from app.schemas.franchise_schema import SettlementCreate, today_ist
 from app.services import franchise_service as fr
 from app.services.audit_service import AuditService
+from app.services.city_pricing import display_cities
+from app.services.city_rename_service import CityRenameService
 from app.services.customer_wallet_service import in_transaction
 from app.utils.serializers import serialize_doc, serialize_list
 
 
 # Fields whose change re-shapes the center's slots (and so its capacity
-# bookkeeping) — see BookingService.slot_change_blockers.
+# bookkeeping) — see SlotChangeService (bookings move with the change).
 _SLOT_SHAPE_FIELDS = ("working_hours_start", "working_hours_end", "slot_duration_minutes")
 # What still depends on a center — it can't be deleted while any exists.
 _LIVE_BOOKING_STATUSES = ["awaiting_payment", "pending", "assigned", "captain_on_the_way", "service_started", "rescheduled"]
@@ -88,6 +90,8 @@ class ServiceCenterService:
                 "id": c.get("id"),
                 "name": c.get("name"),
                 "location": {k: (c.get("location") or {}).get(k) for k in ("city", "state", "pincode")},
+                # What a customer is told about the area (the covered cities, else the city).
+                "display_cities": display_cities(c),
                 "working_hours_start": c.get("working_hours_start"),
                 "working_hours_end": c.get("working_hours_end"),
                 "is_active": c.get("is_active", True),
@@ -97,6 +101,7 @@ class ServiceCenterService:
 
     async def create(self, payload: ServiceCenterCreateRequest, actor=None) -> dict:
         doc = payload.model_dump(exclude={"operation", "manager"})
+        doc["location"]["covered_cities"] = doc["location"].get("covered_cities") or []
         # Stored explicitly: every lookup (nearest, pincode, bot, KPIs)
         # filters on it (QA 2026-10-07 — a new center was invisible).
         doc["is_active"] = True
@@ -136,11 +141,22 @@ class ServiceCenterService:
 
     # Optional fields an admin can clear again (sent as null): unassigning
     # the manager stops that person's new-booking WhatsApps for this center.
-    _CLEARABLE = ("manager_id", "contact_phone", "contact_email", "slot_duration_minutes")
+    _CLEARABLE = ("manager_id", "contact_phone", "contact_email", "slot_duration_minutes", "travel_free_km", "travel_per_km_rate")
 
     async def update(self, center_id: str, payload: ServiceCenterUpdateRequest, actor=None) -> dict:
         data = {k: v for k, v in payload.model_dump(exclude_unset=True).items() if v is not None or k in self._CLEARABLE}
+        # The slot-timing move confirmation rides with the edit but is never stored on the center.
+        move_bookings = bool(data.pop("move_bookings", False))
+        plan_token = data.pop("plan_token", None)
+        notify_customers = data.pop("notify_customers", True) is not False
         op_sent = data.pop("operation", None) if "operation" in data else None
+        # The location is written field by field: an older admin screen that doesn't know a newer field
+        # (covered_cities) must never wipe it by sending the rest of the location back.
+        if isinstance(data.get("location"), dict):
+            location = data.pop("location")
+            if "covered_cities" in location and location["covered_cities"] is None:
+                location.pop("covered_cities")
+            data.update({f"location.{k}": v for k, v in location.items()})
         history_entry = None
         before_op = None
         if op_sent:
@@ -162,7 +178,21 @@ class ServiceCenterService:
             )
             if not manager:
                 raise BadRequestException("Pick a manager account for this center.")
+        # The city's NAME is the key its price lists are filed under: a changed city carries them to the new name in the
+        # same save (CityRenameService) — preview it first with POST /service-centers/{id}/city-rename/preview.
+        renamer = CityRenameService(self.db)
+        rename_plan = None
+        rename_center = None
+        if data.get("location.city") is not None:
+            rename_center = await self.repo.find_by_id(center_id) if ObjectId.is_valid(center_id) else None
+            if not rename_center:
+                raise NotFoundException("Service center not found")
+            rename_plan = await renamer.plan(rename_center, data["location.city"])
+            if rename_plan["changes"] and actor is not None and getattr(actor, "role", None) not in ("admin", "system"):
+                raise ForbiddenException("Only an admin can rename a center's city — its price lists are filed under that name.")
         reshaped = False
+        plan = None
+        slot_service = None
         if any(field in data for field in _SLOT_SHAPE_FIELDS):
             center = await self.repo.find_by_id(center_id)
             if not center:
@@ -174,25 +204,53 @@ class ServiceCenterService:
                 ensure_opens_before_closes(changed.get("working_hours_start"), changed.get("working_hours_end"))
             except ValueError as exc:
                 raise BadRequestException(str(exc))
-            from app.services.booking_service import BookingService
+            from app.services.slot_change_service import SlotChangeService
 
-            blockers = await BookingService(self.db).slot_change_blockers(center, changed)
-            if blockers:
-                raise BadRequestException(
-                    "Can't change this center's opening hours or slot length yet: " + "; ".join(blockers) + "."
-                )
+            # Bookings, overrides and scheduled capacity filed under the old slots MOVE with the change — only with
+            # the admin's go-ahead on the plan they saw (move_bookings); never silently, never refused outright.
+            slot_service = SlotChangeService(self.db)
+            plan = await slot_service.plan_center(center, {k: data[k] for k in _SLOT_SHAPE_FIELDS if k in data})
+            if plan:
+                slot_service.ensure_confirmed([plan], move_bookings=move_bookings, token=plan_token)
             reshaped = True
-        if history_entry:
-            # The operation and its history row are written together.
-            data["updated_at"] = datetime.now(timezone.utc)
-            res = await self.repo.collection.update_one(
-                {"_id": ObjectId(center_id), "is_deleted": {"$ne": True}}, {"$set": data, "$push": {"operation_history": history_entry}},
-            ) if ObjectId.is_valid(center_id) else None
-            updated = await self.repo.find_by_id(center_id) if res and res.matched_count else None
+
+        async def _write_core(session=None):
+            if history_entry:
+                # The operation and its history row are written together.
+                data["updated_at"] = datetime.now(timezone.utc)
+                res = await self.repo.collection.update_one(
+                    {"_id": ObjectId(center_id), "is_deleted": {"$ne": True}}, {"$set": data, "$push": {"operation_history": history_entry}},
+                    session=session,
+                ) if ObjectId.is_valid(center_id) else None
+                return await self.repo.find_by_id(center_id, session=session) if res and res.matched_count else None
+            return await self.repo.update_by_id(center_id, data, session=session)
+
+        async def _write(session=None):
+            if not (rename_plan and rename_plan["changes"]):
+                return await _write_core(session)
+
+            async def _both(s):
+                # The lists are filed under the new name in the SAME transaction as the new name itself.
+                await renamer.copy_phase(rename_center, rename_plan, s)
+                return await _write_core(s)
+
+            return await in_transaction(self.db, _both, session)
+
+        if plan and plan.get("needs_confirmation"):
+            applied = await slot_service.apply([plan], write=_write, actor=actor, notify=notify_customers)
+            updated = applied["written"]
         else:
-            updated = await self.repo.update_by_id(center_id, data)
+            updated = await _write()
         if not updated:
             raise NotFoundException("Service center not found")
+        if rename_plan and rename_plan["changes"]:
+            done = await renamer.finish(rename_center, rename_plan, data["location.city"])
+            await AuditService(self.db).log_action(
+                getattr(actor, "id", None) or "system", getattr(actor, "role", None) or "system", "CENTER_CITY_RENAMED", "service_centers", center_id,
+                {"from": rename_plan["old_city"], "to": rename_plan["new_city"], "mode": rename_plan["mode"], "services": rename_plan["services_moved"],
+                 "combos": rename_plan["combos_moved"], "conflicts_backed_up": rename_plan["conflicts"], "tiers": rename_plan["tiers"], **done},
+                service_center_id=center_id,
+            )
         if "operation" in data and actor is not None:
             await AuditService(self.db).log_action(
                 getattr(actor, "id", None), getattr(actor, "role", None), "FRANCHISE_OPERATION_CHANGE" if history_entry else "FRANCHISE_OPERATION_EDIT",
@@ -208,6 +266,31 @@ class ServiceCenterService:
             # is re-split over the new ones (a no-op when they didn't change).
             await CapacityPolicyService(self.db).rekey_for_current_slots(center_id)
         return (await self._decorate([updated]))[0]
+
+    async def preview_city_rename(self, center_id: str, new_city: str) -> dict:
+        """What renaming this center's city would carry to the new name — no writes. `changes` False = nothing is filed
+        differently (same city, or only the spelling changed)."""
+        center = await self.repo.find_by_id(center_id) if ObjectId.is_valid(center_id) else None
+        if not center:
+            raise NotFoundException("Service center not found")
+        return await CityRenameService(self.db).plan(center, new_city)
+
+    async def preview_slot_change(self, center_id: str, payload: ServiceCenterUpdateRequest) -> dict:
+        """What saving these opening hours / slot length would move — no writes. `needs_confirmation` False = save
+        straight away (nothing live sits in the old slots)."""
+        center = await self.repo.find_by_id(center_id) if ObjectId.is_valid(center_id) else None
+        if not center:
+            raise NotFoundException("Service center not found")
+        data = {k: v for k, v in payload.model_dump(exclude_unset=True).items() if k in _SLOT_SHAPE_FIELDS and (v is not None or k == "slot_duration_minutes")}
+        changed = {**center, **data}
+        try:
+            ensure_opens_before_closes(changed.get("working_hours_start"), changed.get("working_hours_end"))
+        except ValueError as exc:
+            raise BadRequestException(str(exc))
+        from app.services.slot_change_service import SlotChangeService
+
+        service = SlotChangeService(self.db)
+        return service.public(await service.plan_center(center, data))
 
     async def delete(self, center_id: str, actor=None) -> None:
         """ARCHIVE a center (the DELETE route). Nothing is removed: every

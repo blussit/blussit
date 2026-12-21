@@ -150,7 +150,7 @@ export function KpiExplorer() {
       { label: "Avg Per Wash", value: b.completed ? formatRupees(b.revenue / b.completed) : "—" },
     ]),
   );
-  const planPoints = series.map((b) => bucketPoint(b, gran, b.plans_sold, [{ label: "Plan Revenue", value: formatRupees(b.plan_revenue) }]));
+  const planPoints = series.map((b) => bucketPoint(b, gran, b.plans_sold, [{ label: "Plan Sales Received", value: formatRupees(b.plan_revenue) }]));
   const bucketByKey = new Map(series.map((b) => [b.key, b]));
 
   const t = data?.totals;
@@ -277,7 +277,7 @@ export function KpiExplorer() {
                 { label: "Booking Revenue", value: formatRupees(t.revenue), cur: t.revenue, prev: p.revenue },
                 { label: "Avg Per Wash", value: formatRupees(t.aov), cur: t.aov, prev: p.aov },
                 { label: "Plans Sold", value: t.plans_sold.toLocaleString("en-IN"), cur: t.plans_sold, prev: p.plans_sold },
-                { label: "Plan Revenue", value: formatRupees(t.plan_revenue), cur: t.plan_revenue, prev: p.plan_revenue },
+                { label: "Plan Sales Received", value: formatRupees(t.plan_revenue), cur: t.plan_revenue, prev: p.plan_revenue },
               ].map((k) => (
                 <div key={k.label} className="bg-white px-4 py-3">
                   <dt className="text-xs text-[#5F6878]">{k.label}</dt>

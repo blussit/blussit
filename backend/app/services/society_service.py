@@ -302,28 +302,16 @@ async def society_revenue(db, s: datetime, e: datetime, service_center_id: str |
     Collections report agree. An online payment that couldn't be applied is
     parked (needs attention), never counted as revenue. `service_center_id`
     scopes to one center (every ledger row carries its society's center).
-    Returns rupees: {amount, online_amount, cash_amount, online_count,
-    cash_count}."""
-    match: dict = {"created_at": {"$gte": s, "$lt": e}}
-    if service_center_id:
-        match["service_center_id"] = service_center_id
-    rows = await db.society_payments.aggregate([
-        {"$match": match},
-        {"$group": {
-            "_id": None,
-            "amount": {"$sum": {"$ifNull": ["$amount", 0]}},
-            "count": {"$sum": 1},
-            "cash_amount": {"$sum": {"$cond": [{"$eq": ["$method", "cash"]}, {"$ifNull": ["$amount", 0]}, 0]}},
-            "cash_count": {"$sum": {"$cond": [{"$eq": ["$method", "cash"]}, 1, 0]}},
-        }},
-    ]).to_list(length=1)
-    row = rows[0] if rows else {}
-    total = round(float(row.get("amount") or 0), 2)
-    cash = round(float(row.get("cash_amount") or 0), 2)
-    return {
-        "amount": total, "online_amount": round(total - cash, 2), "cash_amount": cash,
-        "online_count": int(row.get("count") or 0) - int(row.get("cash_count") or 0), "cash_count": int(row.get("cash_count") or 0),
-    }
+    Returns rupees: {amount (net of Razorpay refunds), gross, refunded, online_amount,
+    cash_amount, online_count, cash_count}."""
+    from app.services.report_buckets import society_money
+
+    # One reader (report_buckets.society_money): the ledger NET of what Razorpay gave back (PL7).
+    return await society_money(db, s, e, service_center_id)
+
+
+class _NotClaimed(Exception):
+    """The enrollment was not open to claim (already active, changed, or cancelled)."""
 
 
 class SocietyService:
@@ -1669,50 +1657,62 @@ class SocietyService:
             # resubmitting (more cars, a dearer plan) in between must not
             # ride along on that approval or that payment.
             claim_filter["$or"] = self._revision_match(expected_revision)
-        claimed = await self.enrollments.collection.find_one_and_update(
-            claim_filter,
-            {"$set": {"status": "active", "activated_at": now_ist(), "updated_at": now_ist()}},
-            return_document=ReturnDocument.AFTER,
-        )
-        if not claimed:
-            fresh = await self.get_enrollment(eid)
-            if fresh.get("status") == "active":
-                raise BadRequestException("This enrollment is already active.")
-            if fresh.get("status") in OPEN_STATUSES:
-                raise ConflictException("The resident changed this request since you opened it — review it again before marking it paid.")
-            raise BadRequestException("This enrollment was cancelled.")
-        plan = await self.plans.find_by_id(claimed["plan_id"]) or {}
-        society = await self.societies.find_by_id(claimed["society_id"]) or {}
-        now = now_ist()
-        end = plan_month_end(now)
-        count = int(claimed.get("premium_count") or plan.get("society_premium_count") or 0)
-        pending_now = [c for c in claimed.get("cars") or [] if c.get("status") == "pending"]
-        activatable = [c for c in pending_now if not await self._live_pass_on(claimed["customer_id"], c["vehicle_id"])]
-        share_of = self._discount_shares(claimed, pending_now, activatable)
-        cars = []
-        created_ids = []
-        skipped = []
-        for car in claimed.get("cars") or []:
-            if car.get("status") != "pending":
-                cars.append(car)
-                continue
-            if await self._live_pass_on(claimed["customer_id"], car["vehicle_id"]):
-                cars.append({**car, "status": "skipped", "note": "Car already had another active plan"})
-                skipped.append(car["registration_number"])
-                continue
-            # Insert-first claim on the car and its plate (SOC-5): a second
-            # account with the same plate, or the same car in another
-            # society, activating at this very moment can't both get a pass.
-            from app.services.subscription_service import PassClaimConflict, bind_pass_claim, claim_pass, release_pass_claim
+        # ONE transaction (A5/PL6): the enrollment claim, every car's pass,
+        # the enrollment's payment record and the society_payments revenue
+        # row commit together or not at all. Before, a crash after the
+        # passes were created left active plans with no revenue row and an
+        # enrollment that read "active", so it could never be retried.
+        # The per-car claim_pass writes sit outside the transaction (an
+        # insert-first lock): one token for the whole attempt lets a replayed
+        # attempt reuse them, and a failed attempt releases them all.
+        from app.services.customer_wallet_service import in_transaction
+        from app.services.subscription_service import PASS_CLAIMS, PassClaimConflict, bind_pass_claim, claim_pass
 
-            try:
-                claim = await claim_pass(self.db, await self._claim_keys(claimed["customer_id"], car["vehicle_id"], car.get("registration_number")), claimed["customer_id"])
-            except PassClaimConflict:
-                cars.append({**car, "status": "skipped", "note": "Car already had another active plan"})
-                skipped.append(car["registration_number"])
-                continue
-            share = int(share_of.get(car["vehicle_id"], 0))
-            try:
+        claim_token = secrets.token_hex(12)
+        outcome: dict = {}
+
+        async def _activate_txn(session) -> None:
+            claimed = await self.enrollments.collection.find_one_and_update(
+                claim_filter,
+                {"$set": {"status": "active", "activated_at": now_ist(), "updated_at": now_ist()}},
+                return_document=ReturnDocument.AFTER,
+                session=session,
+            )
+            if not claimed:
+                raise _NotClaimed()
+            plan = await self.plans.find_by_id(claimed["plan_id"], session=session) or {}
+            society = await self.societies.find_by_id(claimed["society_id"], session=session) or {}
+            now = now_ist()
+            end = plan_month_end(now)
+            count = int(claimed.get("premium_count") or plan.get("society_premium_count") or 0)
+            pending_now = [c for c in claimed.get("cars") or [] if c.get("status") == "pending"]
+            activatable = [c for c in pending_now if not await self._live_pass_on(claimed["customer_id"], c["vehicle_id"])]
+            share_of = self._discount_shares(claimed, pending_now, activatable)
+            cars: list[dict] = []
+            created_ids: list[str] = []
+            skipped: list[str] = []
+            to_bind: list[tuple] = []
+            for car in claimed.get("cars") or []:
+                if car.get("status") != "pending":
+                    cars.append(car)
+                    continue
+                if await self._live_pass_on(claimed["customer_id"], car["vehicle_id"]):
+                    cars.append({**car, "status": "skipped", "note": "Car already had another active plan"})
+                    skipped.append(car["registration_number"])
+                    continue
+                # Insert-first claim on the car and its plate (SOC-5): a second
+                # account with the same plate, or the same car in another
+                # society, activating at this very moment can't both get a pass.
+                try:
+                    claim = await claim_pass(
+                        self.db, await self._claim_keys(claimed["customer_id"], car["vehicle_id"], car.get("registration_number")),
+                        claimed["customer_id"], token=claim_token,
+                    )
+                except PassClaimConflict:
+                    cars.append({**car, "status": "skipped", "note": "Car already had another active plan"})
+                    skipped.append(car["registration_number"])
+                    continue
+                share = int(share_of.get(car["vehicle_id"], 0))
                 sub = await self.subs.create({
                     "customer_id": claimed["customer_id"],
                     "plan_id": claimed["plan_id"],
@@ -1743,43 +1743,64 @@ class SocietyService:
                     "granted_by": actor_id,
                     "extension_days": 0,
                     "extended_until": None,
-                })
-            except BaseException:
-                await release_pass_claim(self.db, claim)
-                raise
-            await bind_pass_claim(self.db, claim, str(sub["_id"]))
-            created_ids.append(str(sub["_id"]))
-            cars.append({**car, "status": "active", "subscription_id": str(sub["_id"]), "discount": share})
-        activated_cars = [c for c in cars if c.get("subscription_id") in created_ids]
-        gross = sum(int(c["price"]) for c in activated_cars)
-        discount = sum(int(c.get("discount") or 0) for c in activated_cars)
-        amount = gross - discount
-        coupon = claimed.get("coupon_code") if discount else None
-        update: dict = {
-            "cars": cars,
-            "payment": {
-                "method": method, "amount": amount, "gross": gross, "discount": discount, "coupon_code": coupon,
-                "collected_by": actor_id if method == "cash" else None,
-                "order_id": str(order["_id"]) if order else None, "at": now, "note": note,
-            },
-        }
+                }, session=session)
+                to_bind.append((claim, str(sub["_id"])))
+                created_ids.append(str(sub["_id"]))
+                cars.append({**car, "status": "active", "subscription_id": str(sub["_id"]), "discount": share})
+            activated_cars = [c for c in cars if c.get("subscription_id") in created_ids]
+            gross = sum(int(c["price"]) for c in activated_cars)
+            discount = sum(int(c.get("discount") or 0) for c in activated_cars)
+            amount = gross - discount
+            coupon = claimed.get("coupon_code") if discount else None
+            update: dict = {
+                "cars": cars,
+                "payment": {
+                    "method": method, "amount": amount, "gross": gross, "discount": discount, "coupon_code": coupon,
+                    "collected_by": actor_id if method == "cash" else None,
+                    "order_id": str(order["_id"]) if order else None, "at": now, "note": note,
+                },
+            }
+            if not created_ids:
+                # Nothing could be activated (every car got another plan in the
+                # meantime). An online payment for it is parked by the caller.
+                update["status"] = "awaiting_payment" if order else "requested"
+            await self.enrollments.update_by_id(eid, update, session=session)
+            if created_ids:
+                await self.payments.create({
+                    "society_id": claimed["society_id"], "enrollment_id": eid, "customer_id": claimed["customer_id"],
+                    "service_center_id": claimed.get("service_center_id"), "amount": amount, "method": method,
+                    "gross_amount": gross, "discount_amount": discount, "coupon_code": coupon,
+                    "kind": "activation", "car_count": len(created_ids), "subscription_ids": created_ids,
+                    "collected_by": actor_id if method == "cash" else None,
+                    "razorpay_order_id": (order or {}).get("razorpay_order_id"),
+                }, session=session)
+            outcome.clear()
+            outcome.update(claimed=claimed, society=society, end=end, cars=cars, created_ids=created_ids, skipped=skipped,
+                           coupon=coupon, to_bind=to_bind)
+
+        try:
+            await in_transaction(self.db, _activate_txn)
+        except _NotClaimed:
+            await self.db[PASS_CLAIMS].delete_many({"token": claim_token})
+            fresh = await self.get_enrollment(eid)
+            if fresh.get("status") == "active":
+                raise BadRequestException("This enrollment is already active.")
+            if fresh.get("status") in OPEN_STATUSES:
+                raise ConflictException("The resident changed this request since you opened it — review it again before marking it paid.")
+            raise BadRequestException("This enrollment was cancelled.")
+        except BaseException:
+            await self.db[PASS_CLAIMS].delete_many({"token": claim_token})
+            raise
+        claimed, society, end = outcome["claimed"], outcome["society"], outcome["end"]
+        cars, created_ids, skipped, coupon = outcome["cars"], outcome["created_ids"], outcome["skipped"], outcome["coupon"]
+        for claim, sub_id in outcome["to_bind"]:
+            await bind_pass_claim(self.db, claim, sub_id)
+        # After commit: the coupon use is counted once (its own atomic limit
+        # guard) — the discount was already taken, so a refusal is logged.
         if coupon and await self._record_coupon(coupon, claimed["customer_id"], f"society:{eid}"):
-            update["coupon_usage_recorded"] = True
-        if not created_ids:
-            # Nothing could be activated (every car got another plan in the
-            # meantime). An online payment for it is parked by the caller.
-            update["status"] = "awaiting_payment" if order else "requested"
-        await self.enrollments.update_by_id(eid, update)
+            await self.enrollments.update_by_id(eid, {"coupon_usage_recorded": True})
         notice = None
         if created_ids:
-            await self.payments.create({
-                "society_id": claimed["society_id"], "enrollment_id": eid, "customer_id": claimed["customer_id"],
-                "service_center_id": claimed.get("service_center_id"), "amount": amount, "method": method,
-                "gross_amount": gross, "discount_amount": discount, "coupon_code": coupon,
-                "kind": "activation", "car_count": len(created_ids), "subscription_ids": created_ids,
-                "collected_by": actor_id if method == "cash" else None,
-                "razorpay_order_id": (order or {}).get("razorpay_order_id"),
-            })
             notice = (
                 "Society plan active",
                 f"Your {claimed.get('plan_name')} at {society.get('name')} is active for "
@@ -1914,44 +1935,58 @@ class SocietyService:
             coupon, discount_total = c["code"], c["discount"]
         sub_prices = [float(prices.get(str(s["_id"]), 0)) for s in subs]
         shares = dict(zip((str(s["_id"]) for s in subs), split_whole_rupees(discount_total, sub_prices, sub_prices))) if discount_total else {}
-        renewed = []
-        for sub in subs:
-            read_end = sub.get("end_date")
-            # Guarded on the doc we read: a booking spending quota meanwhile
-            # just makes us re-read and try again (fields recomputed from the
-            # fresh doc). A renewal whose car was renewed by someone else in
-            # between (a double tap, the resident paying online, a second
-            # paid link) stops — one payment never buys two cycles. A legacy
-            # online order (no frozen cycle) still applies, as before.
-            for _ in range(5):
-                price = prices.get(str(sub["_id"]))
-                fields = self._renewal_fields(
-                    sub, count, None if price is None else price - shares.get(str(sub["_id"]), 0), method, now_ist(),
-                    held=await self._held_washes(sub),
-                )
-                result = await self.subs.update_if(str(sub["_id"]), {"updated_at": sub.get("updated_at")}, fields)
-                if result is not None:
-                    renewed.append(str(sub["_id"]))
-                    break
-                fresh = await self.subs.find_by_id(str(sub["_id"]))
-                if not fresh:
-                    break
-                if fresh.get("end_date") != read_end and (order is None or (frozen is not None and _renewed_past(fresh, frozen))):
-                    break
-                sub = fresh
-        gross = sum(prices.get(s, 0) for s in renewed)
-        discount = sum(shares.get(s, 0) for s in renewed)
-        amount = gross - discount
+        from app.services.customer_wallet_service import in_transaction
+
+        renewed: list[str] = []
+        gross = discount = amount = 0
+        payment: dict = {}
+
+        async def _renew_txn(session) -> None:
+            # ONE transaction (A5/PL6): every car's renewed month and the
+            # society_payments revenue row commit together — a crash can no
+            # longer renew passes without recording what was paid for them.
+            nonlocal gross, discount, amount, payment
+            renewed.clear()
+            for sub in subs:
+                read_end = sub.get("end_date")
+                # Guarded on the doc we read: a booking spending quota meanwhile
+                # just makes us re-read and try again (fields recomputed from the
+                # fresh doc). A renewal whose car was renewed by someone else in
+                # between (a double tap, the resident paying online, a second
+                # paid link) stops — one payment never buys two cycles. A legacy
+                # online order (no frozen cycle) still applies, as before.
+                for _ in range(5):
+                    price = prices.get(str(sub["_id"]))
+                    fields = self._renewal_fields(
+                        sub, count, None if price is None else price - shares.get(str(sub["_id"]), 0), method, now_ist(),
+                        held=await self._held_washes(sub),
+                    )
+                    result = await self.subs.update_if(str(sub["_id"]), {"updated_at": sub.get("updated_at")}, fields, session=session)
+                    if result is not None:
+                        renewed.append(str(sub["_id"]))
+                        break
+                    fresh = await self.subs.find_by_id(str(sub["_id"]), session=session)
+                    if not fresh:
+                        break
+                    if fresh.get("end_date") != read_end and (order is None or (frozen is not None and _renewed_past(fresh, frozen))):
+                        break
+                    sub = fresh
+            gross = sum(prices.get(s, 0) for s in renewed)
+            discount = sum(shares.get(s, 0) for s in renewed)
+            amount = gross - discount
+            if renewed:
+                payment = await self.payments.create({
+                    "society_id": enrollment["society_id"], "enrollment_id": str(enrollment["_id"]), "customer_id": enrollment["customer_id"],
+                    "service_center_id": enrollment.get("service_center_id"), "amount": amount, "method": method,
+                    "gross_amount": gross, "discount_amount": discount, "coupon_code": coupon if discount else None,
+                    "kind": "renewal", "car_count": len(renewed), "subscription_ids": list(renewed),
+                    "collected_by": actor_id if method == "cash" else None,
+                    "razorpay_order_id": (order or {}).get("razorpay_order_id"),
+                }, session=session)
+
+        await in_transaction(self.db, _renew_txn)
         notice = None
         if renewed:
-            payment = await self.payments.create({
-                "society_id": enrollment["society_id"], "enrollment_id": str(enrollment["_id"]), "customer_id": enrollment["customer_id"],
-                "service_center_id": enrollment.get("service_center_id"), "amount": amount, "method": method,
-                "gross_amount": gross, "discount_amount": discount, "coupon_code": coupon if discount else None,
-                "kind": "renewal", "car_count": len(renewed), "subscription_ids": renewed,
-                "collected_by": actor_id if method == "cash" else None,
-                "razorpay_order_id": (order or {}).get("razorpay_order_id"),
-            })
             if coupon and discount:
                 await self._record_coupon(coupon, enrollment["customer_id"], f"society-renewal:{payment['_id']}")
             notice = ("Society plan renewed", f"{enrollment.get('plan_name')} renewed for {len(renewed)} car{'s' if len(renewed) != 1 else ''}.")

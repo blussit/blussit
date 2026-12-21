@@ -86,7 +86,7 @@ function LegacyEarnings() {
   const sum = (list: Booking[]) => ({
     count: list.length,
     fee: list.reduce((s, j) => s + (j.captain_earning ?? 0), 0),
-    cash: list.filter((j) => j.payment_method === "cash").reduce((s, j) => s + (j.total_amount ?? 0), 0),
+    cash: list.reduce((s, j) => s + (j.captain_cash_held ?? 0), 0), // the server's figure — same as the manager's Take Cash
   });
   const todayStats = sum(jobs.filter((j) => istDay(j.completed_at) === today));
   const weekStats = sum(jobs.filter((j) => istDay(j.completed_at) >= week));

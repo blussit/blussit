@@ -34,6 +34,8 @@ const ProductDetailPage = lazy(() => import("./pages/public/ProductDetailPage"))
 const CheckoutPage = lazy(() => import("./pages/public/CheckoutPage"));
 import MonthlyPlansPage from "./pages/public/seo/MonthlyPlansPage";
 import SocietyPlansPage from "./pages/public/seo/SocietyPlansPage";
+import ServiceAreasPage from "./pages/public/seo/ServiceAreasPage";
+import CityRoute from "./pages/public/seo/CityPage";
 import NotFoundPage from "./pages/public/seo/NotFoundPage";
 import ServicePolicyPage from "./pages/public/ServicePolicyPage";
 import CancellationPolicyPage from "./pages/public/CancellationPolicyPage";
@@ -123,6 +125,7 @@ const AdminServicesPage = lazy(() => import("./pages/admin/AdminServicesPage"));
 const AdminVehicleTypesPage = lazy(() => import("./pages/admin/AdminVehicleTypesPage"));
 const AdminComboOffersPage = lazy(() => import("./pages/admin/AdminComboOffersPage"));
 const AdminHomepageSettingsPage = lazy(() => import("./pages/admin/AdminHomepageSettingsPage"));
+const AdminCityPagesPage = lazy(() => import("./pages/admin/AdminCityPagesPage"));
 const AdminContactMessagesPage = lazy(() => import("./pages/admin/AdminContactMessagesPage"));
 const AdminPlanEnquiriesPage = lazy(() => import("./pages/admin/AdminPlanEnquiriesPage"));
 const AdminWhatsAppPage = lazy(() => import("./pages/admin/AdminWhatsAppPage"));
@@ -229,6 +232,7 @@ export default function App() {
             <Route path="/checkout" element={<ShopRoute><CheckoutPage /></ShopRoute>} />
             <Route path="/plans/monthly" element={<MonthlyPlansPage />} />
             <Route path="/plans/society" element={<SocietyPlansPage />} />
+            <Route path="/service-areas" element={<ServiceAreasPage />} />
             {/* Retired — it was duplicating the home page's own "doorstep car wash in Indore" targeting and splitting search relevance between the two. vercel.json 301s this permanently; this is only the local-dev/defence-in-depth fallback. */}
             <Route path="/doorstep-car-wash-indore" element={<Navigate to="/" replace />} />
             <Route path="/cancellation-policy" element={<CancellationPolicyPage />} />
@@ -360,6 +364,7 @@ export default function App() {
                 <Route path="vehicle-types" element={<AdminVehicleTypesPage />} />
                 <Route path="combo-offers" element={<AdminComboOffersPage />} />
                 <Route path="homepage" element={<AdminHomepageSettingsPage />} />
+                <Route path="city-pages" element={<AdminCityPagesPage />} />
                 <Route path="whatsapp" element={<AdminWhatsAppPage />} />
                 <Route path="contact-messages" element={<AdminContactMessagesPage />} />
                 <Route path="plan-enquiries" element={<AdminPlanEnquiriesPage />} />
@@ -395,6 +400,8 @@ export default function App() {
               </Route>
             </Route>
 
+            {/* "/car-wash-in-<served city>" — the SEO city pages (not linked from the navigation); any other one-segment URL falls through to the not-found page inside CityRoute. */}
+            <Route path="/:page" element={<CityRoute />} />
             <Route path="*" element={<NotFoundPage />} />
           </Routes>
           </Suspense>

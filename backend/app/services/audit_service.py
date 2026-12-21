@@ -89,6 +89,7 @@ class AuditService:
         target_id: str | None = None,
         details: dict | None = None,
         service_center_id: str | None = None,
+        session=None,
     ) -> None:
         details = dict(details or {})
         center = service_center_id or details.get("service_center_id")
@@ -119,4 +120,4 @@ class AuditService:
         # center's manager — flag it so the trail can be filtered for it.
         if actor_role == "admin" and center:
             entry["admin_in_center"] = True
-        await self.collection.insert_one(entry)
+        await self.collection.insert_one(entry, session=session)

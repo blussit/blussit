@@ -103,6 +103,19 @@ Tunables (environment of the shell running the script): API —
 (blussit-worker), `CLOUD_RUN_REGION` (asia-south1), `CLOUD_RUN_ARTIFACT_REPO`
 (cloud-run-source-deploy), `CLOUD_RUN_RUNTIME_SA`, `GCP_PROJECT_ID`.
 
+### A deploy never changes your data
+
+Prices, offers (offer tag, MRP, per-city offer prices, coupons), services, "what's included" lists and tiles, add-ons,
+plans and tiers, policy / pricing / business settings, FAQs and banners, service-center fields (covered cities, hours,
+capacity, km rates), vehicle types, shop products and WhatsApp settings live in the database and are changed only by an
+admin. The worker's boot steps are **insert-only for that data**: they may add a row or field that is missing (with a
+neutral default) or repair non-admin data (bookings, users, wallets), but never overwrite a value that is present, never
+re-derive a stored price, and never bring back a row an admin deleted or renamed (the include-tile seed remembers what
+it has offered in `db.migrations`). `app/seed.py` is a local-development tool and refuses a non-local database that
+already has data; nothing in a deploy calls it. `tests/test_deploy_never_overwrites.py` enforces all of this — it
+customises every admin-owned collection, runs the whole boot twice and fails on any change. Add a collection there when a
+new boot task touches it.
+
 ## First deploy of the split (one-time, from the single-service setup)
 
 Before 2026-10-07 `blussit-api` ran the API **and** the loops. The first

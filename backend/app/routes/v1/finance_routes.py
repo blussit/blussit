@@ -104,6 +104,38 @@ async def summary(
     return success(await FinanceService(db).summary(date_from, date_to))
 
 
+@finance_section_router.get("/reconciliation", dependencies=[Depends(allow_section("finance", "view"))])
+async def reconciliation(
+    date_from: str | None = Query(None, alias="from", pattern=_DAY),
+    date_to: str | None = Query(None, alias="to", pattern=_DAY),
+    service_center_id: str | None = Query(None, max_length=40),
+    db: AsyncIOMotorDatabase = Depends(get_db),
+):
+    """Why Analytics' Earned and Finance's Money Received differ, line by line, to the paisa (RevenueLedger). The
+    default period is the Summary's (this month to today)."""
+    from app.services.revenue_ledger import RevenueLedger
+
+    lo, hi = FinanceService.period_days(date_from, date_to)
+    return success(await RevenueLedger(db).reconcile(lo, hi, service_center_id))
+
+
+@finance_section_router.get("/reconciliation/lines/{line}", dependencies=[Depends(allow_section("finance", "view"))])
+async def reconciliation_line(
+    line: str,
+    date_from: str | None = Query(None, alias="from", pattern=_DAY),
+    date_to: str | None = Query(None, alias="to", pattern=_DAY),
+    service_center_id: str | None = Query(None, max_length=40),
+    db: AsyncIOMotorDatabase = Depends(get_db),
+):
+    """The bookings behind one reconciliation line (up to 200, biggest difference first)."""
+    from app.services.revenue_ledger import LINE_KEYS, RevenueLedger
+
+    if line not in LINE_KEYS:
+        return success([])
+    lo, hi = FinanceService.period_days(date_from, date_to)
+    return success(await RevenueLedger(db).drill(line, lo, hi, service_center_id))
+
+
 @finance_section_router.get("/categories", dependencies=[Depends(allow_section("finance", "view"))])
 async def categories(db: AsyncIOMotorDatabase = Depends(get_db)):
     return success(await FinanceService(db).categories())

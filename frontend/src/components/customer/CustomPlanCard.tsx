@@ -140,7 +140,9 @@ function CarBlock({ car, paid }: { car: CustomPlanCar; paid: boolean }) {
       </ul>
       {refunded ? (
         <p className="mt-2 text-xs font-semibold text-[#1E7B3C]" data-testid="custom-plan-refunded">
-          Refunded ₹{Math.round(car.refund?.amount || 0)} To Your Wallet
+          {car.refund?.settle === "review"
+            ? `Refund Of ₹${Math.round(car.refund?.amount || 0)} Is Being Reviewed`
+            : `Refunded ₹${Math.round(car.refund?.amount || 0)} To Your Wallet`}
         </p>
       ) : scheduled ? (
         <p className="mt-2 flex items-center gap-1.5 text-xs font-semibold text-[#0A66F0]" data-testid="custom-plan-starts">
@@ -258,7 +260,7 @@ export function CustomPlanCard({ cart, renewal = null, className }: { cart: Cust
             <p className="mt-0.5 text-xs text-[#5F6878]">
               {washes(totals.washes)}
               {cart.total_amount ? ` · ${paidRefundedText(cart.total_amount, totals.refunded)}` : ""}
-              {cart.service_city ? ` · ${cart.service_city}` : ""}
+              {cart.display_city || cart.service_city ? ` · ${cart.display_city || cart.service_city}` : ""}
               {cart.discount_percent ? ` · ${cart.discount_percent}% Off` : ""}
             </p>
           </div>

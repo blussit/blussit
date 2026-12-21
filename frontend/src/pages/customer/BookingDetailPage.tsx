@@ -23,6 +23,7 @@ import { openBlussitWhatsApp } from "../../components/public/WhatsAppFloatingBut
 import { visitCarDetail, visitTypeServiceLabel } from "../../components/customer/cars";
 import { addedByLine, paymentStatusLabel, visitDue, visitMoney, type BookingMoney } from "../../components/customer/money";
 import { toTitle } from "../../lib/titleCase";
+import { freeCancelText } from "../../lib/cancelCopy";
 import { planSplitTotals } from "../../lib/planSplit";
 import { paymentApi } from "../../api/payment";
 import { complaintApi, reviewApi } from "../../api/engagement";
@@ -1036,20 +1037,21 @@ export default function BookingDetailPage() {
               ) : (
                 <>
                   {cancelPreview.data.amount > 0 ? <p className="font-semibold">Charge ₹{Math.round(cancelPreview.data.amount)}</p> : null}
-                  {(cancelPreview.data.net ?? 0) > 0 && <p className="font-semibold text-[#1E7B3C]">₹{Math.round(cancelPreview.data.net ?? 0)} Back To Your Wallet</p>}
+                  {(cancelPreview.data.net ?? 0) > 0 && <p className="font-semibold text-[#1E7B3C]">₹{Math.round(cancelPreview.data.net ?? 0)} Of Your Wallet Balance Comes Back</p>}
+                  {(cancelPreview.data.refund_due ?? 0) > 0 && <p className="font-semibold text-[#1E7B3C]">₹{Math.round(cancelPreview.data.refund_due ?? 0)} You Paid Will Be Refunded After Review</p>}
                   {(cancelPreview.data.net ?? 0) < 0 && <p className="font-semibold">₹{Math.round(-(cancelPreview.data.net ?? 0))} Added To Your Next Booking</p>}
                   {(cancelPreview.data.plan_wash_forfeited_count ?? 0) > 0 ? (
                     <p className="font-semibold text-[#B25E00]">This Plan Wash Will Be Used Up</p>
                   ) : cancelPreview.data.plan_wash_returned ? (
                     <p className="font-semibold">Your Plan Wash Will Be Returned</p>
                   ) : null}
-                  {!(cancelPreview.data.amount > 0) && !(cancelPreview.data.net ?? 0) && !(cancelPreview.data.plan_wash_forfeited_count ?? 0) && !cancelPreview.data.plan_wash_returned && (
+                  {!(cancelPreview.data.amount > 0) && !(cancelPreview.data.net ?? 0) && !(cancelPreview.data.refund_due ?? 0) && !(cancelPreview.data.plan_wash_forfeited_count ?? 0) && !cancelPreview.data.plan_wash_returned && (
                     <p className="font-semibold">Cancelling now is free.</p>
                   )}
                 </>
               )
             ) : (
-              <span className="text-[#5F6878]">Free up to 4 hours before your slot.</span>
+              <span className="text-[#5F6878]">Free up to {freeCancelText(policy)} before your slot.</span>
             )}
             <Link to="/cancellation-policy" className="block text-xs font-semibold text-[#0A66F0] underline-offset-2 hover:underline">
               Cancellation Policy

@@ -16,7 +16,7 @@ export function BookHero({ variant }: { variant: "page" | "app" }) {
         <button type="button" aria-label="Back" onClick={() => (location.key !== "default" ? navigate(-1) : navigate("/app"))} className="-ml-2 flex h-10 w-10 shrink-0 items-center justify-center rounded-full text-[#0E1A33] transition-colors hover:bg-[#EEF3FA]">
           <ArrowLeft className="h-5 w-5" />
         </button>
-        <h1 className="font-display text-[24px] font-extrabold leading-[1.08] tracking-[-0.03em] text-[#0E1A33] sm:text-[34px]">
+        <h1 className="font-display text-[20px] font-extrabold leading-[1.15] tracking-[-0.02em] text-[#0E1A33] sm:text-[22px]">
           Book Your <span className="text-[#0A66F0]">Car Wash</span>
         </h1>
       </header>
@@ -45,7 +45,7 @@ export function BookHero({ variant }: { variant: "page" | "app" }) {
       <div className="pointer-events-none absolute inset-x-0 bottom-0 h-16 bg-gradient-to-t from-[#F6F8FC] to-transparent" />
 
       <div className="relative mx-auto w-full max-w-[1200px] px-4 pb-12 pt-6 sm:px-6 sm:pb-20 sm:pt-12 lg:pb-24 lg:pt-14">
-        <h1 className="font-display text-[32px] font-extrabold leading-[1.02] tracking-[-0.035em] text-[#0E1A33] sm:text-[46px] lg:text-[58px]">
+        <h1 className="font-display text-[22px] font-extrabold leading-[1.15] tracking-[-0.02em] text-[#0E1A33] sm:text-[24px]">
           Book Your
           <br />
           <span className="text-[#0A66F0]">Car Wash</span>

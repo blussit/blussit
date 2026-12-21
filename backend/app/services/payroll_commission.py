@@ -4,7 +4,16 @@ first completion) or an amount set per booking, plus a hand-set override.
 Posting is delta-keyed by a guarded revision on the booking (`cm:{booking}:{rev}`,
 the same pattern as MoneyService.settle_captain_wallet), so completion, a later
 edit, a refund, a delete/restore or a reassignment each post only the
-difference — a reversal after a payout simply makes dues negative."""
+difference.
+
+PAID PAYROLL IS FROZEN (founder rule 2026-12-21, MONEY_SINGLE_SOURCE §6.3). The part of a
+booking's commission that payroll has already covered (a settled amount, a settlement row or a
+paid invoice line — see payroll_difference.paid_floor) is never touched by a sync: no delta, no
+recovery, no reversal, no captain move. Anything ABOVE that floor keeps syncing automatically, so a
+part-settled booking is not stuck. What the booking is now worth (`commission_paid_target_paise`)
+is always kept current, so the gap to what was posted is visible as a Payroll Difference
+(payroll_difference.payroll_difference_map) and an admin decides: `add_dated_entry` (one new row
+dated today) or `ack_difference` (leave it)."""
 from __future__ import annotations
 
 import logging
@@ -17,16 +26,15 @@ from app.core.exceptions import BadRequestException, NotFoundException
 from app.services import booking_money as bm
 from app.services import payroll_terms as pt
 from app.services.customer_wallet_service import in_transaction
-from app.services.payroll_base import PayrollBase, ist_day, rupees_text, split_by_weight, today_ist
+from app.services.payroll_base import PayrollBase, ist_day, rupees_text, share_of_paise, split_by_weight, today_ist
+from app.services.payroll_difference import covered_floor, ledger_totals, payroll_difference_map, payroll_done_map
 
 logger = logging.getLogger(__name__)
 
 
 def pct_of(base_paise: int, percent: float) -> int:
-    """percent of base, half-up to a whole paisa."""
-    if base_paise <= 0 or percent <= 0:
-        return 0
-    return int(base_paise * percent / 100 + 0.5)
+    """percent of base, half-up to a whole paisa (the one shared rule — payroll_base.share_of_paise)."""
+    return share_of_paise(base_paise, percent)
 
 
 def cap_of(base_paise: int, max_percent: float) -> int:
@@ -95,9 +103,11 @@ class CommissionMixin(PayrollBase):
             if not committed:
                 mode, rate = pt.commission_percent_at(captain, ist_day(b.get("completed_at")) or today_ist())
                 set_fields.update({"commission_mode_snapshot": mode, "commission_rate_snapshot": rate})
-                if old_cid and old_cid != cid:  # reassigned: the old captain's override doesn't carry over
+                # reassigned: the old captain's override doesn't carry over — but one a manager set FOR the captain who earns it now does
+                if old_cid and old_cid != cid and b.get("commission_override_captain_id") != cid:
                     unset_fields.update({
                         "commission_override_paise": "", "commission_override_percent": "", "commission_override_reason": "", "commission_plan_wash_paise": "",
+                        "commission_override_captain_id": "",
                     })
                     b = {**b, "commission_override_paise": None, "commission_override_percent": None, "commission_plan_wash_paise": None}
             override_pct = b.get("commission_override_percent")
@@ -124,34 +134,75 @@ class CommissionMixin(PayrollBase):
             waiting = (plan_base > 0 and wash is None) or (plan_base <= 0 and mode == "per_booking")
             state = "pending" if (waiting and not decided) else "accrued"
 
-        ops: list[tuple[str, int, str]] = []  # (captain, delta, note)
+        # (captain, delta, note, rule): rule says WHY the row exists — traceability for the accountant (Q1).
+        ops: list[tuple[str, int, str, str]] = []
         number = b.get("booking_number")
         if old_cid and posted != 0 and (not eligible or old_cid != cid):
-            ops.append((old_cid, -posted, f"Commission reversed — booking {number}"))
+            ops.append((old_cid, -posted, f"Commission reversed — booking {number}", "reversal"))
             posted = 0
+        rule = "override" if decided else ("plan_wash" if plan_base > 0 else "auto")
         if eligible and target - posted != 0:
             if posted == 0:
                 how = f" ({float(rate):g}% of {rupees_text(base)})" if (mode == "percent" and not decided and plan_base <= 0 and rate) else (" (set by hand)" if decided else "")
                 note = f"Commission for booking {number}{how}"
             else:
                 note = f"Booking {number} was edited — commission {rupees_text(posted)} → {rupees_text(target)}"
-            ops.append((cid, target - posted, note))
+            ops.append((cid, target - posted, note, rule))
             posted = target
 
         # Extra / cut rows set by hand on this booking go with it when it stops earning.
         adj_ops = await self._adjustment_reversals(s, b, cid if eligible else None)
 
-        fields = {
-            "commission_base_paise": base, "commission_paid_target_paise": target, "commission_posted_paise": posted,
-            "commission_state": state,
-        }
-        if eligible:
-            fields["commission_captain_id"] = cid
-            mirror = int((b.get("commission_settled_by") or {}).get(cid, 0))  # §7.14: this captain's settled amount
-            if mirror != int(b.get("commission_settled_paise") or 0):
-                fields["commission_settled_paise"] = mirror
+        # ---- paid payroll is frozen: only what is ABOVE what payroll already covered may move ----
+        posted_before = int(b.get("commission_posted_paise") or 0)
+        want_captain = None  # the captain who should earn it now, when the paid captain keeps the booking
+        frozen = False
+        floor = 0
+        if (ops or adj_ops) and old_cid and posted_before != 0:
+            done = (await payroll_done_map(self.db, [b], s)).get(str(oid)) or {}
+            if done.get("done"):
+                totals = (await ledger_totals(self.db, [str(oid)], s)).get(str(oid), {}).get(old_cid)
+                floor = covered_floor(done, totals, old_cid)
+                frozen = floor > 0
+        if frozen:
+            same_captain = bool(eligible and old_cid == cid)
+            ops, adj_ops = [], []  # hand extras/cuts are part of what was paid; they are never reversed behind its back
+            posted = posted_before
+            if same_captain:
+                if posted_before > floor:  # an unsettled remainder exists: it follows the booking, never below the floor
+                    new_posted = max(target, floor)
+                    if new_posted != posted_before:
+                        ops.append((old_cid, new_posted - posted_before, f"Booking {number} was edited — commission {rupees_text(posted_before)} → {rupees_text(new_posted)}", rule))
+                        posted = new_posted
+            else:
+                # Reassigned, deleted, refunded: the paid captain keeps what was covered; only the unsettled part is reversed.
+                if posted_before > floor:
+                    ops.append((old_cid, -(posted_before - floor), f"Commission reversed — booking {number}", "reversal"))
+                    posted = floor
+                if eligible:
+                    want_captain = cid  # a Payroll Difference item for the captain who should earn it now
+                set_fields, unset_fields = {}, {}
+            logger.info(
+                "Payroll already paid for booking %s — commission target %s paise, posted %s, paid floor %s: nothing above the floor moved automatically",
+                oid, target, posted, floor,
+            )
+        fields = {"commission_base_paise": base, "commission_paid_target_paise": target, "commission_posted_paise": posted}
+        if frozen:
+            if want_captain:
+                fields["commission_target_captain_id"] = want_captain
+        else:
+            fields["commission_state"] = state
+            if eligible:
+                fields["commission_captain_id"] = cid
+                mirror = int((b.get("commission_settled_by") or {}).get(cid, 0))  # §7.14: this captain's settled amount
+                if mirror != int(b.get("commission_settled_paise") or 0):
+                    fields["commission_settled_paise"] = mirror
+            if b.get("commission_target_captain_id"):
+                unset_fields = {**unset_fields, "commission_target_captain_id": ""}
         changed = {k: v for k, v in fields.items() if b.get(k) != v}
         changed.update({k: v for k, v in set_fields.items() if b.get(k) != v})
+        if frozen and not want_captain and b.get("commission_target_captain_id"):
+            unset_fields = {**unset_fields, "commission_target_captain_id": ""}
         if not ops and not adj_ops and not changed and not unset_fields:
             return None
         rev0 = int(b.get("commission_rev") or 0)
@@ -159,15 +210,22 @@ class CommissionMixin(PayrollBase):
         update: dict = {"$set": {**changed, "commission_rev": new_rev, "updated_at": datetime.now(timezone.utc)}}
         if unset_fields:
             update["$unset"] = unset_fields
-        done = await self.bookings.update_one({"_id": oid, "commission_rev": b.get("commission_rev")}, update, session=s)
-        if not done.modified_count:
+        done_w = await self.bookings.update_one({"_id": oid, "commission_rev": b.get("commission_rev")}, update, session=s)
+        if not done_w.modified_count:
             raise BadRequestException("The booking just changed — try again.")
         rows = []
-        for i, (cap_id, delta, note) in enumerate(ops, start=1):
+        trace = {
+            "corr": f"mr{int(b.get('money_rev') or 0)}", "base_paise": int(base or b.get("commission_base_paise") or 0),
+            "rate_percent": rate if mode == "percent" else None, "mode": mode, "event_day": ist_day(b.get("completed_at")),
+        }
+        if not trace["event_day"]:
+            trace.pop("event_day")  # never store null: a row without one falls back to its posting day in the month figures
+        for i, (cap_id, delta, note, why) in enumerate(ops, start=1):
             center = await self._center_of_captain(cap_id, captain if cap_id == cid else None, s)
             row = await self.post({
                 "captain_id": cap_id, "service_center_id": center, "kind": "commission", "amount_paise": delta, "booking_id": str(oid),
-                "booking_number": number, "key": f"cm:{oid}:{rev0 + i}", "note": note, "actor_id": None, "actor_name": "System", "actor_role": "system",
+                "booking_number": number, "key": f"cm:{oid}:{rev0 + i}", "note": note, "rule": why, **trace,
+                "actor_id": None, "actor_name": "System", "actor_role": "system",
             }, session=s)
             rows.append(row)
         for cap_id, delta in adj_ops:
@@ -175,9 +233,13 @@ class CommissionMixin(PayrollBase):
             await self.post({
                 "captain_id": cap_id, "service_center_id": center, "kind": "commission_adjust", "amount_paise": delta, "booking_id": str(oid),
                 "booking_number": number, "key": f"cmadj:{oid}:{cap_id}:{new_rev}", "note": f"Extra / cut reversed — booking {number}",
-                "actor_id": None, "actor_name": "System", "actor_role": "system",
+                "rule": "reversal", **trace, "actor_id": None, "actor_name": "System", "actor_role": "system",
             }, session=s)
-        return {"booking_id": str(oid), "captain_id": cid, "target_paise": target, "posted_paise": posted, "rows": len(rows) + len(adj_ops)}
+        result = {"booking_id": str(oid), "captain_id": cid, "target_paise": target, "posted_paise": posted, "rows": len(rows) + len(adj_ops)}
+        if frozen:
+            held_back = (target if (eligible and not want_captain) else 0) - posted + (target if want_captain else 0)
+            result.update({"frozen": held_back != 0, "paid_floor_paise": floor, "difference_paise": held_back, "captain_id": old_cid or cid})
+        return result
 
     async def _center_of_captain(self, captain_id: str, captain: dict | None, session) -> str | None:
         if captain is None and ObjectId.is_valid(str(captain_id or "")):
@@ -272,6 +334,7 @@ class CommissionMixin(PayrollBase):
                 raise BadRequestException("This booking just changed — refresh and try again.")
             sets = {
                 "commission_override_reason": reason, "commission_override_by": who["id"], "commission_override_at": datetime.now(timezone.utc),
+                "commission_override_captain_id": cid,  # whose amount this is: it survives a reassignment only for him
             }
             update: dict = {"$set": sets}
             if plan_base > 0:
@@ -283,8 +346,12 @@ class CommissionMixin(PayrollBase):
                     sets["commission_override_percent"] = float(percent)
                 else:
                     update["$unset"] = {"commission_override_percent": ""}
-            if fresh.get("commission_captain_id") != cid:
-                sets["commission_captain_id"] = cid
+            # The booking's commission captain is NEVER overwritten here: rows already posted (and perhaps paid) belong to the captain
+            # they were posted for. A reassigned booking is first brought level by the normal sync (the old captain's unpaid part is
+            # reversed, what was paid stays his, the new captain's amount becomes a Payroll Difference) and only then does the hand-set
+            # amount apply to the captain who earns it now.
+            if fresh.get("commission_captain_id") and fresh.get("commission_captain_id") != cid:
+                await self._sync_in(s, b["_id"], cfg)
             await self.bookings.update_one({"_id": b["_id"]}, update, session=s)
             return await self._sync_in(s, b["_id"], cfg)
 
@@ -302,7 +369,17 @@ class CommissionMixin(PayrollBase):
                 f"(set by {who['name']}). Reason: {reason}",
                 booking_id,
             )
-        return {**await self.booking_commission_row(after, cfg), "synced": bool(result)}
+        diff = (await payroll_difference_map(self.db, [after])).get(booking_id) or {}
+        needs = bool(diff.get("done") and diff.get("difference_paise") and not diff.get("acked"))
+        out = {**await self.booking_commission_row(after, cfg), "synced": bool(result) and not needs}
+        if needs:
+            # Payroll was already paid for this booking: the new amount is saved on the booking but NOT posted.
+            out.update({
+                "needs_dated_entry": True, "difference_paise": int(diff["difference_paise"]),
+                "message": "Payroll was already paid for this booking, so nothing was changed in the captain's pay. "
+                           "Add A Dated Entry to pay or recover the difference, or leave payroll as it is.",
+            })
+        return out
 
     # ---------- manager-done jobs (D17) ----------
 
@@ -357,10 +434,11 @@ class CommissionMixin(PayrollBase):
             out[str(car["_id"])] = fields
         return out
 
-    async def apply_done_job_commission(self, spec: dict, booking_ids: list[str]) -> None:
+    async def apply_done_job_commission(self, spec: dict, booking_ids: list[str], session=None) -> None:
         """A manager-LOGGED job: stamp the captain + override on the finished
-        cars and sync their commission, one transaction per car."""
-        cars = [c for c in [await self.bookings.find_one({"_id": ObjectId(i)}) for i in booking_ids] if c]
+        cars and sync their commission, one transaction per car — or, with the caller's `session`, inside the
+        caller's own transaction (the logged job's discount, tip and commission commit together)."""
+        cars = [c for c in [await self.bookings.find_one({"_id": ObjectId(i)}, session=session) for i in booking_ids] if c]
         fields_by_id = self.done_job_fields(spec, cars)
         cfg = spec["cfg"]
         for car in cars:
@@ -370,4 +448,4 @@ class CommissionMixin(PayrollBase):
                 await self.bookings.update_one({"_id": car["_id"]}, {"$set": fields_by_id[cid]}, session=s)
                 return await self._sync_in(s, car["_id"], cfg)
 
-            await in_transaction(self.db, _do, None)
+            await in_transaction(self.db, _do, session)

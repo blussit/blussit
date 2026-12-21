@@ -22,9 +22,9 @@ async def _two_center_ledger(db):
     theirs = await fb.book(db, a["cu"], a["when"], a["keys"][1])
     # The second booking belongs to center B (the customer booked there too).
     await db.bookings.update_one({"_id": ObjectId(theirs["id"])}, {"$set": {"service_center_id": b["center_id"]}})
-    await w.post(cid, 120, "price_reduced", key=f"m2l:{cid}:a", booking_id=mine["id"], note="A-side note",
+    await w.post(cid, 120, "booking_payment", key=f"m2l:{cid}:a", booking_id=mine["id"], note="A-side note",
                  actor_id=a["mgr"]["id"], actor_role="manager", actor_name="Manager A")
-    await w.post(cid, 80, "overpayment", key=f"m2l:{cid}:b", booking_id=theirs["id"], note="B-side secret reason",
+    await w.post(cid, 80, "booking_payment", key=f"m2l:{cid}:b", booking_id=theirs["id"], note="B-side secret reason",
                  actor_id=b["mgr"]["id"], actor_role="manager", actor_name="Manager B",
                  meta={"method": "upi", "reference": "UTR-B-SECRET", "reason": "complaint"})
     await w.post(cid, -30, "adjustment", key=f"m2l:{cid}:c", note="Admin fix", actor_role="admin")
@@ -73,7 +73,7 @@ async def test_manager_sees_amounts_but_not_other_centers_booking_details(db):
     assert hidden["booking_label"] == "Other Center"
     for field in ("booking_id", "booking_number", "note", "reference", "reason", "actor_name"):
         assert hidden.get(field) is None, field
-    assert hidden["kind"] == "overpayment" and hidden["balance_after"] == 200 and hidden["created_at"]
+    assert hidden["kind"] == "booking_payment" and hidden["balance_after"] == 200 and hidden["created_at"]
     plain = next(i for i in a_items if i["amount"] == -30)
     assert plain["own_center"] is True and plain["note"] == "Admin fix"
     # Center B's manager: the mirror image.

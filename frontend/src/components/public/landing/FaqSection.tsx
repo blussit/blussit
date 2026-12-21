@@ -1,6 +1,6 @@
 import { Helmet } from "react-helmet-async";
 import { useQuery } from "@tanstack/react-query";
-import { contentApi } from "../../../api/catalog";
+import { bookingPolicyApi, contentApi } from "../../../api/catalog";
 import { FAQS, withPolicyAnswers } from "../../../data/faqs";
 import { SectionShell, headingCase } from "./shared";
 
@@ -14,7 +14,9 @@ import { SectionShell, headingCase } from "./shared";
 
 export function FaqSection({ id = "faq" }: { id?: string }) {
   const { data } = useQuery({ queryKey: ["public-faqs"], queryFn: contentApi.faqs });
-  const faqs = withPolicyAnswers(data?.length ? data : FAQS);
+  // The cancellation answer carries today's policy numbers (the same query the policy page uses).
+  const { data: policy } = useQuery({ queryKey: ["booking-policy"], queryFn: bookingPolicyApi.get, staleTime: 5 * 60 * 1000 });
+  const faqs = withPolicyAnswers(data?.length ? data : FAQS, policy);
 
   const jsonLd = {
     "@context": "https://schema.org",

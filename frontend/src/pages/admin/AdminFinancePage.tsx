@@ -5,6 +5,8 @@ import { adminServiceCenterApi } from "../../api/admin";
 import { financeApi, type FinanceEntry, type FinanceEntryInput, type FinanceType } from "../../api/finance";
 import { Badge, Button, Input, Modal, Panel, SegmentedTabs, Select, StatCard } from "../../components/ui";
 import { DiscountsGivenPanel } from "../../components/shared/DiscountsGivenPanel";
+import { RevenueReconciliation } from "../../components/finance/RevenueReconciliation";
+import { MoneyHealthButton } from "../../components/money/MoneyHealth";
 import { Pager, SearchBox, useDebouncedValue } from "../../components/shared/ListControls";
 import { useAuth } from "../../context/AuthContext";
 import { useToast } from "../../context/ToastContext";
@@ -289,6 +291,7 @@ export default function AdminFinancePage() {
         <div>
           <h1 className="text-2xl font-bold text-[var(--color-text-primary)]">Expenses &amp; Sales</h1>
           <p className="mt-1 text-sm text-[var(--color-text-secondary)]">Salary, marketing, product sales and other credits and debits — kept apart from bookings.</p>
+          <MoneyHealthButton />
         </div>
         <Button onClick={openAdd}>
           <Plus className="h-4 w-4" /> Add Entry
@@ -307,19 +310,30 @@ export default function AdminFinancePage() {
       </div>
 
       <StatCard
-        label="Total In Blussit Account"
+        label="Recorded Money Total"
         icon={Wallet}
         value={money(s?.total_balance_paise)}
-        hint="All time: bookings + plan sales + credits − debits · updates live"
+        hint="Not a bank balance. All time: bookings received + plan sales + credits − debits. Gateway fees, shop money and customer wallets are not in it"
         className="border-[#0E1A33]"
       />
       <div className="grid grid-cols-2 gap-3 lg:grid-cols-5">
-        <StatCard label="Bookings Earning" value={money(s?.bookings_earning_paise)} hint="Money received, net of paybacks" />
-        <StatCard label="Plan Sales" value={money(s?.plan_sales_paise)} hint="Monthly, society and custom plans" />
+        <StatCard label="Money Received (Bookings)" value={money(s?.bookings_earning_paise)} hint="Cash + online actually received, net of paybacks and refunds to customers" />
+        <StatCard label="Plan Sales" value={money(s?.plan_sales_paise)} hint="Monthly, society and custom plans, after refunds" />
         <StatCard label="Other Credits" tone="success" value={money(s?.credits_paise)} hint={s ? `${s.credit_count} Entr${s.credit_count === 1 ? "y" : "ies"}` : undefined} />
         <StatCard label="Debits" tone="error" value={money(s?.debits_paise)} hint={s ? `${s.debit_count} Entr${s.debit_count === 1 ? "y" : "ies"}` : undefined} />
         <StatCard label="Net For Period" value={money(s?.net_period_paise)} tone={s && s.net_period_paise < 0 ? "error" : "default"} hint="Bookings + plans + credits − debits" />
       </div>
+
+      {s && (s.gateway_unapplied_paise ?? 0) > 0 && (
+        <div className="grid grid-cols-2 gap-3 lg:grid-cols-5">
+          <StatCard
+            label="Received At Gateway, Not Yet Applied"
+            tone="error"
+            value={money(s.gateway_unapplied_paise)}
+            hint={`${s.gateway_unapplied_count ?? 0} Payment${s.gateway_unapplied_count === 1 ? "" : "s"} Needing Attention — Not In The Totals Here`}
+          />
+        </div>
+      )}
 
       {s && ((s.franchise_payable_paise ?? 0) > 0 || (s.franchise_receivable_paise ?? 0) > 0) && (
         <div className="grid grid-cols-2 gap-3 lg:grid-cols-5">
@@ -335,6 +349,8 @@ export default function AdminFinancePage() {
           )}
         </div>
       )}
+
+      {rangeOk && <RevenueReconciliation from={range.from} to={range.to} />}
 
       {rangeOk && <DiscountsGivenPanel scope="finance" from={range.from} to={range.to} centerId={centerId || undefined} />}
 

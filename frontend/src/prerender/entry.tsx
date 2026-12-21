@@ -6,7 +6,7 @@ import { AuthProvider } from "../context/AuthContext";
 import { ToastProvider } from "../context/ToastContext";
 import { ConfirmProvider } from "../context/ConfirmContext";
 import { PageSeo } from "../components/shared/PageSeo";
-import { bookingPolicyApi, catalogApi, contentApi, vehicleTypeApi } from "../api/catalog";
+import { bookingPolicyApi, catalogApi, cityPagesApi, contentApi, vehicleTypeApi } from "../api/catalog";
 import { subscriptionApi } from "../api/engagement";
 import { societyLeadApi } from "../api/society";
 import LandingPage from "../pages/public/LandingPage";
@@ -25,6 +25,9 @@ import ServicePolicyPage from "../pages/public/ServicePolicyPage";
 import CancellationPolicyPage from "../pages/public/CancellationPolicyPage";
 import PrivacyPolicyPage from "../pages/public/PrivacyPolicyPage";
 import TermsPage from "../pages/public/TermsPage";
+import ServiceAreasPage from "../pages/public/seo/ServiceAreasPage";
+import CityRoute, { CITY_PAGES_KEY, cityServicesQuery } from "../pages/public/seo/CityPage";
+import { cityByPath } from "../seo/cities";
 
 /**
  * Build-time renderer (`vite build --ssr`, driven by scripts/prerender.mjs).
@@ -47,11 +50,17 @@ const QUERIES = {
   societyPitch: { queryKey: ["society-pitch"], queryFn: societyLeadApi.info },
   // The cancellation charges shown on /cancellation-policy.
   policy: { queryKey: ["booking-policy"], queryFn: bookingPolicyApi.get },
+  // City pages (/car-wash-in-<city>): the words the admin wrote, and the library of "what's included" names.
+  cityPages: { queryKey: CITY_PAGES_KEY, queryFn: cityPagesApi.list },
+  includeItems: { queryKey: ["include-items"], queryFn: () => catalogApi.includeItems() },
 } as const;
 type QueryName = keyof typeof QUERIES;
 
-const LANDING_DATA: QueryName[] = ["services", "vehicleTypes", "plans", "testimonials", "faqs", "societyPitch"];
+// "policy" first: the cancellation FAQ answer is built from it.
+const LANDING_DATA: QueryName[] = ["policy", "services", "vehicleTypes", "plans", "testimonials", "faqs", "societyPitch"];
 const SERVICES_DATA: QueryName[] = ["services"];
+// What a city page shows besides its own city's prices (those are loaded per city, see `render`).
+const CITY_PAGE_DATA: QueryName[] = ["policy", "vehicleTypes", "includeItems", "cityPages"];
 
 /** Keep in step with the public routes in App.tsx. */
 const FULL_ROUTES: { pattern: RegExp; data: QueryName[] }[] = [
@@ -60,11 +69,16 @@ const FULL_ROUTES: { pattern: RegExp; data: QueryName[] }[] = [
   { pattern: /^\/plans\/monthly$/, data: [] },
   { pattern: /^\/plans\/society$/, data: ["societyPitch"] },
   // Crawlable intro + heading only: the wizard / coupon list / product grid fill in once the app starts.
-  { pattern: /^\/(book|offers|products)$/, data: [] },
+  { pattern: /^\/book$/, data: ["policy"] },
+  { pattern: /^\/(offers|products)$/, data: [] },
   // The policies are trust content people (and Google) read in full.
   { pattern: /^\/service-policy$/, data: SERVICES_DATA },
   { pattern: /^\/cancellation-policy$/, data: ["policy"] },
-  { pattern: /^\/(privacy-policy|terms)$/, data: [] },
+  { pattern: /^\/privacy-policy$/, data: [] },
+  { pattern: /^\/terms$/, data: ["policy"] },
+  // The list of served cities comes from the build's generated file, not the API.
+  { pattern: /^\/service-areas$/, data: [] },
+  { pattern: /^\/car-wash-in-[a-z0-9-]+$/, data: CITY_PAGE_DATA },
 ];
 
 /** /book as a crawler sees it: the page's real heading and intro (the wizard itself needs the app). */
@@ -126,19 +140,22 @@ function PublicPages() {
       <Route path="/cancellation-policy" element={<CancellationPolicyPage />} />
       <Route path="/privacy-policy" element={<PrivacyPolicyPage />} />
       <Route path="/terms" element={<TermsPage />} />
+      <Route path="/service-areas" element={<ServiceAreasPage />} />
+      <Route path="/:page" element={<CityRoute />} />
     </Routes>
   );
 }
 
 // One fetch per query for the whole build, however many pages use it.
-const fetched = new Map<QueryName, Promise<unknown>>();
-function load(name: QueryName): Promise<unknown> {
-  if (!fetched.has(name)) {
+const fetched = new Map<string, Promise<unknown>>();
+function fetchOnce(key: string, fn: () => Promise<unknown>): Promise<unknown> {
+  if (!fetched.has(key)) {
     const timeout = new Promise((_, reject) => setTimeout(() => reject(new Error("timed out")), 15_000));
-    fetched.set(name, Promise.race([QUERIES[name].queryFn(), timeout]));
+    fetched.set(key, Promise.race([fn(), timeout]));
   }
-  return fetched.get(name)!;
+  return fetched.get(key)!;
 }
+const load = (name: QueryName): Promise<unknown> => fetchOnce(name, QUERIES[name].queryFn);
 
 export interface Rendered {
   /** Everything React rendered: head tags first (React 19 hoists them), then the body. */
@@ -158,9 +175,21 @@ export async function render(path: string): Promise<Rendered> {
     try {
       const data = await load(name);
       // The cancellation FAQ always carries the policy page's wording, here too (the page state shipped with the HTML).
-      client.setQueryData(QUERIES[name].queryKey, name === "faqs" && Array.isArray(data) ? withPolicyAnswers(data) : data);
+      // (the "policy" query is loaded before "faqs" in LANDING_DATA; if it didn't arrive the launch wording is used.)
+      const policy = name === "faqs" ? await load("policy").catch(() => undefined) : undefined;
+      client.setQueryData(QUERIES[name].queryKey, name === "faqs" && Array.isArray(data) ? withPolicyAnswers(data, policy as Parameters<typeof withPolicyAnswers>[1]) : data);
     } catch (err) {
       missing.push(`${name} (${err instanceof Error ? err.message : String(err)})`);
+    }
+  }
+  // A city page also needs ITS city's prices (same key and fetcher the page itself uses).
+  const city = route && /^\/car-wash-in-/.test(path) ? cityByPath(path) : undefined;
+  if (city) {
+    const q = cityServicesQuery(city.name);
+    try {
+      client.setQueryData(q.queryKey, await fetchOnce(`city-services:${city.name}`, q.queryFn));
+    } catch (err) {
+      missing.push(`prices for ${city.name} (${err instanceof Error ? err.message : String(err)})`);
     }
   }
   const html = renderToString(
@@ -176,5 +205,5 @@ export async function render(path: string): Promise<Rendered> {
       </QueryClientProvider>
     </HelmetProvider>
   );
-  return { html, state: route?.data.length ? dehydrate(client) : null, missing, full: !!route };
+  return { html, state: route?.data.length || city ? dehydrate(client) : null, missing, full: !!route };
 }

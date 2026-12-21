@@ -60,7 +60,7 @@ class WalletController:
 
     async def review_withdrawal(self, current_user: CurrentUser, withdrawal_id: str, payload: WithdrawalReviewRequest):
         before = await self.service.withdrawal_repo.find_by_id(withdrawal_id)
-        result = await self.service.review_withdrawal(withdrawal_id, payload.status, current_user.id, payload.review_note)
+        result = await self.service.review_withdrawal(withdrawal_id, payload.status, current_user.id, payload.review_note, reviewer_role=current_user.role)
         await self.audit.log_action(
             current_user.id, current_user.role, "REVIEW_WITHDRAWAL", "withdrawals", withdrawal_id,
             {

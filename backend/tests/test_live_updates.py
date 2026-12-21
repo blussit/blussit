@@ -105,12 +105,12 @@ async def test_wallet_movement_pings_the_customer(db):
     s = await fb.rig(db)
     pings, ctx = listening()
     with ctx:
-        await CustomerWalletService(db).post(s["cu"]["id"], 50, "adjustment", key="live_wallet_1", note="test")
+        await CustomerWalletService(db).post(s["cu"]["id"], 50, "adjustment", key="live_wallet_1", actor_id="seed-admin", actor_role="admin", note="test")
     assert f"user:{s['cu']['id']}" in pings.channels("wallet")
     # The same key again changes nothing, so it says nothing.
     again, ctx = listening()
     with ctx:
-        await CustomerWalletService(db).post(s["cu"]["id"], 50, "adjustment", key="live_wallet_1", note="test")
+        await CustomerWalletService(db).post(s["cu"]["id"], 50, "adjustment", key="live_wallet_1", actor_id="seed-admin", actor_role="admin", note="test")
     assert not again.sent
 
 

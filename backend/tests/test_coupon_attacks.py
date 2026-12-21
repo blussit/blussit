@@ -193,7 +193,7 @@ async def test_at14_manager_discount_is_applied_after_the_coupon_and_total_never
 
 
 # AT-15 --------------------------------------------------------------- refund never exceeds what was paid
-async def test_at15_cancelling_a_coupon_booking_credits_only_what_was_paid_and_returns_the_coupon(db, cleanup, monkeypatch):
+async def test_at15_cancelling_a_coupon_booking_owes_only_what_was_paid_and_returns_the_coupon(db, cleanup, monkeypatch):
     from tests.test_booking_audit_fixes import _StubClient
     from app.services import payment_service
     from app.services.customer_wallet_service import CustomerWalletService
@@ -217,7 +217,9 @@ async def test_at15_cancelling_a_coupon_booking_credits_only_what_was_paid_and_r
     await payments.verify_payment(c[0], VerifyPaymentRequest(
         razorpay_order_id=order["order_id"], razorpay_payment_id=pay_id, razorpay_signature=_expected_signature(order["order_id"], pay_id)))
     await bs.cancel_booking(booking["id"], BookingCancelRequest(reason="Changed my mind"), c[0], "customer")
-    assert await CustomerWalletService(db).balance(c[0]) == paid_amount  # never the pre-coupon subtotal
+    # a refund due for exactly what was paid (never the pre-coupon subtotal) — and never put on the wallet by itself
+    assert await CustomerWalletService(db).balance(c[0]) == 0
+    assert (await db.bookings.find_one({"_id": ObjectId(booking["id"])}))["refund_due_amount"] == paid_amount
     assert (await db.coupons.find_one({"code": code}))["total_used"] == 0
     cleanup.append(("customer_wallets", {"customer_id": c[0]}))
 

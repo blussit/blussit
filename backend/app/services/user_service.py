@@ -76,6 +76,13 @@ class UserService:
 
         filters = {"role": role} if role else {}
         loc = location_filters(center_id, city, pincode)
+        if city and loc.get("home_city"):
+            # Customers filed under an old combined city name ("Noida/Greater Noida") count under each city it names.
+            from app.services.city_pricing import matching_city_tags
+
+            tags = await matching_city_tags(self.repo.db, "users", "home_city", city, {"role": "customer"})
+            if len(tags) > 1:
+                loc["home_city"] = {"$in": tags}
         if loc:
             filters["role"] = "customer"  # location lives on customers only
             filters.update(loc)
@@ -96,6 +103,13 @@ class UserService:
             row = UserPublic.from_doc(u).model_dump()
             if u.get("role") == "customer":  # admin-only endpoint: coordinates included
                 row.update(location_view(u, include_coordinates=True))
+            elif u.get("role") == "captain":
+                # The captains page shows the verification chip and roster photo from the same two fields the
+                # center-scoped staff directory sends (status only — never the document numbers). Without them
+                # every captain read "Not Verified" on the all-centers list.
+                kyc = u.get("captain_kyc") or {}
+                row["kyc_status"] = kyc.get("status", "pending")
+                row["photo_url"] = kyc.get("photo_url") or u.get("profile_image")
             rows.append(row)
         await attach_center_names(self.repo.db, [r for r in rows if r.get("role") == "customer"])
         return rows, total

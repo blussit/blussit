@@ -565,12 +565,13 @@ def test_every_state_changing_booking_route_is_accounted_for():
         "/bookings/{booking_id}/assign-captain", "/bookings/{booking_id}/reassign-captain", "/bookings/{booking_id}/self-assign",
         "/bookings/{booking_id}/mark-done", "/bookings/{booking_id}/report-risk", "/bookings/{booking_id}/priority",
         "/bookings/{booking_id}/add-services", "/bookings/{booking_id}/extras", "/bookings/{booking_id}/tip",
-        "/bookings/{booking_id}/discount", "/bookings/{booking_id}/details", "/bookings/{booking_id}/delete",
+        "/bookings/{booking_id}/discount", "/bookings/{booking_id}/captain-discount", "/bookings/{booking_id}/details", "/bookings/{booking_id}/delete",
         "/bookings/{booking_id}/restore", "/bookings/{booking_id}/permanent",
     }
     exempt = {  # no booking row changes status / assignment, or they only move slot holds / counters
         "/bookings/verify-phone/request", "/bookings/quote", "/bookings/admin/reconcile-slot-counters", "/bookings/hold",
         "/bookings/hold/release", "/bookings/{booking_id}/geo-approval-request", "/bookings/{booking_id}/geo-override",
+        "/bookings/{booking_id}/refund-due/resolve",  # only clears an admin-side flag; it does broadcast, nothing else moves
     }
     writes = set()
     for route in router.routes:
@@ -664,11 +665,13 @@ async def test_migration_leaves_an_admins_choice_alone(db):
         await db.settings_history.delete_many({"key": "booking_policy"})
 
 
-def test_the_migration_is_registered_as_a_boot_task():
+def test_the_migration_is_no_longer_a_boot_task():
+    """It rewrote a stored policy number at every deploy. A deploy never rewrites admin-owned settings
+    (tests/test_deploy_never_overwrites.py); the function stays for a manual run only."""
     from app import main
 
     names = [candidates[0][1] for _label, candidates in main._OPTIONAL_BOOT_TASKS]
-    assert "migrate_geofence_radius_to_200" in names
+    assert "migrate_geofence_radius_to_200" not in names
 
 
 

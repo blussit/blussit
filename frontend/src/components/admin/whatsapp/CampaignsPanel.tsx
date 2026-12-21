@@ -10,6 +10,7 @@ import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tansta
 import { ArrowLeft, ImagePlus, Megaphone, Plus, Send, Trash2, TriangleAlert } from "lucide-react";
 import { Badge, Button, EmptyState, ErrorState, Input, Panel, Select, Spinner, StatCard } from "../../ui";
 import { adminServiceCenterApi } from "../../../api/admin";
+import { serviceCenterApi } from "../../../api/catalog";
 import { campaignApi, type AudienceFilter, type Campaign, type CampaignStatus, type CampaignTemplate, type Selection } from "../../../api/campaigns";
 import { useToast } from "../../../context/ToastContext";
 import { getErrorMessage } from "../../../lib/api-client";
@@ -448,6 +449,7 @@ function AudienceStep({ selection, setSelection, onBack, onNext }: {
   const filterKey = JSON.stringify(filter);
   const lastKey = useRef(filterKey);
   const { data: centers } = useQuery({ queryKey: ["wa-campaign-centers"], queryFn: () => adminServiceCenterApi.list({ page_size: 100 }).then((r) => r.data) });
+  const { data: coveredCities } = useQuery({ queryKey: ["wa-cities"], queryFn: serviceCenterApi.publicCities, staleTime: 300000 });
 
   // Changing a filter starts a fresh selection: "all" always means "all matching THIS filter".
   useEffect(() => {
@@ -495,7 +497,11 @@ function AudienceStep({ selection, setSelection, onBack, onNext }: {
             <option value="">All Centers</option>
             {(centers ?? []).map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
           </Select>
-          <Input label="City" value={draft.city ?? ""} onChange={(e) => set("city", e.target.value || null)} placeholder="Indore" />
+          <Select label="City" value={draft.city ?? ""} onChange={(e) => set("city", e.target.value || null)}>
+            <option value="">All Cities</option>
+            {(coveredCities ?? []).map((c) => <option key={c} value={c}>{c}</option>)}
+            {draft.city && !(coveredCities ?? []).includes(draft.city) && <option value={draft.city}>{draft.city}</option>}
+          </Select>
           <Select label="Active Plan" value={draft.has_active_plan == null ? "" : draft.has_active_plan ? "yes" : "no"} onChange={(e) => set("has_active_plan", e.target.value === "" ? null : e.target.value === "yes")}>
             <option value="">Any</option>
             <option value="yes">Has An Active Plan</option>

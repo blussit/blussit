@@ -340,6 +340,12 @@ async def create_indexes() -> None:
         name=VISIT_SEAT_INDEX, unique=True,
         partialFilterExpression={"holds_seat": True, "booking_group_id": {"$type": "string"}},
     )
+    # Money Review (money_review_service.py): bookings carrying the small 'needs review' marker — partial, so only the few flagged
+    # rows are indexed; serves the Needs Review list and the Admin Bookings 'Needs Money Review' filter.
+    await db.bookings.create_index(
+        [("money_review.status", 1), ("scheduled_date", -1)],
+        name="money_review_v1", partialFilterExpression={"money_review.status": {"$exists": True}},
+    )
     # BookingService._claim_booking_lock: short-lived insert-first claims
     # (e.g. one manager "log a done job" per customer+minute). The claimant
     # deletes its own; this only sweeps up after a crashed request.
@@ -680,6 +686,12 @@ async def create_indexes() -> None:
     await db.booking_adjustments.create_index([("booking_id", 1), ("seq", 1)], unique=True, name="uniq_booking_adjustment_seq")
     await db.booking_adjustments.create_index([("service_center_id", 1), ("created_at", -1)])
     await db.booking_adjustments.create_index([("actor_id", 1), ("created_at", -1)])
+    # The money EVENT LOG (money_events.py, Stage 2): rows with `ledger_event: true`. Partial, so the history rows above keep
+    # their small indexes; the three are the report shapes (per center per IST day per kind, per captain per day, per customer).
+    _ledger = {"ledger_event": True}
+    await db.booking_adjustments.create_index([("center_id", 1), ("ist_day", 1), ("kind", 1)], name="ledger_center_day_kind", partialFilterExpression=_ledger)
+    await db.booking_adjustments.create_index([("captain_id", 1), ("ist_day", 1)], name="ledger_captain_day", partialFilterExpression=_ledger)
+    await db.booking_adjustments.create_index([("customer_id", 1), ("ts", -1)], name="ledger_customer_ts", partialFilterExpression=_ledger)
     # NOTIFY: once-per-event notification claims expire after 60 days; the
     # WhatsApp queue's delivery-failure view (failed rows, newest first).
     await db.notification_claims.create_index("created_at", expireAfterSeconds=60 * 24 * 3600)
@@ -787,6 +799,8 @@ async def create_indexes() -> None:
         # $or (manager Sales KPIs) and the center revenue drill-down: without
         # it the branch scanned every completed booking of the center.
         (db.bookings, [("service_center_id", 1), ("status", 1), ("closed_at", -1)], {}),
+        # Money Health: the open refunds due to customers (a few rows among all bookings) — a tiny partial index.
+        (db.bookings, [("refund_due_at", 1)], {"partialFilterExpression": {"refund_due_amount": {"$gt": 0}}, "name": "refund_due_open_v1"}),
         # Manager Subscribers page: distinct customers a center has served
         # (UserSubscriptionService.center_overview) — a covered DISTINCT_SCAN
         # instead of fetching every booking the center ever had.

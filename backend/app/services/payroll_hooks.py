@@ -8,7 +8,12 @@ change and the money it implies commit together:
   2. FranchiseService.sync_share    — the franchise partner's revenue share.
 
 Both are idempotent delta syncs keyed by a guarded revision on the booking, so
-calling the hook again, or from two paths, posts nothing twice."""
+calling the hook again, or from two paths, posts nothing twice.
+
+PAID PAYROLL IS FROZEN (founder rule 2026-12-21): the commission sync never posts into
+what payroll already paid / invoiced — only the unpaid part follows the booking; the
+rest becomes a Payroll Difference (payroll_difference.py) an admin decides on.
+The franchise share is NOT frozen yet (a founder decision is pending)."""
 from __future__ import annotations
 
 import logging
@@ -32,6 +37,11 @@ async def after_booking_money_change(db, booking_id_or_doc, session=None) -> Non
     )
     if oid is None:
         return
+    # The event log (Stage 2): this hook runs after EVERY booking money / status write, inside its transaction — the one place the
+    # ledger is brought level with the booking. A no-op while the admin switch is off.
+    from app.services import money_events
+
+    await money_events.sync_after(db, session, oid, "money_change")
     await PayrollService(db).sync_commission(oid, session=session)
     if FranchiseService is not None:
         booking = await db.bookings.find_one({"_id": oid}, session=session)

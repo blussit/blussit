@@ -356,7 +356,10 @@ def _base_paise(booking: dict) -> int:
 
 
 def _share_of(base_paise: int, percent: float) -> int:
-    return int((Decimal(base_paise) * Decimal(str(percent)) / Decimal(100)).quantize(Decimal(1), rounding=ROUND_HALF_UP))
+    """The partner's share — the SAME half-up rule as the captain's commission (payroll_base.share_of_paise)."""
+    from app.services.payroll_base import share_of_paise
+
+    return share_of_paise(int(base_paise), percent)
 
 
 def _completion_day(booking: dict) -> str:

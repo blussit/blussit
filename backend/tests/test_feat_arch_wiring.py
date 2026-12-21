@@ -173,7 +173,9 @@ async def test_absent_sweeps_are_skipped_silently(db, lease, monkeypatch, no_new
     _stub_sweeps(monkeypatch, calls)
     with caplog.at_level(logging.ERROR):
         await main._sweep_once(db, lease)
-    assert not [r for r in caplog.records if "review" in r.getMessage().lower() or "pre-slot" in r.getMessage().lower()]
+    # (the nightly seat-counter drift report says "review and repair" and reflects whatever other test files left in the shared DB)
+    assert not [r for r in caplog.records
+                if ("review" in r.getMessage().lower() or "pre-slot" in r.getMessage().lower()) and "seat counter drift" not in r.getMessage().lower()]
     assert "find_customers_due_repeat_reminder" in calls
 
 

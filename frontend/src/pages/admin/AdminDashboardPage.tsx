@@ -99,13 +99,13 @@ export default function AdminDashboardPage() {
   const revenueFor = (block?: OverviewBlock) =>
     !block ? 0 : revenueScope === "bookings" ? block.revenue : revenueScope === "plans" ? block.plan_revenue : block.combined_revenue;
   const revenueLabel =
-    (periodKey === "today" ? "Today's Revenue" : "Revenue") +
-    (revenueScope === "bookings" ? " — Bookings" : revenueScope === "plans" ? " — Plans" : "");
+    (periodKey === "today" ? "Earned Today" : "Revenue Earned") +
+    (revenueScope === "bookings" ? " — Bookings" : revenueScope === "plans" ? " — Plan Sales Received" : "");
   const revenueTip =
     revenueScope === "bookings"
-      ? "Completed-wash revenue in the period"
+      ? "Billed value of the washes completed in the period, after discounts. Money received is on the Finance page — it explains any difference"
       : revenueScope === "plans"
-        ? "Money paid for subscription plans in the period"
+        ? "Plan Sales Received: money paid for plans in the period. Not the value of washes used from plans"
         : "Completed-wash revenue + plan/subscription revenue in the period — everything taken in";
 
   const primary = cur && prev ? [
@@ -154,7 +154,7 @@ export default function AdminDashboardPage() {
   ] : [];
 
   // Revenue leads (it is THE business number); the rest support it.
-  const hero = primary.find((p) => p.label.startsWith(periodKey === "today" ? "Today's Revenue" : "Revenue"));
+  const hero = primary.find((p) => p.label.startsWith(periodKey === "today" ? "Earned Today" : "Revenue Earned"));
   const rest = primary.filter((p) => p !== hero);
 
   return (

@@ -288,6 +288,37 @@ export interface CashReceipt {
   void?: { at: string; by: string; reason: string } | null;
   duplicate?: boolean;
 }
+/** One booking where the captain is recorded as holding more cash than the booking received (rupees, not paise). */
+export interface CashMismatch {
+  booking_id: string;
+  booking_number?: string | null;
+  captain_id?: string | null;
+  captain_name?: string | null;
+  center_name?: string | null;
+  total: number;
+  received: number;
+  held_before: number;
+  held_after: number;
+  difference: number;
+  wallet_credit?: number;
+  reason?: "wallet_credited" | "cash_taken" | "refund_due" | "online_surplus" | null;
+  /** "captain_cash": the captain is recorded as holding more than the booking received. "received_above_bill": the
+   * money recorded as received (what Finance counts) is above the bill — a discount recorded after payment. */
+  kind?: "captain_cash" | "received_above_bill";
+  reason_text?: string | null;
+  action?: string | null;
+}
+export interface CashMismatches {
+  fixable: CashMismatch[];
+  needs_decision: CashMismatch[];
+}
+export interface CashReconcileResult {
+  fixed: CashMismatch[];
+  already_correct: { booking_id: string; booking_number?: string | null }[];
+  needs_decision: { booking_id: string; booking_number?: string | null; reason?: string; reason_text?: string }[];
+  refused: { booking_id: string; booking_number?: string | null; reason: string }[];
+}
+
 export interface CashPosition {
   captain_id: string;
   captain_name?: string | null;
@@ -613,6 +644,12 @@ export const payrollApi = {
   deleteEntry: (ledgerId: string, reason: string) =>
     apiClient.post<ApiSuccess<{ deleted: boolean; dues_paise: number }>>(`/payroll/entries/${ledgerId}/delete`, { reason }).then(withMessage),
   cash: (id: string) => apiClient.get<ApiSuccess<CashPosition>>(`/payroll/captains/${id}/cash`).then((r) => r.data.data),
+  /** Admin: bookings where the captain's recorded cash is above what the booking received (reads only). */
+  cashMismatches: (params: { captain_id?: string; center_id?: string }) =>
+    apiClient.get<ApiSuccess<CashMismatches>>("/payroll/captain-cash/mismatches", { params: clean({ ...params }) }).then((r) => r.data.data),
+  /** Admin: correct only the ticked bookings — the captain's cash drops to what was received; nothing else moves. */
+  reconcileCash: (booking_ids: string[]) =>
+    apiClient.post<ApiSuccess<CashReconcileResult>>("/payroll/captain-cash/reconcile", { booking_ids }).then(withMessage),
   cashReceived: (id: string, payload: { amount_paise: number; booking_id?: string; note?: string; idempotency_key: string }) =>
     apiClient.post<ApiSuccess<CashReceipt>>(`/payroll/captains/${id}/cash-received`, payload).then(withMessage),
   voidCashReceipt: (receiptId: string, reason: string) => apiClient.post<ApiSuccess<CashReceipt>>(`/payroll/cash-receipts/${receiptId}/void`, { reason }).then(withMessage),

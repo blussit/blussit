@@ -60,10 +60,11 @@ async def test_refunds_net_out_of_every_plan_revenue_view(db, rig, gateway):
     gross = cart["total_amount"]
     assert 0 < amount <= gross
 
-    # The ledger row reads "Plan Refund".
-    entry = await db.customer_wallet_ledger.find_one({"key": f"cp-refund:{cart['id']}:{rig['car_a']}"})
-    assert entry["kind"] == "refund" and entry["meta"]["custom_plan_id"] == cart["id"]
-    assert CustomerWalletService.entry_view(entry)["label"] == KIND_LABELS["refund"] == "Plan Refund"
+    # The refund is a refund due in the admin queue (never the wallet, 2026-12-21); the label stays for old "Plan Refund" rows.
+    assert await db.customer_wallet_ledger.find_one({"key": f"cp-refund:{cart['id']}:{rig['car_a']}"}) is None
+    due = await db.payment_orders.find_one({"custom_plan_id": cart["id"], "kind": "refund_due"})
+    assert due and due["amount_paise"] == int(amount) * 100
+    assert KIND_LABELS["refund"] == "Plan Refund"
 
     # Admin overview: gross unchanged, refunds + net beside it (deltas — the
     # shared test DB may hold other plan money in the same hour).

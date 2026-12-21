@@ -528,7 +528,7 @@ function SalesBlock({
   const cur = data.sales.current;
   const prev = data.sales.previous;
   const pick = (b: typeof cur) => (scope === "bookings" ? b.revenue : scope === "plans" ? b.plan_revenue : b.combined_revenue);
-  const label = scope === "plans" ? "Plan Revenue" : scope === "bookings" ? "Booking Revenue" : "Total Sales";
+  const label = scope === "plans" ? "Plan Sales Received" : scope === "bookings" ? "Booking Revenue" : "Total Sales";
   return (
     <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
       <div className="group col-span-2 flex min-w-0 flex-col rounded-[16px] border border-[#E4E9F1] bg-white p-4 transition hover:border-[#0A66F0] sm:p-5 lg:row-span-2">
@@ -551,7 +551,7 @@ function SalesBlock({
             <span className="font-mono-num text-sm font-semibold text-[#0E1A33]">{formatINR(cur.revenue)}</span>
           </span>
           <span>
-            <span className="block text-[#5F6878]">Plans</span>
+            <span className="block text-[#5F6878]">Plan Sales Received</span>
             <span className="font-mono-num text-sm font-semibold text-[#0E1A33]">{formatINR(cur.plan_revenue)}</span>
           </span>
         </span>

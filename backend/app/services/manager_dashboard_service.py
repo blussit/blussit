@@ -27,7 +27,9 @@ from bson import ObjectId
 from motor.motor_asyncio import AsyncIOMotorDatabase
 
 from app.models.enums import BookingStatus
+from app.services import report_buckets
 from app.services.kpi_service import KpiService, _completed_in, _window_match
+from app.services.report_buckets import plan_money
 from app.utils.money import round_rupees, split_whole_rupees
 from app.utils.slots import format_slot_12h
 from app.utils.timezone import now_ist
@@ -107,7 +109,7 @@ class ManagerDashboardService:
             {"$group": {
                 "_id": {"sids": "$service_ids", "q": "$service_quantities", **_vehicle_key()},
                 "n": {"$sum": 1},
-                "revenue": {"$sum": {"$ifNull": ["$total_amount", 0]}},
+                "revenue": report_buckets.sum_bucket("earned"),
                 "plan_washes": {"$sum": {"$cond": [{"$eq": ["$payment_method", "subscription"]}, 1, 0]}},
                 "label": {"$first": "$vehicle_label"},
             }},
@@ -191,17 +193,13 @@ class ManagerDashboardService:
         payment_orders population (and center resolution) as the Sales
         tile's plan revenue, so the rows add up to it."""
         from app.services.custom_plan_service import TEMPLATE_PLAN_ID
-        from app.services.subscription_service import PLAN_ORDER_PURPOSES, UserSubscriptionService, custom_plan_refunds
 
         # A custom multi-car plan is one order for all its cars: it groups
         # under its hidden template plan ("Custom plan") and counts once.
-        match = {"purpose": {"$in": PLAN_ORDER_PURPOSES}, "status": "paid", "created_at": {"$gte": s, "$lt": e}}
-        rows = await self.db.payment_orders.aggregate([
-            *UserSubscriptionService._center_orders(match, center_id),
-            {"$group": {"_id": "$plan_id", "n": {"$sum": 1}, "paise": {"$sum": {"$ifNull": ["$amount_paise", 0]}}}},
-            {"$sort": {"n": -1}},
-            {"$limit": 100},
-        ]).to_list(length=100)
+        # One reader (report_buckets.plan_money): the revenue is what was KEPT
+        # — paid minus what Razorpay gave back (PL1) — like Finance's plan sales.
+        money = await plan_money(self.db, s, e, center_id, group_by="plan_id")
+        rows = [{"_id": r["key"], "n": r["count"], "paise": r["kept_paise"]} for r in money["rows"]]
         plans = await self._docs_by_id(self.db.subscription_plans, {r["_id"] for r in rows}, {"name": 1})
         items = [
             {
@@ -218,14 +216,15 @@ class ManagerDashboardService:
 
         society = await society_revenue(self.db, s, e, center_id)
         # Custom-plan cars refunded to the wallet in the period (PLANS-2):
-        # `revenue` stays gross; refunds + net beside it (and on the custom
-        # plan's own row).
-        refunds = round_rupees((await custom_plan_refunds(self.db, s, e, center_id))["amount"])
+        # `revenue` is what Razorpay left us; wallet refunds + net beside it
+        # (and on the custom plan's own row).
+        refunds = round_rupees(money["wallet_refunded_paise"] / 100)
         for item in items:
             item_refunds = refunds if item["plan_id"] == TEMPLATE_PLAN_ID else 0
             item["refunds"] = item_refunds
             item["revenue_net"] = round_rupees(item["revenue"] - item_refunds)
-        revenue = sum(i["revenue"] for i in items)
+        # FN4: paise summed first, rounded once — the rows can differ from this by a rupee of rounding, the tile cannot.
+        revenue = round_rupees(money["kept_paise"] / 100)
         return {
             "items": items,
             "sold": sum(i["sold"] for i in items),

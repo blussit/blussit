@@ -116,6 +116,9 @@ class CustomerWalletEntryKind(str, Enum):
     # One car of a paid custom plan refunded to the wallet (PLANS-2,
     # CustomPlanService.refund_car; meta.custom_plan_id names the cart).
     REFUND = "refund"
+    # An admin's explicit decision to put money on the customer's wallet (a refund due, resolved "Add To Customer
+    # Wallet"). The ONLY automatic-looking credit kind: nothing else may credit a wallet (founder 2026-12-21).
+    ADMIN_CREDIT = "admin_credit"
 
 
 class CancellationChargeTier(str, Enum):

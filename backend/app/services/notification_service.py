@@ -46,11 +46,13 @@ NEW_BOOKING_ALERTS_FIELD = "whatsapp_new_booking_alerts"
 # generic utility fallback (a review ask or an offer through the update
 # template would be marketing wearing a utility badge). Marketing calls
 # (wa_marketing=True) behave the same way.
-TEMPLATE_ONLY_EVENTS = frozenset({"review_request_google", "book_now"})
+# captain_job_changed is one of them: the captain's "job updated" alert has no useful plain-text twin (the in-app bell
+# already carries it), so it only ever goes out as the approved six-field template.
+TEMPLATE_ONLY_EVENTS = frozenset({"review_request_google", "book_now", "captain_job_changed"})
 
 # Events whose message is useless without one of their parameters (by position): the confirmation's service code, which
 # the customer reads out to the captain. A shorter approved template is only the last resort for these.
-MUST_CARRY = {"booking_confirmed": 5}
+MUST_CARRY = {"booking_confirmed": 5, "captain_on_the_way": 5, "captain_arrived": 5}
 
 # Manager alerts that ask for an action, keyed by how their title starts.
 # Once the action is done the alert clears itself (see clear_handled_alerts).

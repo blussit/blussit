@@ -9,6 +9,8 @@ import { CommissionsTab } from "./CommissionsTab";
 import { DepositKitTab } from "./DepositKitTab";
 import { AllowanceModal, DeductModal } from "./PaymentModals";
 import { CashFromCaptainCard, ReceiveCashModal } from "./CashFromCaptain";
+import { CashMismatchesButton } from "./CashMismatches";
+import { useAuth } from "../../context/AuthContext";
 import { OwedBreakdownCard } from "./OwedBreakdown";
 import { PayWizard } from "./PayWizard";
 import { PaymentsTab } from "./PaymentsTab";
@@ -79,6 +81,7 @@ function SummaryTab({ detail, month, statement, onGo }: { detail: PayrollCaptain
   const [allowing, setAllowing] = useState(false);
   const [deducting, setDeducting] = useState(false);
   const [finalizing, setFinalizing] = useState(false);
+  const isAdmin = useAuth().user?.role === "admin";
   const s = statement.data;
   const cash = useQuery({ queryKey: ["payroll-cash", detail.id], queryFn: () => payrollApi.cash(detail.id) }).data;
   const held = cash?.held_paise || 0;
@@ -103,6 +106,7 @@ function SummaryTab({ detail, month, statement, onGo }: { detail: PayrollCaptain
           <ActionButton icon={Fuel} label="Pay Allowance" note="Expense" onClick={() => setAllowing(true)} />
           <ActionButton icon={Minus} label="Deduct Amount" note="From Pay" onClick={() => setDeducting(true)} />
         </div>
+        {isAdmin && <CashMismatchesButton captainId={detail.id} />}
       </div>
 
       <CashFromCaptainCard captainId={detail.id} />

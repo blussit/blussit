@@ -65,6 +65,7 @@ Stored in the `settings` collection under key "booking_policy", same
 pattern as PricingService's "pricing_config".
 """
 import time
+from types import SimpleNamespace
 from datetime import datetime, timezone
 
 from motor.motor_asyncio import AsyncIOMotorDatabase
@@ -181,7 +182,10 @@ class BookingPolicyService:
         _POLICY_CACHE["at"] = now
         return policy
 
-    async def set_policy(self, updates: dict, updated_by: str | None = None) -> dict:
+    async def set_policy(
+        self, updates: dict, updated_by: str | None = None, *, move_bookings: bool = False, plan_token: str | None = None,
+        notify: bool = True, actor=None,
+    ) -> dict:
         for key in CANCELLATION_FEE_KEYS:
             value = updates.get(key)
             if value is None:
@@ -193,41 +197,65 @@ class BookingPolicyService:
             updates[key] = round_rupees(value)
         current = await self.get_policy()
         new_length = updates.get("slot_duration_minutes")
-        reshaped: list[str] = []
+        plans: list[dict] = []
+        slot_service = None
         if new_length is not None and int(new_length) != int(current.get("slot_duration_minutes") or 0):
-            reshaped = await self._ensure_slot_length_change_is_safe(int(new_length))
+            from app.services.slot_change_service import SlotChangeService
+
+            slot_service = SlotChangeService(self.settings_repo.db)
+            plans = await self.plan_slot_length_change(int(new_length))
+            # Bookings and capacity filed under the old slots move with the change — only on the admin's go-ahead.
+            slot_service.ensure_confirmed(plans, move_bookings=move_bookings, token=plan_token)
         current.update({k: v for k, v in updates.items() if v is not None})
-        await self.settings_repo.upsert("booking_policy", current, "Booking scheduling rules", updated_by=updated_by)
+
+        async def _write(session=None):
+            await self.settings_repo.upsert("booking_policy", current, "Booking scheduling rules", updated_by=updated_by, session=session)
+
+        if any(p.get("needs_confirmation") for p in plans):
+            await slot_service.apply(plans, write=_write, actor=actor or SimpleNamespace(id=updated_by, role="admin"), notify=notify)
+        else:
+            await _write()
         _POLICY_CACHE["value"] = None  # bust — next read refetches
-        if reshaped:
+        if plans:
             from app.services.capacity_policy_service import CapacityPolicyService
 
-            for center_id in reshaped:
-                await CapacityPolicyService(self.settings_repo.db).rekey_for_current_slots(center_id)
+            for plan in plans:
+                await CapacityPolicyService(self.settings_repo.db).rekey_for_current_slots(plan["center_id"])
         return current
 
-    async def _ensure_slot_length_change_is_safe(self, new_length: int) -> list[str]:
-        """The platform "Slot Length" shapes the slots of every center that
-        has no length of its own. Changing it while such a center has live
-        bookings, overrides or scheduled capacity changes on the current
-        slots dropped their capacity limits (audit SLOT-01) — refused, naming
-        the first center affected. Returns the centers whose slots WILL
-        change (their capacity policy is re-split after the save)."""
-        from app.services.booking_service import BookingService
+    async def plan_slot_length_change(self, new_length: int) -> list[dict]:
+        """The platform "Slot Length" shapes the slots of every center that has no length of its own. One plan per
+        center whose slots would actually change (see SlotChangeService)."""
+        from app.services.slot_change_service import SlotChangeService
 
         db = self.settings_repo.db
-        bookings = BookingService(db)
-        affected: list[str] = []
+        service = SlotChangeService(db)
+        plans: list[dict] = []
         async for center in db.service_centers.find(
             {"is_deleted": {"$ne": True}, "$or": [{"slot_duration_minutes": None}, {"slot_duration_minutes": 0}]}
         ):
-            blockers = await bookings.slot_change_blockers(center, new_platform_slot_minutes=new_length)
-            if blockers:
-                raise BadRequestException(
-                    f"Can't change the slot length yet — {center.get('name') or 'a service center'}: " + "; ".join(blockers) + "."
-                )
-            affected.append(str(center["_id"]))
-        return affected
+            plan = await service.plan_center(center, None, new_platform_minutes=new_length)
+            if plan:
+                plans.append(plan)
+        return plans
+
+    async def preview_slot_length_change(self, new_length: int) -> dict:
+        """No writes: what saving this Slot Length would move, per center."""
+        from app.services.slot_change_service import SlotChangeService
+
+        plans = await self.plan_slot_length_change(int(new_length))
+        service = SlotChangeService(self.settings_repo.db)
+        live = [p for p in plans if p.get("needs_confirmation")]
+        return {
+            "changes": bool(plans),
+            "needs_confirmation": bool(live),
+            "token": service.combined_token(live) if live else None,
+            "centers": [service.public(p) for p in plans],
+            "visits_count": sum(p["visits_count"] for p in live),
+            "bookings_count": sum(p["bookings_count"] for p in live),
+            "conflicts": [c for p in live for c in p.get("conflicts") or []],
+            "notify": {"customers": sum(p["notify"]["customers"] for p in live), "captains": sum(p["notify"]["captains"] for p in live)},
+        }
 
 
 GEOFENCE_RADIUS_OLD_DEFAULTS = (300, 500)

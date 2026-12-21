@@ -5,16 +5,20 @@ captains only (a cross-center id is 403), admins any; a captain reaches only
 audited, and money writes take a client `idempotency_key` so a double tap lands
 once.
 """
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Depends, Path, Query
 from fastapi.responses import Response
 from motor.motor_asyncio import AsyncIOMotorDatabase
 
-from app.core.dependencies import CurrentUser, get_db, require_captain, require_manager_or_admin, require_staff
+from app.core.dependencies import CurrentUser, get_db, require_admin, require_captain, require_manager_or_admin, require_staff
 from app.core.permissions import allow_section
 from app.core.responses import paginated, success
 from app.schemas.payroll_schema import (
-    AdjustmentCreate, AttendanceOverride, CashReceived, CommissionSet, EntryEdit, DepositAction, FinalizeRequest, InvoicePay, KitReturn, KitUpdate, MarkPaidRequest, MarkUnpaidRequest, PaymentCreate,
+    AdjustmentCreate, AttendanceOverride, CashReceived, CaptainCashReconcile, CommissionSet, EntryEdit, DepositAction, FinalizeRequest, InvoicePay, KitReturn, KitUpdate, MarkPaidRequest, MarkUnpaidRequest, PaymentCreate,
     PayTermsUpdate, ReasonRequest,
+)
+from app.schemas.money_check_schema import (
+    BackfillPreviewRequest, BackfillRunRequest, MoneyAckRequest, MoneyCheckPage, MoneyFixRequest, MoneyFixSelected, MoneyLedgerSwitch, PayrollEntryRequest,
+    PayrollLeaveRequest, ReviewScanRequest,
 )
 from app.services.payroll_service import PayrollService
 
@@ -92,6 +96,223 @@ async def reconcile(
     current_user: CurrentUser = Depends(allow_section("finance", "view")), db: AsyncIOMotorDatabase = Depends(get_db),
 ):
     return success(await _svc(db).reconcile(center_id, limit))
+
+
+@router.get("/captain-cash/mismatches")
+async def captain_cash_mismatches(
+    center_id: str | None = Query(None, max_length=40), captain_id: str | None = Query(None, max_length=40),
+    days: int = Query(90, ge=1, le=365), limit: int = Query(200, ge=1, le=500),
+    current_user: CurrentUser = Depends(allow_section("finance", "view")), db: AsyncIOMotorDatabase = Depends(get_db),
+):
+    """Admin only (a supervisor needs the Finance section): completed bookings where the captain is recorded as holding
+    more cash than the booking received. Reads only."""
+    from app.services.captain_cash_reconcile_service import CaptainCashReconcileService
+
+    from app.services.captain_cash_reconcile_service import scope_of
+
+    return success(await CaptainCashReconcileService(db).preview(
+        center_id=center_id, captain_id=captain_id, days=days, limit=limit, center_scope=scope_of(_money_actor(current_user)),
+    ))
+
+
+@router.post("/captain-cash/reconcile")
+async def captain_cash_reconcile(
+    payload: CaptainCashReconcile, current_user: CurrentUser = Depends(allow_section("finance", "edit")), db: AsyncIOMotorDatabase = Depends(get_db),
+):
+    """Correct the ticked bookings: the captain's held cash drops to what the booking received. Nothing else moves (no
+    customer wallet, no totals, no discount record); anything that needs a person's decision comes back unchanged."""
+    from app.services.captain_cash_reconcile_service import CaptainCashReconcileService
+
+    result = await CaptainCashReconcileService(db).apply(payload.booking_ids, _money_actor(current_user))
+    fixed = len(result["fixed"])
+    return success(result, f"{fixed} booking{'s' if fixed != 1 else ''} corrected" if fixed else "Nothing was changed")
+
+
+# ---------------------------------------------------------------- Money Check / Money Health / Legacy Correction
+# docs/MONEY_SINGLE_SOURCE.md §5.4 + §6. Reads need the Finance section (view, scoped to the actor's centers); every Legacy Correction / Leave-As-It-Is is ADMIN ONLY (the admin approves each fix); the
+# payroll entries are admin only. The per-booking read the drawer uses is GET /bookings/{id}/money-check.
+
+
+def _money_actor(user: CurrentUser) -> dict:
+    return {"id": user.id, "role": user.role, "center": user.service_center_id, "center_scope": user.center_scope}
+
+
+@router.get("/money/health")
+async def money_health(
+    center_id: str | None = Query(None, max_length=40), days: int = Query(30, ge=1, le=90),
+    current_user: CurrentUser = Depends(allow_section("finance", "view")), db: AsyncIOMotorDatabase = Depends(get_db),
+):
+    """Money Health: how many bookings of the last N days are clean / need a check / a fix / a decision, per center, plus the
+    read-only wallet and coupon-counter checks. Reads only; cached for 60 seconds."""
+    from app.services.money_check_service import MoneyCheckService
+
+    return success(await MoneyCheckService(db).health(center_id=center_id, days=days, actor=_money_actor(current_user)))
+
+
+@router.get("/money/ledger")
+async def money_ledger_status(current_user: CurrentUser = Depends(require_admin), db: AsyncIOMotorDatabase = Depends(get_db)):
+    """Is the money event log on? (Admin only.) With it off nothing extra is written."""
+    from app.services import money_events
+
+    return success({"enabled": await money_events.enabled(db)})
+
+
+@router.post("/money/ledger")
+async def money_ledger_switch(
+    payload: MoneyLedgerSwitch, current_user: CurrentUser = Depends(require_admin), db: AsyncIOMotorDatabase = Depends(get_db),
+):
+    """Turn the money event log on or off. Admin only, audited. Switching it on writes nothing by itself: events are written by
+    the next money change (and by the admin-run backfill); switching it off stops writing, nothing already written is removed."""
+    from app.services import money_events
+    from app.services.audit_service import AuditService
+
+    result = await money_events.set_enabled(db, payload.enabled, current_user.id)
+    await AuditService(db).log_action(
+        current_user.id, current_user.role, "MONEY_LEDGER_ON" if payload.enabled else "MONEY_LEDGER_OFF", "settings", "money_ledger_write", result,
+    )
+    return success(result, "Money history is on" if payload.enabled else "Money history is off")
+
+
+# ---- Stage 3: backfill the money history of older bookings, then review the ones whose money does not add up. ADMIN ONLY.
+# docs/MONEY_SINGLE_SOURCE.md §6.6 + "How To Review Old Bookings". Nothing here runs by itself and nothing is fixed without an admin's click.
+
+
+@router.post("/money/backfill/preview")
+async def money_backfill_preview(
+    payload: BackfillPreviewRequest, current_user: CurrentUser = Depends(require_admin), db: AsyncIOMotorDatabase = Depends(get_db),
+):
+    """What a backfill would open: counts and a few sample bookings. Reads only."""
+    from app.services.money_backfill_service import MoneyBackfillService
+
+    return success(await MoneyBackfillService(db).preview(center_id=payload.center_id))
+
+
+@router.post("/money/backfill/run")
+async def money_backfill_run(
+    payload: BackfillRunRequest, current_user: CurrentUser = Depends(require_admin), db: AsyncIOMotorDatabase = Depends(get_db),
+):
+    """Open ONE slice (≤ 500) of older bookings with an opening line holding the numbers they already have — no number changes.
+    Call again until `done`; resumable; a booking that already has a history line is skipped."""
+    from app.services.audit_service import AuditService
+    from app.services.money_backfill_service import MoneyBackfillService
+
+    result = await MoneyBackfillService(db).run(_money_actor(current_user), limit=payload.limit, center_id=payload.center_id, restart=payload.restart)
+    await AuditService(db).log_action(
+        current_user.id, current_user.role, "MONEY_BACKFILL_RUN", "settings", "money_backfill_state",
+        {**result["slice"], "done": result["done"], "center_id": payload.center_id},
+    )
+    return success(result, "Money history backfill finished" if result["done"] else "Slice done — run again")
+
+
+@router.get("/money/backfill/status")
+async def money_backfill_status(current_user: CurrentUser = Depends(require_admin), db: AsyncIOMotorDatabase = Depends(get_db)):
+    from app.services.money_backfill_service import MoneyBackfillService
+
+    return success(await MoneyBackfillService(db).status())
+
+
+@router.post("/money/review/scan")
+async def money_review_scan(
+    payload: ReviewScanRequest, current_user: CurrentUser = Depends(require_admin), db: AsyncIOMotorDatabase = Depends(get_db),
+):
+    """Review one slice of bookings (oldest first) and mark the ones whose money does not add up. Writes only the small
+    'needs review' markers; call again with `next_cursor` until `done`."""
+    from app.services.money_review_service import MoneyReviewService
+
+    return success(await MoneyReviewService(db).scan(days=payload.days, center_id=payload.center_id, cursor=payload.cursor, limit=payload.limit))
+
+
+@router.get("/money/review")
+async def money_review_list(
+    page: int = Query(1, ge=1, le=10000), status: str | None = Query(None, pattern=r"^(fix|decide)$"), code: str | None = Query(None, pattern=r"^[A-Z0-9]{2,8}$"),
+    center_id: str | None = Query(None, pattern=r"^[0-9a-fA-F]{24}$"), current_user: CurrentUser = Depends(require_admin), db: AsyncIOMotorDatabase = Depends(get_db),
+):
+    """Needs Review: the bookings marked by the scan, each with its LIVE suggested fix (what a click would do). 50 per page."""
+    from app.services.money_review_service import MoneyReviewService
+
+    return success(await MoneyReviewService(db).listing(page=page, status=status, code=code, center_id=center_id))
+
+
+@router.post("/money/review/fix-selected")
+async def money_review_fix_selected(
+    payload: MoneyFixSelected, current_user: CurrentUser = Depends(require_admin), db: AsyncIOMotorDatabase = Depends(get_db),
+):
+    """Approve the ticked fixes. Each (booking, check) pair is re-read and re-checked at its own click and written guarded on the
+    values it read; a payroll-paid booking or a difference that needs a person is refused ('needs decision'), never fixed."""
+    from app.services.money_review_service import MoneyReviewService
+
+    result = await MoneyReviewService(db).fix_selected([i.model_dump() for i in payload.items], _money_actor(current_user))
+    fixed = len(result["fixed"])
+    return success(result, f"{fixed} fix{'es' if fixed != 1 else ''} approved" if fixed else "Nothing was changed")
+
+
+@router.post("/money/check-page")
+async def money_check_page(
+    payload: MoneyCheckPage, current_user: CurrentUser = Depends(allow_section("finance", "view")), db: AsyncIOMotorDatabase = Depends(get_db),
+):
+    """'Check This Page': the full check (with the other tables) for the ≤ 50 visible rows — one batched lookup per table."""
+    from app.services.money_check_service import MoneyCheckService
+
+    return success(await MoneyCheckService(db).check_page(payload.booking_ids, _money_actor(current_user)))
+
+
+@router.post("/money/fix-selected")
+async def money_fix_selected(
+    payload: MoneyFixSelected, current_user: CurrentUser = Depends(require_admin), db: AsyncIOMotorDatabase = Depends(get_db),
+):
+    """Legacy Correction for the ticked (booking, check) pairs — each re-read and re-checked at its own click."""
+    from app.services.money_check_service import MoneyCheckService
+
+    result = await MoneyCheckService(db).fix_selected([i.model_dump() for i in payload.items], _money_actor(current_user))
+    fixed = len(result["fixed"])
+    return success(result, f"{fixed} correction{'s' if fixed != 1 else ''} made" if fixed else "Nothing was changed")
+
+
+@router.post("/money/{booking_id}/fix")
+async def money_fix(
+    payload: MoneyFixRequest, booking_id: str = Path(pattern=r"^[0-9a-fA-F]{24}$"),
+    current_user: CurrentUser = Depends(require_admin), db: AsyncIOMotorDatabase = Depends(get_db),
+):
+    from app.services.money_check_service import MoneyCheckService
+
+    result = await MoneyCheckService(db).fix(booking_id, payload.code, _money_actor(current_user))
+    return success(result, result["message"])
+
+
+@router.post("/money/{booking_id}/ack")
+async def money_ack(
+    payload: MoneyAckRequest, booking_id: str = Path(pattern=r"^[0-9a-fA-F]{24}$"),
+    current_user: CurrentUser = Depends(require_admin), db: AsyncIOMotorDatabase = Depends(get_db),
+):
+    """'Leave As It Is': remember that an admin looked at this exact difference and decided to keep it. Changes no number."""
+    from app.services.money_check_service import MoneyCheckService
+
+    result = await MoneyCheckService(db).ack(booking_id, payload.code, payload.reason, _money_actor(current_user))
+    return success(result, result["message"])
+
+
+@router.post("/money/{booking_id}/payroll/add-entry")
+async def money_payroll_add_entry(
+    payload: PayrollEntryRequest, booking_id: str = Path(pattern=r"^[0-9a-fA-F]{24}$"),
+    current_user: CurrentUser = Depends(require_admin), db: AsyncIOMotorDatabase = Depends(get_db),
+):
+    """Payroll was already paid for this booking: post ONE new dated entry for the difference (nothing paid is rewritten)."""
+    from app.services.money_check_service import MoneyCheckService
+
+    result = await MoneyCheckService(db).payroll_add_entry(booking_id, payload.captain_id, payload.reason, _money_actor(current_user))
+    return success(result, "Dated entry added")
+
+
+@router.post("/money/{booking_id}/payroll/leave")
+async def money_payroll_leave(
+    payload: PayrollLeaveRequest, booking_id: str = Path(pattern=r"^[0-9a-fA-F]{24}$"),
+    current_user: CurrentUser = Depends(require_admin), db: AsyncIOMotorDatabase = Depends(get_db),
+):
+    """'Leave Payroll As It Is': remember the decision for this posted / correct pair. Changes no payroll number."""
+    from app.services.money_check_service import MoneyCheckService
+
+    result = await MoneyCheckService(db).payroll_leave(booking_id, payload.captain_id, payload.reason, _money_actor(current_user))
+    return success(result, "Left as it is")
 
 
 # ---------------------------------------------------------------- the Salary page

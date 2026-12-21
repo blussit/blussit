@@ -205,7 +205,10 @@ async def filter_conditions(db: AsyncIOMotorDatabase, f: AudienceFilter) -> list
     if f.center_id:
         conds.append({"home_center_id": f.center_id})
     if f.city:
-        conds.append({"home_city": {"$regex": f"^{re.escape(f.city.strip())}$", "$options": "i"}})
+        from app.services.city_pricing import city_tag_regex
+
+        # the city itself, or an old combined name that lists it ("Noida/Greater Noida")
+        conds.append({"home_city": {"$regex": city_tag_regex(f.city), "$options": "i"}})
     if f.no_booking:
         conds.append({"$or": [{"last_booking_at": None}, {"last_booking_at": {"$exists": False}}]})
     else:

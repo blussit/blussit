@@ -79,13 +79,13 @@ def test_captain_wallet_target_and_legacy_posted():
 async def test_post_is_idempotent_and_concurrent_posts_never_double(db):
     cid = await _customer(db)
     w = CustomerWalletService(db)
-    first = await w.post(cid, 100, "adjustment", key=f"t:{cid}:a")
-    again = await w.post(cid, 100, "adjustment", key=f"t:{cid}:a")
+    first = await w.post(cid, 100, "adjustment", key=f"t:{cid}:a", actor_id="seed-admin", actor_role="admin", note="seed")
+    again = await w.post(cid, 100, "adjustment", key=f"t:{cid}:a", actor_id="seed-admin", actor_role="admin", note="seed")
     assert first["created"] and not again["created"] and await _bal(db, cid) == 100
 
-    same = await asyncio.gather(*[w.post(cid, 50, "adjustment", key=f"t:{cid}:same") for _ in range(8)])
+    same = await asyncio.gather(*[w.post(cid, 50, "adjustment", key=f"t:{cid}:same", actor_id="seed-admin", actor_role="admin", note="seed") for _ in range(8)])
     assert sum(1 for r in same if r["created"]) == 1
-    distinct = await asyncio.gather(*[w.post(cid, 10, "adjustment", key=f"t:{cid}:d{i}") for i in range(8)])
+    distinct = await asyncio.gather(*[w.post(cid, 10, "adjustment", key=f"t:{cid}:d{i}", actor_id="seed-admin", actor_role="admin", note="seed") for i in range(8)])
     assert all(r["created"] for r in distinct)
     assert await _bal(db, cid) == 100 + 50 + 80
     rows = await db.customer_wallet_ledger.find({"customer_id": cid}).sort("created_at", 1).to_list(None)
@@ -97,7 +97,7 @@ async def test_post_is_idempotent_and_concurrent_posts_never_double(db):
 async def test_spending_requires_the_balance(db):
     cid = await _customer(db)
     w = CustomerWalletService(db)
-    await w.post(cid, 60, "adjustment", key=f"t:{cid}:seed")
+    await w.post(cid, 60, "adjustment", key=f"t:{cid}:seed", actor_id="seed-admin", actor_role="admin", note="seed")
     with pytest.raises(BadRequestException):
         await w.post(cid, -100, "booking_payment", key=f"t:{cid}:spend", require_balance=True)
     assert await _bal(db, cid) == 60
@@ -129,7 +129,7 @@ async def _create(db, cid: str, cars: list[dict]) -> list[dict]:
 
 async def test_two_bookings_cannot_spend_one_balance(db):
     cid = await _customer(db)
-    await CustomerWalletService(db).post(cid, 100, "adjustment", key=f"t:{cid}:seed")
+    await CustomerWalletService(db).post(cid, 100, "adjustment", key=f"t:{cid}:seed", actor_id="seed-admin", actor_role="admin", note="seed")
     results = await asyncio.gather(
         _create(db, cid, [_draft(cid, 80, "T-A")]), _create(db, cid, [_draft(cid, 80, "T-B")]),
     )
@@ -160,7 +160,7 @@ async def test_payout_vs_booking_on_the_same_balance(db):
     known = await hb.new_booking(db, s["cu"], s["when"], s["keys"][0])  # known to the center
     await _cancelled_to_wallet(db, known["id"], 100)
     w = CustomerWalletService(db)
-    await w.post(cid, 100, "adjustment", key=f"t:{cid}:seed")
+    await w.post(cid, 100, "adjustment", key=f"t:{cid}:seed", actor_id="seed-admin", actor_role="admin", note="seed")
     payout = w.payback(
         cid, booking_id=known["id"], amount=100, reason="cancelled", method="upi", reference="UTR-RACE-1", note=None,
         actor={"id": s["mgr"]["id"], "role": "manager"}, center=s["center_id"],
@@ -222,7 +222,7 @@ async def test_cancelling_an_unpaid_carrier_puts_the_debt_back(db):
 async def test_positive_balance_bigger_than_the_booking_pays_it_fully(db):
     s = await hb.staffed_center(db)
     cid = s["cu"]["id"]
-    await CustomerWalletService(db).post(cid, 1000, "adjustment", key=f"t:{cid}:seed")
+    await CustomerWalletService(db).post(cid, 1000, "adjustment", key=f"t:{cid}:seed", actor_id="seed-admin", actor_role="admin", note="seed")
     car = (await _create(db, cid, [_draft(cid, 300, "T-FULL", captain_id=s["cap"]["id"], status="completed")]))[0]
     assert car["wallet_applied"] == 300 and car["payment_status"] == "paid"
     assert await _bal(db, cid) == 700
@@ -247,20 +247,21 @@ async def test_cancel_paid_unpaid_plan_and_mixed(db):
     unpaid = await _job(db, s, slot=1, total_amount=300, status="cancelled")
     part = await _job(db, s, slot=2, total_amount=300, amount_paid=30, payment_status="partially_paid", status="cancelled")
 
+    # Founder 2026-12-21: what was PAID is a refund due on the booking (the charge is kept from it first), never wallet credit.
     out = await money.on_booking_cancelled([paid], charge_amount=50)
-    assert (out["credited"], out["net"]) == (300, 250) and await _bal(db, cid) == 250
-    assert "₹250 added" in out["wallet_line"]
+    assert (out["credited"], out["net"], out["refund_due"]) == (300, 0, 250) and await _bal(db, cid) == 0
+    assert "₹250 refund will be reviewed" in out["wallet_line"] and "added to your" not in out["wallet_line"]
     again = await money.on_booking_cancelled([paid], charge_amount=50)
-    assert again["net"] == 0 and await _bal(db, cid) == 250, "a replayed cancel moves nothing"
+    assert again["net"] == 0 and await _bal(db, cid) == 0, "a replayed cancel moves nothing"
     doc = await hb.booking(db, str(paid["_id"]))
-    assert doc["payment_status"] == "refunded" and doc["refunded_to"] == "wallet" and doc["refunded_amount"] == 300
+    assert doc["payment_status"] == "refund_due" and doc["refund_due_amount"] == 250
 
     out = await money.on_booking_cancelled([unpaid], charge_amount=80)
-    assert out["net"] == -80 and await _bal(db, cid) == 170
+    assert out["net"] == -80 and await _bal(db, cid) == -80
 
-    # A part-paid booking whose charge is bigger than what was paid: the rest is a debit.
+    # A part-paid booking whose charge is bigger than what was paid: the paid money is kept for the charge, the rest is a debit.
     out = await money.on_booking_cancelled([part], charge_amount=80)
-    assert out["net"] == -50 and await _bal(db, cid) == 120
+    assert out["net"] == -50 and await _bal(db, cid) == -130
 
 
 async def test_cancel_mixed_visit_plan_car_free_paid_car_tiered(db):
@@ -271,18 +272,19 @@ async def test_cancel_mixed_visit_plan_car_free_paid_car_tiered(db):
     out = await MoneyService(db).on_booking_cancelled(
         [plan_car, paid_car], charge_amount=50, plan_car_ids=[str(plan_car["_id"])],
     )
-    assert out["credited"] == 400 and out["net"] == 350 and await _bal(db, cid) == 350
+    # the car's OWN wallet balance (₹200) goes back to the wallet; what it paid (₹200) less the ₹50 charge is a refund due
+    assert out["credited"] == 400 and out["net"] == 200 and out["refund_due"] == 150 and await _bal(db, cid) == 200
     assert out["refunds"][str(plan_car["_id"])] == 0
 
 
-async def test_payment_landing_after_cancel_goes_to_the_wallet(db):
+async def test_payment_landing_after_cancel_is_a_refund_due_not_wallet_money(db):
     s = await hb.staffed_center(db)
     cid = s["cu"]["id"]
     car = await _job(db, s, total_amount=300, status="cancelled")
     res = await MoneyService(db).apply_payment([str(car["_id"])], 300, method="online", key=f"t:{cid}:late")
-    assert res["applied"] == 0 and res["excess"] == 300 and await _bal(db, cid) == 300
+    assert res["applied"] == 0 and res["excess"] == 300 and await _bal(db, cid) == 0
     doc = await hb.booking(db, str(car["_id"]))
-    assert doc["paid_online"] == 300 and bm.amount_due(doc) == 0
+    assert doc["paid_online"] == 300 and bm.amount_due(doc) == 0 and doc["refund_due_amount"] == 300
 
 
 async def test_cancel_vs_pay_race_never_loses_money(db):
@@ -300,14 +302,17 @@ async def test_cancel_vs_pay_race_never_loses_money(db):
 
         pay = money.apply_payment([str(car["_id"])], 300, method="online", key=f"t:{cid}:race")
         await asyncio.gather(cancel(), pay)
-        # Either way: the customer is left with 300 paid − 50 charge.
-        assert await _bal(db, cid) == 250
+        # Either way: the customer is owed 300 paid − 50 charge — as a refund due on the booking (and, if the payment landed after
+        # the cancel, the 50 charge as a wallet debit). Never wallet credit.
+        doc = await hb.booking(db, str(car["_id"]))
+        assert await _bal(db, cid) + float(doc.get("refund_due_amount") or 0) == 250
+        assert await _bal(db, cid) in (0, -50)
 
 
 # ---------------------------------------------------------------- price change
 
 
-async def test_edit_down_on_a_paid_booking_credits_the_difference(db):
+async def test_edit_down_on_a_paid_booking_makes_the_difference_a_refund_due(db):
     s = await hb.staffed_center(db)
     cid = s["cu"]["id"]
     car = await _job(db, s, total_amount=500, amount_paid=500, payment_status="paid")
@@ -319,8 +324,9 @@ async def test_edit_down_on_a_paid_booking_credits_the_difference(db):
         return out
 
     out = await in_transaction(db, _do)
-    assert out["wallet_credit"] == 200 and out["fields"]["amount_paid"] == 300 and out["fields"]["payment_status"] == "paid"
-    assert await _bal(db, cid) == 200
+    assert out["wallet_credit"] == 0 and out["refund_due"] == 200 and out["fields"]["refund_due_amount"] == 200
+    assert out["fields"]["amount_paid"] == 300 and out["fields"]["payment_status"] == "paid"
+    assert await _bal(db, cid) == 0
     # Up again: the difference is due, nothing moves.
     fresh = await hb.booking(db, str(car["_id"]))
 
@@ -331,7 +337,7 @@ async def test_edit_down_on_a_paid_booking_credits_the_difference(db):
 
     up = await in_transaction(db, _up)
     assert up["wallet_credit"] == 0 and up["amount_due"] == 150 and up["fields"]["payment_status"] == "partially_paid"
-    assert await _bal(db, cid) == 200
+    assert await _bal(db, cid) == 0
 
 
 # ---------------------------------------------------------------- collection
@@ -360,7 +366,7 @@ async def test_partial_payment_then_captain_qr_for_the_rest(db, monkeypatch):
     assert stub  # stub in place: no real gateway
 
 
-async def test_online_and_cash_at_once_one_pays_the_rest_is_wallet_credit(db, monkeypatch):
+async def test_online_and_cash_at_once_one_pays_the_rest_is_a_refund_due(db, monkeypatch):
     h.install_rzp_stub(monkeypatch)
     for _ in range(3):
         s = await hb.staffed_center(db)
@@ -378,7 +384,7 @@ async def test_online_and_cash_at_once_one_pays_the_rest_is_wallet_credit(db, mo
         cash_ok = not isinstance(results[0], Exception)
         received = float(doc.get("paid_cash") or 0) + float(doc.get("paid_online") or 0)
         assert received == (800 if cash_ok else 400)
-        assert await _bal(db, cid) == received - 400, "every rupee beyond the price is the customer's credit"
+        assert await _bal(db, cid) == 0 and float(doc.get("refund_due_amount") or 0) == received - 400, "every rupee beyond the price is a refund due"
         if cash_ok:
             assert doc["captain_cash_collected"] == 400
 
@@ -511,7 +517,7 @@ async def test_wallet_routes_scope_payout_and_adjust(db):
     await _cancelled_to_wallet(db, known["id"], 300)
     other = await hb.staffed_center(db)
     admin = await h.admin(db)
-    await CustomerWalletService(db).post(cid, 300, "adjustment", key=f"t:{cid}:seed")
+    await CustomerWalletService(db).post(cid, 300, "adjustment", key=f"t:{cid}:seed", actor_id="seed-admin", actor_role="admin", note="seed")
     async with h.client() as c:
         me = await c.get("/api/v1/wallet/me", headers=s["cu"]["h"])
         assert me.status_code == 200 and me.json()["data"]["balance"] == 300 and me.json()["data"]["items"]

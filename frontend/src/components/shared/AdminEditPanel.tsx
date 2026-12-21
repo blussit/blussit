@@ -284,7 +284,8 @@ export function AdminEditPanel({ car, cars, open, onClose }: { car: StaffBooking
         (preview?.changes || []).map((c) => `${c.label}: ${c.from ?? "—"} → ${c.to ?? "—"}`).join("; ") +
         (m ? `. Total ${rupees(m.before.total)} → ${rupees(m.after.total)}.` : "") +
         (m && m.customer_owes > 0 ? ` The customer owes ${rupees(m.customer_owes)} more.` : "") +
-        (m && m.wallet_credit > 0 ? ` ${rupees(m.wallet_credit)} goes back to their wallet.` : "") +
+        (m && m.wallet_credit > 0 ? ` ${rupees(m.wallet_credit)} of the wallet balance spent on it goes back to their wallet.` : "") +
+        (m && (m.refund_due ?? 0) > 0 ? ` ${rupees(m.refund_due ?? 0)} of the discount was already paid online — a refund due, NOT wallet money.` : "") +
         " This is recorded under your name.",
       confirmLabel: "Yes, Save",
       tone: "default",
@@ -578,7 +579,8 @@ export function AdminEditPanel({ car, cars, open, onClose }: { car: StaffBooking
                   <span className="font-mono-num font-semibold">{rupees(m.after.amount_paid)}</span> · Due <span className="font-mono-num font-semibold">{rupees(m.after.amount_due)}</span>
                 </p>
                 {m.customer_owes > 0 && <p>The customer owes {rupees(m.customer_owes)} more.</p>}
-                {m.wallet_credit > 0 && <p>{rupees(m.wallet_credit)} goes back to the customer&apos;s wallet.</p>}
+                {m.wallet_credit > 0 && <p>{rupees(m.wallet_credit)} of the wallet balance spent on it goes back to the customer&apos;s wallet.</p>}
+                {(m.refund_due ?? 0) > 0 && <p>{rupees(m.refund_due ?? 0)} was already paid — a refund due to the customer. An admin decides (nothing is added to the wallet by itself).</p>}
                 {m.wallet_refund_on_cancel > 0 && <p>{rupees(m.wallet_refund_on_cancel)} returns to the customer&apos;s wallet on cancel.</p>}
                 {m.captain_wallet_delta !== 0 && <p>Captain wallet {m.captain_wallet_delta > 0 ? "+" : "−"}{rupees(Math.abs(m.captain_wallet_delta))}.</p>}
                 {(preview?.warnings || []).map((w, i) => (

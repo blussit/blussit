@@ -289,7 +289,7 @@ class ShopCouponService:
         return {"coupon": {"id": str(c["_id"]), "code": c["code"], "title": c["title"], "discount": d}, "doc": c}
 
     # ───────────── redeem / release ─────────────
-    async def redeem(self, c: dict, user_id: str, *, force: bool = False) -> None:
+    async def redeem(self, c: dict, user_id: str, *, force: bool = False, session=None) -> None:
         """Claim one use atomically (total and per-customer limits in the same update). force=True is for an order that was already paid."""
         flt: dict[str, Any] = {"_id": c["_id"]}
         if not force:
@@ -298,14 +298,14 @@ class ShopCouponService:
             flt["$and"] = [{"$or": [{"total_limit": None}, {"$expr": {"$lt": ["$used_count", "$total_limit"]}}]}]
             if c.get("per_user_limit"):
                 flt[f"uses.{user_id}"] = {"$not": {"$gte": int(c["per_user_limit"])}}
-        res = await self.db.shop_coupons.update_one(flt, {"$inc": {"used_count": 1, f"uses.{user_id}": 1}})
+        res = await self.db.shop_coupons.update_one(flt, {"$inc": {"used_count": 1, f"uses.{user_id}": 1}}, session=session)
         if not res.matched_count:
-            cur = await self.db.shop_coupons.find_one({"_id": c["_id"]}) or {}
+            cur = await self.db.shop_coupons.find_one({"_id": c["_id"]}, session=session) or {}
             if cur.get("per_user_limit") and int((cur.get("uses") or {}).get(user_id, 0)) >= int(cur["per_user_limit"]):
                 raise ConflictException("You have already used this coupon")
             raise ConflictException("This coupon has just been fully claimed or switched off - please remove it and try again")
 
-    async def release(self, coupon_id: str, user_id: str) -> None:
+    async def release(self, coupon_id: str, user_id: str, session=None) -> None:
         if not ObjectId.is_valid(coupon_id):
             return
-        await self.db.shop_coupons.update_one({"_id": ObjectId(coupon_id), "used_count": {"$gt": 0}}, {"$inc": {"used_count": -1, f"uses.{user_id}": -1}})
+        await self.db.shop_coupons.update_one({"_id": ObjectId(coupon_id), "used_count": {"$gt": 0}}, {"$inc": {"used_count": -1, f"uses.{user_id}": -1}}, session=session)

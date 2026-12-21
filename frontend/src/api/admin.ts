@@ -1,3 +1,4 @@
+import type { CityPageContent } from "../lib/cityPages";
 import { apiClient, UPLOAD_TIMEOUT_MS, type ApiPaginated, type ApiSuccess } from "../lib/api-client";
 import type { AttendanceRecord } from "./staffOps";
 import type { CaptainPayManagedBy, ServiceCenterOperationType, BookingPolicy, CapacityPolicyChange, CapacityPolicyOverview, Category, ComboOffer, ContactMessage, Coupon, CouponStatus, DailyCapacitySummary, HomepageConfig, InventoryItem, PlanEnquiry, PricingConfig, Service, ServiceCenter, ServiceIncludeItem, SlotCapacityDetail, SubscriptionPlan, SupervisorPermissions, User, VehicleTypeOption, VisitorStats } from "../types";
@@ -7,9 +8,91 @@ export const adminPricingApi = {
   set: (payload: Omit<PricingConfig, "updated_at">) => apiClient.put<ApiSuccess<PricingConfig>>("/pricing-config", payload).then((r) => r.data.data),
 };
 
+/** One upcoming booking (a visit = every car on one trip) that moves when a center's slot timings change. */
+export interface SlotChangeVisit {
+  visit_id: string;
+  booking_ids: string[];
+  booking_numbers: string[];
+  customer: string;
+  vehicles: string;
+  services: string | null;
+  date: string;
+  status: string;
+  old_slot: string;
+  new_slot: string;
+  old_label: string;
+  new_label: string;
+  captain: string | null;
+  captain_id: string | null;
+  already_started: boolean;
+}
+
+/** What saving new opening hours / slot length would move for ONE center (the server's preview, no writes). */
+export interface SlotChangePlan {
+  changes: boolean;
+  needs_confirmation: boolean;
+  token?: string;
+  center_id?: string;
+  center_name?: string;
+  slots?: { old: string[]; new: string[]; old_labels: string[]; new_labels: string[] };
+  visits: SlotChangeVisit[];
+  visits_count: number;
+  bookings_count: number;
+  quiet_seats?: number;
+  over_capacity?: { date: string; slot: string; capacity: number; will_have: number; over_by: number }[];
+  overrides?: { date: string; old_slots: string[]; new_slot: string; closed: boolean; capacity: number | null; action: "moved" | "merged" | "dropped" }[];
+  holds_released?: number;
+  scheduled_changes?: { effective_date: string; after: Record<string, number> }[];
+  conflicts?: string[];
+  notify?: { customers: number; captains: number };
+}
+
+/** What renaming a center's city carries to the new name (the server's preview, no writes). A city's name is the key
+ *  its price lists are filed under, so a real rename moves them with it. */
+export interface CityRenamePlan {
+  changes: boolean;
+  /** move: the lists go to the new name · copy: another center still files under the old name, its lists stay ·
+   *  join: another center already uses the new name, this center starts using that list. */
+  mode: "move" | "copy" | "join" | null;
+  old_city: string;
+  new_city: string;
+  services_moved: number;
+  combos_moved: number;
+  /** Items where the new name already has a list: kept in a backup, never destroyed. */
+  conflicts: number;
+  conflict_names: string[];
+  tiers: "moves" | "cleared" | "none";
+  plans_relabelled: number;
+  bookings_relabelled: number;
+  target_in_use: boolean;
+  other_centers_on_old_name: number;
+}
+
+/** The platform Slot Length preview: one plan per center that uses it, with the totals on top. */
+export interface SlotLengthPreview {
+  changes: boolean;
+  needs_confirmation: boolean;
+  token: string | null;
+  centers: SlotChangePlan[];
+  visits_count: number;
+  bookings_count: number;
+  conflicts: string[];
+  notify: { customers: number; captains: number };
+}
+
+/** Sent with a save the admin confirmed: move the bookings (the preview's token), and whether to tell people. */
+export interface SlotMoveConfirm {
+  move_bookings: true;
+  plan_token?: string | null;
+  notify_customers: boolean;
+}
+
 export const adminBookingPolicyApi = {
   get: () => apiClient.get<ApiSuccess<BookingPolicy>>("/booking-policy").then((r) => r.data.data),
-  set: (payload: Partial<BookingPolicy>) => apiClient.put<ApiSuccess<BookingPolicy>>("/booking-policy", payload).then((r) => r.data.data),
+  set: (payload: Partial<BookingPolicy> & Partial<SlotMoveConfirm>) => apiClient.put<ApiSuccess<BookingPolicy>>("/booking-policy", payload).then((r) => r.data.data),
+  /** No writes: what the platform Slot Length would move, center by center. */
+  previewSlotLength: (slot_duration_minutes: number) =>
+    apiClient.post<ApiSuccess<SlotLengthPreview>>("/booking-policy/slot-change/preview", { slot_duration_minutes }).then((r) => r.data.data),
 };
 
 /** One saved change to an admin setting: who, when, and each field's before → after. */
@@ -22,6 +105,12 @@ export interface SettingsChange {
 
 export const adminSettingsApi = {
   history: (key: string) => apiClient.get<ApiSuccess<SettingsChange[]>>(`/settings-history/${key}`).then((r) => r.data.data),
+};
+
+export const adminCityPagesApi = {
+  list: () => apiClient.get<ApiSuccess<CityPageContent[]>>("/content/city-pages/admin").then((r) => r.data.data),
+  save: (slug: string, payload: { enabled?: boolean; intro?: string; extra_faqs?: { q: string; a: string }[]; areas?: string[] }) =>
+    apiClient.put<ApiSuccess<CityPageContent>>(`/content/city-pages/${slug}`, payload).then((r) => r.data.data),
 };
 
 export const adminHomepageConfigApi = {
@@ -137,8 +226,14 @@ export const adminServiceCenterApi = {
   /** Admin only. A new temporary password for the center's manager, shown once. */
   resetManagerPassword: (id: string) =>
     apiClient.post<ApiSuccess<CenterManagerCredentials>>(`/service-centers/${id}/manager/reset-password`).then((r) => r.data.data),
-  update: (id: string, payload: ServiceCenterPayload) =>
+  update: (id: string, payload: ServiceCenterPayload & Partial<SlotMoveConfirm>) =>
     apiClient.put<ApiSuccess<ServiceCenter>>(`/service-centers/${id}`, payload).then((r) => r.data.data),
+  /** No writes: what new opening hours / slot length would move (bookings, overrides, scheduled capacity). */
+  previewSlotChange: (id: string, payload: { working_hours_start?: string; working_hours_end?: string; slot_duration_minutes?: number | null }) =>
+    apiClient.post<ApiSuccess<SlotChangePlan>>(`/service-centers/${id}/slot-change/preview`, payload).then((r) => r.data.data),
+  /** No writes: what renaming this center's city would carry over (price lists, tiers, plans, bookings). Admin only. */
+  previewCityRename: (id: string, city: string) =>
+    apiClient.post<ApiSuccess<CityRenamePlan>>(`/service-centers/${id}/city-rename/preview`, { city }).then((r) => r.data.data),
   /** Archive (the DELETE route): nothing is deleted, every record stays. */
   archive: (id: string) => apiClient.delete(`/service-centers/${id}`).then((r) => r.data),
   /** Un-archive: the center comes back paused. */

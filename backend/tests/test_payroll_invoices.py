@@ -8,6 +8,7 @@ import pytest
 from bson import ObjectId
 
 from app.services import booking_money as bm
+from app.services.payroll_difference import add_dated_entry, payroll_difference_map
 from tests import test_feat_booking_helpers as fb
 from tests import test_fix_core_helpers as h
 from tests.payroll_helpers import API, complete_job, dues, key, ledger, make_payroll, rig, second_center, set_pay
@@ -19,6 +20,12 @@ NUMBER = re.compile(r"^BLS-PAY-\d{4}-\d{6}$")
 
 def pct(base: int, percent: float) -> int:
     return int(base * percent / 100 + 0.5)
+
+
+def admin_actor(s):
+    from app.core.dependencies import CurrentUser
+
+    return CurrentUser(id=s["admin"]["id"], role="admin")
 
 
 def last_month() -> str:
@@ -193,15 +200,23 @@ async def test_a_later_edit_becomes_a_revised_line_and_a_refund_a_recovery(db):
             assert (await c.put(f"{API}/bookings/{bid}/commission", json={"amount_paise": amount, "reason": "Agreed"}, headers=s["mgr"]["h"])).status_code == 200
         first = (await pay_commission(c, s)).json()["data"]
         assert first["gross_paise"] == 30000
-        # edited up after payment: a +5,000 revised line, found even in another period
-        await c.put(f"{API}/bookings/{ids[0]}/commission", json={"amount_paise": 15000, "reason": "More dirt"}, headers=s["mgr"]["h"])
+        # edited up after payment: payroll is FROZEN — nothing is posted behind the captain's back; the manager is told a
+        # dated entry is needed, and the difference is visible. The admin's dated entry becomes the +5,000 revised line.
+        r = await c.put(f"{API}/bookings/{ids[0]}/commission", json={"amount_paise": 15000, "reason": "More dirt"}, headers=s["mgr"]["h"])
+        assert r.status_code == 200 and r.json()["data"]["needs_dated_entry"] is True and r.json()["data"]["difference_paise"] == 5000
+        assert not await db.payroll_ledger.find_one({"booking_id": ids[0], "adjustment_kind": "dated_correction"})
+        assert (await preview(c, s, kind="commission", **{"from": "2026-01-01", "to": "2026-01-02"})).json()["data"]["lines"] == []
+        await add_dated_entry(db, ids[0], s["cap"]["id"], admin_actor(s), "More dirt — agreed after payment")
         pv = (await preview(c, s, kind="commission", **{"from": "2026-01-01", "to": "2026-01-02"})).json()["data"]
         assert [(l["booking_id"], l["amount_paise"], l["kind"]) for l in pv["lines"]] == [(ids[0], 5000, "revised")]
-        # the second booking refunded after it was paid → a negative line (recovery); netted against the +5,000 it is not payable alone
+        # the second booking refunded after it was paid → frozen too; the admin's dated entry is a negative line (recovery);
+        # netted against the +5,000 it is not payable alone
         await db.bookings.update_one({"_id": ObjectId(ids[1])}, {"$set": {"payment_status": "refunded"}})
         from app.services.payroll_service import PayrollService
 
         await PayrollService(db).sync_commission(ids[1])
+        assert await db.payroll_ledger.count_documents({"booking_id": ids[1], "kind": "commission"}) == 1  # nothing auto-posted
+        await add_dated_entry(db, ids[1], s["cap"]["id"], admin_actor(s), "Booking refunded after the captain was paid")
         pv = (await preview(c, s, kind="commission", **{"from": today(), "to": today()})).json()["data"]
         amounts = {l["booking_id"]: l["amount_paise"] for l in pv["lines"]}
         assert amounts == {ids[0]: 5000, ids[1]: -20000} and pv["gross_paise"] == -15000 and pv["can_pay"] is False
@@ -234,6 +249,16 @@ async def test_reassigned_booking_gives_the_old_captain_a_recovery_line(db):
         }}})
         r = await c.patch(f"/api/v1/admin/bookings/{bid}", json={"reason": "Wrong captain recorded", "captain_id": cap2["id"]}, headers=s["admin"]["h"])
         assert r.status_code == 200, r.text
+        # the paid captain keeps what he was paid — nothing is recovered behind his back; the booking still follows him
+        assert await dues(db, s["cap"]["id"]) == 0
+        d = await fb.doc(db, bid)
+        assert d["commission_captain_id"] == s["cap"]["id"] and d["commission_target_captain_id"] == cap2["id"]
+        diff = (await payroll_difference_map(db, [bid]))[bid]
+        by = {i["captain_id"]: i["difference_paise"] for i in diff["items"]}
+        assert by[s["cap"]["id"]] == -amount and by[cap2["id"]] > 0 and diff["done"] is True
+        # the admin moves the earning to the new captain (a dated entry for him) and recovers from the old one (a dated entry)
+        await add_dated_entry(db, bid, cap2["id"], admin_actor(s), "Washed by the other captain")
+        await add_dated_entry(db, bid, s["cap"]["id"], admin_actor(s), "Not his job — recover the commission paid")
         assert await dues(db, s["cap"]["id"]) == -amount
         pv = (await preview(c, s, kind="commission", **{"from": today(), "to": today()})).json()["data"]
         assert [(l["booking_id"], l["amount_paise"]) for l in pv["lines"]] == [(bid, -amount)]

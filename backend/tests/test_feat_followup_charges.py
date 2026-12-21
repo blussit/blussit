@@ -66,7 +66,7 @@ async def test_unpaid_carrier_cancelled_settles_the_legacy_charge_on_the_wallet(
     assert await fb.balance(db, s["cu"]["id"]) == pytest.approx(before - 50)
 
 
-async def test_prepaid_carrier_cancelled_nets_to_paid_minus_the_old_charge(db):
+async def test_prepaid_carrier_cancelled_owes_the_paid_money_and_the_old_charge_stays_a_debit(db):
     s = await fb.rig(db)
     booking, charge_id = await _carrying_legacy_charge(db, s, amount=80.0)
     await fb.pay_online(db, str(booking["_id"]))  # the total, old charge included
@@ -74,8 +74,9 @@ async def test_prepaid_carrier_cancelled_nets_to_paid_minus_the_old_charge(db):
     assert paid == pytest.approx(booking["total_amount"])
     before = await fb.balance(db, s["cu"]["id"])
     await BookingService(db).cancel_booking(str(booking["_id"]), fb.cancel(), s["cu"]["id"], "customer")
-    # Everything paid comes back, the old charge is still owed: paid − 80.
-    assert await fb.balance(db, s["cu"]["id"]) == pytest.approx(before + paid - 80)
+    # Everything paid is a REFUND DUE on the booking (never the wallet, 2026-12-21); the old charge is still owed, as a wallet debit.
+    assert await fb.balance(db, s["cu"]["id"]) == pytest.approx(before - 80)
+    assert (await fb.doc(db, str(booking["_id"])))["refund_due_amount"] == pytest.approx(paid)
     assert (await db.customer_charges.find_one({"_id": charge_id}))["status"] == "settled"
     assert len(await _rows(db, charge_id)) == 1
 

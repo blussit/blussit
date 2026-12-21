@@ -31,8 +31,12 @@
   ],
   "rewrites": [
     {
-      "source": "/:page(plans|book|offers|service-policy|cancellation-policy|privacy-policy|terms|products)",
+      "source": "/:page(plans|book|offers|service-policy|cancellation-policy|privacy-policy|terms|products|service-areas)",
       "destination": "/_pages/:page.html"
+    },
+    {
+      "source": "/car-wash-in-:slug([a-z0-9-]+)",
+      "destination": "/_pages/car-wash-in-:slug.html"
     },
     {
       "source": "/plans/:slug(monthly|society)",

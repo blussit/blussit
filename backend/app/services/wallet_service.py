@@ -93,11 +93,34 @@ class WalletService:
         never overwrite each other (C1 in AUDIT.md — this is real money).
         When allow_negative is False the guard `balance >= -delta` is part
         of the filter itself: an insufficient balance makes the update
-        match nothing instead of racing past the check."""
-        from pymongo import ReturnDocument
+        match nothing instead of racing past the check.
+
+        ACID (audit A1/CW1): the balance `$inc` and its `wallet_transactions`
+        row are ONE transaction — either both land or neither does, so the
+        wallet can never move without its history row. A caller already in a
+        transaction passes its `session` and joins it; otherwise this opens
+        its own."""
+        from app.services.customer_wallet_service import in_transaction
 
         if session is None:
+            # The wallet is created OUTSIDE the transaction (an idempotent
+            # upsert): two transactions upserting the same new wallet would
+            # collide on the unique captain_id index.
             await self.get_or_create_wallet(captain_id)
+
+        async def _run(s):
+            return await self._balance_change_in(
+                s, captain_id, delta, txn_type, booking_id, description, allow_negative, key,
+            )
+
+        return await in_transaction(self.db, _run, session)
+
+    async def _balance_change_in(
+        self, session, captain_id: str, delta: float, txn_type: str, booking_id: str | None, description: str,
+        allow_negative: bool, key: str | None,
+    ) -> dict:
+        from pymongo import ReturnDocument
+
         query: dict = {"captain_id": captain_id}
         if delta < 0 and not allow_negative:
             query["balance"] = {"$gte": round(-delta, 2)}
@@ -105,9 +128,9 @@ class WalletService:
             query,
             {"$inc": {"balance": round(delta, 2)},
              "$setOnInsert": {"captain_id": captain_id, "minimum_balance": 50.0}},
-            # Inside a caller's transaction the wallet is created by this
-            # same write (a separate upsert would run outside it).
-            upsert=session is not None and (delta >= 0 or allow_negative),
+            # Inside a transaction the wallet is created by this same write
+            # (a separate upsert would run outside it).
+            upsert=(delta >= 0 or allow_negative),
             return_document=ReturnDocument.AFTER,
             session=session,
         )
@@ -129,13 +152,10 @@ class WalletService:
         if key:
             # Unique (sparse) — a delta posted twice would collide here.
             row["key"] = key
-        if session is None:
-            await self.txn_repo.create(row)
-        else:
-            now = datetime.now(timezone.utc)
-            await self.txn_repo.collection.insert_one(
-                {**row, "created_at": now, "updated_at": now, "is_deleted": False}, session=session,
-            )
+        now = datetime.now(timezone.utc)
+        await self.txn_repo.collection.insert_one(
+            {**row, "created_at": now, "updated_at": now, "is_deleted": False}, session=session,
+        )
         return serialize_doc(updated)
 
     async def post_delta(
@@ -216,7 +236,9 @@ class WalletService:
             row["captain_name"] = names.get(row.get("captain_id") or "")
         return rows, total
 
-    async def review_withdrawal(self, withdrawal_id: str, status: str, reviewer_id: str, note: str | None) -> dict:
+    async def review_withdrawal(
+        self, withdrawal_id: str, status: str, reviewer_id: str, note: str | None, reviewer_role: str = "admin",
+    ) -> dict:
         withdrawal = await self.withdrawal_repo.find_by_id(withdrawal_id)
         if not withdrawal:
             raise NotFoundException("Withdrawal request not found")
@@ -237,42 +259,91 @@ class WalletService:
         else:
             fields = {"status": status, "reviewed_by": reviewer_id, "reviewed_at": now, "review_note": note}
 
-        # CLAIM the current state atomically BEFORE any money moves — a
-        # double-click (or two admins) can't approve twice and debit 2×,
-        # or pay out a request someone is cancelling. Exactly one caller
-        # wins this guarded write; everyone else sees "already reviewed".
-        claimed = await self.withdrawal_repo.update_if(withdrawal_id, {"status": withdrawal.get("status")}, fields)
-        if claimed is None:
-            raise BadRequestException("This withdrawal request has already been reviewed")
+        # Reads for the Finance entry (paid only) happen BEFORE the transaction
+        # so it stays short.
+        finance = await self._payout_finance_context(withdrawal, reviewer_id) if status == WithdrawalStatus.PAID.value else None
+        captain_id = withdrawal["captain_id"]
+        if status != WithdrawalStatus.PAID.value:
+            await self.get_or_create_wallet(captain_id)
 
-        async def _hand_back(exc: Exception):
-            # Money didn't move — return the claim so the request can be
-            # reviewed again instead of sitting in a state its money
-            # doesn't match.
-            await self.withdrawal_repo.update_if(
-                withdrawal_id, {"status": status},
-                {"status": current, **{k: withdrawal.get(k) for k in fields if k != "status"}},
-            )
-            raise exc
+        # ONE transaction (audit A2/CW2): the claim of the current state, the
+        # wallet movement + its history row and the Finance entry all land
+        # together or not at all. The claim is a guarded write on the current
+        # status, so a double-click (or two admins) takes exactly one
+        # transition — the loser's write conflicts, retries and sees
+        # "already reviewed". A debit that no longer fits the balance rolls
+        # the claim back with everything else: nothing to hand back by hand.
+        from app.services.customer_wallet_service import in_transaction
 
-        if current == WithdrawalStatus.PENDING.value and status == WithdrawalStatus.APPROVED.value:
-            try:
-                await self.debit(withdrawal["captain_id"], withdrawal["amount"], None, "Wallet withdrawal to bank account", allow_negative=False)
-            except BadRequestException as exc:
-                # The debit's own wording is about cash bookings; this is
-                # the balance having dropped since the request.
-                await _hand_back(BadRequestException(
-                    f"The captain's wallet no longer has ₹{withdrawal['amount']:g} — reject this request, "
-                    "or ask them to request a smaller amount."
-                ))
-            except Exception as exc:  # noqa: BLE001
-                await _hand_back(exc)
-        elif current == WithdrawalStatus.APPROVED.value and status == WithdrawalStatus.REJECTED.value:
-            try:
-                await self.credit(withdrawal["captain_id"], withdrawal["amount"], None, "Withdrawal cancelled — amount returned to wallet")
-            except Exception as exc:  # noqa: BLE001
-                await _hand_back(exc)
+        async def _run(s):
+            claimed = await self.withdrawal_repo.update_if(withdrawal_id, {"status": withdrawal.get("status")}, fields, session=s)
+            if claimed is None:
+                raise BadRequestException("This withdrawal request has already been reviewed")
+            if current == WithdrawalStatus.PENDING.value and status == WithdrawalStatus.APPROVED.value:
+                try:
+                    await self._balance_change_in(
+                        s, captain_id, -withdrawal["amount"], WalletTransactionType.DEBIT.value, None,
+                        "Wallet withdrawal to bank account", False, None,
+                    )
+                except BadRequestException:
+                    # The debit's own wording is about cash bookings; this is
+                    # the balance having dropped since the request.
+                    raise BadRequestException(
+                        f"The captain's wallet no longer has ₹{withdrawal['amount']:g} — reject this request, "
+                        "or ask them to request a smaller amount."
+                    )
+            elif current == WithdrawalStatus.APPROVED.value and status == WithdrawalStatus.REJECTED.value:
+                await self._balance_change_in(
+                    s, captain_id, withdrawal["amount"], WalletTransactionType.CREDIT.value, None,
+                    "Withdrawal cancelled — amount returned to wallet", True, None,
+                )
+            elif status == WithdrawalStatus.PAID.value and finance is not None:
+                await self._post_payout_finance_entry({**withdrawal, "payout_note": note}, finance, reviewer_id, reviewer_role, s)
+            return claimed
+
+        claimed = await in_transaction(self.db, _run)
         return serialize_doc(claimed)
+
+    async def _payout_finance_context(self, withdrawal: dict, reviewer_id: str) -> dict | None:
+        """What the Finance entry for a paid payout needs, or None when no entry
+        is due (a franchise partner pays this center's captains — nothing
+        reaches Blussit Finance, same rule as every captain payment)."""
+        from app.services.franchise_service import captain_pay_finance_impact
+
+        captain_id = withdrawal.get("captain_id")
+        captain = await self.db.users.find_one(
+            {"_id": ObjectId(captain_id)}, {"full_name": 1, "service_center_id": 1},
+        ) if ObjectId.is_valid(captain_id or "") else None
+        center_id = (captain or {}).get("service_center_id")
+        center = await self.db.service_centers.find_one({"_id": ObjectId(center_id)}) if center_id and ObjectId.is_valid(center_id) else None
+        if not captain_pay_finance_impact(center):
+            return None
+        reviewer = await self.db.users.find_one({"_id": ObjectId(reviewer_id)}, {"full_name": 1}) if ObjectId.is_valid(reviewer_id or "") else None
+        return {
+            "captain_name": (captain or {}).get("full_name") or "Captain",
+            "center_id": center_id,
+            "done_by": (reviewer or {}).get("full_name") or "Admin",
+        }
+
+    async def _post_payout_finance_entry(self, withdrawal: dict, finance: dict, reviewer_id: str, reviewer_role: str, session) -> None:
+        """The bank transfer that settles an approved withdrawal is money out of
+        the business (audit FN1). One locked Finance debit per request —
+        idempotent on (source, source_id), written inside the same transaction
+        as the 'paid' status so one can never exist without the other."""
+        from app.services.finance_service import FinanceService
+        from app.utils.timezone import now_ist
+
+        amount_paise = int(round(float(withdrawal["amount"]) * 100))
+        if amount_paise <= 0:
+            return
+        await FinanceService(self.db).create_system_entry(
+            title=f"Captain wallet payout — {finance['captain_name']}"[:120],
+            type="debit", amount_paise=amount_paise, category="Captain Wallet Payout",
+            source="wallet_withdrawal", source_id=str(withdrawal["_id"]),
+            service_center_id=finance["center_id"], done_by=finance["done_by"],
+            actor_id=reviewer_id or "system", actor_role=reviewer_role or "admin",
+            entry_date=now_ist().date().isoformat(), description=(withdrawal.get("payout_note") or "")[:400], session=session,
+        )
 
     async def update_bank_details(self, captain_id: str, payload: dict) -> dict:
         wallet = await self.get_or_create_wallet(captain_id)

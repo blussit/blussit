@@ -65,7 +65,7 @@ export function InboxView({ initialActive = null }: { initialActive?: string | n
   const [showProfile, setShowProfile] = useState(false);
   const [newOpen, setNewOpen] = useState(false);
   const debouncedSearch = useDebouncedValue(search.trim(), 350);
-  const { data: cities } = useQuery({ queryKey: ["wa-cities"], queryFn: serviceCenterApi.cities, staleTime: 300000 });
+  const { data: cities } = useQuery({ queryKey: ["wa-cities"], queryFn: serviceCenterApi.publicCities, staleTime: 300000 });
 
   // Older pages load on demand through the cursor. An interval refetch of
   // an infinite query re-reads EVERY loaded page, so the list polls itself
@@ -134,7 +134,7 @@ export function InboxView({ initialActive = null }: { initialActive?: string | n
                 </button>
               ))}
             </div>
-            <Select compact wrapperClassName="w-28 shrink-0" className="!h-7 !text-[11px]" aria-label="Filter by city" value={city} onChange={(e) => setCity(e.target.value)}>
+            <Select compact wrapperClassName="w-32 shrink-0" className="!h-7 !text-[11px]" aria-label="Filter by city" value={city} onChange={(e) => setCity(e.target.value)}>
               <option value="">All Cities</option>
               {(cities || []).map((c) => <option key={c} value={c}>{c}</option>)}
             </Select>
@@ -575,7 +575,7 @@ function CustomerPanel({ waId, onClose }: { waId: string; onClose: () => void })
   const [customer360, setCustomer360] = useState<string | null>(null);
   const { data, isLoading, isError: profileFailed, isFetching: profileFetching, refetch: refetchProfile } = useQuery({ queryKey: ["wa-profile", waId], queryFn: () => whatsappCrmApi.contactProfile(waId) });
   const { data: defaultTags } = useQuery({ queryKey: ["wa-default-tags"], queryFn: whatsappCrmApi.defaultTags, staleTime: 600000 });
-  const { data: cities } = useQuery({ queryKey: ["wa-cities"], queryFn: serviceCenterApi.cities, staleTime: 300000 });
+  const { data: cities } = useQuery({ queryKey: ["wa-cities"], queryFn: serviceCenterApi.publicCities, staleTime: 300000 });
   const setTags = useMutation({
     mutationFn: (tags: string[]) => whatsappCrmApi.setTags(waId, tags),
     onSuccess: () => { qc.invalidateQueries({ queryKey: ["wa-profile", waId] }); qc.invalidateQueries({ queryKey: ["wa-conversations"] }); },

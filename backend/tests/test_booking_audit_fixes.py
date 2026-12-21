@@ -437,17 +437,17 @@ async def _paid_online_booking(db, cleanup, monkeypatch):
     return customer_id, booking
 
 
-async def test_cancelling_a_paid_online_booking_credits_the_customer_wallet(db, cleanup, monkeypatch):
-    """Spec 1.2 (2026-10-07): the money of a cancelled paid booking goes to
-    the customer's wallet (never lost, never parked) — it used to go on the
-    admin refund list."""
+async def test_cancelling_a_paid_online_booking_makes_the_money_a_refund_due_not_wallet_credit(db, cleanup, monkeypatch):
+    """Founder 2026-12-21 (replaces spec 1.2): the money of a cancelled paid booking is a REFUND DUE an admin decides — never
+    put on the customer's wallet automatically."""
     from app.services.customer_wallet_service import CustomerWalletService
 
     customer_id, booking = await _paid_online_booking(db, cleanup, monkeypatch)
     await BookingService(db).cancel_booking(booking["id"], BookingCancelRequest(reason="changed my mind"), customer_id, "customer")
-    assert await CustomerWalletService(db).balance(customer_id) == booking["total_amount"]  # booked days out: free
+    assert await CustomerWalletService(db).balance(customer_id) == 0  # booked days out: free of charge, and nothing on the wallet
     raw = await db.bookings.find_one({"_id": ObjectId(booking["id"])})
-    assert raw["payment_status"] == "refunded" and raw["refunded_to"] == "wallet"
+    assert raw["payment_status"] == "refund_due" and raw["refund_due_amount"] == booking["total_amount"]
+    # the booking's own refund due is the record (Money Health + the booking page list it) — no second queue row
     assert not await db.payment_orders.find_one({"kind": "refund_due", "booking_id": booking["id"]})
 
 

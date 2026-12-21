@@ -62,8 +62,10 @@ export interface BookingEditResult {
   notices: string[];
   total_amount: number;
   amount_due: number;
-  /** Credited to the wallet because a paid booking got cheaper. */
+  /** The wallet balance the booking had spent, coming back because it got cheaper. */
   wallet_credit: number;
+  /** What was paid above the new price: reviewed by an admin, never added to the wallet automatically. */
+  refund_due?: number;
 }
 
 /** A dry run answers the same numbers (plus per-car totals); `bookings` is absent. */
@@ -83,9 +85,11 @@ export type CancelPreview = CancellationChargePreview & {
   plan_covered?: boolean;
   plan_wash_forfeited_count?: number;
   plan_wash_returned?: boolean;
-  /** What was paid + wallet credit spent — comes back before the charge. */
+  /** The wallet balance the booking spent — it comes back to the wallet. */
   wallet_credit?: number;
-  /** wallet_credit − charge; negative = a debit added to the next booking. */
+  /** What was paid, less the charge — reviewed by an admin, never added to the wallet automatically. */
+  refund_due?: number;
+  /** The wallet's own movement; negative = a debit added to the next booking. */
   net?: number;
   wallet_balance_after?: number;
 };

@@ -241,3 +241,8 @@ class EntryEdit(_Strip):
     amount_paise: Optional[int] = Field(default=None, gt=0, le=MAX_PAYMENT_PAISE)
     note: Optional[str] = Field(default=None, min_length=3, max_length=300)
     reason: str = Field(min_length=3, max_length=200)
+
+
+class CaptainCashReconcile(BaseModel):
+    """The bookings an admin ticked on "Check Cash Mismatches" — only these are ever changed."""
+    booking_ids: list[str] = Field(min_length=1, max_length=100)

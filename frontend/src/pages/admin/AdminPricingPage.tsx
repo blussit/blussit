@@ -1,10 +1,11 @@
 import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { CheckCircle2, Clock, IndianRupee, MapPin, XCircle } from "lucide-react";
-import { adminBookingPolicyApi, adminPricingApi } from "../../api/admin";
+import { adminBookingPolicyApi, adminPricingApi, type SlotLengthPreview, type SlotMoveConfirm } from "../../api/admin";
 import { paymentApi } from "../../api/payment";
 import { CollectionsReportCard } from "../../components/shared/CollectionsReport";
 import { SettingsHistory } from "../../components/admin/SettingsHistory";
+import { MoveBookingsDialog } from "../../components/admin/MoveBookingsDialog";
 import { walletApi } from "../../api/wallet";
 import { getErrorMessage } from "../../lib/api-client";
 import { useToast } from "../../context/ToastContext";
@@ -124,6 +125,9 @@ export default function AdminPricingPage() {
   const [customerRate, setCustomerRate] = useState("");
   const [distanceSaved, setDistanceSaved] = useState(false);
   const [distanceError, setDistanceError] = useState<string | null>(null);
+  const [onspotLimit, setOnspotLimit] = useState("");
+  const [onspotSaved, setOnspotSaved] = useState(false);
+  const [onspotError, setOnspotError] = useState<string | null>(null);
 
   const [policyForm, setPolicyForm] = useState<Partial<Record<NumericPolicyKey, string>>>({});
   const [policySaved, setPolicySaved] = useState(false);
@@ -182,6 +186,7 @@ export default function AdminPricingPage() {
       default_captain_service_fee: Number(patch.default_captain_service_fee ?? config.default_captain_service_fee),
       ...(patch.customer_free_km !== undefined ? { customer_free_km: patch.customer_free_km } : {}),
       ...(patch.customer_per_km_rate !== undefined ? { customer_per_km_rate: patch.customer_per_km_rate } : {}),
+      ...(patch.captain_onspot_discount_limit !== undefined ? { captain_onspot_discount_limit: patch.captain_onspot_discount_limit } : {}),
     } as Omit<PricingConfig, "updated_at">);
   };
   const invalidatePricing = () => {
@@ -206,6 +211,18 @@ export default function AdminPricingPage() {
     onError: (e) => setError(getErrorMessage(e)),
   });
 
+  const saveOnspotMutation = useMutation({
+    mutationFn: () => savePricing({ captain_onspot_discount_limit: Math.max(0, Math.floor(Number(onspotLimit))) }),
+    onSuccess: () => {
+      invalidatePricing();
+      setOnspotLimit("");
+      setOnspotSaved(true);
+      setOnspotError(null);
+      setTimeout(() => setOnspotSaved(false), 2500);
+    },
+    onError: (e) => setOnspotError(getErrorMessage(e)),
+  });
+
   const saveDistanceMutation = useMutation({
     mutationFn: () =>
       savePricing({
@@ -223,25 +240,60 @@ export default function AdminPricingPage() {
     onError: (e) => setDistanceError(getErrorMessage(e)),
   });
 
+  // A new platform Slot Length re-cuts the slots of every center that uses it: upcoming bookings sit in the old
+  // ones, so the admin first sees what would move (server preview) and confirms it.
+  const [slotMove, setSlotMove] = useState<SlotLengthPreview | null>(null);
+  const [slotMoveError, setSlotMoveError] = useState("");
+  const [previewingSlots, setPreviewingSlots] = useState(false);
+
   const savePolicyMutation = useMutation({
-    mutationFn: () => {
+    mutationFn: (confirmMove?: SlotMoveConfirm) => {
       // Only fields the admin actually typed into are sent — an empty box
       // means "leave it as it is", never "set it to zero".
       const payload: Partial<BookingPolicy> = {};
       for (const [key, raw] of Object.entries(policyForm)) {
         if (raw !== undefined && raw !== "") (payload as Record<string, number>)[key] = Number(raw);
       }
-      return adminBookingPolicyApi.set(payload);
+      return adminBookingPolicyApi.set({ ...payload, ...(confirmMove ?? {}) });
     },
-    onSuccess: () => {
+    onSuccess: (_saved, confirmMove) => {
       invalidatePolicy();
+      queryClient.invalidateQueries({ queryKey: ["bookings"] });
+      if (confirmMove) {
+        const moved = slotMove?.bookings_count ?? 0;
+        pushToast({ tone: "success", title: moved ? `Booking Rules Saved — ${moved} ${moved === 1 ? "Booking" : "Bookings"} Moved` : "Booking Rules Saved" });
+      }
+      setSlotMove(null);
       setPolicyForm({});
       setPolicySaved(true);
       setPolicyError(null);
       setTimeout(() => setPolicySaved(false), 2500);
     },
-    onError: (e) => setPolicyError(getErrorMessage(e)),
+    onError: (e, confirmMove) => {
+      if (confirmMove) setSlotMoveError(getErrorMessage(e));
+      else setPolicyError(getErrorMessage(e));
+    },
   });
+
+  const saveRules = async () => {
+    const raw = policyForm.slot_duration_minutes;
+    const length = raw !== undefined && raw !== "" ? Number(raw) : null;
+    if (length === null || length === Number((policy as Record<string, unknown> | undefined)?.slot_duration_minutes)) return savePolicyMutation.mutate(undefined);
+    setPreviewingSlots(true);
+    try {
+      const preview = await adminBookingPolicyApi.previewSlotLength(length);
+      if (preview.needs_confirmation) {
+        setSlotMoveError("");
+        setSlotMove(preview);
+      } else {
+        savePolicyMutation.mutate(undefined);
+      }
+    } catch (e) {
+      setPolicyError(getErrorMessage(e));
+    } finally {
+      setPreviewingSlots(false);
+    }
+  };
 
   const reviewMutation = useMutation({
     mutationFn: ({ id, status }: { id: string; status: "approved" | "rejected" | "paid"; amount?: number }) => walletApi.reviewWithdrawal(id, status),
@@ -331,6 +383,7 @@ export default function AdminPricingPage() {
               default_captain_service_fee: "Service Fee ₹",
               customer_free_km: "Customer Free Km",
               customer_per_km_rate: "Customer ₹/km",
+              captain_onspot_discount_limit: "Captain Discount Limit ₹",
             }}
           />
         </CardBody>
@@ -342,6 +395,7 @@ export default function AdminPricingPage() {
           <h2 className="font-semibold text-[var(--color-text-primary)]">Customer Distance Charge</h2>
           <p className="mt-1 text-sm text-[var(--color-text-secondary)]">
             Applies only to services marked "Charge distance" in the Services page — once per visit, for the distance past the free km.
+            This is the default — each service center can set its own free km and rate under Service Centers.
           </p>
           {pricingUnavailable && (
             <ErrorState className="mt-4" message="Couldn't load the current distance charge — saving is off until it loads." busy={configFetching} onRetry={() => void refetchConfig()} />
@@ -372,6 +426,35 @@ export default function AdminPricingPage() {
           {distanceSaved && <p className="mt-2 text-sm text-[var(--color-success)]">Distance charge updated.</p>}
           <Button className="mt-4" isLoading={saveDistanceMutation.isPending} disabled={!config || (!freeKm && !customerRate)} onClick={() => saveDistanceMutation.mutate()}>
             <MapPin className="h-4 w-4" /> Save Distance Charge
+          </Button>
+        </CardBody>
+      </Card>
+
+      {/* ------------------------------------------------ Captain on-the-spot discount */}
+      <Card>
+        <CardBody>
+          <h2 className="font-semibold text-[var(--color-text-primary)]">Captain On-The-Spot Discount</h2>
+          <p className="mt-1 text-sm text-[var(--color-text-secondary)]">
+            The most a captain can take off a visit's bill at the final payment (for a small goodwill amount at the door). It counts under
+            the captain in Discounts Given. Set 0 to switch it off.
+          </p>
+          <div className={`mt-4 grid grid-cols-1 gap-4 sm:grid-cols-2 ${pricingUnavailable ? "hidden" : ""}`}>
+            <Input
+              label="Most Per Visit (₹)"
+              type="number"
+              min={0}
+              max={1000}
+              step={1}
+              placeholder={String(config?.captain_onspot_discount_limit ?? 20)}
+              value={onspotLimit}
+              onChange={(e) => setOnspotLimit(e.target.value)}
+              hint={`Now ₹${config?.captain_onspot_discount_limit ?? 20} — whole rupees; 0 hides the Add Discount button`}
+            />
+          </div>
+          {onspotError && <p className="mt-2 text-sm text-[var(--color-error)]">{onspotError}</p>}
+          {onspotSaved && <p className="mt-2 text-sm text-[var(--color-success)]">Captain discount limit updated.</p>}
+          <Button className="mt-4" isLoading={saveOnspotMutation.isPending} disabled={!config || onspotLimit === ""} onClick={() => saveOnspotMutation.mutate()}>
+            <IndianRupee className="h-4 w-4" /> Save Discount Limit
           </Button>
         </CardBody>
       </Card>
@@ -413,9 +496,18 @@ export default function AdminPricingPage() {
             ))}
           </div>
 
+          <MoveBookingsDialog
+            open={!!slotMove}
+            plans={slotMove?.centers.filter((c) => c.needs_confirmation) ?? []}
+            notify={slotMove?.notify ?? { customers: 0, captains: 0 }}
+            busy={savePolicyMutation.isPending}
+            error={slotMoveError}
+            onCancel={() => setSlotMove(null)}
+            onConfirm={(tell) => savePolicyMutation.mutate({ move_bookings: true, plan_token: slotMove?.token ?? null, notify_customers: tell })}
+          />
           {policyError && <p className="mt-2 text-sm text-[var(--color-error)]">{policyError}</p>}
           {policySaved && <p className="mt-2 text-sm text-[var(--color-success)]">Booking rules updated — live everywhere.</p>}
-          <Button className="mt-5" isLoading={savePolicyMutation.isPending} disabled={!policy || !dirtyCount} onClick={() => savePolicyMutation.mutate()}>
+          <Button className="mt-5" isLoading={(savePolicyMutation.isPending && !slotMove) || previewingSlots} disabled={!policy || !dirtyCount} onClick={() => void saveRules()}>
             <Clock className="h-4 w-4" /> {dirtyCount ? `Save ${dirtyCount} Change${dirtyCount > 1 ? "s" : ""}` : "Save Booking Rules"}
           </Button>
 

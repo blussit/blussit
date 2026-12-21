@@ -317,3 +317,26 @@ async def test_legacy_public_local_documents_are_moved_and_urls_rewritten(rig, l
     async with _client() as c:
         assert (await c.get(_path(new), headers=rig["a"])).status_code == 200
         assert (await c.get(_path(new), headers=rig["b"])).status_code == 403
+
+
+async def test_admin_captain_list_carries_the_kyc_status(db, cleanup):
+    """The all-centers captains page reads kyc_status from the admin user list: a verified captain must not read
+    "Not Verified" because the field was missing (it defaulted to pending)."""
+    from app.services.user_service import UserService
+
+    center = await make_service_center(db, pincode="452790")
+    verified, plain = await make_captain(db, center, wallet_balance=0), await make_captain(db, center, wallet_balance=0)
+    cleanup.extend([
+        ("service_centers", {"_id": ObjectId(center)}),
+        ("captain_wallets", {"captain_id": {"$in": [verified, plain]}}),
+    ])
+    await db.users.update_one({"_id": ObjectId(verified)}, {"$set": {"captain_kyc": {"status": "verified", "photo_url": "https://x/p.jpg"}}})
+    by_id: dict = {}
+    for page in range(1, 40):  # the shared test database can hold many captains left by other files: walk the pages
+        rows, _total = await UserService(db).list_users("captain", page, 100, None)
+        by_id.update({r["id"]: r for r in rows})
+        if (verified in by_id and plain in by_id) or not rows:
+            break
+    assert by_id[verified]["kyc_status"] == "verified" and by_id[verified]["photo_url"] == "https://x/p.jpg"
+    assert by_id[plain]["kyc_status"] == "pending"
+    assert not any("aadhaar" in str(v).lower() for v in by_id[verified].values())

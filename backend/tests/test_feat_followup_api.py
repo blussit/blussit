@@ -146,7 +146,7 @@ async def test_manager_collections_have_their_custom_plan_line_and_no_wallet(db,
     payments = PaymentService(db)
     mine = await payments.center_collections(s["center_id"], "manager", s["center_id"], None, None)
     assert mine["wallet"] is None
-    assert mine["custom_plans"] == {"online_amount": 800.0, "cash_amount": 1200.0, "count": 3, "cash_count": 1}
+    assert mine["custom_plans"] == {"online_amount": 800.0, "cash_amount": 1200.0, "count": 3, "cash_count": 1, "wallet_refunded": 0.0}
     async with h.client() as c:
         r = await c.get(f"/api/v1/payments/collections/center/{s['center_id']}", headers=s["mgr"]["h"])
     assert r.status_code == 200 and r.json()["data"]["custom_plans"]["cash_amount"] == 1200.0

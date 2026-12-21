@@ -1,8 +1,10 @@
 """Founder 2026-10-28: a manager (or admin) can give a discount on a booking
 that already exists — pending payment, confirmed, assigned, in progress —
 raise, lower or remove it, and it flows through the SAME money model:
-total, amount due, platform earning, the customer's wallet (only money the
-customer actually paid comes back) and an immutable history."""
+total, amount due, platform earning and an immutable history.
+
+Founder 2026-12-20: a discount NEVER credits the customer's wallet — money already paid above the discounted bill
+comes off the captain's cash, else it is a refund due for an admin to settle by hand (test_discounts_never_wallet.py)."""
 import asyncio
 
 import pytest
@@ -104,7 +106,7 @@ async def test_confirming_an_awaiting_payment_booking_when_nothing_is_left_to_pa
     assert after["status"] == "pending" and after["amount_due"] == 0
 
 
-async def test_partly_paid_due_drops_never_negative_and_surplus_returns_to_wallet(db):
+async def test_partly_paid_due_drops_never_negative_and_surplus_is_a_refund_due_not_wallet(db):
     s = await fb.rig(db)
     b = await fb.book(db, s["cu"], s["when"], s["keys"][0])
     total = bm.total_of(await fb.doc(db, b["id"]))
@@ -113,32 +115,36 @@ async def test_partly_paid_due_drops_never_negative_and_surplus_returns_to_walle
     mid = await fb.doc(db, b["id"])
     assert mid["amount_paid"] == 100 and mid["amount_due"] == total - 40 - 100 and mid["payment_status"] == "partially_paid"
     assert await fb.balance(db, s["cu"]["id"]) == 0
-    # Now a discount larger than what is left: due 0, the extra of what was PAID returns.
+    # Now a discount larger than what is left: due 0, and the extra of what was PAID is a refund due — never wallet money.
     result = await give(db, s, b["id"], int(total) - 60)
     end = await fb.doc(db, b["id"])
-    assert end["amount_due"] == 0 and end["total_amount"] == 60 and end["amount_paid"] == 60
-    assert result["wallet_credit"] == 40 and await fb.balance(db, s["cu"]["id"]) == 40
-    ledger = await db.customer_wallet_ledger.find_one({"booking_id": b["id"], "kind": "price_reduced"})
-    assert ledger and ledger["amount"] == 40 and ledger["actor_id"] == s["mgr"]["id"]
+    assert end["amount_due"] == 0 and end["total_amount"] == 60 and end["amount_paid"] == 60 and end["paid_online"] == 60
+    assert result["wallet_credit"] == 0 and result["refund_due"] == 40 and end["refund_due_amount"] == 40
+    assert await fb.balance(db, s["cu"]["id"]) == 0
+    assert not await db.customer_wallet_ledger.find_one({"booking_id": b["id"], "kind": "price_reduced"})
 
 
-async def test_fully_paid_discount_returns_exactly_the_discount_to_the_wallet_and_notifies(db):
+async def test_fully_paid_discount_is_a_refund_due_never_wallet_and_lowering_it_clears_the_refund(db):
     s = await fb.rig(db)
     b = await fb.book(db, s["cu"], s["when"], s["keys"][0])
     total = bm.total_of(await fb.doc(db, b["id"]))
     await fb.pay_online(db, b["id"])
     result = await give(db, s, b["id"], 70)
     after = await fb.doc(db, b["id"])
-    assert result["wallet_credit"] == 70 and await fb.balance(db, s["cu"]["id"]) == 70
+    assert result["wallet_credit"] == 0 and await fb.balance(db, s["cu"]["id"]) == 0
+    assert result["refund_due"] == 70 and after["refund_due_amount"] == 70
     assert after["amount_paid"] == total - 70 and after["total_amount"] == total - 70 and after["payment_status"] == "paid"
-    assert [n for n in await fb.bell(db, s["cu"]["id"]) if "Wallet Credited" in n["title"]]
-    # Lowering the discount back charges the customer again (due), wallet unchanged.
+    assert not [n for n in await fb.bell(db, s["cu"]["id"]) if "Wallet Credited" in n["title"]]
+    # The admins are told, in the app, that a refund is due.
+    # Lowering the discount back: the customer already paid that money — the refund due is used up, nothing is owed.
     await give(db, s, b["id"], 0)
     back = await fb.doc(db, b["id"])
-    assert back["total_amount"] == total and back["amount_due"] == 70 and await fb.balance(db, s["cu"]["id"]) == 70
+    assert back["total_amount"] == total and back["amount_due"] == 0 and back["amount_paid"] == total
+    assert not back.get("refund_due_amount") and await fb.balance(db, s["cu"]["id"]) == 0
 
 
-async def test_cash_collected_by_the_captain_still_returns_surplus_as_wallet_credit(db):
+async def test_the_wallet_choice_is_refused_and_nothing_changes(db):
+    # "Add To Wallet" no longer exists for a discount: the customer simply paid less at the door.
     s = await fb.rig(db)
     b = await fb.book(db, s["cu"], s["when"], s["keys"][0])
     total = bm.total_of(await fb.doc(db, b["id"]))
@@ -146,14 +152,21 @@ async def test_cash_collected_by_the_captain_still_returns_surplus_as_wallet_cre
     from app.services.money_service import MoneyService
 
     await MoneyService(db).apply_payment([b["id"]], total, method="cash", key="cash-1", captain_cash_by=s["cap"]["id"])
-    await give(db, s, b["id"], 25)
+    with pytest.raises(Exception) as exc:
+        await give(db, s, b["id"], 25, payback="wallet")
+    assert getattr(exc.value, "status_code", None) == 400 and "Never Go To The Customer's Wallet" in str(exc.value)
     after = await fb.doc(db, b["id"])
-    assert after["captain_cash_collected"] == total and after["amount_paid"] == total - 25
-    assert await fb.balance(db, s["cu"]["id"]) == 25
-    assert after["captain_earning"] > 0
+    assert after["captain_cash_collected"] == total and after["amount_paid"] == total and not after.get("manager_discount")
+    assert await fb.balance(db, s["cu"]["id"]) == 0
+    # The default now takes it off the cash the captain holds.
+    await give(db, s, b["id"], 25)
+    end = await fb.doc(db, b["id"])
+    assert end["captain_cash_collected"] == total - 25 and end["amount_paid"] == total - 25 and end["paid_cash"] == total - 25
+    assert await fb.balance(db, s["cu"]["id"]) == 0 and not end.get("refund_due_amount")
+    assert end["captain_earning"] > 0
 
 
-async def test_credit_is_capped_by_what_a_manager_already_paid_back(db):
+async def test_refund_due_is_capped_by_what_a_manager_already_paid_back(db):
     s = await fb.rig(db)
     b = await fb.book(db, s["cu"], s["when"], s["keys"][0])
     total = bm.total_of(await fb.doc(db, b["id"]))
@@ -161,8 +174,8 @@ async def test_credit_is_capped_by_what_a_manager_already_paid_back(db):
     # The manager already handed ₹100 of it back in cash (a service issue).
     await db.bookings.update_one({"_id": ObjectId(b["id"])}, {"$set": {"paid_back_total": 100.0}})
     result = await give(db, s, b["id"], int(total))
-    assert result["wallet_credit"] == total - 100
-    assert await fb.balance(db, s["cu"]["id"]) == total - 100
+    assert result["wallet_credit"] == 0 and result["refund_due"] == total - 100
+    assert await fb.balance(db, s["cu"]["id"]) == 0
 
 
 async def test_plan_covered_booking_has_nothing_to_discount(db):
@@ -228,16 +241,18 @@ async def test_parallel_discount_and_payment_never_double_collect(db):
     total = bm.total_of(await fb.doc(db, b["id"]))
     await asyncio.gather(give(db, s, b["id"], 100), fb.pay_online(db, b["id"], total), return_exceptions=True)
     end = await fb.doc(db, b["id"])
-    # Whatever the order, nothing is lost: received − (total) = wallet credit, due is 0.
+    # Whatever the order, nothing is lost: what the customer paid is either the bill, a refund due (discount first paid
+    # online, never wallet) or — when the full-price payment landed AFTER the discount — the existing overpayment credit.
     assert end["amount_due"] == 0 and end["manager_discount"] == 100
     held = await fb.balance(db, s["cu"]["id"])
-    assert round(end["amount_paid"] + end["wallet_applied"] + held, 2) == total
-    assert held == 100
+    owed = float(end.get("refund_due_amount") or 0)
+    assert round(end["amount_paid"] + end["wallet_applied"] + held + owed, 2) == total
+    assert held + owed == 100
 
 
-async def test_late_payment_of_the_old_amount_lands_in_the_wallet(db):
+async def test_late_payment_of_the_old_amount_becomes_a_refund_due_not_wallet_money(db):
     """A checkout opened for the full bill and paid after the discount took it
-    to ₹0: the existing overpayment rule credits the wallet — no double collect."""
+    to ₹0: the money paid is a REFUND DUE on the booking (never auto-credited to the wallet, 2026-12-21)."""
     s = await fb.rig(db)
     b = await fb.book(db, s["cu"], s["when"], s["keys"][0], method="online")
     total = bm.total_of(await fb.doc(db, b["id"]))
@@ -246,7 +261,7 @@ async def test_late_payment_of_the_old_amount_lands_in_the_wallet(db):
     await fb.pay_online(db, b["id"], total)
     end = await fb.doc(db, b["id"])
     assert end["amount_due"] == 0 and end["amount_paid"] == 0
-    assert await fb.balance(db, s["cu"]["id"]) == total
+    assert await fb.balance(db, s["cu"]["id"]) == 0 and end["refund_due_amount"] == total
 
 
 async def test_cancel_after_discount_refunds_only_what_was_paid(db):
@@ -255,12 +270,13 @@ async def test_cancel_after_discount_refunds_only_what_was_paid(db):
     total = bm.total_of(await fb.doc(db, b["id"]))
     await fb.pay_online(db, b["id"])
     await give(db, s, b["id"], 70)
-    assert await fb.balance(db, s["cu"]["id"]) == 70
+    assert await fb.balance(db, s["cu"]["id"]) == 0 and (await fb.doc(db, b["id"]))["refund_due_amount"] == 70
     from app.services.booking_service import BookingService
 
     await BookingService(db).cancel_booking(b["id"], fb.cancel(), s["mgr"]["id"], "manager", s["center_id"])
-    # 70 came back for the discount, the rest (total − 70) on cancel: exactly what was paid.
-    assert await fb.balance(db, s["cu"]["id"]) == total
+    # Nothing goes to the wallet: the discount's 70 and the rest the customer paid are ALL a refund due on the booking.
+    assert await fb.balance(db, s["cu"]["id"]) == 0
+    assert (await fb.doc(db, b["id"]))["refund_due_amount"] == total
 
 
 async def test_permissions_and_scopes(db):
@@ -348,7 +364,7 @@ async def test_dry_run_changes_nothing_but_returns_the_numbers(db):
     total = bm.total_of(await fb.doc(db, b["id"]))
     await fb.pay_online(db, b["id"])
     out = await give(db, s, b["id"], 30, dry_run=True)
-    assert out["dry_run"] and out["wallet_credit"] == 30 and out["total_after"] == total - 30
+    assert out["dry_run"] and out["wallet_credit"] == 0 and out["refund_due"] == 30 and out["total_after"] == total - 30
     after = await fb.doc(db, b["id"])
     assert not after.get("manager_discount") and await fb.balance(db, s["cu"]["id"]) == 0
     assert await db.booking_adjustments.count_documents({"booking_id": b["id"]}) == 0
@@ -398,15 +414,15 @@ async def test_customer_whatsapp_is_throttled_but_every_change_has_an_in_app_lin
     assert sum(1 for r in rows if r.get("notified_at")) == 1
 
 
-async def test_discount_only_on_a_paid_booking_adds_nothing_to_the_wallet(db):
+async def test_discount_only_choice_on_a_paid_booking_adds_nothing_to_the_wallet(db):
     s = await fb.rig(db)
     b = await fb.book(db, s["cu"], s["when"], s["keys"][0])
     total = bm.total_of(await fb.doc(db, b["id"]))
     await fb.pay_online(db, b["id"])
     result = await give(db, s, b["id"], 70, payback="none")
     after = await fb.doc(db, b["id"])
-    assert result["wallet_credit"] == 0 and result["not_credited"] == 70 and result["payback"] == "none"
-    assert "not added to the wallet" in result["message"]
+    assert result["wallet_credit"] == 0 and result["not_credited"] == 70 and result["refund_due"] == 70 and result["payback"] == "none"
+    assert "not added to their wallet" in result["message"]
     assert await fb.balance(db, s["cu"]["id"]) == 0
     assert after["total_amount"] == total - 70 and after["amount_due"] == 0 and after["payment_status"] == "paid"
     assert not await db.customer_wallet_ledger.find_one({"booking_id": b["id"], "kind": "price_reduced"})

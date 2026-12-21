@@ -39,6 +39,8 @@ export interface DiscountReport {
     refunded?: number;
   };
   bookings: { count: number; amount: number };
+  /** Paid above a discounted bill — a refund staff settle by hand (a discount never goes to a wallet). */
+  refund_due?: { count: number; amount: number };
   total_given: number;
   given_by_staff: number;
   by_staff: DiscountStaffRow[];

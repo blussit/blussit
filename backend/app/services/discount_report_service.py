@@ -94,25 +94,44 @@ async def plan_discount_totals(db: AsyncIOMotorDatabase, s: datetime, e: datetim
     return _plan_block(rows[0] if rows else None)
 
 
+from app.services import report_buckets  # noqa: E402 — the one definition of the discount buckets
+
+_CAPTAIN_PART = report_buckets.CAPTAIN_DISCOUNT
+
+
 async def _booking_rows(db, window: dict, service_center_id: str | None, staff_id: str | None) -> list[dict]:
-    match: dict = {
-        "is_deleted": {"$ne": True},
-        "status": {"$ne": "cancelled"},
-        "manager_discount": {"$gt": 0},
-        "manager_discount_at": {"$type": "date", **window},
-    }
+    """Booking discounts by the person who gave them. `manager_discount` is the booking's whole discount; the part the
+    captain gave on the spot (`captain_discount`, stamped with his id and time) is counted under the captain, the rest
+    under whoever set `manager_discount_by` — so one booking can carry two givers and nothing is counted twice."""
+    base: dict = {"is_deleted": {"$ne": True}, "status": {"$ne": "cancelled"}}
     if service_center_id:
-        match["service_center_id"] = service_center_id
+        base["service_center_id"] = service_center_id
+    manager_match: dict = {
+        **base, "manager_discount": {"$gt": 0}, "manager_discount_at": {"$type": "date", **window},
+        "$expr": {"$gt": [report_buckets.MANAGER_ONLY_DISCOUNT, 0]},
+    }
     if staff_id:
-        match["manager_discount_by"] = staff_id
-    return await db.bookings.aggregate([
-        {"$match": match},
+        manager_match["manager_discount_by"] = staff_id
+    rows = await db.bookings.aggregate([
+        {"$match": manager_match},
         {"$group": {
             "_id": {"staff": "$manager_discount_by", "center": "$service_center_id"},
-            "count": {"$sum": 1}, "amount": {"$sum": "$manager_discount"},
+            "count": {"$sum": 1}, "amount": {"$sum": report_buckets.MANAGER_ONLY_DISCOUNT},
         }},
         {"$limit": 2000},
     ]).to_list(length=2000)
+    captain_match: dict = {**base, "captain_discount": {"$gt": 0}, "captain_discount_at": {"$type": "date", **window}}
+    if staff_id:
+        captain_match["captain_discount_by"] = staff_id
+    rows += await db.bookings.aggregate([
+        {"$match": captain_match},
+        {"$group": {
+            "_id": {"staff": "$captain_discount_by", "center": "$service_center_id"},
+            "count": {"$sum": 1}, "amount": {"$sum": "$captain_discount"},
+        }},
+        {"$limit": 2000},
+    ]).to_list(length=2000)
+    return rows
 
 
 async def report(
@@ -138,6 +157,17 @@ async def report(
         for k in ("count", "list_price", "tier", "extra_percent", "extra_amount", "extra_total", "net")
     })
     booking_total = {"count": sum(int(g["count"]) for g in booking_groups), "amount": _r(sum(float(g["amount"] or 0) for g in booking_groups))}
+    # Money customers paid ABOVE a discounted bill (a discount never goes to their wallet): refunds staff settle by hand.
+    refund_match: dict = {
+        "is_deleted": {"$ne": True}, "refund_due_amount": {"$gt": 0}, "refund_due_at": {"$type": "date", **window},
+    }
+    if service_center_id:
+        refund_match["service_center_id"] = service_center_id
+    refund_rows = [] if staff_id else await db.bookings.aggregate([
+        {"$match": refund_match},
+        {"$group": {"_id": None, "count": {"$sum": 1}, "amount": {"$sum": "$refund_due_amount"}}},
+    ]).to_list(length=1)
+    refund_due = {"count": int(refund_rows[0]["count"]) if refund_rows else 0, "amount": _r(refund_rows[0]["amount"]) if refund_rows else 0.0}
 
     by_staff: dict[str | None, dict] = {}
     by_center: dict[str | None, dict] = {}
@@ -207,6 +237,8 @@ async def report(
     return {
         "plans": totals_plan,
         "bookings": booking_total,
+        # Paid above a discounted bill and still to be paid back by hand (never wallet money).
+        "refund_due": refund_due,
         # Everything taken off: automatic city tier + what staff gave.
         "total_given": round(totals_plan["discount_total"] + booking_total["amount"], 2),
         "given_by_staff": given_by_staff,

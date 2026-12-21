@@ -196,7 +196,14 @@ async def test_a_commission_edited_down_after_it_was_marked_paid_reads_paid_not_
         bid = str(b["_id"])
         assert (await c.put(f"{API}/bookings/{bid}/commission", json={"amount_paise": 6000, "reason": "Heavy job"}, headers=s["mgr"]["h"])).status_code == 200
         assert (await c.post(f"{API}/captains/{s['cap']['id']}/commissions/mark-paid", json={"booking_ids": [bid]}, headers=s["mgr"]["h"])).status_code == 200
-        assert (await c.put(f"{API}/bookings/{bid}/commission", json={"amount_paise": 2000, "reason": "Corrected"}, headers=s["mgr"]["h"])).status_code == 200
+        r = await c.put(f"{API}/bookings/{bid}/commission", json={"amount_paise": 2000, "reason": "Corrected"}, headers=s["mgr"]["h"])
+        assert r.status_code == 200 and r.json()["data"]["needs_dated_entry"] is True  # frozen: saved, not posted
+        row = (await commissions(c, s))[b["booking_number"]]
+        assert row["payment_state"] == "paid" and row["amount_paise"] == 6000  # what was paid is untouched
+        from app.core.dependencies import CurrentUser
+        from app.services.payroll_difference import add_dated_entry
+
+        await add_dated_entry(db, bid, s["cap"]["id"], CurrentUser(id=s["admin"]["id"], role="admin"), "Corrected after it was marked paid")
         row = (await commissions(c, s))[b["booking_number"]]
         assert row["payment_state"] == "paid" and row["amount_paise"] == 2000
 

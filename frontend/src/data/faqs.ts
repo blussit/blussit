@@ -3,21 +3,24 @@
  * change goes live on the next deploy (no database step). Keep answers short,
  * plain and true to how bookings, plans and payments actually work.
  */
+import { cancelAnswer } from "../lib/cancelCopy";
+
 export interface Faq {
   id: string;
   question: string;
   answer: string;
 }
 
-/** The one cancellation sentence, worded like /cancellation-policy (free up to 4 hours before the slot, then ₹50–100). */
-export const CANCEL_ANSWER =
-  "Yes. You can change the date or time from your account until the captain is on the way. Cancelling is free up to 4 hours before your slot. After that, a small amount is deducted (₹50 to ₹100) — see our Cancellation Policy.";
+/** The one cancellation sentence, worded like /cancellation-policy. The numbers come from the live booking policy
+ *  (lib/cancelCopy.ts); the launch rule (free up to 4 hours, then ₹50–100) shows only until the policy has loaded. */
+export const CANCEL_ANSWER = cancelAnswer();
 
 /** FAQs edited in the admin (or seeded long ago) can carry an older cancellation rule; the policy page is the
  *  source of truth, so any cancellation question always shows the policy's wording — in the visible answer
- *  and in the FAQPage JSON-LD, which read the same list. */
-export function withPolicyAnswers<T extends { question: string; answer: string }>(faqs: T[]): T[] {
-  return faqs.map((f) => (/cancel/i.test(f.question) ? { ...f, answer: CANCEL_ANSWER } : f));
+ *  and in the FAQPage JSON-LD, which read the same list. Pass the live policy so the numbers are today's. */
+export function withPolicyAnswers<T extends { question: string; answer: string }>(faqs: T[], policy?: Parameters<typeof cancelAnswer>[0]): T[] {
+  const answer = cancelAnswer(policy);
+  return faqs.map((f) => (/cancel/i.test(f.question) ? { ...f, answer } : f));
 }
 
 export const FAQS: Faq[] = [
