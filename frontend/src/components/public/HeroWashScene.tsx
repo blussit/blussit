@@ -1,4 +1,4 @@
-import { useEffect, type CSSProperties } from "react";
+import { useEffect, useState, type CSSProperties } from "react";
 
 /**
  * The hero picture, drawn: a home's front door, an SUV and a Blussit captain with a
@@ -612,12 +612,36 @@ function useSceneRunning() {
   }, []);
 }
 
+/**
+ * Which of the two pictures fits this screen. Both used to be built and one
+ * hidden with CSS — doubling the page's elements (about 2,500 on the home page)
+ * and the style work a phone does before it can paint. In the browser only the
+ * matching one is built; the build-time prerender (no window) still writes both
+ * so the saved page looks right at any width before the script runs.
+ */
+function useWideScreen(): boolean | null {
+  const query = "(min-width: 640px)";
+  const [wide, setWide] = useState<boolean | null>(() => (typeof window === "undefined" || !window.matchMedia ? null : window.matchMedia(query).matches));
+  useEffect(() => {
+    if (!window.matchMedia) return;
+    const mq = window.matchMedia(query);
+    const sync = () => setWide(mq.matches);
+    sync();
+    mq.addEventListener("change", sync);
+    return () => mq.removeEventListener("change", sync);
+  }, []);
+  return wide;
+}
+
 export function HeroWashScene() {
   useSceneRunning();
+  const wide = useWideScreen();
   return (
     <>
-      <Scene layout="tall" className="block h-auto w-full sm:hidden" />
-      <Scene layout="wide" className="hidden h-auto w-[109.6%] max-w-none -ml-[9.6%] sm:block lg:ml-0 lg:h-full lg:w-full" />
+      {wide !== true && <Scene layout="tall" className="block h-auto w-full sm:hidden" />}
+      {wide !== false && (
+        <Scene layout="wide" className="hidden h-auto w-[109.6%] max-w-none -ml-[9.6%] sm:block lg:ml-0 lg:h-full lg:w-full" />
+      )}
     </>
   );
 }

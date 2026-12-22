@@ -481,13 +481,27 @@ async def _r2_upload(
     service = "s3"
     payload_hash = hashlib.sha256(data).hexdigest()
     host = parsed.netloc
-    signed_headers = "content-type;host;x-amz-content-sha256;x-amz-date"
-    canonical_headers = (
-        f"content-type:{content_type}\n"
-        f"host:{host}\n"
-        f"x-amz-content-sha256:{payload_hash}\n"
-        f"x-amz-date:{amz_date}\n"
-    )
+    # Public objects get a year-long cache lifetime: the key is a random uuid, so a file never changes
+    # under its URL. Without it the browser re-downloaded service photos on every visit (Lighthouse:
+    # "efficient cache lifetimes"). Private documents are served through the API, which sets its own.
+    cache_control = None if private else "public, max-age=31536000, immutable"
+    if cache_control:
+        signed_headers = "cache-control;content-type;host;x-amz-content-sha256;x-amz-date"
+        canonical_headers = (
+            f"cache-control:{cache_control}\n"
+            f"content-type:{content_type}\n"
+            f"host:{host}\n"
+            f"x-amz-content-sha256:{payload_hash}\n"
+            f"x-amz-date:{amz_date}\n"
+        )
+    else:
+        signed_headers = "content-type;host;x-amz-content-sha256;x-amz-date"
+        canonical_headers = (
+            f"content-type:{content_type}\n"
+            f"host:{host}\n"
+            f"x-amz-content-sha256:{payload_hash}\n"
+            f"x-amz-date:{amz_date}\n"
+        )
     canonical_request = "\n".join(("PUT", canonical_uri, "", canonical_headers, signed_headers, payload_hash))
     credential_scope = f"{date_stamp}/{region}/{service}/aws4_request"
     string_to_sign = "\n".join((
@@ -504,17 +518,17 @@ async def _r2_upload(
         f"SignedHeaders={signed_headers}, Signature={signature}"
     )
 
+    request_headers = {
+        "Authorization": authorization,
+        "Content-Type": content_type,
+        "X-Amz-Content-SHA256": payload_hash,
+        "X-Amz-Date": amz_date,
+    }
+    if cache_control:
+        request_headers["Cache-Control"] = cache_control
+
     try:
-        response = await _r2_http().put(
-            url,
-            content=data,
-            headers={
-                "Authorization": authorization,
-                "Content-Type": content_type,
-                "X-Amz-Content-SHA256": payload_hash,
-                "X-Amz-Date": amz_date,
-            },
-        )
+        response = await _r2_http().put(url, content=data, headers=request_headers)
     except httpx.HTTPError as exc:  # connect/read timeout, DNS, reset — R2 is down, not the photo
         logger.warning("R2 upload unreachable: %s", type(exc).__name__)
         raise StorageUnavailableException() from exc

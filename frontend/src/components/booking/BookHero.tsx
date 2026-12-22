@@ -28,6 +28,10 @@ export function BookHero({ variant }: { variant: "page" | "app" }) {
         <source media="(min-width: 1024px)" srcSet="/img/book-hero-1600.webp" />
         <img
           src="/img/book-hero-960.webp"
+          srcSet="/img/book-hero-720.webp 720w, /img/book-hero-960.webp 960w"
+          sizes="100vw"
+          width={960}
+          height={320}
           alt="Blussit captain washing a car at the customer's doorstep"
           fetchPriority="high"
           className="absolute inset-0 h-full w-full object-cover object-[72%_center] sm:object-[85%_center] lg:object-right"

@@ -1,5 +1,26 @@
 @import "tailwindcss";
 
+/* Outfit (brand display face) is self-hosted and preloaded from index.html:
+   it used to come from Google Fonts, which the browser only discovered after
+   that stylesheet arrived, so the hero heading painted in a fallback font and
+   then re-flowed bigger — a second, later Largest Contentful Paint. */
+@font-face {
+  font-family: "Outfit";
+  font-style: normal;
+  font-weight: 500 800;
+  font-display: swap;
+  src: url("/fonts/outfit-latin.woff2") format("woff2");
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+@font-face {
+  font-family: "Outfit";
+  font-style: normal;
+  font-weight: 500 800;
+  font-display: swap;
+  src: url("/fonts/outfit-latin-ext.woff2") format("woff2");
+  unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C4, U+2113, U+2C60-2C7F, U+A720-A7FF;
+}
+
 @theme {
   /* Blussit v2 — white ground, navy type (#0E1A33), one blue (#0A66F0) for
      actions and "active", muted #5F6878, hairline borders #E4E9F1, light
@@ -276,17 +297,19 @@ html:not([data-ws-run]) .ws-scene, html:not([data-ws-run]) .ws-scene * { animati
   100% { box-shadow: 0 0 0 0 rgba(240, 165, 0, 0); }
 }
 
+/* Call button: it shakes (transform) and a ring spreads out from it. Both are
+   transform/opacity only, so the browser animates them on the GPU — the old
+   version animated box-shadow, which repaints every frame. */
 @keyframes call-ring {
-  0%, 100% {
-    transform: rotate(0deg);
-    box-shadow: 0 0 0 0 rgba(37, 99, 235, 0.45), 0 8px 24px rgba(0, 0, 0, 0.25);
-  }
+  0%, 100% { transform: rotate(0deg); }
   8%, 24%, 40% { transform: rotate(-12deg); }
   16%, 32%, 48% { transform: rotate(12deg); }
-  60% {
-    transform: rotate(0deg);
-    box-shadow: 0 0 0 14px rgba(37, 99, 235, 0), 0 8px 24px rgba(0, 0, 0, 0.25);
-  }
+  60% { transform: rotate(0deg); }
+}
+
+@keyframes call-ring-wave {
+  0% { transform: scale(1); opacity: 0.45; }
+  60%, 100% { transform: scale(1.9); opacity: 0; }
 }
 
 .animate-float {
@@ -298,8 +321,22 @@ html:not([data-ws-run]) .ws-scene, html:not([data-ws-run]) .ws-scene * { animati
 }
 
 .animate-call-ring {
+  position: relative;
   animation: call-ring 1.8s ease-in-out infinite;
   transform-origin: center;
+}
+.animate-call-ring::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  border-radius: 9999px;
+  background: rgba(37, 99, 235, 0.45);
+  pointer-events: none;
+  animation: call-ring-wave 1.8s ease-out infinite;
+}
+@media (prefers-reduced-motion: reduce) {
+  .animate-call-ring, .animate-call-ring::after { animation: none; }
 }
 
 @keyframes marquee {

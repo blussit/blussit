@@ -188,7 +188,7 @@ export function SlotBoard({
                 }`}
               >
                 <span className={`text-[12px] font-semibold ${selected ? "text-white" : "text-[#0E1A33]"}`}>{top}</span>
-                <span className={`text-[12px] ${selected ? "text-white/85" : closed ? "text-[#9AA3B2]" : "text-[#5F6878]"}`}>{closed && !selected ? (offDay ? "Holiday" : "Full") : bottom}</span>
+                <span className={`text-[12px] ${selected ? "text-white" : closed ? "text-[#9AA3B2]" : "text-[#5F6878]"}`}>{closed && !selected ? (offDay ? "Holiday" : "Full") : bottom}</span>
               </button>
             );
           })}
@@ -291,5 +291,5 @@ function SlotChip({ slot }: { slot: SlotAvailability }) {
         {slot.remaining} Left
       </span>
     );
-  return <span className="shrink-0 rounded-full bg-[#E5F6EC] px-2.5 py-1 text-[12px] font-semibold text-[#12804A] @2xl:ml-[30px]">Available</span>;
+  return <span className="shrink-0 rounded-full bg-[#E5F6EC] px-2.5 py-1 text-[12px] font-semibold text-[#0E6B3C] @2xl:ml-[30px]">Available</span>;
 }

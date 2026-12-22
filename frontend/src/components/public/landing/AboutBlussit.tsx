@@ -8,8 +8,7 @@ import { SectionShell } from "./shared";
  * city page, which until now were reachable only through the footer's Service Areas page.
  *
  * The cities come from the same generated list as the sitemap and the structured data (scripts/generate-cities.mjs), so a
- * new city appears here, in the sitemap and in the JSON-LD on the next build. The home city is the home page itself, so it
- * is named but not linked.
+ * new city appears here, in the sitemap and in the JSON-LD on the next build. The home city's chip links to the home page itself (its page).
  */
 export function AboutBlussit({ id = "where-we-work" }: { id?: string }) {
   const names = CITY_ENTRIES.map((c) => c.name);
@@ -25,16 +24,14 @@ export function AboutBlussit({ id = "where-we-work" }: { id?: string }) {
         <ul className="mt-4 flex flex-wrap gap-2" aria-label="Cities we serve">
           {CITY_ENTRIES.map((c) => (
             <li key={c.slug}>
-              {c.home ? (
-                <span className="inline-flex h-9 items-center rounded-full border border-[#E4E9F1] px-3.5 text-[13px] font-semibold text-[#0E1A33]">{c.name}</span>
-              ) : (
-                <Link
-                  to={c.path}
-                  className="inline-flex h-9 items-center rounded-full border border-[#E4E9F1] px-3.5 text-[13px] font-semibold text-[#0E1A33] transition-colors hover:border-[#0E1A33]"
-                >
-                  Car Wash In {c.name}
-                </Link>
-              )}
+              {/* The home city's page IS the home page, so its chip goes there (to the top) — same look and label as the others. */}
+              <Link
+                to={c.path}
+                onClick={c.home ? () => window.scrollTo({ top: 0, behavior: "smooth" }) : undefined}
+                className="inline-flex h-9 items-center rounded-full border border-[#E4E9F1] px-3.5 text-[13px] font-semibold text-[#0E1A33] transition-colors hover:border-[#0E1A33]"
+              >
+                Car Wash In {c.name}
+              </Link>
             </li>
           ))}
         </ul>

@@ -53,6 +53,8 @@ function BlussitLogo({ onClick }: { onClick?: (e: React.MouseEvent) => void }) {
     >
       <img
         src="/img/blussit-logo-480.webp"
+        srcSet="/img/blussit-logo-320.webp 320w, /img/blussit-logo-480.webp 480w"
+        sizes="(min-width: 768px) 214px, 183px"
         width={480}
         height={63}
         alt="Blussit"

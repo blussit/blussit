@@ -2176,7 +2176,7 @@ export function QuickBookFlow({ mode, layout }: { mode: Mode; layout?: "page" | 
       <span className="mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-[10px] bg-[#EEF3FA] text-[#0A66F0]">{icon}</span>
       <div className="min-w-0 flex-1">
         <p className="text-[12px] text-[#5F6878]">{label}</p>
-        <div className={`text-[14px] font-semibold leading-snug ${muted ? "text-[#9AA3B2]" : "text-[#0E1A33]"}`}>{value}</div>
+        <div className={`text-[14px] font-semibold leading-snug ${muted ? "text-[#667085]" : "text-[#0E1A33]"}`}>{value}</div>
       </div>
     </div>
   );

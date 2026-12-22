@@ -4,16 +4,24 @@ import { PublicFooter } from "../../components/layout/PublicFooter";
 import { PageSeo } from "../../components/shared/PageSeo";
 import { QuickBookFlow } from "../../components/booking/QuickBookFlow";
 import { BookIntro } from "../../components/booking/BookIntro";
+import { BookHero } from "../../components/booking/BookHero";
 import { useAuth } from "../../context/AuthContext";
 import { trackViewContent } from "../../lib/metaPixel";
 
-/** Holds the page's shape while a saved session is being checked. */
+/**
+ * Holds the page's shape while a saved session is being checked. It carries
+ * the real hero (the page's <h1>) so a crawler that renders the page before the
+ * session check finishes still sees the heading — Bing reported "H1 missing"
+ * when this was only grey boxes — and the hero photo starts loading at once.
+ */
 function BookSkeleton() {
   return (
-    <div className="mx-auto w-full max-w-6xl space-y-4 px-4 py-8" aria-busy="true" aria-label="Loading the booking page">
-      <div className="h-8 w-56 animate-pulse rounded-[10px] bg-[#EEF1F5]" />
-      <div className="h-[120px] animate-pulse rounded-[18px] bg-[#EEF1F5]" />
-      <div className="h-[220px] animate-pulse rounded-[18px] bg-[#EEF1F5]" />
+    <div aria-busy="true">
+      <BookHero variant="page" />
+      <div className="mx-auto w-full max-w-[1200px] space-y-4 px-4 sm:px-6">
+        <div className="h-[120px] animate-pulse rounded-[18px] bg-[#EEF1F5]" />
+        <div className="h-[220px] animate-pulse rounded-[18px] bg-[#EEF1F5]" />
+      </div>
     </div>
   );
 }
