@@ -360,12 +360,14 @@ def _resolve_estimated_start(booking: dict, requested: datetime | None) -> datet
     return requested
 
 
-def _slot_cutoff_passed(slot_end: datetime, policy: dict) -> bool:
-    """A slot remains bookable until slot_booking_cutoff_minutes before its
-    OWN end — derived per-slot from its real end time, never a hardcoded
-    minute value. This single check also naturally covers an entirely past
-    date/slot (its end is necessarily further in the past too)."""
-    return now_ist() > slot_end - timedelta(minutes=policy["slot_booking_cutoff_minutes"])
+def _slot_cutoff_passed(slot_start: datetime, policy: dict) -> bool:
+    """A slot stops being bookable slot_booking_cutoff_minutes BEFORE ITS
+    START (founder rule 2026-12-22: a 4-6 PM slot is not offered at 5:30 PM,
+    and with the default 30 it closes at 3:30 PM). Derived per-slot from its
+    real start time, never a hardcoded minute value. This single check also
+    naturally covers an entirely past date/slot (its start is necessarily
+    further in the past too)."""
+    return now_ist() > slot_start - timedelta(minutes=policy["slot_booking_cutoff_minutes"])
 
 
 def _within_working_hours(center: dict | None, now: datetime) -> bool:
@@ -1139,7 +1141,7 @@ class BookingService:
         prepaid = bool(visit_terms["prepaid_service"])
         date_str = to_ist(payload.scheduled_date).strftime("%Y-%m-%d")
         slot_start, slot_end = _resolve_slot_window(service_center, payload.scheduled_date, payload.scheduled_slot, policy)
-        if not _completed_by and _slot_cutoff_passed(slot_end, policy):
+        if not _completed_by and _slot_cutoff_passed(slot_start, policy):
             raise BadRequestException("This slot is no longer available to book — please pick another slot.")
         # The customer's own-overlap check runs INSIDE the create transaction
         # below (after a write to the customer's doc), so two tabs can't both
@@ -2552,7 +2554,7 @@ class BookingService:
             raise BadRequestException("Pick a valid date.")
         _ensure_within_advance_window(scheduled_date, policy)
         slot_start, slot_end = _resolve_slot_window(center, scheduled_date, payload.scheduled_slot, policy)
-        if _slot_cutoff_passed(slot_end, policy):
+        if _slot_cutoff_passed(slot_start, policy):
             raise BadRequestException("This slot is no longer available to book — please pick another slot.")
         # Before the code is spent: a holiday refuses the booking anyway.
         await HolidayService(self.db).ensure_bookable(str(center["_id"]), slot_start=slot_start, slot_end=slot_end)
@@ -4529,7 +4531,7 @@ class BookingService:
                     **holidays.slot_marker(blocked, holiday_pool, service_center_id),
                 })
                 continue
-            cutoff_passed = _slot_cutoff_passed(slot_end, policy)
+            cutoff_passed = _slot_cutoff_passed(slot_start, policy)
             doc = day_docs.get(slot["key"])
             capacity = int(doc["capacity"]) if doc else int(defaults.get(slot["key"]) or 0)
             booked = doc["booked_count"] if doc else 0
@@ -4805,7 +4807,7 @@ class BookingService:
         policy = await self.policy_service.get_policy()
         _ensure_within_advance_window(parsed_date, policy)
         _slot_start, slot_end = _resolve_slot_window(center, parsed_date, slot_key, policy)  # raises on an invented key
-        if _slot_cutoff_passed(slot_end, policy):
+        if _slot_cutoff_passed(_slot_start, policy):
             raise BadRequestException("This slot is no longer available to book — please pick another slot.")
         await HolidayService(self.db).ensure_bookable(service_center_id, slot_start=_slot_start, slot_end=slot_end)
         slot_filter = self._hold_filter(service_center_id, date_str, slot_key)
@@ -8299,7 +8301,7 @@ class BookingService:
             # window must hold for the NEW time (coupon_rules).
             await self.coupon_service.check_held_when(car.get("coupon_code"), payload.scheduled_date, payload.scheduled_slot)
         new_slot_start, new_slot_end = _resolve_slot_window(service_center, payload.scheduled_date, payload.scheduled_slot, policy)
-        if _slot_cutoff_passed(new_slot_end, policy):
+        if _slot_cutoff_passed(new_slot_start, policy):
             raise BadRequestException("This slot is no longer available to book — please pick another slot.")
 
         center_id = booking["service_center_id"]
@@ -8620,7 +8622,7 @@ class BookingService:
                 await ensure_subscription_covers_date(self.db, car.get("subscription_id"), payload.scheduled_date)
                 await self.coupon_service.check_held_when(car.get("coupon_code"), payload.scheduled_date, new_slot)
             new_start, new_end = _resolve_slot_window(center, payload.scheduled_date, new_slot, policy)
-            if _slot_cutoff_passed(new_end, policy):
+            if _slot_cutoff_passed(new_start, policy):
                 raise BadRequestException("This slot is no longer available to book — please pick another slot.")
 
         # -- where ---------------------------------------------------------

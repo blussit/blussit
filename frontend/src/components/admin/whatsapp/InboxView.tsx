@@ -16,6 +16,7 @@ import { MENU_ITEM, MENU_ITEM_IDLE, MENU_PANEL } from "../../ui/fieldStyles";
 import { whatsappCrmApi, type WaConversation, type WaMessage } from "../../../api/admin";
 import { serviceCenterApi } from "../../../api/catalog";
 import { getErrorMessage } from "../../../lib/api-client";
+import { waPhoneLabel } from "../../../lib/waPhone";
 import { NewConversationModal, SendTemplateModal } from "./modals";
 import { CustomerDetailDrawer } from "../../shared/CustomerDetailDrawer";
 import { useDebouncedValue } from "../../shared/ListControls";
@@ -321,7 +322,7 @@ function ChatWindow({ waId, convo, onBack, onToggleProfile }: { waId: string; co
         <button type="button" onClick={onBack} aria-label="Back To Chats" className="rounded-lg p-1.5 hover:bg-gray-100 md:hidden"><ArrowLeft className="h-4 w-4" /></button>
         <div className="min-w-0 flex-1">
           <p className="truncate text-sm font-semibold text-[var(--color-text-primary)]">{conversation?.name}</p>
-          <p className="text-[11px] text-[var(--color-text-secondary)]">+91 {conversation?.phone}</p>
+          <p className="text-[11px] text-[var(--color-text-secondary)]">{waPhoneLabel(conversation?.phone)}</p>
         </div>
         <HeaderActions waId={waId} conversation={conversation} onToggleProfile={onToggleProfile} />
       </div>
@@ -605,7 +606,7 @@ function CustomerPanel({ waId, onClose }: { waId: string; onClose: () => void })
       <div className="space-y-4 p-4">
         <div>
           <p className="text-sm font-bold text-[var(--color-text-primary)]">{c?.name || data.conversation.name}</p>
-          <p className="text-xs text-[var(--color-text-secondary)]">+91 {data.conversation.phone}</p>
+          <p className="text-xs text-[var(--color-text-secondary)]">{waPhoneLabel(data.conversation.phone)}</p>
           <div className="mt-1.5 flex flex-wrap gap-1">
             {s?.is_repeat ? <Badge tone="success">Repeat Customer</Badge> : c ? <Badge tone="info">Customer</Badge> : <Badge tone="warning">No Account</Badge>}
             {c && !c.phone_verified && <Badge tone="warning">Unverified</Badge>}

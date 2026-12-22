@@ -7,17 +7,18 @@ Booking policy — the admin-configurable rules that keep scheduling honest:
     app/utils/slots.py). Kept only so old callers/records referencing these
     keys don't break; do not wire new scheduling logic to these.
   - min_lead_minutes: LEGACY, superseded by slot_booking_cutoff_minutes for
-    slot-based booking — a slot's own cutoff (its end minus the cutoff
+    slot-based booking — a slot's own cutoff (its START minus the cutoff
     buffer) is what actually gates whether it can still be booked now.
   - slot_duration_minutes: how long each admin-generated booking slot is
     (default 180, i.e. 3 hours) — a service center may override this with
     its own `slot_duration_minutes`; this is the platform-wide fallback
     when a center doesn't. The final slot in a day absorbs whatever
     remainder doesn't divide evenly (see generate_slots).
-  - slot_booking_cutoff_minutes: how close to a slot's END it can still be
-    booked (default 30) — e.g. a 09:00-12:00 slot with this at 30 remains
-    bookable until 11:30. Applies uniformly to every slot, derived from
-    each slot's own end time, never hardcoded per-slot.
+  - slot_booking_cutoff_minutes: how close to a slot's START it can still be
+    booked (default 30; founder rule 2026-12-22, was measured from the END) —
+    e.g. a 09:00-12:00 slot with this at 30 remains bookable until 08:30 and
+    shows as not available after. Applies uniformly to every slot, derived
+    from each slot's own start time, never hardcoded per-slot.
   - delay_tolerance_minutes: how far past a service's expected duration
     (summed from selected services) actual completion can run before it's
     flagged as a delay (default 20) — replaces the old hardcoded

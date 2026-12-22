@@ -9,6 +9,7 @@ import { Badge, Button, Card, CardBody, CardHeader, DataTable, ErrorState, Input
 import { whatsappCrmApi, type WaCatalogueTemplate, type WaConfigWarning } from "../../../api/admin";
 import { useToast } from "../../../context/ToastContext";
 import { getErrorMessage } from "../../../lib/api-client";
+import { waPhoneLabel } from "../../../lib/waPhone";
 import { toTitle } from "../../../lib/titleCase";
 import { formatDateTime } from "../../../lib/date";
 import { TemplatePreview } from "./modals";
@@ -407,7 +408,7 @@ export function ContactsView({ onOpenChat }: { onOpenChat: (waId: string) => voi
               {(data || []).map((c) => (
                 <tr key={c.wa_id} className="border-t border-gray-50">
                   <td className="py-2.5 pr-3 font-medium">{c.name}</td>
-                  <td className="py-2.5 pr-3 font-mono-num text-xs">+91 {c.phone}</td>
+                  <td className="py-2.5 pr-3 font-mono-num text-xs">{waPhoneLabel(c.phone)}</td>
                   <td className="py-2.5 pr-3 text-xs capitalize">{c.crm_status}</td>
                   <td className="py-2.5 pr-3">
                     <div className="flex flex-wrap gap-1">{c.tags.slice(0, 3).map((t) => <span key={t} className="rounded-full bg-gray-100 px-1.5 py-0.5 text-[9px]">{toTitle(t)}</span>)}</div>

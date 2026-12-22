@@ -315,7 +315,7 @@ class BookingAdminEditService:
             plan.visit_all("slot_end", "slot_end", end, silent=True, only_ids=[str(booking["_id"])])
             return
         _ensure_within_advance_window(p.scheduled_date, policy)
-        if _slot_cutoff_passed(end, policy):
+        if _slot_cutoff_passed(start, policy):
             raise BadRequestException("This slot is no longer available to book — please pick another slot.")
         from app.services.subscription_service import ensure_subscription_covers_date
 

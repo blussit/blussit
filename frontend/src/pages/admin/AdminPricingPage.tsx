@@ -68,7 +68,7 @@ const POLICY_GROUPS: { title: string; appliesTo: string; fields: PolicyField[] }
     appliesTo: "Customer App · Guest Booking Page · WhatsApp Bot · Manager Bookings",
     fields: [
       { key: "slot_duration_minutes", label: "Slot Length", unit: "Min", effect: "How long each bookable slot is. A center can override this with its own value.", min: 5 },
-      { key: "slot_booking_cutoff_minutes", label: "Booking Cutoff", unit: "Min Before Slot Ends", effect: "A slot stops accepting bookings this close to its end.", min: 0 },
+      { key: "slot_booking_cutoff_minutes", label: "Booking Cutoff", unit: "Min Before Slot Starts", effect: "A slot stops accepting bookings this close to its start.", min: 0 },
       { key: "max_advance_days", label: "Advance Window", unit: "Days", effect: "How far ahead a customer can book (today included).", min: 1, max: 60 },
       { key: "max_vehicles_per_booking", label: "Vehicles Per Visit", unit: "Cars", effect: "How many of their cars a customer can add to one visit (one slot, one captain, one payment).", min: 1, max: 10 },
       { key: "payment_window_minutes", label: "Online Payment Hold", unit: "Min", effect: "How long an unpaid 'pay online' booking keeps its slot before it's released.", min: 5, max: 240 },

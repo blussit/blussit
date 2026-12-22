@@ -88,3 +88,27 @@ async def test_future_slot_within_operating_hours_is_bookable(rig, cleanup):
         BookingCreateRequest(vehicle_id=vehicle_id, address_id=address_id, service_ids=[rig["foam"]], scheduled_date=tomorrow, scheduled_slot="09:00-12:00"),
     )
     assert booking["status"] == "pending"
+
+
+def test_slot_closes_before_it_starts_not_before_it_ends(monkeypatch):
+    """Founder rule 2026-12-22: at 5:30 PM the 4-6 PM slot is NOT offered (it
+    used to stay open until 5:30, 30 min before its END). A slot is offered
+    only while now <= its start minus the cutoff (default 30 min)."""
+    from app.services import booking_service as bsvc
+    from app.utils.timezone import IST
+
+    day = datetime(2026, 12, 22, tzinfo=IST)
+    policy = {"slot_booking_cutoff_minutes": 30}
+
+    def at(hour, minute):
+        monkeypatch.setattr(bsvc, "now_ist", lambda: day.replace(hour=hour, minute=minute))
+
+    four_pm = day.replace(hour=16)
+    six_pm = day.replace(hour=18)
+    at(17, 30)
+    assert bsvc._slot_cutoff_passed(four_pm, policy) is True      # the reported case
+    assert bsvc._slot_cutoff_passed(six_pm, policy) is False      # a later slot is still fine
+    at(15, 30)
+    assert bsvc._slot_cutoff_passed(four_pm, policy) is False     # exactly 30 min before: still bookable
+    at(15, 31)
+    assert bsvc._slot_cutoff_passed(four_pm, policy) is True      # one minute later: closed
