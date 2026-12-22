@@ -504,7 +504,23 @@ export const auditLogApi = {
 };
 
 // ---- Management KPI engine (admin dashboard analytics tabs) --------------
-export type KpiPeriodParams = { period?: string; start?: string; end?: string };
+/** Period + the Center / City selector (a center id, or a city = all its centers). A supervisor limited to some centers always
+ *  gets only theirs, whatever is sent. */
+export type KpiPeriodParams = { period?: string; start?: string; end?: string; center_id?: string; city?: string };
+
+/** The simple KPI set the dashboards share (KpiService.headline_kpis). `outstanding_dues`, `refunds_due` and `repeat_60d` are
+ *  as-of-now positions and exist on `current` only. */
+export interface HeadlineKpiBlock {
+  avg_ticket: number; washes: number;
+  completion_rate: number | null; cancellation_rate: number | null; scheduled: number; closed: number;
+  on_time_rate: number | null; discount_rate: number | null; discount_amount: number;
+  slot_utilisation: { pct: number | null; booked: number; capacity: number };
+  rating: { avg: number | null; count: number };
+  outstanding_dues?: { amount: number; count: number };
+  refunds_due?: { amount: number; count: number };
+  repeat_60d?: { rate: number | null; eligible: number };
+}
+export interface HeadlineKpis { current: HeadlineKpiBlock; previous: HeadlineKpiBlock }
 
 export interface ManagerDashboard {
   center: { id: string; name: string | null };
@@ -539,6 +555,13 @@ export interface ManagerDashboard {
       id: string; booking_number: string; issue_flag: string; scheduled_date: string | null; scheduled_slot: string; slot_label: string;
       vehicle_type_name?: string | null; service_names?: string[];
     }[];
+  };
+  /** The simple KPI set for this center (outstanding dues, average ticket, completion / on-time / discount rate, slot use…). */
+  kpis?: HeadlineKpis;
+  /** Service Quality for the SELECTED PERIOD (it used to be all-time). */
+  quality?: {
+    avg_rating: number | null; review_count: number; on_time_pct: number | null;
+    avg_travel_minutes: number | null; avg_service_minutes: number | null; complaints: number;
   };
 }
 

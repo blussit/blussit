@@ -16,7 +16,12 @@ from app.schemas.subscription_schema import (
 from app.services.audit_service import AuditService
 from app.services.plan_enquiry_service import ENQUIRY_STATUSES, PlanEnquiryService
 from app.services.purchase_confirmation_service import PurchaseConfirmationService
-from app.services.subscription_service import SubscriptionPlanService, UserSubscriptionService, extension_message
+from app.services.subscription_service import (
+    SubscriptionPlanService,
+    UserSubscriptionService,
+    extension_message,
+    strip_staff_pass_fields,
+)
 
 
 class SubscriptionPlanController:
@@ -125,7 +130,7 @@ class UserSubscriptionController:
         return success(await self.service.usage_history(subscription_id, current_user.role, current_user.service_center_id))
 
     async def subscribe(self, current_user: CurrentUser, payload: SubscribeRequest):
-        result = await self.service.subscribe(current_user.id, payload)
+        result = strip_staff_pass_fields(await self.service.subscribe(current_user.id, payload))
         await self.audit.log_action(current_user.id, current_user.role, "SUBSCRIBE", "user_subscriptions", result["id"], {"plan_id": payload.plan_id})
         result["confirmation_token"] = await self.confirmations.issue(
             "subscription", result["id"], current_user.id, {"plan_name": result.get("plan_name")}
@@ -133,7 +138,7 @@ class UserSubscriptionController:
         return success(result, f"You're subscribed to {result.get('plan_name') or 'the plan'}.")
 
     async def cancel(self, current_user: CurrentUser, subscription_id: str):
-        result = await self.service.cancel(current_user.id, subscription_id)
+        result = strip_staff_pass_fields(await self.service.cancel(current_user.id, subscription_id))
         await self.audit.log_action(current_user.id, current_user.role, "CANCEL_SUBSCRIPTION", "user_subscriptions", subscription_id, None)
         name = await self._plan_name(result.get("plan_id"))
         return success(
@@ -143,7 +148,7 @@ class UserSubscriptionController:
         )
 
     async def set_auto_pay(self, current_user: CurrentUser, subscription_id: str, payload: AutoPayRequest):
-        result = await self.service.set_auto_pay(current_user.id, subscription_id, payload.enabled)
+        result = strip_staff_pass_fields(await self.service.set_auto_pay(current_user.id, subscription_id, payload.enabled))
         await self.audit.log_action(
             current_user.id, current_user.role, "SET_SUBSCRIPTION_AUTO_PAY", "user_subscriptions", subscription_id,
             {"enabled": payload.enabled},
@@ -151,7 +156,7 @@ class UserSubscriptionController:
         return success(result, "Auto-pay turned on" if payload.enabled else "Auto-pay turned off")
 
     async def upgrade(self, current_user: CurrentUser, subscription_id: str, payload: UpgradeSubscriptionRequest):
-        result = await self.service.upgrade(current_user.id, subscription_id, payload.new_plan_id)
+        result = strip_staff_pass_fields(await self.service.upgrade(current_user.id, subscription_id, payload.new_plan_id))
         await self.audit.log_action(
             current_user.id, current_user.role, "UPGRADE_SUBSCRIPTION", "user_subscriptions", subscription_id, {"new_plan_id": payload.new_plan_id}
         )

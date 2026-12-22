@@ -191,6 +191,21 @@ _window_match = report_buckets.window_match
 _CHUNK = 2000
 
 
+def _center_extra(center_ids: list[str] | None) -> dict | None:
+    """The booking filter for a center selection: None = every center; a list (even an empty one — a supervisor scoped to
+    nothing) narrows to exactly those. One helper so every KPI section filters the same way."""
+    return None if center_ids is None else {"service_center_id": {"$in": [str(c) for c in center_ids]}}
+
+
+async def _none():
+    return None
+
+
+def _naive_day(dt: datetime) -> datetime:
+    """The IST calendar day of an aware period bound as the NAIVE midnight `scheduled_date` is stored as (wall-clock digits)."""
+    return datetime(dt.year, dt.month, dt.day)
+
+
 def _tz(dt: datetime) -> str:
     offset = dt.utcoffset() or timedelta(0)
     minutes = int(offset.total_seconds() // 60)
@@ -259,14 +274,14 @@ class KpiService:
             found.update(r["_id"] for r in rows)
         return found
 
-    async def _customer_split(self, s, e) -> dict:
+    async def _customer_split(self, s, e, extra: dict | None = None) -> dict:
         """customers: distinct customers with a booking CREATED in [s, e);
         repeat: those of them with a live booking created before s;
         new_revenue: completed-in-window revenue from customers with none.
         One row per customer active in the window (not per booking)."""
         created, completed = _created_in(s, e), _completed_in(s, e)
         rows = await self.db.bookings.aggregate([
-            {"$match": _window_match(s, e)},
+            {"$match": _window_match(s, e, extra)},
             {"$group": {"_id": "$customer_id", "created": _count_if(created), "revenue": report_buckets.sum_bucket("earned", completed)}},
         ], allowDiskUse=True).to_list(length=None)
         prior = await self._customers_seen_before([r["_id"] for r in rows], s)
@@ -277,16 +292,150 @@ class KpiService:
             "new_revenue": sum(r["revenue"] or 0 for r in rows if r["_id"] not in prior),
         }
 
-    async def _ratings(self, s, e) -> tuple[int, dict]:
+    async def _ratings(self, s, e, extra: dict | None = None) -> tuple[int, dict]:
         """(reviews in window, {rating value: count}) — ratings are the
         captain rating, falling back to the legacy flat one; a 0/absent
         rating counts as a review but not as a rating."""
         rows = await self.db.reviews.aggregate([
-            {"$match": {"created_at": {"$gte": s, "$lt": e}, "is_deleted": {"$ne": True}}},
+            {"$match": {"created_at": {"$gte": s, "$lt": e}, "is_deleted": {"$ne": True}, **(extra or {})}},
             {"$group": {"_id": {"$cond": ["$captain_rating", "$captain_rating", "$rating"]}, "n": {"$sum": 1}}},
         ]).to_list(length=None)
         total = sum(r["n"] for r in rows)
         return total, {r["_id"]: r["n"] for r in rows if r["_id"]}
+
+    # ---------------------------------------------------------------- headline KPIs (12-22)
+    # One definition each, built from the shared buckets (report_buckets) — never a second formula for money. Every reader takes
+    # `extra` (the center filter from _center_extra) so the admin's Center selector and a supervisor's scope work the same way.
+
+    async def _cohort(self, s, e, extra: dict | None = None) -> dict:
+        """Completion / cancellation / on-time over ONE group of bookings: those SCHEDULED in [s, e). Closed = completed +
+        cancelled + still open although their day has passed; today's and future bookings are not counted (they cannot have
+        failed yet). (The old tile divided completed-by-completion-day by created-by-creation-day — two different groups.)"""
+        today = _naive_day(now_ist())
+        completed = {"$eq": ["$status", "completed"]}
+        stale_open = {"$and": [{"$in": ["$status", _ACTIVE_STATUSES]}, {"$lt": ["$scheduled_date", today]}]}
+        row = await self._agg_one(self.db.bookings, [
+            {"$match": {"is_deleted": {"$ne": True}, "scheduled_date": {"$gte": _naive_day(s), "$lt": _naive_day(e)}, **(extra or {})}},
+            {"$group": {
+                "_id": None,
+                "scheduled": {"$sum": 1},
+                "completed": _count_if(completed),
+                "cancelled": _count_if({"$eq": ["$status", "cancelled"]}),
+                "stale_open": _count_if(stale_open),
+                "started": _count_if(_truthy("$captain_start_stage")),
+                "on_time": _count_if({"$in": ["$captain_start_stage", ["early", "on_time"]]}),
+            }},
+        ])
+        done, cancelled, stale = row.get("completed") or 0, row.get("cancelled") or 0, row.get("stale_open") or 0
+        closed = done + cancelled + stale
+        return {
+            "scheduled": row.get("scheduled") or 0, "closed": closed, "completed": done, "cancelled": cancelled, "stale_open": stale,
+            "completion_rate": _pct(done, closed), "cancellation_rate": _pct(cancelled, closed),
+            "on_time_rate": _pct(row.get("on_time") or 0, row.get("started") or 0),
+        }
+
+    async def _dues_snapshot(self, extra: dict | None = None) -> dict:
+        """What customers still owe on COMPLETED washes, as of now (a position, not a period): the same DUE bucket Finance's
+        'Completed, Not Collected' line and `finance_picture.dues` use — over EVERY completed booking, whatever its stored
+        payment_status (a completed booking can still owe with a failed/legacy status), with the same 0.004 threshold."""
+        row = await self._agg_one(self.db.bookings, [
+            {"$match": {"status": "completed", "is_deleted": {"$ne": True}, **(extra or {})}},
+            {"$group": {"_id": None, "amount": report_buckets.sum_bucket("due"), "count": _count_if({"$gt": [report_buckets.DUE, 0.004]})}},
+        ])
+        return {"amount": _rupees(row.get("amount")), "count": row.get("count") or 0}
+
+    async def _refunds_due_snapshot(self, extra: dict | None = None) -> dict:
+        """Money owed back to customers that an admin has not settled yet (as of now)."""
+        row = await self._agg_one(self.db.bookings, [
+            {"$match": {"refund_due_amount": {"$gt": 0}, "is_deleted": {"$ne": True}, **(extra or {})}},
+            {"$group": {"_id": None, "amount": {"$sum": "$refund_due_amount"}, "count": {"$sum": 1}}},
+        ])
+        return {"amount": _rupees(row.get("amount")), "count": row.get("count") or 0}
+
+    async def _discount_rate(self, s, e, extra: dict | None = None) -> dict:
+        """Discounts given on the completed washes of the window, as a share of what they would have billed (bill + discounts).
+        Plan-covered washes are left out: their `discount_amount` is the plan's list value, not a discount anyone gave."""
+        completed = _completed_in(s, e)
+        paying = {"$and": [completed, {"$ne": ["$payment_method", "subscription"]}]}
+        disc = {"$ifNull": ["$discount_amount", 0]}
+        row = await self._agg_one(self.db.bookings, [
+            {"$match": _window_match(s, e, extra)},
+            {"$group": {"_id": None, "discount": _sum_if(paying, disc), "billed": report_buckets.sum_bucket("earned", paying)}},
+        ])
+        discount, billed = _rupees(row.get("discount")), _rupees(row.get("billed"))
+        return {"amount": discount, "pct": _pct(discount, billed + discount)}
+
+    async def _slot_utilisation(self, s, e, extra: dict | None = None) -> dict:
+        """Booked share of the slot capacity for the days of the window that have already started (future days are open
+        capacity, not under-use). Same slot_capacity numbers the Operations section reads."""
+        today_iso = now_ist().date().isoformat()
+        dates, day = [], s
+        while day < e and day.date().isoformat() <= today_iso:  # string compare of ISO dates: no naive / aware mixing
+            dates.append(day.date().isoformat())
+            day += timedelta(days=1)
+        if not dates:
+            return {"pct": None, "booked": 0, "capacity": 0}
+        match: dict = {"date": {"$in": dates}}
+        if extra:
+            match.update(extra)
+        row = await self._agg_one(self.db.slot_capacity, [
+            {"$match": match}, {"$group": {"_id": None, "cap": {"$sum": "$capacity"}, "booked": {"$sum": "$booked_count"}}},
+        ])
+        cap, booked = row.get("cap") or 0, row.get("booked") or 0
+        return {"pct": _pct(booked, cap), "booked": booked, "capacity": cap}
+
+    async def headline_kpis(self, s, e, ps, pe, center_ids: list[str] | None = None) -> dict:
+        """The simple KPI set every dashboard shows (docs/audits/2026-12-22-kpi-audit.md §2): one block for the period, one for
+        the previous equal period, plus the as-of-now positions (dues, refunds due). Center-filterable; money from the shared
+        buckets, so each number equals the Finance / reconciliation figure it shares a basis with."""
+        extra = _center_extra(center_ids)
+
+        async def period(a, b) -> dict:
+            cohort, totals, discount, slots, (n_reviews, ratings) = await asyncio.gather(
+                self._cohort(a, b, extra), self._window_totals(a, b, extra), self._discount_rate(a, b, extra),
+                self._slot_utilisation(a, b, extra), self._ratings(a, b, extra),
+            )
+            n = sum(ratings.values())
+            revenue = _rupees(totals["revenue"])
+            return {
+                "avg_ticket": _rupees(revenue / totals["completed"]) if totals["completed"] else 0,
+                "washes": totals["completed"],
+                "completion_rate": cohort["completion_rate"], "cancellation_rate": cohort["cancellation_rate"],
+                "scheduled": cohort["scheduled"], "closed": cohort["closed"],
+                "on_time_rate": cohort["on_time_rate"],
+                "discount_rate": discount["pct"], "discount_amount": discount["amount"],
+                "slot_utilisation": slots,
+                "rating": {"avg": round(sum(v * c for v, c in ratings.items()) / n, 2) if n else None, "count": n},
+            }
+
+        cur, prev, dues, refunds, lifetime = await asyncio.gather(
+            period(s, e), period(ps, pe), self._dues_snapshot(extra), self._refunds_due_snapshot(extra),
+            self._lifetime_customer_stats(now_ist(), extra),
+        )
+        repeat_60d = {"rate": _pct(lifetime.get("again_60", 0), lifetime.get("eligible_60", 0)), "eligible": lifetime.get("eligible_60", 0)}
+        return {
+            "current": {**cur, "outstanding_dues": dues, "refunds_due": refunds, "repeat_60d": repeat_60d},
+            "previous": prev,
+        }
+
+    async def center_quality(self, s, e, center_id: str) -> dict:
+        """The manager's Service Quality strip FOR THE PERIOD (it used to be all-time while sitting under the period selector):
+        average rating of reviews written in the window, on-time start share of the bookings scheduled in it, average travel and
+        service minutes of the washes completed in it, complaints raised in it."""
+        extra = {"service_center_id": center_id}
+        cohort, totals, (n_reviews, ratings), complaints = await asyncio.gather(
+            self._cohort(s, e, extra), self._window_totals(s, e, extra), self._ratings(s, e, extra),
+            self.db.complaints.count_documents({"created_at": {"$gte": s, "$lt": e}, "is_deleted": {"$ne": True}, **extra}),
+        )
+        n = sum(ratings.values())
+        return {
+            "avg_rating": round(sum(v * c for v, c in ratings.items()) / n, 2) if n else None,
+            "review_count": n_reviews,
+            "on_time_pct": cohort["on_time_rate"],
+            "avg_travel_minutes": round(totals["travel_sum"] / totals["travel_n"], 1) if totals["travel_n"] else None,
+            "avg_service_minutes": round(totals["service_sum"] / totals["service_n"], 1) if totals["service_n"] else None,
+            "complaints": complaints,
+        }
 
     async def _plan_revenue(self, s, e) -> float:
         """Money actually KEPT from a SUBSCRIPTION/PLAN sale in the window — entirely separate from booking revenue (a
@@ -323,51 +472,64 @@ class KpiService:
         )
         return await self.get_settings()
 
-    def _marketing_entries_between(self, settings: dict, s, e) -> list[dict]:
-        out = []
-        for entry in settings.get("marketing_entries", []):
-            try:
-                d = datetime.strptime(str(entry.get("date", "")), "%Y-%m-%d").replace(tzinfo=s.tzinfo)
-            except ValueError:
-                continue
-            if s <= d < e:
-                out.append(entry)
-        return out
-
     # ---------------------------------------------------------------- sections
 
-    async def _overview_block(self, s, e) -> dict:
-        totals, split = await asyncio.gather(self._window_totals(s, e), self._customer_split(s, e))
+    async def _overview_block(self, s, e, extra: dict | None = None) -> dict:
+        totals, split, cohort = await asyncio.gather(self._window_totals(s, e, extra), self._customer_split(s, e, extra), self._cohort(s, e, extra))
         return {
             "bookings": totals["bookings"],
             "completed": totals["completed"],
             "revenue": _rupees(totals["revenue"]),
-            "completion_rate": _pct(totals["completed"], totals["bookings"]),
+            # ONE group of bookings (those scheduled in the period) — see _cohort. Was completed-by-completion-day ÷ created-by-creation-day.
+            "completion_rate": cohort["completion_rate"],
+            "cancellation_rate": cohort["cancellation_rate"],
             "repeat_customer_rate": _pct(split["repeat"], split["customers"]),
+            # Customers whose FIRST booking was made in the period (a sign-up that never booked is not a new customer).
+            "new_customers": split["customers"] - split["repeat"],
             # Already inside revenue — listed so they're visible.
             "manager_discounts": _rupees(totals["manager_discounts"]),
             "tips": _rupees(totals["tips"]),
         }
 
-    async def overview(self, s, e, ps, pe) -> dict:
+    async def _plan_side(self, s, e, center_ids: list[str] | None) -> tuple[float, float, float, dict]:
+        """(plan revenue kept, society revenue, custom-plan refunds, plan discount totals) for the company or for a set of centers
+        — a center selection sums the per-center readers the manager dashboard already uses."""
+        if center_ids is None:
+            plan, soc, refunds, disc = await asyncio.gather(
+                self._plan_revenue(s, e), self._society_revenue(s, e), self._plan_refunds(s, e), plan_discount_totals(self.db, s, e))
+            return plan, soc, refunds, disc
+        from app.services.subscription_service import UserSubscriptionService
+
+        subs = UserSubscriptionService(self.db)
+        plan = soc = refunds = 0.0
+        disc = {"list_price": 0.0, "discount_total": 0.0, "extra_discount": 0.0}
+        for cid in center_ids:
+            (p_rev, _sold), s_rev, ref, d = await asyncio.gather(
+                subs.center_plan_revenue(cid, s, e), self._society_revenue(s, e, cid), self._plan_refunds(s, e, cid),
+                plan_discount_totals(self.db, s, e, cid),
+            )
+            plan, soc, refunds = plan + p_rev, soc + s_rev, refunds + ref
+            for k in disc:
+                disc[k] += d.get(k) or 0
+        return _rupees(plan), _rupees(soc), _rupees(refunds), disc
+
+    async def overview(self, s, e, ps, pe, center_ids: list[str] | None = None) -> dict:
+        extra = _center_extra(center_ids)
         (
-            cur_b, prev_b, new_cur, new_prev, plan_rev_cur, plan_rev_prev, soc_cur, soc_prev, settings, ref_cur, ref_prev,
-            disc_cur, disc_prev,
+            cur_b, prev_b, accounts_cur, accounts_prev, (plan_rev_cur, soc_cur, ref_cur, disc_cur),
+            (plan_rev_prev, soc_prev, ref_prev, disc_prev), settings, headline,
         ) = await asyncio.gather(
-            self._overview_block(s, e),
-            self._overview_block(ps, pe),
-            self.db.users.count_documents({"role": "customer", "created_at": {"$gte": s, "$lt": e}}),
-            self.db.users.count_documents({"role": "customer", "created_at": {"$gte": ps, "$lt": pe}}),
-            self._plan_revenue(s, e),
-            self._plan_revenue(ps, pe),
-            self._society_revenue(s, e),
-            self._society_revenue(ps, pe),
+            self._overview_block(s, e, extra),
+            self._overview_block(ps, pe, extra),
+            # Accounts created (sign-ups) — a secondary number; a sign-up has no center, so it is company-wide only.
+            self.db.users.count_documents({"role": "customer", "created_at": {"$gte": s, "$lt": e}}) if extra is None else _none(),
+            self.db.users.count_documents({"role": "customer", "created_at": {"$gte": ps, "$lt": pe}}) if extra is None else _none(),
+            self._plan_side(s, e, center_ids),
+            self._plan_side(ps, pe, center_ids),
             self.get_settings(),
-            self._plan_refunds(s, e),
-            self._plan_refunds(ps, pe),
-            plan_discount_totals(self.db, s, e),
-            plan_discount_totals(self.db, ps, pe),
+            self.headline_kpis(s, e, ps, pe, center_ids),
         )
+        new_cur, new_prev = accounts_cur, accounts_prev
 
         def money(block: dict, plan_rev: float, soc_rev: float, refunds: float, disc: dict) -> dict:
             # plan_revenue = what plan sales KEPT (paid − Razorpay refunds); wallet refunds + net beside.
@@ -381,10 +543,10 @@ class KpiService:
             }
 
         return {
-            "current": {**cur_b, "new_customers": new_cur, **money(cur_b, plan_rev_cur, soc_cur, ref_cur, disc_cur)},
-            "previous": {**prev_b, "new_customers": new_prev, **money(prev_b, plan_rev_prev, soc_prev, ref_prev, disc_prev)},
+            "current": {**cur_b, "accounts_created": new_cur, **money(cur_b, plan_rev_cur, soc_cur, ref_cur, disc_cur), "kpis": headline["current"]},
+            "previous": {**prev_b, "accounts_created": new_prev, **money(prev_b, plan_rev_prev, soc_prev, ref_prev, disc_prev), "kpis": headline["previous"]},
             "targets": settings["targets"],
-            "alerts": await self._alerts(s, e, ps, pe, cur_b, prev_b, settings),
+            "alerts": await self._alerts(s, e, ps, pe, cur_b, prev_b, settings, extra),
         }
 
     async def manager_overview(self, service_center_id: str, s, e, ps, pe) -> dict:
@@ -435,7 +597,7 @@ class KpiService:
             "previous": {**prev_b, **money(prev_b, prev_plans_sold, prev_plan_rev, prev_soc, prev_ref, prev_disc)},
         }
 
-    async def _alerts(self, s, e, ps, pe, cur_b, prev_b, settings) -> list[dict]:
+    async def _alerts(self, s, e, ps, pe, cur_b, prev_b, settings, extra: dict | None = None) -> list[dict]:
         """Only meaningful exceptions — an empty list is the good outcome."""
         alerts: list[dict] = []
         cr, pr = cur_b.get("repeat_customer_rate"), prev_b.get("repeat_customer_rate")
@@ -443,12 +605,12 @@ class KpiService:
             alerts.append({"severity": "warn", "text": f"Repeat customer rate dropped {round(pr - cr, 1)} points vs previous period"})
         tomorrow = (now_ist() + timedelta(days=1)).date().isoformat()
         unresolved, capacity, (_reviews, ratings) = await asyncio.gather(
-            self.db.complaints.count_documents({"status": {"$in": ["open", "in_progress"]}, "is_deleted": {"$ne": True}}),
+            self.db.complaints.count_documents({"status": {"$in": ["open", "in_progress"]}, "is_deleted": {"$ne": True}, **(extra or {})}),
             self._agg_one(self.db.slot_capacity, [
-                {"$match": {"date": tomorrow}},
+                {"$match": {"date": tomorrow, **(extra or {})}},
                 {"$group": {"_id": None, "cap": {"$sum": "$capacity"}, "booked": {"$sum": "$booked_count"}}},
             ]),
-            self._ratings(s, e),
+            self._ratings(s, e, extra),
         )
         if unresolved:
             alerts.append({"severity": "warn", "text": f"{unresolved} customer complaint(s) unresolved"})
@@ -456,7 +618,7 @@ class KpiService:
         cap, booked = capacity.get("cap") or 0, capacity.get("booked") or 0
         if cap and booked / cap < 0.4:
             alerts.append({"severity": "info", "text": f"Tomorrow only {_pct(booked, cap)}% of capacity is booked"})
-        if cur_b.get("completion_rate") is not None and cur_b["completion_rate"] < 85 and cur_b["bookings"] >= 5:
+        if cur_b.get("completion_rate") is not None and cur_b["completion_rate"] < 85 and cur_b["bookings"] >= 5:  # cohort rate (scheduled in the period)
             alerts.append({"severity": "warn", "text": f"Completion rate at {cur_b['completion_rate']}% this period"})
         n = sum(ratings.values())
         if n:
@@ -465,14 +627,16 @@ class KpiService:
                 alerts.append({"severity": "warn", "text": f"Average rating this period is {round(avg, 1)}★"})
         return alerts
 
-    async def business(self, s, e, ps, pe) -> dict:
-        window = _window_match(s, e)
+    async def business(self, s, e, ps, pe, center_ids: list[str] | None = None) -> dict:
+        extra = _center_extra(center_ids)
+        window = _window_match(s, e, extra)
         created, completed = _created_in(s, e), _completed_in(s, e)
         tz = _tz(s)
+        cohort = await self._cohort(s, e, extra)
         cur, prev, split, trend, mix_rows, vt_rows, services, vehicle_types = await asyncio.gather(
-            self._window_totals(s, e),
-            self._window_totals(ps, pe),
-            self._customer_split(s, e),
+            self._window_totals(s, e, extra),
+            self._window_totals(ps, pe, extra),
+            self._customer_split(s, e, extra),
             self._agg_one(self.db.bookings, [
                 {"$match": window},
                 {"$facet": {
@@ -492,7 +656,7 @@ class KpiService:
             # Service mix — a multi-service booking's amount is split evenly
             # across its services (never double-counted).
             self.db.bookings.aggregate([
-                {"$match": _window_match(s, e, {"service_ids.0": {"$exists": True}})},
+                {"$match": _window_match(s, e, {"service_ids.0": {"$exists": True}, **(extra or {})})},
                 {"$project": {
                     "service_ids": 1,
                     "c": created,
@@ -586,7 +750,9 @@ class KpiService:
                 "bookings": cur["bookings"],
                 "completed": cur["completed"],
                 "cancelled": cur["cancelled"],
-                "completion_rate": _pct(cur["completed"], cur["bookings"]),
+                # Cohort: of the bookings scheduled in the period that are closed, the share completed / cancelled (see _cohort).
+                "completion_rate": cohort["completion_rate"],
+                "cancellation_rate": cohort["cancellation_rate"],
                 "aov": _rupees(revenue / cur["completed"]) if cur["completed"] else 0,
                 "revenue": revenue,
                 "revenue_growth": _growth(revenue, prev_revenue),
@@ -611,7 +777,7 @@ class KpiService:
             },
         }
 
-    async def _lifetime_customer_stats(self, now: datetime) -> dict:
+    async def _lifetime_customer_stats(self, now: datetime, extra: dict | None = None) -> dict:
         """All-time per-customer booking history reduced to one row on the
         server: $group per customer (count, first, second, last booking),
         then one more $group into the retention/churn/CLV counters.
@@ -636,7 +802,7 @@ class KpiService:
             counters[f"eligible_{d}"] = _count_if(eligible(d))
             counters[f"again_{d}"] = _count_if(again(d))
         row = await self._agg_one(self.db.bookings, [
-            {"$match": {"is_deleted": {"$ne": True}}},
+            {"$match": {"is_deleted": {"$ne": True}, **(extra or {})}},
             {"$group": {
                 "_id": "$customer_id",
                 "n": {"$sum": 1},
@@ -664,17 +830,22 @@ class KpiService:
         ])
         return row
 
-    async def customers(self, s, e, ps, pe) -> dict:
+    async def customers(self, s, e, ps, pe, center_ids: list[str] | None = None) -> dict:
         now = now_ist()
-        stats, split, cur, total_customers, new_customers, prev_new = await asyncio.gather(
-            self._lifetime_customer_stats(now),
-            self._customer_split(s, e),
-            self._window_totals(s, e),
-            self.db.users.count_documents({"role": "customer"}),
-            self.db.users.count_documents({"role": "customer", "created_at": {"$gte": s, "$lt": e}}),
-            self.db.users.count_documents({"role": "customer", "created_at": {"$gte": ps, "$lt": pe}}),
+        extra = _center_extra(center_ids)
+        stats, split, cur, total_customers, new_customers, prev_new, split_prev = await asyncio.gather(
+            self._lifetime_customer_stats(now, extra),
+            self._customer_split(s, e, extra),
+            self._window_totals(s, e, extra),
+            self.db.users.count_documents({"role": "customer"}) if extra is None else _none(),
+            self.db.users.count_documents({"role": "customer", "created_at": {"$gte": s, "$lt": e}}) if extra is None else _none(),
+            self.db.users.count_documents({"role": "customer", "created_at": {"$gte": ps, "$lt": pe}}) if extra is None else _none(),
+            self._customer_split(ps, pe, extra),
         )
         n_customers = stats.get("customers", 0)
+        first_time, first_time_prev = split["customers"] - split["repeat"], split_prev["customers"] - split_prev["repeat"]
+        if extra is not None:  # sign-ups have no center: a center view counts the customers who booked there
+            total_customers, new_customers, prev_new = n_customers, first_time, first_time_prev
         repeat_customers = stats.get("repeat", 0)
         gap_n = stats.get("gap_n", 0)
         new_rev = _rupees(split["new_revenue"])
@@ -684,6 +855,9 @@ class KpiService:
             "total_customers": total_customers,
             "new_customers": new_customers,
             "new_customers_growth": _growth(new_customers, prev_new),
+            # Customers whose FIRST booking was made in the period (`new_customers` above counts accounts created).
+            "first_time_bookers": first_time,
+            "first_time_bookers_growth": _growth(first_time, first_time_prev),
             "repeat_customers": repeat_customers,
             "repeat_rate": _pct(repeat_customers, n_customers),
             # Second-wash rate over a matured cohort (first booking 30+ days
@@ -703,7 +877,7 @@ class KpiService:
             },
         }
 
-    async def _captain_performance(self, captain_ids: list[str], date_from: str, date_to: str) -> dict[str, dict]:
+    async def _captain_performance(self, captain_ids: list[str], date_from: str, date_to: str, extra: dict | None = None) -> dict[str, dict]:
         """The subset of StaffDirectoryService.captain_performance the
         captains tab shows, for every captain in three grouped queries
         instead of that method's ~5 queries per captain. Same window:
@@ -714,6 +888,7 @@ class KpiService:
         match = {
             "captain_id": {"$in": captain_ids},
             "is_deleted": {"$ne": True},
+            **(extra or {}),
             "scheduled_date": {
                 "$gte": datetime.strptime(date_from, "%Y-%m-%d"),
                 "$lt": datetime.strptime(date_to, "%Y-%m-%d") + timedelta(days=1),
@@ -796,14 +971,40 @@ class KpiService:
             await flush(chunk)
         return counts
 
-    async def captains(self, s, e, ps, pe) -> dict:
+    async def _captain_pay(self, captain_ids: list[str], s, e, extra: dict | None = None) -> dict[str, dict]:
+        """Per captain, on the SAME completed-day basis as every revenue figure: washes completed, what those washes earned the
+        business (`earned` — the bill after discounts) and what they cost in captain pay (`pay`: a legacy captain's per-job
+        earning, a commission captain's posted commission). The old table called captain pay 'revenue' and counted it by
+        scheduled day."""
+        if not captain_ids:
+            return {}
+        completed = _completed_in(s, e)
+        pay = {"$cond": [
+            {"$eq": [{"$ifNull": ["$captain_pay_mode", "legacy"]}, "legacy"]},
+            {"$ifNull": ["$captain_earning", 0]},
+            {"$divide": [{"$ifNull": ["$commission_posted_paise", 0]}, 100]},
+        ]}
+        rows = await self.db.bookings.aggregate([
+            {"$match": _window_match(s, e, {"captain_id": {"$in": captain_ids}, **(extra or {})})},
+            {"$group": {
+                "_id": "$captain_id", "washes": _count_if(completed),
+                "earned": report_buckets.sum_bucket("earned", completed), "pay": _sum_if(completed, pay),
+            }},
+        ], allowDiskUse=True).to_list(length=None)
+        return {r["_id"]: r for r in rows}
+
+    async def captains(self, s, e, ps, pe, center_ids: list[str] | None = None) -> dict:
         settings = await self.get_settings()
         target_per_day = settings["targets"].get("washes_per_captain_per_day") or 5.0
         days = max((e - s).days, 1)
         date_from, date_to = s.date().isoformat(), (e - timedelta(days=1)).date().isoformat()
+        extra = _center_extra(center_ids)
 
-        captains = await self.db.users.find({"role": "captain", "is_deleted": {"$ne": True}}, {"full_name": 1}).to_list(length=None)
-        perf_by_captain = await self._captain_performance([str(c["_id"]) for c in captains], date_from, date_to)
+        captains = await self.db.users.find(
+            {"role": "captain", "is_deleted": {"$ne": True}, **(extra or {})}, {"full_name": 1}).to_list(length=None)
+        captain_ids = [str(c["_id"]) for c in captains]
+        perf_by_captain, pay_by_captain = await asyncio.gather(
+            self._captain_performance(captain_ids, date_from, date_to, extra), self._captain_pay(captain_ids, s, e, extra))
         rows = []
         for c in captains:
             cid = str(c["_id"])
@@ -815,7 +1016,12 @@ class KpiService:
                 "name": c.get("full_name", "Captain"),
                 "jobs": jobs,
                 "washes_per_day": per_day,
+                # `revenue` is the old (mislabelled) name: captain pay counted by scheduled day. Kept only so older readers don't
+                # break; the dashboards read `pay` / `earned` / `pay_per_wash` (completed-day basis, like every revenue figure).
                 "revenue": perf.get("total_earnings", 0),
+                "pay": _rupees((pay_by_captain.get(cid) or {}).get("pay")),
+                "earned": _rupees((pay_by_captain.get(cid) or {}).get("earned")),
+                "pay_per_wash": _rupees(((pay_by_captain.get(cid) or {}).get("pay") or 0) / (pay_by_captain[cid]["washes"] or 1)) if (pay_by_captain.get(cid) or {}).get("washes") else None,
                 "avg_job_minutes": perf.get("avg_service_minutes"),
                 "avg_travel_minutes": perf.get("avg_travel_minutes"),
                 "on_time_pct": perf.get("on_time_start_pct"),
@@ -833,118 +1039,9 @@ class KpiService:
             "captains": rows,
         }
 
-    async def financial(self, s, e, ps, pe) -> dict:
-        settings, cur, captains_count = await asyncio.gather(
-            self.get_settings(),
-            self._window_totals(s, e),
-            self.db.users.count_documents({"role": "captain", "is_deleted": {"$ne": True}}),
-        )
-        washes = cur["completed"]
-        revenue = _rupees(cur["revenue"])
-        days = max((e - s).days, 1)
-
-        vc = settings["variable_cost_per_wash"]
-        variable_cost = _rupees(washes * vc)
-        contribution = _rupees(revenue - variable_cost)
-        fixed_prorated = _rupees(settings["fixed_cost_monthly"] * days / 30)
-        marketing_spend = _rupees(sum(x.get("spend", 0) for x in self._marketing_entries_between(settings, s, e)))
-        net_profit = _rupees(contribution - fixed_prorated - marketing_spend)
-
-        aov = _rupees(revenue / washes) if washes else 0
-        cpw = _rupees(aov - vc)  # contribution per wash at current AOV
-        daily_fixed = settings["fixed_cost_monthly"] / 30
-        break_even_washes_per_day = round(daily_fixed / cpw, 1) if cpw > 0 else None
-
-        monthly_contribution_per_kit = (contribution / days * 30 / settings["kits_count"]) if settings["kits_count"] else 0
-        kit_payback_months = round(settings["kit_cost"] / monthly_contribution_per_kit, 1) if monthly_contribution_per_kit > 0 and settings["kit_cost"] else None
-
-        return {
-            "inputs": {k: settings[k] for k in ("variable_cost_per_wash", "fixed_cost_monthly", "kit_cost", "kits_count")},
-            "gross_revenue": revenue,
-            # Inside gross_revenue already: what managers knocked off jobs
-            # they logged, and the tips customers added on top.
-            "manager_discounts": _rupees(cur["manager_discounts"]),
-            "tips_included": _rupees(cur["tips"]),
-            "washes": washes,
-            "aov": aov,
-            "variable_cost": variable_cost,
-            "contribution": contribution,
-            "contribution_per_wash": cpw,
-            "contribution_margin_pct": _pct(contribution, revenue),
-            "fixed_cost_period": fixed_prorated,
-            "marketing_spend": marketing_spend,
-            "net_profit": net_profit,
-            "profit_margin_pct": _pct(net_profit, revenue),
-            "break_even_washes_per_day": break_even_washes_per_day,
-            "actual_washes_per_day": round(washes / days, 1),
-            "break_even_revenue_per_day": _rupees(break_even_washes_per_day * aov) if break_even_washes_per_day and aov else None,
-            "revenue_per_captain": _rupees(revenue / captains_count) if captains_count else 0,
-            "kit_payback_months": kit_payback_months,
-            "cost_per_booking": _rupees((variable_cost + fixed_prorated + marketing_spend) / cur["bookings"]) if cur["bookings"] else 0,
-        }
-
-    async def marketing(self, s, e, ps, pe) -> dict:
-        settings = await self.get_settings()
-        entries = self._marketing_entries_between(settings, s, e)
-        spend = _rupees(sum(x.get("spend", 0) for x in entries))
-        manual_leads = sum(int(x.get("leads", 0) or 0) for x in entries)
-        attributed_customers = sum(int(x.get("customers", 0) or 0) for x in entries)
-        attributed_revenue = _rupees(sum(x.get("revenue", 0) for x in entries))
-
-        coverage_leads, new_customers, referral_customers, cur, split = await asyncio.gather(
-            self.db.coverage_leads.count_documents({"created_at": {"$gte": s, "$lt": e}}),
-            self.db.users.count_documents({"role": "customer", "created_at": {"$gte": s, "$lt": e}}),
-            self.db.users.count_documents(
-                {"role": "customer", "referred_by": {"$nin": [None, ""]}, "created_at": {"$gte": s, "$lt": e}}),
-            self._window_totals(s, e),
-            self._customer_split(s, e),
-        )
-        leads = manual_leads + coverage_leads
-        organic = max(new_customers - attributed_customers - referral_customers, 0)
-
-        by_source: dict[str, dict] = {}
-        campaigns = []
-        for x in entries:
-            src = x.get("source", "other")
-            row = by_source.setdefault(src, {"source": src, "spend": 0.0, "leads": 0, "customers": 0, "revenue": 0.0})
-            row["spend"] = _rupees(row["spend"] + (x.get("spend", 0) or 0))
-            row["leads"] += int(x.get("leads", 0) or 0)
-            row["customers"] += int(x.get("customers", 0) or 0)
-            row["revenue"] = _rupees(row["revenue"] + (x.get("revenue", 0) or 0))
-            campaigns.append({
-                "date": x.get("date"), "source": src, "campaign": x.get("campaign") or src,
-                "spend": _rupees(x.get("spend", 0) or 0), "leads": int(x.get("leads", 0) or 0),
-                "customers": int(x.get("customers", 0) or 0), "revenue": _rupees(x.get("revenue", 0) or 0),
-                "cac": _rupees((x.get("spend", 0) or 0) / x["customers"]) if x.get("customers") else None,
-                "roas": round((x.get("revenue", 0) or 0) / x["spend"], 2) if x.get("spend") else None,
-            })
-
-        return {
-            "spend": spend,
-            "leads": leads,
-            "coverage_leads": coverage_leads,
-            "cost_per_lead": _rupees(spend / leads) if leads else None,
-            "new_customers": new_customers,
-            "ad_attributed_customers": attributed_customers,
-            "referral_customers": referral_customers,
-            "organic_customers": organic,
-            "referral_rate": _pct(referral_customers, new_customers),
-            "cac": _rupees(spend / attributed_customers) if attributed_customers else (_rupees(spend / new_customers) if new_customers and spend else None),
-            "ad_attributed_revenue": attributed_revenue,
-            "roas": round(attributed_revenue / spend, 2) if spend else None,
-            "booking_conversion_pct": _pct(cur["bookings"], leads),
-            "funnel": {
-                "leads": leads,
-                "bookings": cur["bookings"],
-                "completed": cur["completed"],
-                "repeat_customers": split["repeat"],
-            },
-            "by_source": sorted(by_source.values(), key=lambda r: -r["spend"]),
-            "campaigns": campaigns,
-            "target_cac": settings["targets"].get("cac"),
-        }
-
-    async def operations(self, s, e, ps, pe) -> dict:
+    async def operations(self, s, e, ps, pe, center_ids: list[str] | None = None) -> dict:
+        extra = _center_extra(center_ids)
+        cohort = await self._cohort(s, e, extra)
         dates = []
         day = s
         while day < e:
@@ -953,15 +1050,15 @@ class KpiService:
 
         slot_rows, cur, (review_count, ratings), complaints = await asyncio.gather(
             self.db.slot_capacity.aggregate([
-                {"$match": {"date": {"$in": dates}}},
+                {"$match": {"date": {"$in": dates}, **(extra or {})}},
                 {"$group": {"_id": {"$ifNull": ["$slot_key", "?"]}, "capacity": {"$sum": "$capacity"}, "booked": {"$sum": "$booked_count"}}},
             ]).to_list(length=None),
-            self._window_totals(s, e),
-            self._ratings(s, e),
+            self._window_totals(s, e, extra),
+            self._ratings(s, e, extra),
             # Complaints per period are a small set; only the four fields
             # the section reads are fetched.
             self.db.complaints.find(
-                {"created_at": {"$gte": s, "$lt": e}, "is_deleted": {"$ne": True}},
+                {"created_at": {"$gte": s, "$lt": e}, "is_deleted": {"$ne": True}, **(extra or {})},
                 {"status": 1, "category": 1, "created_at": 1, "updated_at": 1},
             ).to_list(length=None),
         )
@@ -997,9 +1094,11 @@ class KpiService:
                 "lowest_slot": lowest,
             },
             "on_time_arrival_pct": _pct(cur["on_time"], cur["started"]),
+            # Cohort: bookings scheduled in the period (the same group as the completion rate).
+            "on_time_rate": cohort["on_time_rate"],
             "avg_travel_minutes": avg_travel,
             "avg_service_minutes": avg_service,
-            "cancellation_rate": _pct(cur["cancelled"], cur["bookings"]),
+            "cancellation_rate": cohort["cancellation_rate"],
             "captain_cancellations": cur["captain_cancelled"],
             "experience": {
                 "avg_rating": round(sum(v * c for v, c in ratings.items()) / n_ratings, 2) if n_ratings else None,
@@ -1015,14 +1114,14 @@ class KpiService:
             },
         }
 
-    async def areas(self, s, e, ps, pe) -> dict:
+    async def areas(self, s, e, ps, pe, center_ids: list[str] | None = None) -> dict:
         """Bookings grouped by the delivery address's pincode+city — the
         closest thing to 'area' the data actually records. Grouped on the
         server by (address, customer) — one row per customer-address in the
         window, never per booking — then addresses are resolved in batches."""
         created, completed = _created_in(s, e), _completed_in(s, e)
         rows = await self.db.bookings.aggregate([
-            {"$match": _window_match(s, e)},
+            {"$match": _window_match(s, e, _center_extra(center_ids))},
             {"$group": {
                 # The booking's own snapshot area (spec 1.3) when it has one —
                 # a later edit of the saved address doesn't move old bookings.
@@ -1145,8 +1244,9 @@ class KpiService:
         # Plans follow every filter that means something for a plan sale:
         # center (resolved per order like the manager view), the plan's
         # service tier and its car type. Channel is a booking concept.
-        plan_match: dict = {"purpose": {"$in": PLAN_ORDER_PURPOSES}, "status": "paid", "created_at": {"$gte": s, "$lt": e}}
-        prev_plan_match: dict = {"purpose": {"$in": PLAN_ORDER_PURPOSES}, "status": "paid", "created_at": {"$gte": ps, "$lt": pe}}
+        # dated by the day the plan was PAID (report_buckets.plan_order_match): one definition with Finance and the dashboards
+        plan_match: dict = report_buckets.plan_order_match(s, e, PLAN_ORDER_PURPOSES)
+        prev_plan_match: dict = report_buckets.plan_order_match(ps, pe, PLAN_ORDER_PURPOSES)
         for m in (plan_match, prev_plan_match):
             if service_id:
                 m["service_id"] = service_id
@@ -1229,7 +1329,7 @@ class KpiService:
             ], allowDiskUse=True).to_list(length=None),
             self.db.payment_orders.aggregate([
                 *plan_pipeline(plan_match),
-                {"$group": {"_id": day_of("$created_at"), "n": {"$sum": 1}, "paise": {"$sum": PLAN_KEPT}}},
+                {"$group": {"_id": day_of(report_buckets.PLAN_SALE_TIME), "n": {"$sum": 1}, "paise": {"$sum": PLAN_KEPT}}},
             ], allowDiskUse=True).to_list(length=None),
             self.db.payment_orders.aggregate([
                 *plan_pipeline(plan_match),

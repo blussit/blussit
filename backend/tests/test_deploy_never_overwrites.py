@@ -128,6 +128,10 @@ async def boot(db):
         })
         # The retired launch offer: an admin deleted it. Nothing may bring it back.
         await db.coupons.update_one({"code": "FREEBIKE"}, {"$set": {"is_deleted": True, "is_active": False}})
+        # The admin's captain pay rates (plan wash / society wash pay): admin-owned data, never written by a boot.
+        await db.settings.insert_one({"key": "captain_pay_rates", "value": {"services": {"zdsvc": {"default_paise": 7000, "by_city": {"zd city": 9000}}}, "society_per_wash_paise": 5000}, "is_deleted": False})
+        # The company's tax settings (GSTIN, rate, history of rates): admin-owned data, never written by a boot.
+        await db.settings.insert_one({"key": "tax_settings", "value": {"gstin": "23ABCDE1234F1Z5", "default_service_rate_percent": 18.0, "sac": "998714", "state_code": "23", "effective_from": "2026-12-01", "history": [{"effective_from": "2026-06-01", "gstin": None, "default_service_rate_percent": 0.0}]}, "is_deleted": False})
         await db.faqs.insert_one({"question": "ZD Custom Question?", "answer": "ZD custom answer.", "display_order": 5, "is_active": True, "is_deleted": False})
         await db.testimonials.insert_one({"name": "ZD Reviewer", "text": "ZD great", "rating": 5, "is_active": True, "is_deleted": False})
         center = await db.service_centers.find_one({"code": "IND-0001"})

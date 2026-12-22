@@ -160,6 +160,8 @@ class ComboOfferCreateRequest(BaseModel):
     vehicle_type_prices: dict[str, float] = Field(default_factory=dict)
     vehicle_type_discounted_prices: dict[str, float] = Field(default_factory=dict)
     image: Optional[str] = None
+    # Flat ₹ the captain earns for the whole combo; unset = the sum of its services' fees, capped at the combo price.
+    captain_fee: Optional[float] = Field(default=None, ge=0, le=100000)
     is_active: bool = True
     is_featured: bool = False
     display_order: int = 0
@@ -178,6 +180,7 @@ class ComboOfferUpdateRequest(BaseModel):
     vehicle_type_prices: Optional[dict[str, float]] = None
     vehicle_type_discounted_prices: Optional[dict[str, float]] = None
     image: Optional[str] = None
+    captain_fee: Optional[float] = Field(default=None, ge=0, le=100000)
     is_active: Optional[bool] = None
     is_featured: Optional[bool] = None
     display_order: Optional[int] = None

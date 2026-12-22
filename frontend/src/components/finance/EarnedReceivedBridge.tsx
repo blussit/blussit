@@ -1,8 +1,9 @@
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { ChevronDown, ChevronRight } from "lucide-react";
+import { ChevronRight } from "lucide-react";
 import { financeApi, type RevenueLine } from "../../api/finance";
-import { Modal, Panel } from "../ui";
+import { Modal } from "../ui";
+import { Fold } from "../dashboard/Fold";
 import { rupeesText } from "../../lib/paise";
 import { EARNED_DEFINITION, RECEIVED_DEFINITION } from "../../lib/moneyDefinitions";
 import { MoneyHealthButton } from "../money/MoneyHealth";
@@ -17,12 +18,12 @@ const REVIEW_CODES_FOR: Partial<Record<RevenueLine["key"], string[]>> = { above_
 /**
  * The ONE bridge between Analytics' "Earned" and Finance's "Money Received" — every rupee on a named line, adding up exactly
  * (server: RevenueLedger.reconcile, which reads the same readers both screens use). It is the same component on the Finance page
- * (open) and under Analytics' Revenue Earned card (folded), for the same days, so the two screens can only differ by a named line.
+ * and the admin dashboard — both folded by default — for the same days, so the two screens can only differ by a named line.
  */
-export function EarnedReceivedBridge({ from, to, collapsible = false }: { from: string; to: string; collapsible?: boolean }) {
-  const [folded, setFolded] = useState(collapsible);
+export function EarnedReceivedBridge({ from, to, centerId }: { from: string; to: string; centerId?: string }) {
   const [open, setOpen] = useState<RevenueLine | null>(null);
-  const query = useQuery({ queryKey: ["finance-reconciliation", from, to], queryFn: () => financeApi.reconciliation(from, to) });
+  // The same query key as the dashboard's Earned / Money Received tiles, so the folded header costs no extra request.
+  const query = useQuery({ queryKey: ["finance-reconciliation", from, to, centerId || ""], queryFn: () => financeApi.reconciliation(from, to, centerId) });
   const r = query.data;
   if (query.isError || (!query.isLoading && !r)) return null;
 
@@ -57,7 +58,7 @@ export function EarnedReceivedBridge({ from, to, collapsible = false }: { from: 
       <div className="border-t border-gray-100 pt-1.5">
         <p className="px-2 pb-1 text-xs text-[var(--color-text-secondary)]">{RECEIVED_DEFINITION}</p>
         <Row label="Received (Cash + Online)" value={rupeesText(paise(r.received_gross))} />
-        <Row label="Paid Back To Customers" value={r.paid_back ? `− ${rupeesText(paise(r.paid_back))}` : "—"} />
+        <Row label="Refunded To Customers" value={r.paid_back ? `− ${rupeesText(paise(r.paid_back))}` : "—"} />
         <Row label="Refunded To Customers" value={r.refunded ? `− ${rupeesText(paise(r.refunded))}` : "—"} />
         <Row label="Money Received (Bookings)" value={rupeesText(paise(r.received_net))} />
         <Row label="Plan Sales (Received)" value={rupeesText(paise(r.plan_sales))} />
@@ -82,29 +83,15 @@ export function EarnedReceivedBridge({ from, to, collapsible = false }: { from: 
 
   return (
     <>
-      {collapsible ? (
-        <div className="rounded-2xl border border-[var(--color-card-border)] bg-white">
-          <button
-            type="button"
-            className="flex w-full items-center justify-between gap-3 px-4 py-3 text-left"
-            aria-expanded={!folded}
-            onClick={() => setFolded(!folded)}
-            data-testid="bridge-toggle"
-          >
-            <span className="text-sm font-semibold text-black">
-              {summary} <span className="font-normal text-[var(--color-text-secondary)]">· Why They Differ</span>
-            </span>
-            <ChevronDown className={`h-4 w-4 shrink-0 text-[#5F6878] transition-transform ${folded ? "" : "rotate-180"}`} aria-hidden />
-          </button>
-          {!folded && <div className="border-t border-gray-100 px-3 py-3">{body}</div>}
-        </div>
-      ) : (
-        <Panel title="Earned Vs Money Received" description="Analytics shows what was earned by washes completed in the period. Finance shows the money actually received. This is the difference, line by line.">
-          {body}
-        </Panel>
-      )}
+      <Fold
+        title="Why Earned And Money Received Differ"
+        storageKey="earned-received"
+        summary={r ? `${summary}${r.unexplained !== 0 ? " · Needs A Look" : ""}` : summary}
+      >
+        {body}
+      </Fold>
       <Modal open={!!open} onClose={() => setOpen(null)} title={open?.label || ""} maxWidth={open && REVIEW_CODES_FOR[open.key] ? "max-w-6xl" : "max-w-xl"}>
-        {open && <LineBookings line={open} from={from} to={to} />}
+        {open && <LineBookings line={open} from={from} to={to} centerId={centerId} />}
       </Modal>
     </>
   );
@@ -121,9 +108,9 @@ function Row({ label, value, strong }: { label: string; value: string; strong?: 
 
 const NOT_COLLECTED_ACTION = "Ask The Captain If Cash Was Taken, Then Record The Payment On The Booking.";
 
-function LineBookings({ line, from, to }: { line: RevenueLine; from: string; to: string }) {
+function LineBookings({ line, from, to, centerId }: { line: RevenueLine; from: string; to: string; centerId?: string }) {
   const { user } = useAuth();
-  const query = useQuery({ queryKey: ["finance-reconciliation-line", line.key, from, to], queryFn: () => financeApi.reconciliationLine(line.key, from, to) });
+  const query = useQuery({ queryKey: ["finance-reconciliation-line", line.key, from, to, centerId || ""], queryFn: () => financeApi.reconciliationLine(line.key, from, to, centerId) });
   const codes = REVIEW_CODES_FOR[line.key];
   return (
     <div className="space-y-3">

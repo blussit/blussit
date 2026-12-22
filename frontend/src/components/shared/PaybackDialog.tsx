@@ -18,7 +18,7 @@ import { bookingCarAndService, toTitle } from "../../lib/titleCase";
 import { Button, Input, Modal } from "../ui";
 
 /**
- * Pay Back To Customer (founder 2026-10-07, MONEY-2). A manager never adds
+ * Refund To Customer (was "Pay Back To Customer"; founder 2026-10-07, MONEY-2; one name for giving money back since 12-22). A manager never adds
  * money to a wallet at will: he pays money back — from his own side, cash or
  * online — only for ONE booking that was cancelled, delayed or had an issue,
  * and records it here ("Paid By Manager"). The server takes the customer's
@@ -180,7 +180,7 @@ export function PaybackDialog({
       const split = paybackSplitLine(result.wallet_amount, result.goodwill_amount);
       pushToast({
         tone: result.created === false ? "info" : "success",
-        title: result.created === false ? "Already Recorded" : `Paid Back ${rupees(result.amount)}`,
+        title: result.created === false ? "Already Recorded" : `Refunded ${rupees(result.amount)}`,
         message: result.created === false ? message : `${split}.`,
       });
       setDone(result);
@@ -194,7 +194,7 @@ export function PaybackDialog({
     }`;
 
   return (
-    <Modal open={open} onClose={onClose} title="Pay Back To Customer" maxWidth="max-w-md">
+    <Modal open={open} onClose={onClose} title="Refund To Customer" maxWidth="max-w-md">
       {done ? (
         <div className="space-y-4" data-testid="payback-result">
           <div className="flex items-start gap-3 rounded-xl border border-[var(--color-card-border)] px-3.5 py-3">
@@ -229,7 +229,7 @@ export function PaybackDialog({
               <p className="text-sm text-gray-500">Loading their bookings…</p>
             ) : !bookings.length ? (
               <p className="rounded-xl border border-dashed border-gray-300 px-3 py-3 text-sm text-gray-500">
-                No cancelled, delayed or flagged booking for this customer — a payback needs one.
+                No cancelled, delayed or flagged booking for this customer — a refund needs one.
               </p>
             ) : (
               <div className="max-h-56 space-y-2 overflow-y-auto" role="radiogroup" aria-label="Booking">
@@ -280,7 +280,7 @@ export function PaybackDialog({
 
           {/* 3 — How you paid */}
           <fieldset>
-            <legend className="mb-1.5 text-sm font-medium text-[#0E1A33]">Paid By You In</legend>
+            <legend className="mb-1.5 text-sm font-medium text-[#0E1A33]">Refund Method</legend>
             <div className="grid grid-cols-2 gap-2" role="radiogroup" aria-label="Method">
               {METHODS.map((m) => (
                 <button key={m} type="button" role="radio" aria-checked={method === m} onClick={() => setMethod(m)} className={chip(method === m)}>
@@ -291,7 +291,7 @@ export function PaybackDialog({
           </fieldset>
           {method !== "cash" && (
             <Input
-              label="Transfer Reference"
+              label="Reference"
               maxLength={100}
               value={reference}
               onChange={(e) => setReference(e.target.value)}
@@ -301,7 +301,7 @@ export function PaybackDialog({
           )}
 
           <Input
-            label="Amount (₹)"
+            label="Refund Amount (₹)"
             inputMode="numeric"
             value={amount}
             onChange={(e) => setAmount(e.target.value.replace(/\D/g, "").slice(0, 7))}
@@ -312,7 +312,7 @@ export function PaybackDialog({
             <div className="rounded-xl border border-[var(--color-card-border)] px-3 py-2.5 text-sm" data-testid="payback-split">
               <p className="font-semibold text-black">{paybackSplitLine(fromWallet, byYou)}</p>
               <p className="text-xs text-gray-500">
-                {credit > 0 ? `Their wallet credit (${rupees(credit)}) is used first.` : "No wallet credit — all of it is paid by you."}
+                {credit > 0 ? `Their wallet balance (${rupees(credit)}) is returned first — you pay back the rest.` : "Nothing is taken from their wallet — you pay back all of it."}
               </p>
               {cancelledShort && (
                 <p className="mt-1 text-xs font-semibold text-[var(--color-error)]">
@@ -349,7 +349,7 @@ export function PaybackDialog({
                 save.mutate();
               }}
             >
-              <HandCoins className="hidden h-4 w-4 sm:inline" /> Record Payback
+              <HandCoins className="hidden h-4 w-4 sm:inline" /> Record Refund
             </Button>
           </div>
         </div>

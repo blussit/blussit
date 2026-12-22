@@ -402,7 +402,10 @@ async def test_failed_create_leaves_the_charge_open(db, monkeypatch):
     async def pass_ran_out(*a, **k):
         raise BadRequestException("This pass has no washes left.")
 
-    monkeypatch.setattr(svc.subscription_service, "commit_consumption", pass_ran_out)
+    # PlanMoney.consume (the plan wash spent inside the booking transaction) builds its own UserSubscriptionService
+    from app.services.subscription_service import UserSubscriptionService
+
+    monkeypatch.setattr(UserSubscriptionService, "commit_consumption", pass_ran_out)
     with pytest.raises(BadRequestException):
         await svc.create_booking(s["cu"]["id"], BookingCreateRequest(
             vehicle_type=await get_hatchback_type_id(db), address_id=s["cu"]["address_id"], service_ids=[await get_star_wash_service_id(db)],

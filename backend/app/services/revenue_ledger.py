@@ -40,6 +40,7 @@ from app.services.booking_money import EPSILON, r2
 from app.services.report_buckets import (  # noqa: F401 — the one builder, re-exported
     BUCKETS, CASH, DUE, PAID, PLAN_KEPT, REFUNDED, TOTAL, WALLET, collection_group, plan_money, society_money, sum_bucket,
 )
+from app.services import finance_picture
 from app.services.kpi_service import KpiService, _completed_in, _window_match
 from app.services.payment_service import PaymentService
 from app.utils.timezone import now_ist
@@ -72,11 +73,7 @@ def _day_bounds(date_from: str | None, date_to: str | None):
     return s, e
 
 
-def _in_finance(fs: datetime, fe: datetime) -> dict:
-    return {"$and": [
-        {"$ne": ["$status", "cancelled"]},
-        {"$gte": ["$scheduled_date", fs]}, {"$lt": ["$scheduled_date", fe]},
-    ]}
+_in_finance = report_buckets.in_finance_window  # one definition of "in Finance's window"
 
 
 class RevenueLedger:
@@ -88,10 +85,9 @@ class RevenueLedger:
         return {"service_center_id": center_id} if center_id else {}
 
     async def earned(self, date_from: str | None, date_to: str | None, center_id: str | None = None) -> float:
-        """What Analytics shows as the bookings revenue of the period — the same function, so the same number."""
-        s, e = _day_bounds(date_from, date_to)
-        totals = await KpiService(self.db)._window_totals(s, e, self._scope(center_id) or None)
-        return r2(totals["revenue"])
+        """What Analytics shows as the bookings revenue of the period — finance_picture.booking_earned, the same function."""
+        today = now_ist().date().isoformat()
+        return await finance_picture.booking_earned(self.db, date_from or today, date_to or today, center_id)
 
     def _match(self, s, e, fs, fe, center_id: str | None) -> dict:
         scope = self._scope(center_id)
@@ -183,24 +179,14 @@ class RevenueLedger:
         }
 
     async def _plan_sales(self, s: datetime, e: datetime, date_from: str | None, date_to: str | None, center_id: str | None) -> tuple[float, float]:
-        """(plan money counted on the Analytics side, plan money counted on the Finance side) for the period.
-
-        Analytics: `KpiService._plan_revenue` + `_society_revenue` (what plan sales KEPT — paid minus gateway refunds). Finance:
-        `FinanceService._bookings_earning(...)['plan_paise']` (the same, minus custom-plan cars given back to a customer's wallet).
-        The two differ only by that wallet money, which the response names (`plan_wallet_refunds`) so nothing is unexplained. A
-        center-scoped view uses the one center-scoped reader on both sides."""
-        kpi = KpiService(self.db)
-        if center_id:
-            kept = r2((await report_buckets.plan_money(self.db, s, e, center_id))["kept_paise"] / 100)
-            soc = await kpi._society_revenue(s, e, center_id)
-            total = r2(kept + soc)
-            return total, total
+        """(plan money on the Analytics side, plan money on the Finance side) — read from finance_picture.plan_sides, the ONE
+        definition both screens use (they differ only by custom-plan cars given back to a customer's wallet, named by the
+        response's `plan_wallet_refunds`)."""
+        from app.services import finance_picture
         from app.services.finance_service import FinanceService
 
         lo, hi = FinanceService.period_days(date_from, date_to)
-        earned = r2(await kpi._plan_revenue(s, e) + await kpi._society_revenue(s, e))
-        fin = await FinanceService(self.db)._bookings_earning(lo, hi)
-        return earned, r2(fin["plan_paise"] / 100)
+        return await finance_picture.plan_sides(self.db, lo, hi, center_id)
 
     async def drill(self, line: str, date_from: str | None, date_to: str | None, center_id: str | None = None, limit: int = 200) -> list[dict]:
         """The bookings behind one reconciliation line (same conditions as `reconcile`), biggest difference first."""

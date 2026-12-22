@@ -187,7 +187,7 @@ async def test_a_payroll_paid_booking_is_a_decision_and_is_never_fixed_automatic
         row = _row(await _list(c, admin, s["center_id"]), bid)
         assert row and row["status"] == "decide"
         pay = _line(row, "PAYROLL")
-        assert pay["status"] == "needs_decision" and pay["suggestion"].startswith("Needs Your Decision: Payroll Already Paid — Add A New Dated Entry?")
+        assert pay["status"] == "needs_decision" and pay["suggestion"].startswith("Needs Your Decision: Payroll Already Paid — Add A Correction Entry?")
         assert (pay["current"], pay["suggested"], pay["difference"]) == (1000.0, 800.0, -200.0)
         assert [a["type"] for a in pay["actions"]] == ["payroll_add", "payroll_leave"] and pay["items"][0]["captain_id"] == s["cap"]["id"]
         assert not any(f["code"] in ("D10", "X2") for f in row["findings"])  # the dedicated line replaces the plain 'commission differs'

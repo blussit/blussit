@@ -151,6 +151,7 @@ const AdminChargesPage = lazy(() => import("./pages/admin/AdminChargesPage"));
 const AdminCustomPlansPage = lazy(() => import("./pages/admin/AdminCustomPlansPage"));
 const AdminHolidaysPage = lazy(() => import("./pages/admin/AdminHolidaysPage"));
 const AdminFinancePage = lazy(() => import("./pages/admin/AdminFinancePage"));
+const AdminTaxReportPage = lazy(() => import("./pages/admin/AdminTaxReportPage"));
 const AdminSalaryPage = lazy(() => import("./pages/admin/AdminSalaryPage"));
 const PayrollInvoicePage = lazy(() => import("./components/payroll/InvoicePage"));
 const AdminFranchisePage = lazy(() => import("./pages/admin/AdminFranchisePage"));
@@ -392,6 +393,7 @@ export default function App() {
                 <Route path="charges" element={<AdminChargesPage />} />
                 <Route path="holidays" element={<AdminHolidaysPage />} />
                 <Route path="finance" element={<AdminFinancePage />} />
+                <Route path="tax-report" element={<AdminTaxReportPage />} />
                 <Route path="captain-salary" element={<AdminSalaryPage />} />
                 <Route path="captain-salary/invoice/:id" element={<PayrollInvoicePage />} />
                 <Route path="franchise" element={<AdminFranchisePage />} />

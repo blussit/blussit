@@ -247,6 +247,16 @@ class ShopOrderService:
                 await self._move(pid, qty, "order_cancel", f"{why} ({order_no})", int(row["stock_qty"]), order_no)
 
     # ───────────── create ─────────────
+    async def _tax_snapshot(self) -> dict:
+        """{mode: 'tax'|'plain', gstin, as_of} — whether this order is a tax invoice, decided when it is placed (company GSTIN from the
+        Tax Settings, else the one saved in Shop Settings). The tax AMOUNTS are derived at report time from the order's lines."""
+        from app.services import tax_money
+
+        settings = await tax_money.get_settings(self.db)
+        cfg = await self.db.shop_settings.find_one({"_id": "singleton"}, {"gstin": 1}) or {}
+        gstin = settings.get("gstin") or cfg.get("gstin") or None
+        return {"mode": "tax" if gstin else "plain", "gstin": gstin, "as_of": tax_money._ist_day(now())}  # noqa: SLF001
+
     async def _next_number(self) -> str:
         row = await self.db.shop_counters.find_one_and_update({"_id": "order"}, {"$inc": {"seq": 1}}, upsert=True, return_document=ReturnDocument.AFTER)
         return f"ORD-{int(row['seq']):06d}"
@@ -309,6 +319,8 @@ class ShopOrderService:
             "held_until": ts + timedelta(minutes=HOLD_MINUTES) if online else None,
             "timeline": [{"status": "pending_payment" if online else "confirmed", "at": ts, "by": "customer", "note": ""}],
             "is_deleted": False, "created_at": ts, "updated_at": ts,
+            # Tax: the mode the order was placed under (a GSTIN on file => tax invoice), frozen like the invoice's own tax mode.
+            "tax_snapshot": await self._tax_snapshot(),
         }
         async def _place(session):
             # Stock, coupon use and the order itself are ONE transaction (SH3): a failure at any step —

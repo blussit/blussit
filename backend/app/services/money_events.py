@@ -20,6 +20,13 @@ All amounts are signed integer PAISE. The log is APPEND-ONLY: a correction is a 
 It is switched on by the admin-owned setting `money_ledger_write` (default OFF, read with a 30 s cache). With it off NOTHING
 here writes and nothing reads events. Boot / deploy never write events — only a money transaction (or the admin backfill).
 
+ENTITY EVENTS (12-22, docs/MONEY_SINGLE_SOURCE.md §8): money that is NOT a booking — a plan sale, a society payment, a shop order, a
+refund, a captain's accrued pay — records its history the same way, in the same collection, with `entity_type` + `entity_id` (and no
+booking). `record_entity_event(...)` appends ONE keyed event inside the caller's transaction; `entity_balance(events)` is the pure
+reducer. Kinds are free-form per entity type (`sale`, `refund`, `accrue`, `pay`, `reversal`, …); amounts are signed integer paise.
+Their `booking_id` is the synthetic string `"{entity_type}:{entity_id}"`, so the existing unique `(booking_id, seq)` index gives every
+entity its own gap-free sequence and the unique `key` makes a replay a no-op — no second index and no new collection.
+
 Events are written INSIDE the caller's transaction (`session`), so a money change and its history commit or roll back together.
 `ts` / `ist_day` are stored on the event (no per-screen timezone maths); events carry no `actor_id` / `created_at`, so the staff
 price-change throttle and the adjustment-history screens (which key on those) never see them."""
@@ -48,6 +55,7 @@ COMPONENTS = (
     "gross", "disc_other", "disc_manager", "disc_captain", "tip", "amount_paid", "paid_cash", "paid_online",
     "wallet_applied", "refund_due", "captain_held", "captain_earning",
 )
+ENTITY_TYPES = frozenset({"booking", "plan_sale", "society_payment", "shop_order", "refund", "captain_pay"})
 EVENT_KINDS = frozenset({
     "opening", "charge", "discount", "tip", "payment", "payment_correction", "wallet_spend", "refund_due", "refund", "handover",
     "earning_set", "completed", "cancelled", "reversal", "legacy_correction", "ack", "catch_up",
@@ -413,6 +421,64 @@ async def record_write(db, session, before: dict | None, booking_id, intent: str
         return []
     after = await db.bookings.find_one({"_id": ObjectId(str(booking_id))}, session=session)
     return await record_change(db, session, before, after, intent, actor=actor, detail=detail) if after else []
+
+
+def entity_ref(entity_type: str, entity_id: str) -> str:
+    """The synthetic `booking_id` an entity's events carry (keeps the unique (booking_id, seq) index working)."""
+    return f"{entity_type}:{entity_id}"
+
+
+async def record_entity_event(
+    db, session, entity_type: str, entity_id, kind: str, amount_paise: int, *, key: str, corr: str | None = None,
+    actor: dict | None = None, center_id: str | None = None, detail: dict | None = None, customer_id: str | None = None,
+    captain_id: str | None = None,
+) -> dict | None:
+    """Append ONE ledger event for a non-booking entity, inside the caller's transaction. Returns the row, or None when the
+    switch is off, or when `key` already exists (a replay is a no-op — the unique `key` index decides, so two racing writers
+    produce one event). `key` MUST be deterministic from what the user did (e.g. `refund:{order_id}:{n}`), never random.
+
+    Money domains use it through their intent API (PlanMoney / SocietyMoney / ShopMoney / RefundMoney / CaptainPay — the next
+    waves); the figures themselves are read by `finance_picture`, never from here."""
+    if entity_type not in ENTITY_TYPES or entity_type == "booking":
+        raise ValueError(f"record_entity_event: unknown entity type {entity_type!r}")
+    if not key or not str(entity_id or ""):
+        raise ValueError("record_entity_event needs an entity id and a deterministic key")
+    if not await enabled(db):
+        return None
+    ref = entity_ref(entity_type, str(entity_id))
+    if await db.booking_adjustments.find_one({"key": key}, {"_id": 1}, session=session):
+        return None
+    seq = await db.booking_adjustments.count_documents({"booking_id": ref}, session=session) + 1
+    now_utc = datetime.now(timezone.utc)
+    doc = {
+        "ledger_event": True, "booking_id": ref, "entity_type": entity_type, "entity_id": str(entity_id), "visit_id": None,
+        "seq": seq, "key": key, "corr": corr or uuid.uuid4().hex, "kind": kind, "amount_paise": int(amount_paise), "ts": now_utc,
+        "ist_day": now_ist().strftime("%Y-%m-%d"), "rev": None, "intent": entity_type, "actor": _actor(actor),
+        "center_id": center_id, "customer_id": customer_id, "captain_id": captain_id, "detail": dict(detail or {}), "reverses": None,
+    }
+    await db.booking_adjustments.insert_one(doc, session=session)
+    return doc
+
+
+def entity_balance(events: list[dict]) -> dict:
+    """Fold an entity's events (any order) into `{total_paise, by_kind, count, last_seq}` — pure. `total_paise` is the signed sum
+    of every event's amount; each domain gives its kinds a sign convention (sale +, refund −, accrue +, pay −)."""
+    by_kind: dict[str, int] = {}
+    total = 0
+    last = 0
+    rows = [e for e in events or [] if e.get("ledger_event")]
+    for e in rows:
+        amt = int(e.get("amount_paise") or 0)
+        by_kind[e.get("kind")] = by_kind.get(e.get("kind"), 0) + amt
+        total += amt
+        last = max(last, int(e.get("seq") or 0))
+    return {"total_paise": total, "by_kind": by_kind, "count": len(rows), "last_seq": last}
+
+
+async def entity_events_of(db, entity_type: str, entity_id) -> list[dict]:
+    return await db.booking_adjustments.find(
+        {"booking_id": entity_ref(entity_type, str(entity_id)), "ledger_event": True},
+    ).sort("seq", 1).to_list(length=None)
 
 
 async def events_of(db, booking_id: str) -> list[dict]:

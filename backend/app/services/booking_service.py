@@ -474,14 +474,16 @@ _CUSTOMER_HIDDEN_FIELDS = (
     "manager_discount_by", "manager_discount_reason", "manager_discount_by_name", "admin_notes", "admin_edit_rev",
     "admin_edited_at", "admin_edited_by", "payment_adjustments", "version",
     # The Money Check chip and what an admin decided to leave as it is: between the staff and the books.
-    "money_flags", "money_chip", "money_ack", "money_review",
+    "money_flags", "money_chip", "money_ack", "money_review", "completed_unpaid",
     # The staff Give Discount rule (rupees left to discount, who may change it): staff only.
     "discountable", "discount_admin_open", "discount_manager_open",
     # How much of the discount the captain gave on the spot, and who: between the staff and the books.
     "captain_discount", "captain_discount_by", "captain_discount_at",
     # Money the customer paid above a discounted bill, to be settled by hand (never wallet money): staff only.
-    "refund_due_amount", "refund_due_at", "refund_due_note", "discount_absorbed",
+    "refund_due_amount", "refund_due_at", "refund_due_note", "discount_absorbed", "plan_wash_value_paise", "combo_components",
     "refund_due_reason", "refund_due_action", "refund_due_settled_at", "refund_due_settled_by", "refund_due_held", "refund_due_held_resolved",
+    # The tax stamp (company GSTIN, rate, SAC) and the plan-sale bookkeeping: between the company and the accountant.
+    "tax_snapshot", "refund_history", "sale_center_id", "cycle_price_paise",
     # An admin sent the job back (captain released, progress archived with photos/GPS): staff only.
     "admin_reopened_at", "progress_archive", "captain_change_log", "prev_cash_holders", "admin_forced", "admin_forced_at",
     "done_by", "washer", "completed_by_actor_role", "completed_by_id",
@@ -499,15 +501,16 @@ _CAPTAIN_HIDDEN_FIELDS = (
     "location_warning",
     "manager_discount", "manager_discount_by", "manager_discount_reason", "manager_discount_by_name", "manager_discount_at",
     "admin_notes", "admin_edit_rev", "admin_edited_at", "admin_edited_by", "payment_adjustments", "version",
-    "money_flags", "money_chip", "money_ack", "money_review", "discountable", "discount_admin_open", "discount_manager_open",
+    "money_flags", "money_chip", "money_ack", "money_review", "completed_unpaid", "discountable", "discount_admin_open", "discount_manager_open",
     "progress_archive", "captain_change_log", "prev_cash_holders", "admin_forced", "admin_forced_at",
     "done_by", "washer", "completed_by_actor_role", "completed_by_id",
     "payments", "payment_keys",
     # Money a manager paid BACK to the customer for this booking (MONEY-2):
     # between the center and the customer — the captain never sees it. The
     # customer's own view keeps it (it's their money).
-    "manager_paybacks", "paid_back_total", "refund_due_amount", "refund_due_at", "refund_due_note", "discount_absorbed",
+    "manager_paybacks", "paid_back_total", "refund_due_amount", "refund_due_at", "refund_due_note", "discount_absorbed", "plan_wash_value_paise", "combo_components",
     "refund_due_reason", "refund_due_action", "refund_due_settled_at", "refund_due_settled_by", "refund_due_held", "refund_due_held_resolved",
+    "tax_snapshot", "refund_history", "sale_center_id", "cycle_price_paise",
     # Franchise partner share (FranchiseService): between Blussit and the partner.
     "franchise_share_percent", "franchise_share_paise", "franchise_posted_paise", "franchise_rev", "franchise_base_paise", "franchise_center_id",
     # Captain commission (PayrollService, §7.13): a captain's pay is between him and the
@@ -650,6 +653,12 @@ def _redact_financials(booking: dict, actor_role: str) -> dict:
         booking["captain_cash_held"] = round(CashMixin.booking_cash(booking)["held_paise"] / 100, 2)
     for field in hidden:
         booking.pop(field, None)
+    # The status timeline's free-text notes carry staff names, payment amounts and (for refunds settled by hand) what an admin
+    # decided — staff detail. The customer and captain screens read only the status and when it happened.
+    if isinstance(booking.get("status_history"), list):
+        booking["status_history"] = [
+            {k: row.get(k) for k in ("status", "created_at") if k in row} for row in booking["status_history"] if isinstance(row, dict)
+        ]
     if actor_role == "captain":
         # The 4-digit service code is the CUSTOMER's proof that the captain
         # is standing at the right car — a captain who can read it off his
@@ -1109,6 +1118,17 @@ class BookingService:
         # They are read as the serving city sells each line (Cash On Service
         # can differ per city). A manager-logged job is exempt from both.
         city = center_city(service_center)
+        # A combo is ONE booking with ONE price; its components' list values are recorded on the booking so reports can split the
+        # revenue per service (component share = total × list_paise ÷ Σ list_paise) — staff-only, never recomputed.
+        combo_components = None
+        if combo:
+            from app.services.plan_money import paise as _paise
+            from app.services.subscription_service import service_price_for_type
+
+            combo_components = [
+                {"service_id": str(s["_id"]), "name": s.get("name"), "list_paise": _paise(service_price_for_type(localized(s, city), vehicle_type))}
+                for s in services
+            ]
         visit_terms = (_group or {}).get("terms") or self._car_terms(
             [localized(s, city) for s in [*services, *([combo] if combo else [])]], bool(payload.subscription_id),
         )
@@ -1129,10 +1149,9 @@ class BookingService:
         phone = customer.get("phone")
         first_time_eligible = await self._first_time_eligible(phone, registration_number)
 
-        # Validate-only for a plan — the actual deduction (commit_consumption)
-        # happens after the booking below is durably created, so a failure in
-        # between can never leave a subscription silently decremented for a
-        # booking that doesn't exist.
+        # Validate-only for a plan — the actual deduction (PlanMoney.consume) happens in the booking's OWN transaction below, so
+        # a failure can never leave a subscription silently decremented for a booking that doesn't exist, nor a booking that
+        # no plan ever paid for.
         priced = await self._price_services(
             customer_id=customer_id,
             services=services,
@@ -1266,8 +1285,16 @@ class BookingService:
             # amount is the platform's (the manager collected it himself).
             split = {"distance_km": 0.0, "captain_travel_pay": 0.0, "captain_service_pay": 0.0, "captain_earning": 0.0, "platform_earning": total_amount}
         else:
+            # CaptainPay: a plan wash with a configured rate, or a combo, is priced at its own captain fee (None = today's
+            # behaviour: the first service's fee).
+            from app.services.captain_pay import fee_service_doc
+
+            fee_doc = await fee_service_doc(
+                self.db, services=services, quantities=quantities, combo=combo, price=subtotal,
+                consumption=subscription_consumption, city=center_city(service_center),
+            )
             split = await self.pricing_service.calculate_split(
-                subtotal, distance_km if captain_travel else 0.0, primary_service
+                subtotal, distance_km if captain_travel else 0.0, fee_doc or primary_service
             )
             # The platform's share is whatever the customer actually pays
             # minus the captain's fee: the captain keeps his fee, and the
@@ -1318,6 +1345,7 @@ class BookingService:
             # by _enrich_bookings for combo_name, and by "Book again" to
             # replay the booking as the thing it was sold as.
             "combo_id": payload.combo_id,
+            "combo_components": combo_components,
             "subscription_id": payload.subscription_id,
             "booking_group_id": (_group or {}).get("id"),
             "group_offset_minutes": int((_group or {}).get("offset_minutes") or 0),
@@ -1399,9 +1427,12 @@ class BookingService:
         if _completed_by:
             done_at = _completed_by["service_at"]
             paid_cash = booking_doc["payment_method"] == PaymentMethod.CASH.value
+            unpaid_reason = _completed_by.get("unpaid_reason")
+            if unpaid_reason:
+                paid_cash = False
             booking_doc.update({
                 "status": BookingStatus.COMPLETED.value,
-                "payment_status": PaymentStatus.PAID.value,
+                "payment_status": PaymentStatus.PENDING.value if unpaid_reason else PaymentStatus.PAID.value,
                 "awaiting_assignment_since": None,
                 "manager_notified_at": None,
                 # Revenue reads closed_at, booking counts read created_at —
@@ -1418,8 +1449,10 @@ class BookingService:
                 "completed_by_actor_role": _completed_by.get("role", "manager"),
                 "wallet_settled": True,
                 # The manager took the whole bill (spec 1.5 money fields) — the one rule: booking_money.logged_job_money.
-                **bm.logged_job_money(total_amount, booking_doc["payment_method"]),
+                **bm.logged_job_money(total_amount, booking_doc["payment_method"], paid=not unpaid_reason),
                 **({"cash_collected_by": _completed_by["id"], "cash_collected_at": done_at} if paid_cash else {}),
+                # Logged but not paid: the staff-only stamp the Payment Due highlight quotes (hidden from customers/captains).
+                **({"completed_unpaid": {"reason": unpaid_reason, "by": _completed_by["id"], "at": done_at}} if unpaid_reason else {}),
             })
 
         # Everything above this point is read-only/pure computation — safe
@@ -1447,6 +1480,20 @@ class BookingService:
             "wallet_applied", "amount_paid", "wallet_due_carried", "amount_due",
         )}
         final_state = dict(state)
+
+        async def _spend_plan_wash(created_doc: dict, session) -> None:
+            """The plan wash is spent in THE BOOKING'S OWN TRANSACTION (PlanMoney.consume): the booking and its deduction commit
+            together or not at all — a crash between them can no longer leave a covered wash that was never deducted. The wash's
+            recognised value is stamped once on the booking (staff-only `plan_wash_value_paise`)."""
+            if subscription_consumption is None:
+                return
+            from app.services.plan_money import PlanMoney
+
+            spent = await PlanMoney(self.db).consume(payload.subscription_id, subscription_consumption, session=session)
+            value = (spent or {}).get("plan_wash_value_paise")
+            if value is not None:
+                await self.repo.collection.update_one({"_id": created_doc["_id"]}, {"$set": {"plan_wash_value_paise": int(value)}}, session=session)
+                created_doc["plan_wash_value_paise"] = int(value)
 
         async def _do_create(session):
             nonlocal final_state
@@ -1498,6 +1545,7 @@ class BookingService:
                 self.db, session, {}, booking_doc, "create",
                 actor={"id": getattr(payload, "created_by_id", None) or customer_id, "role": "customer"},
             )
+            await _spend_plan_wash(created_doc, session)
             return created_doc
 
         # The coupon use is RESERVED before the booking exists, on the id
@@ -1514,8 +1562,19 @@ class BookingService:
         try:
             if _completed_by:
                 # A finished job holds no capacity and sits outside the
-                # active-slot unique index — a plain insert, no transaction.
-                created = await self.repo.create(booking_doc)
+                # active-slot unique index — a plain insert, no transaction —
+                # unless it spends a plan wash: then the insert and the spend are ONE transaction.
+                if subscription_consumption is None:
+                    created = await self.repo.create(booking_doc)
+                else:
+                    from app.services.customer_wallet_service import in_transaction
+
+                    async def _create_logged(session):
+                        row = await self.repo.create(booking_doc, session=session)
+                        await _spend_plan_wash(row, session)
+                        return row
+
+                    created = await in_transaction(self.db, _create_logged)
             else:
                 try:
                     async with await self.db.client.start_session() as session:
@@ -1530,25 +1589,7 @@ class BookingService:
             raise
         awaiting_payment, parked_free, initial_status = final_state["awaiting"], final_state["parked"], final_state["status"]
 
-        if subscription_consumption is not None:
-            try:
-                await self.subscription_service.commit_consumption(payload.subscription_id, subscription_consumption)
-            except Exception:
-                # The pass ran out BETWEEN validating it and spending it —
-                # two bookings racing for the last wash, which is exactly
-                # what commit_consumption's optimistic lock is there to
-                # catch. The booking row and its slot reservation are
-                # already committed by the transaction above, so the loser
-                # of that race would otherwise keep a live, dispatchable
-                # booking that no plan ever paid for. Undo both.
-                #
-                # Safe to hard-delete here: nothing has been announced yet
-                # (no history, no notification, no broadcast — those all
-                # happen below), so no one has ever seen this booking.
-                await self._rollback_uncommitted_booking(created, date_str, holds_seat=holds_seat)
-                if coupon is not None:
-                    await self._release_coupon_reservation(coupon, customer_id, booking_id)
-                raise
+        # (The plan wash was spent inside the booking's own transaction above — nothing to undo here.)
 
         # From here the booking EXISTS (committed, plan wash spent). Nothing
         # below may turn that into an error for the caller (audit FAIL-04: a
@@ -2723,6 +2764,7 @@ class BookingService:
         completed_by = {
             "id": manager_id, "role": "admin" if actor_role == "admin" else "manager", "service_center": center, "service_at": service_at,
             "payment_method": payload.payment_method,
+            "unpaid_reason": payload.unpaid_reason if payload.payment_outcome == "not_paid" else None,
         }
         group_id = str(ObjectId()) if len(cars) > 1 else None
         service_code = self.new_service_code()
@@ -3005,21 +3047,56 @@ class BookingService:
     # payment write before giving up (each loss means the money changed).
     _MONEY_GUARD_ATTEMPTS = 3
 
+    @staticmethod
+    def _resolve_staff_payment(
+        outcome: str | None, amount_received: int | None, method: str | None, unpaid_reason: str | None, due_after: float,
+        *, prepaid_only: bool = False,
+    ) -> dict:
+        """"How Was It Paid?" for a booking staff close instead of the captain → `{"method": cash|online|None, "limit": rupees|None
+        (None = the whole due), "unpaid_reason": str|None}`. `due_after` is what is still owed AFTER any discount — every amount is
+        judged on that, on the server. No outcome (an older app) = `not_paid`, reason 'No Payment Decision Recorded': completing is
+        never refused for it and a payment is never invented. Nothing owed = nothing to ask."""
+        if due_after <= bm.EPSILON:
+            return {"method": None, "limit": None, "unpaid_reason": None}
+        if outcome is None:
+            return {"method": None, "limit": None, "unpaid_reason": "No Payment Decision Recorded"}
+        if outcome == "not_paid":
+            reason = (unpaid_reason or "").strip()
+            if len(reason) < 3:
+                raise BadRequestException("Say why the payment is not recorded yet (for example: Customer Will Pay Later).")
+            return {"method": None, "limit": None, "unpaid_reason": reason[:200]}
+        pay_method = {"paid_cash": "cash", "paid_online": "online"}.get(outcome) or (method or "cash")
+        if pay_method == "cash" and prepaid_only:
+            raise BadRequestException("This booking is prepaid — it cannot be paid in cash.")
+        if outcome == "part_paid":
+            if not amount_received:
+                raise BadRequestException("Say how much was received.")
+            if amount_received > due_after + bm.EPSILON:
+                raise BadRequestException(f"₹{amount_received:g} is more than the ₹{due_after:g} still due — enter the amount actually received.")
+            if amount_received >= due_after - bm.EPSILON:
+                return {"method": pay_method, "limit": None, "unpaid_reason": None}
+            return {"method": pay_method, "limit": float(amount_received), "unpaid_reason": (unpaid_reason or "").strip()[:200] or "Part Paid"}
+        return {"method": pay_method, "limit": None, "unpaid_reason": None}
+
     async def _close_as_manager_done(
         self, car: dict, actor_id: str, now: datetime, extra: dict | None = None, actor_role: str = "manager",
+        pay: dict | None = None,
     ) -> tuple[dict | None, dict]:
         """One car's manager-done close, in ONE transaction: the car is
-        re-read, closed guarded on the state it was read in, and whatever it
-        still owes (amount_due — after wallet credit and anything already
-        paid online) is recorded as cash the manager collected
-        (MoneyService.apply_payment). An online payment landing at the same
+        re-read, closed guarded on the state it was read in, and what staff
+        said they received ("How Was It Paid?": `pay` = `_resolve_staff_payment`
+        — the whole due as cash/online, a part, or nothing) is recorded through
+        MoneyService.apply_payment. An online payment landing at the same
         moment conflicts with this transaction and is retried, so it is
         never rewritten as cash the manager took (audit PAY-05) — and an
-        amount already paid is never collected twice. Returns (written doc,
-        or None when the car left the manager-done states; the state it was
-        closed from)."""
+        amount already paid is never collected twice. A car that still owes
+        after this is stamped `completed_unpaid` (staff-only: who, when, why)
+        so the Money Check can say WHY a completed booking shows Payment Due.
+        Returns (written doc, or None when the car left the manager-done
+        states; the state it was closed from)."""
         car_id = str(car["_id"])
         seen: dict = {"car": car}
+        pay = pay or {"method": "cash", "limit": None, "unpaid_reason": None}
 
         async def _do(session):
             fresh = await self.repo.find_by_id(car_id, session=session)
@@ -3034,15 +3111,23 @@ class BookingService:
             if done is None:
                 return None
             due = bm.amount_due(done)
-            if due > bm.EPSILON:
+            amount = min(due, pay["limit"]) if pay.get("limit") is not None else due
+            if pay.get("method") and amount > bm.EPSILON:
                 await self.money.apply_payment(
-                    [car_id], due, method=PaymentMethod.CASH.value, key=f"manager_done:{car_id}", session=session,
+                    [car_id], amount, method=pay["method"], key=f"manager_done:{car_id}", session=session,
                     actor_id=actor_id, actor_role=actor_role, collected_by=actor_id,
                     note=f"Collected by the {actor_role} for {done.get('booking_number')}",
                 )
             # Franchise share, and the commission of a captain the manager named (D17).
             await after_booking_money_change(self.db, car_id, session=session)
-            return await self.repo.find_by_id(car_id, session=session)
+            after = await self.repo.find_by_id(car_id, session=session)
+            if after and bm.amount_due(after) > bm.EPSILON and pay.get("unpaid_reason"):
+                await self.repo.collection.update_one(
+                    {"_id": after["_id"]},
+                    {"$set": {"completed_unpaid": {"reason": pay["unpaid_reason"], "by": actor_id, "at": now}}}, session=session,
+                )
+                after = await self.repo.find_by_id(car_id, session=session)
+            return after
 
         async with await self.db.client.start_session() as session:
             updated = await session.with_transaction(_do)
@@ -3052,6 +3137,8 @@ class BookingService:
         self, booking_id: str, actor_id: str, actor_role: str, actor_center_id: str | None, send_whatsapp: bool = True,
         *, captain_id: str | None = None, commission_amount_paise: int | None = None,
         discount_amount: int = 0, discount_reason: str | None = None,
+        payment_outcome: str | None = None, amount_received: int | None = None, payment_method: str | None = None,
+        unpaid_reason: str | None = None,
     ) -> dict:
         """The manager did an existing booking himself. Only jobs the captain
         hasn't started qualify (pending / rescheduled / assigned): once a
@@ -3073,6 +3160,17 @@ class BookingService:
                 "Another vehicle on this visit is already in progress or awaiting payment — finish or cancel it first."
             )
         discount_amount = int(discount_amount or 0)
+        if discount_amount > 0:
+            # Judge the "How Was It Paid?" answer on the due AFTER this discount BEFORE the discount is committed: a rejected
+            # answer (part payment above what is left, no reason for Not Paid Yet, cash on a prepaid booking) must leave the
+            # booking exactly as it was — the discount is its own committed write, and a corrected retry would otherwise stack
+            # on top of the first one. (The discount takes the due down by the discount, never below zero.)
+            _closing_now = [c for c in cars if c["status"] in self._MANAGER_DONE_FROM]
+            self._resolve_staff_payment(
+                payment_outcome, amount_received, payment_method, unpaid_reason,
+                max(0.0, sum(bm.amount_due(c) for c in _closing_now) - discount_amount),
+                prepaid_only=any(c.get("prepaid_only") for c in _closing_now),
+            )
         if discount_amount > 0:
             # "Discount, if any", entered with Mark As Done: it goes on the visit BEFORE anything closes, through the one
             # discount writer (same caps and roles as Give Discount), so each car's closing payment — and the commission
@@ -3101,10 +3199,19 @@ class BookingService:
         extras = payroll.done_job_fields(spec, closing) if spec else {}
         # The tapped car goes first: if it lost a race nothing was closed yet,
         # so the refusal is clean (siblings that lose theirs are just skipped).
+        # "How Was It Paid?" — judged on what the whole visit still owes AFTER the discount, before any car closes.
+        visit_due = sum(bm.amount_due(c) for c in closing)
+        outcome = self._resolve_staff_payment(
+            payment_outcome, amount_received, payment_method, unpaid_reason, visit_due, prepaid_only=any(c.get("prepaid_only") for c in closing),
+        )
+        remaining = outcome["limit"]
         for car in closing:
             car_id = str(car["_id"])
             _ensure_transition_allowed(car["status"], BookingStatus.COMPLETED.value)
-            updated, car = await self._close_as_manager_done(car, actor_id, now, extras.get(car_id), actor_role)
+            car_pay = {**outcome, "limit": remaining}
+            updated, car = await self._close_as_manager_done(car, actor_id, now, extras.get(car_id), actor_role, pay=car_pay)
+            if remaining is not None and updated is not None:
+                remaining = max(0.0, remaining - max(0.0, bm.amount_paid_of(updated) - bm.amount_paid_of(car)))
             if updated is None:
                 if car_id == booking_id:
                     raise BadRequestException("This booking just changed state — refresh and try again.")
@@ -6875,6 +6982,8 @@ class BookingService:
     async def complete_for_captain(
         self, booking_id: str, reason: str, payment: str | None, actor_id: str, actor_role: str, actor_center_id: str | None,
         *, discount_amount: int = 0, discount_reason: str | None = None,
+        payment_outcome: str | None = None, amount_received: int | None = None, payment_method: str | None = None,
+        unpaid_reason: str | None = None,
     ) -> dict:
         """POST /bookings/{id}/complete-for-captain — the captain finished the
         wash but his app can't (no signal, a broken camera, a dead phone).
@@ -6907,6 +7016,16 @@ class BookingService:
         discount_amount = int(discount_amount or 0)
         # A discount entered with the completion lowers what is still to collect: say-how-it-was-paid is judged on THAT.
         due_after_discount = max(0.0, due - discount_amount) if discount_amount > 0 else due
+        # "How Was It Paid?" (newer app) — it replaces the older `payment` choice: paid in full by cash/online, a part, or nothing
+        # yet (the captain collects from his app, and the booking is stamped so a completed-but-unpaid job is explained).
+        part_limit: float | None = None
+        unpaid_stamp: str | None = None
+        if payment_outcome is not None and due_after_discount > bm.EPSILON:
+            res = self._resolve_staff_payment(
+                payment_outcome, amount_received, payment_method, unpaid_reason, due_after_discount, prepaid_only=bool(booking.get("prepaid_only")),
+            )
+            payment = res["method"] or "captain"
+            part_limit, unpaid_stamp = res["limit"], res["unpaid_reason"]
         if payment not in (None, "cash", "online", "captain"):
             raise BadRequestException("Choose how the payment was collected: cash, online or by the captain.")
         if due_after_discount > bm.EPSILON and payment is None:
@@ -6948,15 +7067,22 @@ class BookingService:
                 return None
             taken = None
             owed = bm.amount_due(done)
-            if payment in ("cash", "online") and owed > bm.EPSILON:
+            amount = min(owed, part_limit) if part_limit is not None else owed
+            if payment in ("cash", "online") and amount > bm.EPSILON:
                 taken = await self.money.apply_payment(
-                    [booking_id], owed, method=payment, key=f"complete_for_captain:{booking_id}", session=session,
+                    [booking_id], amount, method=payment, key=f"complete_for_captain:{booking_id}", session=session,
                     actor_id=actor_id, actor_role=actor_role, collected_by=actor_id,
                     note=f"Collected by {name} when completing {done.get('booking_number')} for the captain",
                 )
             await self.money.settle_captain_wallet([booking_id], session=session)
             await after_booking_money_change(self.db, booking_id, session=session)
-            return await self.repo.find_by_id(booking_id, session=session), taken
+            after = await self.repo.find_by_id(booking_id, session=session)
+            if after and unpaid_stamp and bm.amount_due(after) > bm.EPSILON:
+                await self.repo.collection.update_one(
+                    {"_id": after["_id"]}, {"$set": {"completed_unpaid": {"reason": unpaid_stamp, "by": actor_id, "at": now}}}, session=session,
+                )
+                after = await self.repo.find_by_id(booking_id, session=session)
+            return after, taken
 
         async with await self.db.client.start_session() as session:
             outcome = await session.with_transaction(_do_complete)
@@ -6971,15 +7097,85 @@ class BookingService:
         await AuditService(self.db).log_action(
             actor_id, actor_role, "MANAGER_COMPLETE_FOR_CAPTAIN", "bookings", booking_id,
             {"reason": reason, "payment": payment, "from_status": from_status, "amount_due_before": due,
+             **({"payment_outcome": payment_outcome, "amount_received": amount_received, "unpaid_reason": unpaid_stamp} if payment_outcome else {}),
              **({"discount_amount": discount_amount} if discount_amount else {})},
             service_center_id=booking["service_center_id"],
         )
         await self._tell_captain(
             updated, "Job Completed By Your Manager",
             f"{name} completed {updated['booking_number']} for you — your earning stands. "
-            + ("Collect the payment from the job screen." if payment in (None, "captain") and due > bm.EPSILON else "Nothing more to do on it."),
+            + ("Collect the payment from the job screen." if bm.amount_due(updated) > bm.EPSILON else "Nothing more to do on it."),
         )
         await self._after_captain_completion(booking, updated, now)
+        return serialize_doc(updated)
+
+    async def record_staff_payment(
+        self, booking_id: str, amount: int, method: str, note: str | None, idempotency_key: str | None,
+        actor_id: str, actor_role: str, actor_center_id: str | None,
+    ) -> dict:
+        """POST /bookings/{id}/staff-payment — money received on a COMPLETED booking that still owes (what the captain forgot to
+        record): the manager (own center) or an admin records it. Whole rupees, never more than is due; one transaction through
+        MoneyService.apply_payment (the same writer every payment uses, so received, the captain's wallet and the ledger move
+        together); the same request key twice is a no-op. When nothing is left to pay, the 'completed with payment due' stamp goes."""
+        booking = await self.repo.find_by_id(booking_id)
+        if not booking or booking.get("is_deleted"):
+            raise NotFoundException("Booking not found")
+        ensure_own_center(actor_role, actor_center_id, booking["service_center_id"])
+        if booking.get("status") != BookingStatus.COMPLETED.value:
+            raise BadRequestException("A payment can be recorded here only on a completed booking.")
+        if method == "cash" and booking.get("prepaid_only"):
+            raise BadRequestException("This booking is prepaid — it cannot be paid in cash.")
+        due = bm.amount_due(booking)
+        if due <= bm.EPSILON:
+            raise BadRequestException("Nothing is due on this booking.")
+        if amount > due + bm.EPSILON:
+            raise BadRequestException(f"₹{amount:g} is more than the ₹{due:g} due — enter the amount actually received.")
+        name = await self._staff_name(actor_id)
+        key = f"staffpay:{booking_id}:" + (idempotency_key or f"{amount}:{method}:{int(booking.get('money_rev') or 0)}")
+        out: dict = {}
+
+        async def _do(session):
+            fresh = await self.repo.find_by_id(booking_id, session=session)
+            if not fresh or fresh.get("status") != BookingStatus.COMPLETED.value:
+                return None
+            fresh_due = bm.amount_due(fresh)
+            if fresh_due <= bm.EPSILON:
+                return fresh  # a replay / a concurrent payment: already paid, nothing to add
+            if amount > fresh_due + bm.EPSILON:
+                # Judged on the due AS IT IS INSIDE THIS TRANSACTION: two concurrent part payments (60 + 60 against 100) must not
+                # book the second one's excess as a refund due — the loser is refused with the real amount left.
+                raise BadRequestException(f"₹{amount:g} is more than the ₹{fresh_due:g} due — enter the amount actually received.")
+            taken = await self.money.apply_payment(
+                [booking_id], float(amount), method=method, key=key, session=session, actor_id=actor_id, actor_role=actor_role,
+                collected_by=actor_id, note=(note or f"Recorded by {name} on completed {fresh.get('booking_number')}")[:200],
+            )
+            out["taken"] = taken
+            if taken.get("already"):
+                return fresh  # the same request key replayed: the first call wrote the audit + history rows — never a second pair
+            await self.money.settle_captain_wallet([booking_id], session=session)
+            await after_booking_money_change(self.db, booking_id, session=session)
+            after = await self.repo.find_by_id(booking_id, session=session)
+            if after and bm.amount_due(after) <= bm.EPSILON and after.get("completed_unpaid"):
+                await self.repo.collection.update_one({"_id": after["_id"]}, {"$unset": {"completed_unpaid": ""}}, session=session)
+                after = await self.repo.find_by_id(booking_id, session=session)
+            from app.services.audit_service import AuditService as _Audit
+
+            await _Audit(self.db).log_action(
+                actor_id, actor_role, "STAFF_PAYMENT_RECORDED", "bookings", booking_id,
+                {"booking_number": fresh.get("booking_number"), "amount": amount, "method": method, "due_before": due,
+                 "due_after": bm.amount_due(after or fresh)},
+                service_center_id=fresh["service_center_id"], session=session,
+            )
+            return after
+
+        async with await self.db.client.start_session() as session:
+            updated = await session.with_transaction(_do)
+        if updated is None:
+            raise BadRequestException("This booking just changed — refresh and try again.")
+        if out.get("taken") and not out["taken"].get("already"):
+            await self._post_commit("staff payment", updated, self.money.after_payment(out["taken"]))
+            await self._record_history(booking_id, BookingStatus.COMPLETED, actor_id, f"Payment of ₹{amount:g} ({method}) recorded by {name}")
+        await self._broadcast_booking_changed(updated)
         return serialize_doc(updated)
 
     async def capture_before_photo(self, booking_id: str, payload: PhotoCaptureRequest, captain_id: str) -> dict:
@@ -8589,9 +8785,15 @@ class BookingService:
                 services_for_split = plan["services"] if plan else [
                     s for s in [await self.service_repo.find_by_id(i) for i in (car.get("service_ids") or [])[:1]] if s
                 ]
+                from app.services.captain_pay import fee_service_doc
+
+                _fee_doc = await fee_service_doc(
+                    self.db, services=plan["services"] if plan else services_for_split, quantities=(plan or {}).get("quantities"),
+                    combo=(plan or {}).get("combo"), price=subtotal, consumption=car.get("subscription_consumption"), city=car.get("service_city"),
+                )
                 split = await self.pricing_service.calculate_split(
                     subtotal, float(distance_km or car.get("distance_km") or 0) if index == 0 else 0.0,
-                    services_for_split[0] if services_for_split else None,
+                    _fee_doc or (services_for_split[0] if services_for_split else None),
                 )
                 # A tip's share already given to the captain stays in his earning.
                 tip_share = float(car.get("tip_captain_share") or 0) if car.get("completed_by_role") != "manager" else 0.0
@@ -9761,15 +9963,27 @@ class BookingService:
                 # The delete handed this wash back (a recycle-bin car from
                 # before the flag existed did too — hence the default).
                 if car.get("subscription_id") and car.get("subscription_consumption") and car.get("consumption_restored", True):
+                    from app.services.customer_wallet_service import in_transaction
+                    from app.services.plan_money import PlanMoney
+
+                    async def _respend(s, car=car):
+                        # The wash is spent, the 'wash given back' flag cleared and the wash VALUE re-stamped in ONE transaction
+                        # (a crash between them used to leave a spent pass with a stale flag, or a restored booking with no value).
+                        spent = await PlanMoney(self.db).consume(car["subscription_id"], car["subscription_consumption"], session=s)
+                        patch: dict = {"consumption_restored": False}
+                        value = (spent or {}).get("plan_wash_value_paise")
+                        if value is not None:
+                            patch["plan_wash_value_paise"] = int(value)
+                        await self.repo.collection.update_one({"_id": car["_id"]}, {"$set": patch}, session=s)
+
                     try:
-                        await self.subscription_service.commit_consumption(car["subscription_id"], car["subscription_consumption"])
+                        await in_transaction(self.db, _respend)
                     except BadRequestException:
                         raise BadRequestException(
                             f"{car.get('booking_number')} can't be restored — the customer's pass has no wash left for it. "
                             "Book it again instead."
                         )
                     respent.append(car)
-                    await self.repo.collection.update_one({"_id": car["_id"]}, {"$set": {"consumption_restored": False}})
                 if car.get("coupon_code"):
                     coupon = await self.coupon_service.repo.find_by_code(car["coupon_code"])
                     if coupon:

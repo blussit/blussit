@@ -228,7 +228,7 @@ export default function ManagerSellPlanPage() {
     if (!recurring && paymentMethod === "cash") {
       const amount = preview?.final_price;
       const ok = await confirm({
-        title: "Mark As Paid In Cash?",
+        title: "Record Cash Received?",
         message: `${amount != null ? `₹${amount} ` : ""}collected in cash from ${name.trim() || "the customer"} — the plan starts now and the cash is recorded against you. This can't be undone here.`,
         confirmLabel: "Yes, Activate Plan",
       });
@@ -256,7 +256,7 @@ export default function ManagerSellPlanPage() {
       }
       queryClient.invalidateQueries({ queryKey: ["center-subscription-overview"] });
       if (out.kind === "cash") {
-        pushToast({ tone: "success", title: "Plan activated", message: `₹${out.amount} collected in cash.` });
+        pushToast({ tone: "success", title: "Plan Activated", message: `₹${out.amount} cash received.` });
         navigate("/manager/subscribers");
       } else {
         pushToast({
@@ -516,7 +516,7 @@ export default function ManagerSellPlanPage() {
                     {(
                       [
                         { id: "link", icon: CreditCard, title: "WhatsApp Link", sub: "Customer pays online" },
-                        { id: "cash", icon: Banknote, title: "Cash", sub: "Collected by you, right now" },
+                        { id: "cash", icon: Banknote, title: "Cash", sub: "Received by you now" },
                       ] as const
                     ).map((opt) => (
                       <button

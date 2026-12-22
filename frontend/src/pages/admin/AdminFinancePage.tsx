@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
+import { Link, useSearchParams } from "react-router-dom";
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Download, Lock, Pencil, Plus, Wallet, Ban } from "lucide-react";
+import { Download, Lock, Pencil, Plus, Receipt, Wallet, Ban } from "lucide-react";
 import { adminServiceCenterApi } from "../../api/admin";
 import { financeApi, type FinanceEntry, type FinanceEntryInput, type FinanceType } from "../../api/finance";
 import { Badge, Button, Input, Modal, Panel, SegmentedTabs, Select, StatCard } from "../../components/ui";
@@ -11,6 +12,7 @@ import { Pager, SearchBox, useDebouncedValue } from "../../components/shared/Lis
 import { useAuth } from "../../context/AuthContext";
 import { useToast } from "../../context/ToastContext";
 import { getErrorMessage } from "../../lib/api-client";
+import { canAccess } from "../../lib/adminAccess";
 import { format as formatDate, todayIST } from "../../lib/date";
 import { centerLabel } from "../../lib/centerLabel";
 
@@ -110,9 +112,11 @@ interface Form {
   description: string;
   doneBy: string;
   reference: string;
+  /** A center id, or "head_office" for a cost no single center owns. Required on a new entry. */
+  centerId: string;
 }
 
-const emptyForm = (doneBy: string): Form => ({ title: "", type: "debit", amount: "", date: todayIST(), category: "", description: "", doneBy, reference: "" });
+const emptyForm = (doneBy: string): Form => ({ title: "", type: "debit", amount: "", date: todayIST(), category: "", description: "", doneBy, reference: "", centerId: "" });
 const formOf = (e: FinanceEntry): Form => ({
   title: e.title,
   type: e.type,
@@ -122,6 +126,7 @@ const formOf = (e: FinanceEntry): Form => ({
   description: e.description,
   doneBy: e.done_by,
   reference: e.reference || "",
+  centerId: e.service_center_id || "",
 });
 
 /** Rupees typed by the admin → whole paise, or null when not a valid amount. */
@@ -163,14 +168,17 @@ export default function AdminFinancePage() {
   const rangeOk = !!range.from && !!range.to && range.from <= range.to;
 
   // Table filters (their own date range: empty = all time).
-  const [typeFilter, setTypeFilter] = useState<"" | FinanceType>("");
-  const [category, setCategory] = useState("");
+  // The dashboard's "Center Costs" / "Refunds" drill links open this page already filtered (?type=&category=&center=&from=&to=).
+  const [urlParams] = useSearchParams();
+  const urlType = urlParams.get("type");
+  const [typeFilter, setTypeFilter] = useState<"" | FinanceType>(urlType === "credit" || urlType === "debit" ? urlType : "");
+  const [category, setCategory] = useState(urlParams.get("category") || "");
   const [doneBy, setDoneBy] = useState("");
   const [search, setSearch] = useState("");
-  const [tFrom, setTFrom] = useState("");
-  const [tTo, setTTo] = useState("");
+  const [tFrom, setTFrom] = useState(/^\d{4}-\d{2}-\d{2}$/.test(urlParams.get("from") || "") ? urlParams.get("from")! : "");
+  const [tTo, setTTo] = useState(/^\d{4}-\d{2}-\d{2}$/.test(urlParams.get("to") || "") ? urlParams.get("to")! : "");
   const [showVoided, setShowVoided] = useState(false);
-  const [centerId, setCenterId] = useState("");
+  const [centerId, setCenterId] = useState(/^[0-9a-f]{24}$/i.test(urlParams.get("center") || "") ? urlParams.get("center")! : "");
   const [source, setSource] = useState("");
   const [page, setPage] = useState(1);
   const q = useDebouncedValue(search, 350);
@@ -237,9 +245,10 @@ export default function AdminFinancePage() {
   const submit = () => {
     setFormError("");
     const paise = toPaise(form.amount);
-    if (!form.title.trim()) return setFormError("Enter a name for this entry.");
+    if (!form.title.trim()) return setFormError("Say what this is, like October Salary.");
     if (paise == null) return setFormError("Enter an amount in rupees, like 1500 or 1500.50 (up to ₹1 crore).");
-    if (!form.doneBy.trim()) return setFormError("Enter who did this.");
+    if (!form.doneBy.trim()) return setFormError("Enter who paid or received it.");
+    if (!editing && !form.centerId) return setFormError("Pick the center this belongs to, or Head Office.");
     save.mutate({
       title: form.title.trim(),
       type: form.type,
@@ -249,6 +258,7 @@ export default function AdminFinancePage() {
       description: form.description.trim(),
       done_by: form.doneBy.trim(),
       reference: form.reference.trim() || null,
+      ...(form.centerId ? { service_center_id: form.centerId } : {}),
     });
   };
 
@@ -284,16 +294,24 @@ export default function AdminFinancePage() {
   const entries = list.data?.data ?? [];
   const maxCat = Math.max(1, ...(s?.by_category ?? []).map((c) => c.credit_paise + c.debit_paise));
   const money = (paise?: number) => (paise == null ? "—" : rupees(paise));
+  const pm = (rupeesValue?: number) => (rupeesValue == null ? "—" : rupees(Math.round(rupeesValue * 100)));
 
   return (
     <div className="space-y-6">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h1 className="text-2xl font-bold text-[var(--color-text-primary)]">Expenses &amp; Sales</h1>
-          <p className="mt-1 text-sm text-[var(--color-text-secondary)]">Salary, marketing, product sales and other credits and debits — kept apart from bookings.</p>
-          <MoneyHealthButton />
+          <p className="mt-1 text-sm text-[var(--color-text-secondary)]">Salary, marketing, rent and other money in and out — kept apart from bookings.</p>
+          <div className="flex flex-wrap items-center gap-x-4">
+            <MoneyHealthButton />
+            {canAccess(user, "finance") && (
+              <Link to="/admin/tax-report" className="mt-2 inline-flex items-center gap-1.5 text-xs font-semibold text-black underline underline-offset-2">
+                <Receipt className="h-3.5 w-3.5" /> Tax Report
+              </Link>
+            )}
+          </div>
         </div>
-        <Button onClick={openAdd}>
+        <Button onClick={openAdd} className="bg-[#FFDA05] text-black shadow-none hover:bg-[#F2CE00]">
           <Plus className="h-4 w-4" /> Add Entry
         </Button>
       </div>
@@ -316,12 +334,15 @@ export default function AdminFinancePage() {
         hint="Not a bank balance. All time: bookings received + plan sales + credits − debits. Gateway fees, shop money and customer wallets are not in it"
         className="border-[#0E1A33]"
       />
-      <div className="grid grid-cols-2 gap-3 lg:grid-cols-5">
+      <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
         <StatCard label="Money Received (Bookings)" value={money(s?.bookings_earning_paise)} hint="Cash + online actually received, net of paybacks and refunds to customers" />
         <StatCard label="Plan Sales" value={money(s?.plan_sales_paise)} hint="Monthly, society and custom plans, after refunds" />
-        <StatCard label="Other Credits" tone="success" value={money(s?.credits_paise)} hint={s ? `${s.credit_count} Entr${s.credit_count === 1 ? "y" : "ies"}` : undefined} />
-        <StatCard label="Debits" tone="error" value={money(s?.debits_paise)} hint={s ? `${s.debit_count} Entr${s.debit_count === 1 ? "y" : "ies"}` : undefined} />
-        <StatCard label="Net For Period" value={money(s?.net_period_paise)} tone={s && s.net_period_paise < 0 ? "error" : "default"} hint="Bookings + plans + credits − debits" />
+        <StatCard label="Shop" value={pm(s?.picture?.shop.revenue)} hint="Goods sold, without shipping and COD fee, after refunds" />
+        <StatCard label="Other Money In" tone="success" value={money(s?.credits_paise)} hint={s ? `${s.credit_count} Entr${s.credit_count === 1 ? "y" : "ies"}` : undefined} />
+        <StatCard label="Money Out" tone="error" value={money(s?.debits_paise)} hint={s ? `${s.debit_count} Entr${s.debit_count === 1 ? "y" : "ies"}` : undefined} />
+        <StatCard label="Net For Period" value={money(s?.net_period_paise)} tone={s && s.net_period_paise < 0 ? "error" : "default"} hint="Bookings + plans + other money in − money out" />
+        <StatCard label="Payable" tone={s?.picture && s.picture.payable.total > 0 ? "warning" : "default"} value={pm(s?.picture?.payable.total)} hint="Owed to captains, partners and customers — not in the totals" />
+        <StatCard label="Payment Due From Customers" tone={s?.picture && s.picture.dues.amount > 0 ? "warning" : "default"} value={pm(s?.picture?.dues.amount)} hint={s?.picture ? `${s.picture.dues.count} completed booking${s.picture.dues.count === 1 ? "" : "s"}` : undefined} />
       </div>
 
       {s && (s.gateway_unapplied_paise ?? 0) > 0 && (
@@ -350,11 +371,34 @@ export default function AdminFinancePage() {
         </div>
       )}
 
+      {s?.picture && (s.picture.payable.lines.length > 0 || s.picture.payable.information.length > 0) && (
+        <Panel title="Payable" description="What Blussit owes today. Informational — none of it is in the totals above.">
+          <ul className="divide-y divide-[#EEF2F7] text-sm">
+            {s.picture.payable.lines.map((l) => (
+              <li key={l.key} className="flex items-center justify-between gap-3 py-2">
+                <span className="text-[#0E1A33]">{l.label}{l.count ? <span className="ml-1.5 text-xs text-[#5F6878]">({l.count})</span> : null}</span>
+                <span className="font-mono-num font-semibold">{pm(l.amount)}</span>
+              </li>
+            ))}
+            <li className="flex items-center justify-between gap-3 py-2 font-semibold text-[#0E1A33]">
+              <span>Total Payable</span>
+              <span className="font-mono-num">{pm(s.picture.payable.total)}</span>
+            </li>
+            {s.picture.payable.information.map((l) => (
+              <li key={l.key} className="flex items-center justify-between gap-3 py-2 text-[#5F6878]">
+                <span>{l.label} <span className="text-xs">(Information)</span></span>
+                <span className="font-mono-num">{pm(l.amount)}</span>
+              </li>
+            ))}
+          </ul>
+        </Panel>
+      )}
+
       {rangeOk && <EarnedReceivedBridge from={range.from} to={range.to} />}
 
       {rangeOk && <DiscountsGivenPanel scope="finance" from={range.from} to={range.to} centerId={centerId || undefined} />}
 
-      <Panel title="By Category" description="Credits and debits in the chosen period">
+      <Panel title="By Category" description="Money in and out in the chosen period">
         {!s || s.by_category.length === 0 ? (
           <p className="text-sm text-[var(--color-text-secondary)]">No entries in this period.</p>
         ) : (
@@ -364,9 +408,9 @@ export default function AdminFinancePage() {
                 <div className="flex flex-wrap items-baseline justify-between gap-x-3 text-sm">
                   <span className="font-medium text-[#0E1A33]">{c.category}<LiabilityNote category={c.category} /></span>
                   <span className="font-mono-num text-xs text-[var(--color-text-secondary)]">
-                    {c.credit_paise > 0 && <>Credit {rupees(c.credit_paise)}</>}
+                    {c.credit_paise > 0 && <>In {rupees(c.credit_paise)}</>}
                     {c.credit_paise > 0 && c.debit_paise > 0 && " · "}
-                    {c.debit_paise > 0 && <>Debit {rupees(c.debit_paise)}</>}
+                    {c.debit_paise > 0 && <>Out {rupees(c.debit_paise)}</>}
                   </span>
                 </div>
                 <div className="mt-1 flex h-2 overflow-hidden rounded-full bg-[#FFFCF0]" aria-hidden>
@@ -378,8 +422,8 @@ export default function AdminFinancePage() {
           </ul>
         )}
         <p className="mt-3 flex gap-4 text-xs text-[var(--color-text-secondary)]">
-          <span className="flex items-center gap-1.5"><i className="inline-block h-2 w-2 rounded-full bg-[#E0B83A]" /> Credit</span>
-          <span className="flex items-center gap-1.5"><i className="inline-block h-2 w-2 rounded-full bg-[#0E1A33]" /> Debit</span>
+          <span className="flex items-center gap-1.5"><i className="inline-block h-2 w-2 rounded-full bg-[#E0B83A]" /> Money In</span>
+          <span className="flex items-center gap-1.5"><i className="inline-block h-2 w-2 rounded-full bg-[#0E1A33]" /> Money Out</span>
         </p>
       </Panel>
 
@@ -401,8 +445,8 @@ export default function AdminFinancePage() {
           <SearchBox value={search} onChange={setSearch} placeholder="Search Entries" className="col-span-2" />
           <Select compact aria-label="Type" value={typeFilter} onChange={(e) => setTypeFilter(e.target.value as "" | FinanceType)}>
             <option value="">All Types</option>
-            <option value="credit">Credit</option>
-            <option value="debit">Debit</option>
+            <option value="credit">Money In</option>
+            <option value="debit">Money Out</option>
           </Select>
           <Select compact aria-label="Category" value={category} onChange={(e) => setCategory(e.target.value)}>
             <option value="">All Categories</option>
@@ -411,10 +455,10 @@ export default function AdminFinancePage() {
             ))}
           </Select>
           <input
-            aria-label="Done By"
+            aria-label="Paid / Received By"
             value={doneBy}
             onChange={(e) => setDoneBy(e.target.value)}
-            placeholder="Done By"
+            placeholder="Paid / Received By"
             className="h-10 min-w-0 rounded-xl border border-[var(--color-card-border)] bg-white px-3 text-sm focus:border-black focus:outline-none"
           />
           <Select compact aria-label="Service Center" value={centerId} onChange={(e) => setCenterId(e.target.value)}>
@@ -451,7 +495,7 @@ export default function AdminFinancePage() {
               <table className="w-full text-left text-sm">
                 <thead>
                   <tr className="border-b border-[var(--color-card-border)] text-[13px] text-[#5F6878]">
-                    {["Date", "Name", "Category", "Done By", "Amount", ""].map((h) => (
+                    {["Date", "What", "Category", "Paid / Received By", "Amount", ""].map((h) => (
                       <th key={h} className={`px-3 py-2 font-medium ${h === "Amount" ? "text-right" : ""}`}>{h}</th>
                     ))}
                   </tr>
@@ -534,7 +578,7 @@ export default function AdminFinancePage() {
             submit();
           }}
         >
-          <div className="inline-flex rounded-[12px] border border-[var(--color-card-border)] bg-white p-1" role="group" aria-label="Credit or debit">
+          <div className="inline-flex rounded-[12px] border border-[var(--color-card-border)] bg-white p-1" role="group" aria-label="Money in or money out">
             {(["credit", "debit"] as const).map((t) => (
               <button
                 key={t}
@@ -543,15 +587,22 @@ export default function AdminFinancePage() {
                 onClick={() => set("type", t)}
                 className={`rounded-[9px] px-5 py-1.5 text-sm font-medium transition ${form.type === t ? "bg-[#FFF4CD] text-[#0E1A33] ring-1 ring-[#0E1A33]" : "text-[#5F6878] hover:text-[#0E1A33]"}`}
               >
-                {t === "credit" ? "Credit (Money In)" : "Debit (Money Out)"}
+                {t === "credit" ? "Money In" : "Money Out"}
               </button>
             ))}
           </div>
-          <Input label="Name" value={form.title} maxLength={120} placeholder="e.g. October Salary, Wax Kits Sold" onChange={(e) => set("title", e.target.value)} required />
+          <Input label="What Is It?" value={form.title} maxLength={120} placeholder="e.g. October Salary, Wax Kits Sold" onChange={(e) => set("title", e.target.value)} required />
           <div className="grid grid-cols-2 gap-3">
             <Input label="Amount (₹)" inputMode="decimal" value={form.amount} placeholder="1500" onChange={(e) => set("amount", e.target.value.replace(/[^\d.]/g, ""))} required />
             <Input label="Date" type="date" value={form.date} max={shiftIST(1)} onChange={(e) => set("date", e.target.value)} required />
           </div>
+          <Select label="Center" value={form.centerId} onChange={(e) => set("centerId", e.target.value)} required={!editing}>
+            <option value="">{editing ? "Not Assigned" : "Pick A Center"}</option>
+            <option value="head_office">Head Office (No Single Center)</option>
+            {(centers.data?.data ?? []).map((c) => (
+              <option key={c.id} value={c.id}>{centerLabel(c)}</option>
+            ))}
+          </Select>
           <div>
             <Input label="Category (Optional)" list="finance-categories" value={form.category} maxLength={50} placeholder="Pick or type your own" onChange={(e) => set("category", e.target.value)} />
             <datalist id="finance-categories">
@@ -565,7 +616,7 @@ export default function AdminFinancePage() {
             <textarea id="finance-desc" rows={2} maxLength={500} value={form.description} onChange={(e) => set("description", e.target.value)} className={TEXTAREA} placeholder="What was this for?" />
           </div>
           <div className="grid grid-cols-2 gap-3">
-            <Input label="Done By" value={form.doneBy} maxLength={100} placeholder="Person's name" onChange={(e) => set("doneBy", e.target.value)} required />
+            <Input label="Paid / Received By" value={form.doneBy} maxLength={100} placeholder="Person's name" onChange={(e) => set("doneBy", e.target.value)} required />
             <Input label="Reference (Optional)" value={form.reference} maxLength={80} placeholder="Invoice or UPI ref" onChange={(e) => set("reference", e.target.value)} />
           </div>
           {formError && <p role="alert" className="text-sm text-[var(--color-error)]">{formError}</p>}

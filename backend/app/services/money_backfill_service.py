@@ -79,7 +79,7 @@ class MoneyBackfillService:
     async def preview(self, *, center_id: str | None = None) -> dict:
         """What a run would do — counts + a few sample rows. Writes nothing."""
         flt: dict = {"is_deleted": {"$ne": True}}
-        ev_flt: dict = {"ledger_event": True}
+        ev_flt: dict = {"ledger_event": True, "entity_type": {"$exists": False}}  # booking ledgers only (entity events are not bookings)
         if center_id:
             flt["service_center_id"] = center_id
             ev_flt["center_id"] = center_id

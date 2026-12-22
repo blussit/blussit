@@ -138,7 +138,7 @@ function InvoiceList({ scope, showCaptain, showFilters, admin }: { scope: Invoic
                 </Link>
                 {i.status === "paid" && (
                   <Button size="sm" variant="ghost" aria-label={`Cancel invoice ${i.number}`} onClick={() => setVoiding(i)}>
-                    <Undo2 className="h-3.5 w-3.5" /> Void
+                    <Undo2 className="h-3.5 w-3.5" /> Cancel
                   </Button>
                 )}
               </div>

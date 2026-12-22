@@ -372,9 +372,28 @@ class ManagerLogBookingRequest(BaseModel):
     # for a commission-basis captain of this (self-operated) center.
     captain_id: Optional[str] = Field(default=None, min_length=24, max_length=24)
     commission_amount_paise: Optional[int] = Field(default=None, ge=0, le=10_000_000_00)
+    # "How Was It Paid?" (12-22) — the one shared question. Absent = today's behaviour (the manager took the whole bill by
+    # `payment_method`). `paid_cash` / `paid_online` set the method; `not_paid` logs the job with the whole bill DUE (a reason
+    # is required and the booking will show Payment Due).
+    payment_outcome: Optional[Literal["paid_cash", "paid_online", "not_paid"]] = None
+    unpaid_reason: Optional[str] = Field(default=None, max_length=120)
 
     _phone = field_validator("customer_phone")(_canonical_phone)
     _tip = field_validator("tip_amount")(_whole_rupee_tip)
+
+    @model_validator(mode="after")
+    def _payment_answer(self) -> "ManagerLogBookingRequest":
+        if self.payment_outcome == "paid_cash":
+            self.payment_method = PaymentMethod.CASH
+        elif self.payment_outcome == "paid_online":
+            self.payment_method = PaymentMethod.ONLINE
+        elif self.payment_outcome == "not_paid":
+            if len((self.unpaid_reason or "").strip()) < 3:
+                raise ValueError("Say why it is not paid yet")
+            if self.tip_amount and self.tip_amount > 0:
+                raise ValueError("A tip means money was received — choose Cash or Online")
+            self.unpaid_reason = " ".join((self.unpaid_reason or "").split())
+        return self
 
     @model_validator(mode="after")
     def _needs_a_place(self) -> "ManagerLogBookingRequest":
@@ -419,7 +438,34 @@ class ManagerLogBookingRequest(BaseModel):
         return self
 
 
-class ManagerMarkDoneRequest(BaseModel):
+class StaffPaymentOutcome(BaseModel):
+    """"How Was It Paid?" — asked when staff close a booking instead of the captain (Mark As Done, Complete For Captain, the admin edit to
+    Completed). `paid_cash` / `paid_online`: the whole amount still due (after any discount) was received by staff; `part_paid`: only
+    `amount_received` (whole rupees, `payment_method`) was; `not_paid`: nothing yet — `unpaid_reason` says why and the booking will show
+    Payment Due. Absent (an older app): treated as `not_paid` ("No Payment Decision Recorded") — the server never invents a payment.
+    Validated against the DISCOUNTED amount due on the server; online here is staff-typed money, exactly as today."""
+    payment_outcome: Optional[Literal["paid_cash", "paid_online", "part_paid", "not_paid"]] = None
+    amount_received: Optional[int] = Field(default=None, ge=1, le=1_000_000)
+    payment_method: Optional[Literal["cash", "online"]] = None
+    unpaid_reason: Optional[str] = Field(default=None, max_length=200)
+
+    @field_validator("unpaid_reason", mode="before")
+    @classmethod
+    def _unpaid_reason(cls, v):
+        v = (v or "").strip() if isinstance(v, str) or v is None else v
+        return v or None
+
+
+class StaffPaymentRequest(BaseModel):
+    """Manager (own center) / admin recording money received on a COMPLETED booking that still owes — what the captain forgot to
+    record. Whole rupees, never more than is due; `idempotency_key` makes a double tap a no-op."""
+    amount: int = Field(ge=1, le=1_000_000)
+    method: Literal["cash", "online"] = "cash"
+    note: Optional[str] = Field(default=None, max_length=200)
+    idempotency_key: Optional[str] = Field(default=None, min_length=6, max_length=64, pattern=r"^[A-Za-z0-9_.:\-]+$")
+
+
+class ManagerMarkDoneRequest(StaffPaymentOutcome):
     send_whatsapp: bool = True
     # "Discount (If Any)": whole rupees taken off the visit before it closes — the customer paid less at the door. Never money
     # received; the server applies it through the one discount writer and enforces the caps (client values are not trusted).
@@ -730,7 +776,7 @@ class ManagerStepRequest(BaseModel):
     reason: str = Field(min_length=5, max_length=300)
 
 
-class CompleteForCaptainRequest(ManagerStepRequest):
+class CompleteForCaptainRequest(ManagerStepRequest, StaffPaymentOutcome):
     """Manager/admin completing a job for a captain who is stuck. When the car
     still owes money, `payment` says how it was collected: `cash` / `online`
     (the manager received it) or `captain` (he collects it from his app)."""

@@ -170,5 +170,5 @@ async def test_kpis_show_manager_discounts_and_tips_as_their_own_lines(db, clean
     assert mine["current"]["tips"] == 30
     overview = await kpi.overview(s, e, ps, pe)
     assert overview["current"]["manager_discounts"] >= 49 and overview["current"]["tips"] >= 30
-    fin = await kpi.financial(s, e, ps, pe)
-    assert fin["manager_discounts"] >= 49 and fin["tips_included"] >= 30
+    # (12-22: the typed-assumption `financial()` section was removed on purpose — profit is built from real costs by
+    # center_profit.py — so the old `kpi.financial(...)` lines are gone; the discount/tip lines above are what this test pins.)

@@ -756,6 +756,13 @@ class CustomPlanService:
                 "status": "paid_attention", "refund_status": "due", "attention_reason": f"custom plan car {plate} refunded — pay it back",
                 "refund_key": key, "created_at": now_due, "flagged_at": now_due,
             }, session=s)
+            from app.services.plan_money import PlanMoney
+
+            await PlanMoney(self.db).refund_due(
+                s, order_id=(fresh.get("payment") or {}).get("order_id") or f"custom:{fresh['_id']}", customer_id=fresh["customer_id"],
+                amount_paise=int(paid_back) * 100, key=key, center_id=fresh.get("service_center_id"),
+                actor={"id": actor_id, "role": actor_role}, detail={"custom_plan_id": str(fresh["_id"]), "car": plate, "reason": reason[:200]},
+            )
             entry = None
             return {"already": False, "refund": refund, "wallet": entry}
 
@@ -984,7 +991,10 @@ class CustomPlanService:
         claimed = await self.carts.find_one_and_update(
             {"_id": claimed["_id"]}, {"$set": {"payment.order_id": str(row.inserted_id)}}, return_document=ReturnDocument.AFTER,
         )
-        result = await self._activate_cars(claimed, method="cash", actor_id=actor_id)
+        result = await self._activate_cars(
+            claimed, method="cash", actor_id=actor_id,
+            sale={"order_id": row.inserted_id, "channel": "manager_cash", "actor": {"id": actor_id, "role": actor_role}},
+        )
         await self._void_links(claimed, "paid in cash")
         return {**result, "custom_plan": await self.view(await self.get(cart_id))}
 
@@ -1038,7 +1048,9 @@ class CustomPlanService:
                             {"$set": {"activating_at": now_ist()}}, return_document=ReturnDocument.AFTER,
                         )
                         if taken:
-                            result = await self._activate_cars(taken, method="online", actor_id=None)
+                            result = await self._activate_cars(
+                                taken, method="online", actor_id=None, sale={"order_id": order.get("_id"), "channel": order.get("kind") or "online", "actor": None},
+                            )
                             return {**base, "ok": result["all_active"], **result}
                         continue
                     await asyncio.sleep(0.25)
@@ -1062,10 +1074,25 @@ class CustomPlanService:
             )
             if not claimed:
                 continue  # someone else moved it: judge the fresh state
-            result = await self._activate_cars(claimed, method="online", actor_id=None)
+            result = await self._activate_cars(
+                claimed, method="online", actor_id=None, sale={"order_id": order.get("_id"), "channel": order.get("kind") or "online", "actor": None},
+            )
             await self._void_links(claimed, "paid online")
             return {**base, "ok": result["all_active"], **result}
         return {**base, "reason": "busy"}
+
+    async def _record_sale(self, cart: dict, order_id, *, channel: str, actor: dict | None = None, ids=None, session=None) -> None:
+        """The plan sale's money event + selling center + tax stamp (PlanMoney.sell), written INSIDE the transaction that finalises
+        the cart (see `_activate_cars`): the cart turns active/needs_review and the sale is on the books together, or neither —
+        a crash before it leaves the cart `activating`, and the stale-activation takeover resumes it and records the sale then.
+        Idempotent per order (keyed event); never swallows an error — inside a transaction a failure must abort it."""
+        from app.services.plan_money import PlanMoney, paise as _p
+
+        await PlanMoney(self.db).sell(
+            session, order_id=order_id, customer_id=cart.get("customer_id"), amount_paise=_p(cart.get("total_amount")),
+            plan_id=cart.get("plan_id") or TEMPLATE_PLAN_ID, subscription_ids=list(ids or []), channel=channel,
+            center_id=cart.get("service_center_id"), discount_paise=_p(cart.get("discount_amount")), actor=actor,
+        )
 
     @staticmethod
     def _outcome(cart: dict) -> dict:
@@ -1075,7 +1102,7 @@ class CustomPlanService:
             "skipped": [c.get("registration_number") for c in cars if c.get("status") == "skipped"],
         }
 
-    async def _activate_cars(self, cart: dict, *, method: str, actor_id: str | None) -> dict:
+    async def _activate_cars(self, cart: dict, *, method: str, actor_id: str | None, sale: dict | None = None) -> dict:
         """One car-bound pass per car. Resumable: a car whose pass already
         exists for this cart is reused, never created twice; a car that
         holds another live pass is skipped (insert-first claim, PASS-1).
@@ -1159,7 +1186,21 @@ class CustomPlanService:
                 "skipped": [c.get("registration_number") for c in skipped],
                 "refund_due": round(sum(float(c.get("amount") or 0) for c in skipped), 2),
             }
-        await self.carts.update_one({"_id": cart["_id"], "status": "activating"}, {"$set": update})
+        # The FINAL write: the cart leaves `activating` and — in the same transaction — the sale's keyed event, selling-center stamp
+        # and tax stamp are recorded. The passes above are resumable (insert-first, reused on a retry), so a crash before this point
+        # is picked up by the stale-activation takeover, which comes back here; the first finalizer records the sale, a second one
+        # finds the cart already finalised and records nothing again (and PlanMoney.sell is keyed per order anyway).
+        from app.services.customer_wallet_service import in_transaction
+
+        async def _finalize(s):
+            res = await self.carts.update_one({"_id": cart["_id"], "status": "activating"}, {"$set": update}, session=s)
+            if sale is not None and res.matched_count:
+                await self._record_sale(
+                    {**cart, **update}, sale["order_id"], channel=sale["channel"], actor=sale.get("actor"),
+                    ids=[c["subscription_id"] for c in active], session=s,
+                )
+
+        await in_transaction(self.db, _finalize)
         if created:
             await self._announce(cart, active, period_end)
         if skipped:

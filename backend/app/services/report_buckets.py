@@ -17,7 +17,8 @@ BOOKING BUCKETS (Mongo `$expr` fragments, rupees, over a `bookings` document)
 
 PLAN BUCKETS (over a `payment_orders` document, integer paise)
   PLAN_GROSS / PLAN_REFUNDED / PLAN_KEPT  — a plan sale keeps `amount − refunded_amount_paise` (a Razorpay refund is not
-  revenue). `plan_money` and `society_money` are the readers every plan figure goes through.
+  revenue). `plan_money` and `society_money` are the readers every plan figure goes through. A plan sale is dated by
+  `paid_at` (else `created_at`): PLAN_SALE_TIME / `plan_sale_window` — never by when the link was minted.
 """
 from __future__ import annotations
 
@@ -161,6 +162,15 @@ def collection_group() -> dict:
     }
 
 
+def in_finance_window(fs: datetime, fe: datetime) -> dict:
+    """`$expr` predicate: a booking counts in Finance's 'Money Received' window — not cancelled, scheduled in [fs, fe). One
+    definition for the Collections roll-up, the Earned → Received reconciliation and the per-center received figure."""
+    return {"$and": [
+        {"$ne": ["$status", "cancelled"]},
+        {"$gte": ["$scheduled_date", fs]}, {"$lt": ["$scheduled_date", fe]},
+    ]}
+
+
 # ---------------------------------------------------------------- plan buckets (payment_orders, paise)
 
 PLAN_GROSS = {"$ifNull": ["$amount_paise", 0]}
@@ -191,11 +201,25 @@ def center_orders(match: dict, service_center_id: str) -> list[dict]:
     ]
 
 
+# WHEN a plan sale happened: the day it was PAID (`paid_at`, stamped when the gateway confirms), not the day the link / order was minted
+# (`created_at`). A link minted on 30 Nov and paid on 1 Dec belongs to December — and to December's GST month. A cash sale or an
+# older row carries no `paid_at`: its `created_at` IS the sale time, so it falls back to that.
+PLAN_SALE_TIME = {"$ifNull": ["$paid_at", "$created_at"]}
+
+
+def plan_sale_window(s: datetime, e: datetime) -> dict:
+    """A `payment_orders` match fragment for "sold in [s, e)" on the paid_at-else-created_at basis. A rooted `$or`: each branch
+    uses its own index (purpose/status/paid_at, purpose/status/created_at)."""
+    return {"$or": [
+        {"paid_at": {"$gte": s, "$lt": e}},
+        {"paid_at": None, "created_at": {"$gte": s, "$lt": e}},
+    ]}
+
+
 def plan_order_match(s: datetime, e: datetime, purposes=None, extra: dict | None = None) -> dict:
-    return {
-        "purpose": {"$in": list(purposes or PLAN_ORDER_PURPOSES)}, "status": "paid",
-        "created_at": {"$gte": s, "$lt": e}, **(extra or {}),
-    }
+    extra = dict(extra or {})
+    clauses = [plan_sale_window(s, e), *extra.pop("$and", [])]
+    return {"purpose": {"$in": list(purposes or PLAN_ORDER_PURPOSES)}, "status": "paid", "$and": clauses, **extra}
 
 
 async def plan_money(
@@ -301,3 +325,18 @@ async def gateway_unapplied(db, side_ledger_kinds: list[str]) -> dict:
     ]).to_list(length=1)
     r = rows[0] if rows else {}
     return {"amount": round((r.get("paise") or 0) / 100, 2), "count": int(r.get("n") or 0)}
+
+
+async def manual_refunds(db, day_from: str, day_to: str, service_center_id: str | None = None) -> dict[str | None, dict]:
+    """Booking money an admin paid back BY HAND (UPI / bank / cash) when settling a refund due — the Finance record written by
+    `RefundMoney.record` (`finance_entries`, source `customer_refund`, one per settlement, amount = the part still inside the
+    booking's received money). Per center, rupees: `{center_id: {"amount", "count"}}`, by the day it was settled
+    (`entry_date`, inclusive IST days). It is read as PAID-BACK money — exactly like a manager payback — so Money Received drops
+    by it on every screen, and Finance does not count the entry again as a debit (see FinanceService.summary)."""
+    match: dict = {"source": "customer_refund", "is_deleted": False, "entry_date": {"$gte": day_from, "$lte": day_to}}
+    if service_center_id is not None:
+        match["service_center_id"] = service_center_id
+    rows = await db.finance_entries.aggregate([
+        {"$match": match}, {"$group": {"_id": "$service_center_id", "paise": {"$sum": "$amount_paise"}, "n": {"$sum": 1}}},
+    ]).to_list(length=1000)
+    return {r["_id"]: {"amount": round(int(r["paise"] or 0) / 100, 2), "count": int(r["n"] or 0)} for r in rows}

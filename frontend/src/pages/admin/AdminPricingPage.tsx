@@ -6,6 +6,9 @@ import { paymentApi } from "../../api/payment";
 import { CollectionsReportCard } from "../../components/shared/CollectionsReport";
 import { SettingsHistory } from "../../components/admin/SettingsHistory";
 import { MoveBookingsDialog } from "../../components/admin/MoveBookingsDialog";
+import { CaptainPayRatesCard } from "../../components/admin/CaptainPayRatesCard";
+import { DataRetentionCard } from "../../components/admin/DataRetentionCard";
+import { TaxSettingsCard } from "../../components/admin/TaxSettingsCard";
 import { walletApi } from "../../api/wallet";
 import { getErrorMessage } from "../../lib/api-client";
 import { useToast } from "../../context/ToastContext";
@@ -353,7 +356,7 @@ export default function AdminPricingPage() {
           )}
           <div className={`mt-4 grid grid-cols-1 gap-4 sm:grid-cols-2 ${pricingUnavailable ? "hidden" : ""}`}>
             <Input
-              label="Travel Pay (₹ Per Km)"
+              label="Captain Travel Pay Per Km (₹)"
               type="number"
               min={1}
               placeholder={String(config?.per_km_rate ?? 0)}
@@ -379,10 +382,10 @@ export default function AdminPricingPage() {
           <SettingsHistory
             settingKey="pricing_config"
             labels={{
-              per_km_rate: "Travel Pay ₹/km",
+              per_km_rate: "Captain Travel Pay ₹/km",
               default_captain_service_fee: "Service Fee ₹",
-              customer_free_km: "Customer Free Km",
-              customer_per_km_rate: "Customer ₹/km",
+              customer_free_km: "Free Distance (Km)",
+              customer_per_km_rate: "Charge Per Km ₹",
               captain_onspot_discount_limit: "Captain Discount Limit ₹",
             }}
           />
@@ -402,7 +405,7 @@ export default function AdminPricingPage() {
           )}
           <div className={`mt-4 grid grid-cols-1 gap-4 sm:grid-cols-2 ${pricingUnavailable ? "hidden" : ""}`}>
             <Input
-              label="Free Km"
+              label="Free Distance (Km)"
               type="number"
               min={0}
               step="any"
@@ -412,7 +415,7 @@ export default function AdminPricingPage() {
               hint={`Now ${config?.customer_free_km ?? "—"} km by road from the center at no charge`}
             />
             <Input
-              label="₹ Per Km After That"
+              label="Charge Per Km (₹)"
               type="number"
               min={0}
               step="any"
@@ -632,6 +635,11 @@ export default function AdminPricingPage() {
           />
         </CardBody>
       </Card>
+
+      <CaptainPayRatesCard />
+
+      <TaxSettingsCard />
+      <DataRetentionCard />
     </div>
   );
 }

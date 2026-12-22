@@ -260,6 +260,8 @@ class BookingController:
             booking_id, current_user.id, current_user.role, current_user.service_center_id, payload.send_whatsapp,
             captain_id=payload.captain_id, commission_amount_paise=payload.commission_amount_paise,
             discount_amount=payload.discount_amount, discount_reason=payload.discount_reason,
+            payment_outcome=payload.payment_outcome, amount_received=payload.amount_received,
+            payment_method=payload.payment_method, unpaid_reason=payload.unpaid_reason,
         )
         await self.audit.log_action(
             current_user.id, current_user.role, "MANAGER_MARK_DONE", "bookings", booking_id,
@@ -267,6 +269,7 @@ class BookingController:
                 "send_whatsapp": payload.send_whatsapp, "completed": result["completed"], "booking_numbers": result["booking_numbers"],
                 "captain_id": payload.captain_id, "commission_amount_paise": payload.commission_amount_paise,
                 **({"discount_amount": payload.discount_amount} if payload.discount_amount else {}),
+                "payment_outcome": payload.payment_outcome or "not_recorded", "amount_received": payload.amount_received,
             },
         )
         return success(result, "Marked as done")
@@ -510,8 +513,17 @@ class BookingController:
         result = await self.service.complete_for_captain(
             booking_id, payload.reason, payload.payment, current_user.id, current_user.role, current_user.service_center_id,
             discount_amount=payload.discount_amount, discount_reason=payload.discount_reason,
+            payment_outcome=payload.payment_outcome, amount_received=payload.amount_received,
+            payment_method=payload.payment_method, unpaid_reason=payload.unpaid_reason,
         )
         return success(result, "Completed for the captain")
+
+    async def record_staff_payment(self, current_user: CurrentUser, booking_id: str, payload):
+        result = await self.service.record_staff_payment(
+            booking_id, payload.amount, payload.method, payload.note, payload.idempotency_key,
+            current_user.id, current_user.role, current_user.service_center_id,
+        )
+        return success(result, "Payment recorded")
 
     async def geo_status(self, current_user: CurrentUser, booking_id: str):
         return success(await self.service.geo_status(booking_id, current_user.id, current_user.role, current_user.service_center_id))

@@ -56,7 +56,7 @@ async def test_mark_done_with_a_discount_records_the_discounted_bill(db, who):
     bid, bill = await _today_job(db, s)
     headers = s["mgr"]["h"] if who == "manager" else (await h.admin(db))["h"]
     async with h.client() as c:
-        r = await c.post(f"{BOOKINGS}/{bid}/mark-done", json={"send_whatsapp": False, "discount_amount": 9, "discount_reason": "Paid less at the door"}, headers=headers)
+        r = await c.post(f"{BOOKINGS}/{bid}/mark-done", json={"send_whatsapp": False, "discount_amount": 9, "discount_reason": "Paid less at the door", "payment_outcome": "paid_cash"}, headers=headers)
     assert r.status_code == 200, r.text
     d = await fb.doc(db, bid)
     assert d["status"] == "completed" and d["manager_discount"] == 9
@@ -83,7 +83,7 @@ async def test_mark_done_without_a_discount_is_unchanged(db):
     s = await fb.rig(db)
     bid, bill = await _today_job(db, s)
     async with h.client() as c:
-        r = await c.post(f"{BOOKINGS}/{bid}/mark-done", json={"send_whatsapp": False}, headers=s["mgr"]["h"])
+        r = await c.post(f"{BOOKINGS}/{bid}/mark-done", json={"send_whatsapp": False, "payment_outcome": "paid_cash"}, headers=s["mgr"]["h"])
     assert r.status_code == 200
     d = await fb.doc(db, bid)
     assert d["total_amount"] == pytest.approx(bill) and d["amount_paid"] == pytest.approx(bill) and not d.get("manager_discount")

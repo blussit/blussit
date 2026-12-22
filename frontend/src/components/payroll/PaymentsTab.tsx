@@ -77,7 +77,7 @@ export function PaymentsTab({ detail }: { detail: PayrollCaptainDetail }) {
                         <InvoiceLink numbers={[e.invoice_number]} ids={e.invoice_id ? [e.invoice_id] : undefined} />
                       </Badge>
                     )}
-                    {e.voided && <Badge tone="error">{isPayout ? "Voided" : "Deleted Or Replaced"}</Badge>}
+                    {e.voided && <Badge tone="error">{isPayout ? "Cancelled" : "Deleted Or Replaced"}</Badge>}
                     {e.replaces && <Badge tone="info">Edited</Badge>}
                     {!e.finance_impact && isPayout && <Badge tone="neutral">Paid By Franchise</Badge>}
                   </p>

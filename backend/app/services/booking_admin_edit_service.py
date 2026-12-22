@@ -44,6 +44,7 @@ from pymongo.errors import DuplicateKeyError
 
 from app.core.exceptions import BadRequestException, ForbiddenException, NotFoundException
 from app.models.enums import BookingStatus, CustomerWalletEntryKind as Kind, NotificationType
+from app.schemas.booking_adjust_schema import PaymentAdjustment
 from app.schemas.booking_schema import BookingRescheduleRequest
 from app.services import booking_money as bm
 from app.services.city_pricing import center_city, city_key, display_city_for, localized
@@ -435,8 +436,14 @@ class BookingAdminEditService:
                 "service_quantities": {sid: q for sid, q in cplan["quantities"].items() if q > 1},
                 "subtotal": round(subtotal, 2), "duration_minutes": cplan["duration_minutes"],
             })
+            from app.services.captain_pay import fee_service_doc
+
+            fee_doc = await fee_service_doc(
+                svc.db, services=cplan["services"], quantities=cplan["quantities"], combo=cplan["combo"], price=subtotal,
+                consumption=car.get("subscription_consumption"), city=car.get("service_city"),
+            )
             split = await svc.pricing_service.calculate_split(
-                subtotal, float(car.get("distance_km") or 0), cplan["services"][0] if cplan["services"] else None,
+                subtotal, float(car.get("distance_km") or 0), fee_doc or (cplan["services"][0] if cplan["services"] else None),
             )
             # A tip's share already given to the captain stays in his earning.
             tip_share = float(car.get("tip_captain_share") or 0) if car.get("completed_by_role") != "manager" else 0.0
@@ -791,7 +798,7 @@ class BookingAdminEditService:
                 done_at = plan.completed_at or when
                 target_set.update({"completed_at": done_at, "closed_at": done_at, "completed_by_role": lead.get("completed_by_role") or "admin"})
             elif status_before == BookingStatus.COMPLETED.value:
-                target_set.update({"completed_at": None, "closed_at": None})
+                target_set.update({"completed_at": None, "closed_at": None, "completed_unpaid": None})
             if plan.status in (BookingStatus.CAPTAIN_ON_THE_WAY.value, BookingStatus.SERVICE_STARTED.value, BookingStatus.ASSIGNED.value, BookingStatus.COMPLETED.value):
                 effective_captain = (plan.captain or {}).get("id", lead.get("captain_id")) if plan.captain is not None else lead.get("captain_id")
                 if not effective_captain:
@@ -1080,6 +1087,22 @@ class BookingAdminEditService:
         rows = []
         cap_cash = r2(lead.get("captain_cash_collected")) if lead.get("captain_cash_collected") is not None else bm.captain_cash_held(lead)
         rev = int(lead.get("admin_edit_rev") or 0) + 1
+        # "How Was It Paid?" — an edit that COMPLETES a booking asks what was received, judged on the bill AFTER this edit's discount:
+        # what staff say they received is recorded as a payment in this same edit; what is still owed is stamped so the Money Check can
+        # say WHY a completed booking shows Payment Due (no outcome from an older app = not paid, "No Payment Decision Recorded").
+        if plan.status == BookingStatus.COMPLETED.value and lead.get("status") != BookingStatus.COMPLETED.value:
+            # (the SAME request's own payment adjustments already count as received: "Record A Payment" + "How Was It Paid?" must
+            # not both be applied for one rupee)
+            due_after = r2(max(0.0, total_new - r2(lead.get("wallet_applied")) - bm.amount_paid_of(lead) - sum(a.delta for a in plan.adjustments)))
+            if due_after > EPSILON:
+                res = self.svc._resolve_staff_payment(
+                    p.payment_outcome, p.amount_received, p.payment_method, p.unpaid_reason, due_after, prepaid_only=bool(lead.get("prepaid_only")),
+                )
+                got = (due_after if res["limit"] is None else res["limit"]) if res["method"] else 0.0
+                if got > EPSILON:
+                    plan.adjustments = [*plan.adjustments, PaymentAdjustment(delta=got, method=res["method"], note="Recorded when completing")]
+                if res["unpaid_reason"] and due_after - got > EPSILON:
+                    target_set["completed_unpaid"] = {"reason": res["unpaid_reason"], "by": who.get("id"), "at": when}
         for i, a in enumerate(plan.adjustments):
             paid_adjust += a.delta
             if a.method == "cash":
@@ -1105,7 +1128,7 @@ class BookingAdminEditService:
         discount_drop = max(0.0, r2(discount_total - total_disc_old)) if reprice else 0.0
         money = await self.money.settle_after_discount(
             lead, {**merged, "total_amount": total_new}, actor=who, reason="Edited by an admin", session=session,
-            paid_adjust=paid_adjust, credit_cap=cap, kind=Kind.ADJUSTMENT, captain_cash_follows=not plan.adjustments,
+            paid_adjust=paid_adjust, credit_cap=cap, kind=Kind.ADJUSTMENT, captain_cash_follows=not p.payment_adjustments,
             discount_drop=discount_drop, refund_cap=cap,
             discount_lowered=max(0.0, r2(total_disc_old - discount_total)) if reprice else 0.0,
         )

@@ -1766,7 +1766,7 @@ class SocietyService:
                 update["status"] = "awaiting_payment" if order else "requested"
             await self.enrollments.update_by_id(eid, update, session=session)
             if created_ids:
-                await self.payments.create({
+                paid_row = await self.payments.create({
                     "society_id": claimed["society_id"], "enrollment_id": eid, "customer_id": claimed["customer_id"],
                     "service_center_id": claimed.get("service_center_id"), "amount": amount, "method": method,
                     "gross_amount": gross, "discount_amount": discount, "coupon_code": coupon,
@@ -1774,6 +1774,10 @@ class SocietyService:
                     "collected_by": actor_id if method == "cash" else None,
                     "razorpay_order_id": (order or {}).get("razorpay_order_id"),
                 }, session=session)
+                # SocietyMoney.sell: the sale's keyed money event, in this same transaction
+                from app.services.society_money import SocietyMoney
+
+                await SocietyMoney(self.db).sell(session, payment=paid_row, enrollment=claimed, kind="activation", actor_id=actor_id)
             outcome.clear()
             outcome.update(claimed=claimed, society=society, end=end, cars=cars, created_ids=created_ids, skipped=skipped,
                            coupon=coupon, to_bind=to_bind)
@@ -1983,6 +1987,9 @@ class SocietyService:
                     "collected_by": actor_id if method == "cash" else None,
                     "razorpay_order_id": (order or {}).get("razorpay_order_id"),
                 }, session=session)
+                from app.services.society_money import SocietyMoney
+
+                await SocietyMoney(self.db).sell(session, payment=payment, enrollment=enrollment, kind="renewal", actor_id=actor_id)
 
         await in_transaction(self.db, _renew_txn)
         notice = None
@@ -2109,20 +2116,29 @@ class SocietyService:
             cancelling = await self.db.user_subscriptions.find(
                 {"_id": {"$in": oids}, "status": {"$ne": SubscriptionStatus.CANCELLED.value}}
             ).to_list(length=len(oids) or 1)
-            await self.db.user_subscriptions.update_many(
-                {"_id": {"$in": oids}},
-                {"$set": {"status": SubscriptionStatus.CANCELLED.value, "auto_renew": False, "updated_at": now}},
-            )
+            update: dict = {"cars": cars, "updated_at": now}
+            if not any(c.get("status") == "active" for c in cars):
+                update.update(status="cancelled", cancelled_at=now, cancel_reason=reason)
+            from app.services.customer_wallet_service import in_transaction
+            from app.services.society_money import SocietyMoney
+
+            async def _cancel_cars(session) -> None:
+                # ONE transaction (SocietyMoney.refund): the passes go cancelled, the enrollment follows, and each car's refund
+                # event is recorded — never a cancelled pass whose enrollment still reads active.
+                await self.db.user_subscriptions.update_many(
+                    {"_id": {"$in": oids}},
+                    {"$set": {"status": SubscriptionStatus.CANCELLED.value, "auto_renew": False, "updated_at": now}}, session=session,
+                )
+                await self.enrollments.update_by_id(eid, update, session=session)
+                await SocietyMoney(self.db).refund(session, enrollment=enrollment, cancelled=cancelling, actor_id=actor_id, reason=reason)
+
+            await in_transaction(self.db, _cancel_cars)
             await ws_manager.notify_changed("plan", users=[enrollment.get("customer_id")], center_id=enrollment.get("service_center_id"))
             from app.services.subscription_service import release_pass_claims_for
 
             await release_pass_claims_for(self.db, [
                 (s, await self._claim_keys(s.get("customer_id"), s.get("vehicle_id"), None)) for s in cancelling if s.get("vehicle_id")
             ])
-            update: dict = {"cars": cars, "updated_at": now}
-            if not any(c.get("status") == "active" for c in cars):
-                update.update(status="cancelled", cancelled_at=now, cancel_reason=reason)
-            await self.enrollments.update_by_id(eid, update)
             await self._drop_from_resident_rules(eid, [s for s in sub_ids if s])
             await self._flag_refunds(enrollment, cancelling, cars, reason)
             society = await self.societies.find_by_id(enrollment["society_id"]) or {}
@@ -2627,9 +2643,9 @@ class SocietyService:
                     e = enrollments.get(by_vehicle[v].get("enrollment_id") or "") or {}
                     plate = next((c.get("registration_number") for c in e.get("cars") or [] if c.get("vehicle_id") == v), "This car")
                     raise BadRequestException(f"{plate} has used all {allowance} bucket washes this cycle.")
-        await self.db.society_attendance.update_one(
-            {"_id": att["_id"]}, {"$set": {"washed_vehicle_ids": wanted, "washed_updated_at": now_ist(), "updated_at": now_ist()}}
-        )
+        from app.services.society_money import SocietyMoney
+
+        await SocietyMoney(self.db).mark_washed(attendance=att, society=society, captain_id=captain_id, wanted=wanted, by_vehicle=by_vehicle)
         return await self._captain_card(society, captain_id)
 
     # ------------------------------------------------------------------

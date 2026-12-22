@@ -34,7 +34,7 @@ import {
   Ticket,
   User,
   Users,
-  Wrench, CalendarPlus, UserRound } from "lucide-react";
+  Wrench, CalendarPlus, UserRound, Receipt } from "lucide-react";
 import { DashboardShell, type NavEntry, type NavGroup, type NavItem } from "../../components/layout/DashboardShell";
 import { CustomerLookup } from "../../components/shared/CustomerLookup";
 import { useSocietyEnabled } from "../../hooks/useFeatures";
@@ -76,6 +76,7 @@ const groups: NavGroup[] = [
     icon: Landmark,
     children: [
       { label: "Finance", to: "/admin/finance", icon: Landmark },
+      { label: "Tax Report", to: "/admin/tax-report", icon: Receipt },
       { label: "Captain Salary", to: "/admin/captain-salary", icon: Banknote },
       { label: "Franchise", to: "/admin/franchise", icon: Handshake },
       { label: "Cancellation Charges", to: "/admin/charges", icon: CalendarX2 },

@@ -124,7 +124,7 @@ export function walletEntryTitle(e: CustomerWalletEntry): string {
       return "Previous Balance Paid";
     case "payout":
       // A manager paid money back for a booking (cash / UPI / bank).
-      return "Paid Back To You";
+      return "Refunded To You";
     case "refund":
       // A custom-plan car refunded to the wallet ("Custom plan refund — <plate>").
       return "Plan Refund";

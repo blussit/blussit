@@ -66,7 +66,12 @@ def share_of_paise(base_paise: int, percent: float) -> int:
     the two (exact decimal arithmetic: the percent is read as typed, e.g. 12.35, never as a binary float)."""
     if base_paise <= 0 or percent <= 0:
         return 0
-    return int((Decimal(int(base_paise)) * Decimal(str(percent)) / Decimal(100)).quantize(Decimal(1), rounding=ROUND_HALF_UP))
+    return round_half_up(Decimal(int(base_paise)) * Decimal(str(percent)) / Decimal(100))
+
+
+def round_half_up(value: Decimal) -> int:
+    """A Decimal amount of paise → a whole paisa, half-up. THE rounding of every money split (commission, franchise share, tax)."""
+    return int(Decimal(value).quantize(Decimal(1), rounding=ROUND_HALF_UP))
 
 
 def split_by_weight(total: int, weights: list[int], caps: list[int] | None = None) -> list[int]:

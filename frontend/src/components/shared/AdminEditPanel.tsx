@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Plus, ShieldCheck, Trash2 } from "lucide-react";
-import { adjustmentApi, newIdempotencyKey, type AdminEditResult, type StaffBooking } from "../../api/staffBookings";
+import { adjustmentApi, moneyOf, newIdempotencyKey, type AdminEditResult, type StaffBooking } from "../../api/staffBookings";
 import { catalogApi, vehicleTypeApi } from "../../api/catalog";
 import { staffDirectoryApi } from "../../api/admin";
 import { getErrorCode, getErrorMessage } from "../../lib/api-client";
@@ -14,6 +14,7 @@ import { SlotPicker } from "./SlotPicker";
 import { toTitle } from "../../lib/titleCase";
 import { addonAllowed } from "../../lib/serviceMix";
 import { refreshBookings } from "../../lib/bookingActions";
+import { PaymentOutcomeField, emptyPaymentChoice, paymentChoicePayload, paymentChoiceProblem, type PaymentChoice } from "./PaymentOutcomeField";
 
 const SECTIONS = ["Customer & Location", "Services & Prices", "Captain", "Money", "Status"] as const;
 type Section = (typeof SECTIONS)[number];
@@ -32,6 +33,8 @@ const STATUS_NOTE: Record<string, string> = {
 const rupees = (n: unknown) => `₹${(Number(n) || 0).toLocaleString("en-IN", { maximumFractionDigits: 2 })}`;
 
 interface Adj {
+  /** "record" = more money was received; "take_back" = a recorded payment was wrong / given back. The amount is always positive here. */
+  kind: "record" | "take_back";
   delta: string;
   method: "cash" | "online";
   payment_key: string;
@@ -148,7 +151,7 @@ function buildPayload(d: Draft, car: StaffBooking): Record<string, unknown> {
   const adjustments = d.adjustments
     .filter((x) => x.delta.trim() !== "" && Number(x.delta) !== 0)
     .map((x) => ({
-      delta: Number(x.delta), method: x.method, payment_key: x.payment_key || undefined, note: x.note.trim() || undefined,
+      delta: x.kind === "take_back" ? -Math.abs(Number(x.delta)) : Math.abs(Number(x.delta)), method: x.method, payment_key: x.payment_key || undefined, note: x.note.trim() || undefined,
       affects_captain_cash: x.affects_captain_cash || undefined,
     }));
   if (adjustments.length) p.payment_adjustments = adjustments;
@@ -206,6 +209,8 @@ export function AdminEditPanel({ car, cars, open, onClose }: { car: StaffBooking
   const [previewing, setPreviewing] = useState(false);
   const [error, setError] = useState("");
   const [key, setKey] = useState(newIdempotencyKey());
+  // "How Was It Paid?" — asked when this edit completes the booking.
+  const [pay, setPay] = useState<PaymentChoice>(emptyPaymentChoice);
   const set = <K extends keyof Draft>(k: K, v: Draft[K]) => setDraft((d) => ({ ...d, [k]: v }));
 
   useEffect(() => {
@@ -216,6 +221,7 @@ export function AdminEditPanel({ car, cars, open, onClose }: { car: StaffBooking
       setPreviewError("");
       setError("");
       setKey(newIdempotencyKey());
+      setPay(emptyPaymentChoice());
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, car.id]);
@@ -235,7 +241,11 @@ export function AdminEditPanel({ car, cars, open, onClose }: { car: StaffBooking
     enabled: open && !!car.service_center_id,
   });
 
-  const payload = useMemo(() => buildPayload(draft, car), [draft, car]);
+  // Completing a booking from here asks how it was paid (never completes it silently with money still due).
+  const completing = draft.status === "completed" && car.status !== "completed";
+  const dueNow = completing ? moneyOf(car).due : 0;
+  const payload = useMemo(() => ({ ...buildPayload(draft, car), ...(completing ? paymentChoicePayload(pay, dueNow) : {}) }), [draft, car, pay, completing, dueNow]);
+  const payProblem = completing ? paymentChoiceProblem(pay, dueNow) : "";
   const changed = Object.keys(payload).length > 0;
   const payloadKey = JSON.stringify(payload);
 
@@ -309,7 +319,14 @@ export function AdminEditPanel({ car, cars, open, onClose }: { car: StaffBooking
   // A finished job has its own Add / Edit Tip button.
   const tipHere = car.status !== "completed";
   const m = preview?.money;
-  const payments = (car as unknown as { payment_keys?: string[] }).payment_keys || [];
+  const paymentRows = ((car as unknown as { payments?: { key: string; amount: number; method: string; at?: string }[] }).payments || []).filter((p) => p?.key);
+  const paymentLabel = (key: string) => {
+    const row = paymentRows.find((p) => p.key === key);
+    return row ? `${toTitle(row.method)} ${rupees(row.amount)}${row.at ? ` · ${new Date(row.at).toLocaleDateString("en-IN", { day: "numeric", month: "short" })}` : ""}` : key;
+  };
+  const adjProblem = draft.adjustments.some((a) => a.delta.trim() !== "" && Number(a.delta) !== 0 && a.kind === "take_back" && a.note.trim().length < 3)
+    ? "Say Why You Are Taking Back The Payment."
+    : "";
 
   return (
     <Modal open={open} onClose={onClose} title={`Edit Everything · ${car.booking_number}`} maxWidth="max-w-3xl">
@@ -444,7 +461,7 @@ export function AdminEditPanel({ car, cars, open, onClose }: { car: StaffBooking
             </Select>
             {washerJob && (
               <Input
-                label="Commission (₹)"
+                label="Captain's Commission (₹)"
                 inputMode="decimal"
                 value={draft.commission}
                 onChange={(e) => set("commission", e.target.value.replace(/[^\d.]/g, "").slice(0, 8))}
@@ -482,55 +499,74 @@ export function AdminEditPanel({ car, cars, open, onClose }: { car: StaffBooking
             {cancelled && <p className="text-sm text-[var(--color-text-secondary)]">A cancelled booking&apos;s money was settled to the wallet — use the customer&apos;s wallet adjustment for corrections.</p>}
             {tipHere && (
               <div className="grid gap-3 sm:grid-cols-2">
-                <Input label="Tip (₹)" inputMode="numeric" value={draft.tip} disabled={!completed || cancelled} onChange={(e) => set("tip", e.target.value.replace(/\D/g, "").slice(0, 6))} hint={completed ? undefined : "Tips are recorded once the job is completed."} />
+                <Input label="Tip Amount (₹)" inputMode="numeric" value={draft.tip} disabled={!completed || cancelled} onChange={(e) => set("tip", e.target.value.replace(/\D/g, "").slice(0, 6))} hint={completed ? undefined : "Tips are recorded once the job is completed."} />
                 <div>
-                  <p className="mb-1.5 text-sm font-medium">Tip Given In</p>
+                  <p className="mb-1.5 text-sm font-medium">Tip Paid By</p>
                   <Pills value={draft.tip_method} onChange={(v) => set("tip_method", v)} options={["cash", "online"] as const} label={(v) => toTitle(v)} />
                 </div>
               </div>
             )}
-            <div className="rounded-xl border border-gray-100 p-3">
-              <p className="mb-1 text-sm font-medium">Payment Corrections</p>
+            <div className="rounded-xl border border-gray-100 p-3" data-testid="admin-edit-payments">
+              <p className="mb-1 text-sm font-medium">Payments</p>
               <p className="mb-2 text-xs text-[var(--color-text-secondary)]">
-                Received {rupees(car.amount_paid)}. Payment records are never changed or removed — a correction is added beside them (+ more was received, − less).
+                Amount Received {rupees(car.amount_paid)}. Recorded payments are never edited or deleted — what you add here is kept beside them with your name.
               </p>
-              {draft.adjustments.map((a, i) => (
-                <div key={i} className="mb-2 grid gap-2 rounded-lg bg-gray-50 p-2 sm:grid-cols-[1fr_auto]">
-                  <div className="grid gap-2 sm:grid-cols-3">
-                    <Input label="Amount (₹, + or −)" inputMode="decimal" value={a.delta} onChange={(e) => set("adjustments", draft.adjustments.map((x, j) => (j === i ? { ...x, delta: e.target.value.replace(/[^\d.-]/g, "").slice(0, 10) } : x)))} />
-                    <div>
-                      <p className="mb-1.5 text-sm font-medium">Method</p>
-                      <Pills value={a.method} onChange={(v) => set("adjustments", draft.adjustments.map((x, j) => (j === i ? { ...x, method: v } : x)))} options={["cash", "online"] as const} label={(v) => toTitle(v)} />
-                    </div>
-                    <div>
-                      <p className="mb-1.5 text-sm font-medium">Corrects Payment</p>
-                      <Select aria-label="Corrects Payment" value={a.payment_key} onChange={(e) => set("adjustments", draft.adjustments.map((x, j) => (j === i ? { ...x, payment_key: e.target.value } : x)))}>
-                        <option value="">None / New Money</option>
-                        {payments.map((k) => (
-                          <option key={k} value={k}>
-                            {k}
-                          </option>
-                        ))}
-                      </Select>
-                    </div>
-                    <div className="sm:col-span-3">
-                      <Input label="Note" value={a.note} maxLength={200} onChange={(e) => set("adjustments", draft.adjustments.map((x, j) => (j === i ? { ...x, note: e.target.value } : x)))} />
-                      {a.method === "cash" && (
-                        <Check checked={a.affects_captain_cash} onChange={(v) => set("adjustments", draft.adjustments.map((x, j) => (j === i ? { ...x, affects_captain_cash: v } : x)))}>
-                          This Cash Was In The Captain&apos;s Hands
-                        </Check>
+              {draft.adjustments.map((a, i) => {
+                const patch = (v: Partial<Adj>) => set("adjustments", draft.adjustments.map((x, j) => (j === i ? { ...x, ...v } : x)));
+                return (
+                  <div key={i} className="mb-2 grid gap-2 rounded-lg bg-gray-50 p-2 sm:grid-cols-[1fr_auto]" data-testid={`admin-edit-payment-${a.kind}`}>
+                    <div className="grid gap-2 sm:grid-cols-3">
+                      <p className="text-sm font-semibold sm:col-span-3">{a.kind === "record" ? "Record A Payment" : "Take Back A Payment"}</p>
+                      {a.kind === "take_back" && paymentRows.length > 0 && (
+                        <div className="sm:col-span-3">
+                          <p className="mb-1.5 text-sm font-medium">Which Payment?</p>
+                          <Select
+                            aria-label="Which Payment"
+                            value={a.payment_key}
+                            onChange={(e) => {
+                              const row = paymentRows.find((p) => p.key === e.target.value);
+                              patch({ payment_key: e.target.value, ...(row ? { delta: String(row.amount), method: row.method === "online" ? "online" : "cash" } : {}) });
+                            }}
+                          >
+                            <option value="">Choose A Payment</option>
+                            {paymentRows.map((p) => (
+                              <option key={p.key} value={p.key}>
+                                {paymentLabel(p.key)}
+                              </option>
+                            ))}
+                          </Select>
+                        </div>
                       )}
+                      <Input label="Amount (₹)" inputMode="numeric" value={a.delta} onChange={(e) => patch({ delta: e.target.value.replace(/[^\d.]/g, "").slice(0, 10) })} />
+                      <div>
+                        <p className="mb-1.5 text-sm font-medium">{a.kind === "record" ? "Received By" : "Refunded By"}</p>
+                        <Pills value={a.method} onChange={(v) => patch({ method: v })} options={["cash", "online"] as const} label={(v) => toTitle(v)} />
+                      </div>
+                      <div className="sm:col-span-3">
+                        <Input label={a.kind === "take_back" ? "Reason (Required)" : "Note (Optional)"} value={a.note} maxLength={200} onChange={(e) => patch({ note: e.target.value })} />
+                        {a.method === "cash" && (
+                          <Check checked={a.affects_captain_cash} onChange={(v) => patch({ affects_captain_cash: v })}>
+                            This Cash Was In The Captain&apos;s Hands
+                          </Check>
+                        )}
+                      </div>
                     </div>
+                    <Button size="sm" variant="ghost" aria-label="Remove This Payment Change" onClick={() => set("adjustments", draft.adjustments.filter((_, j) => j !== i))}>
+                      <Trash2 className="h-4 w-4" />
+                    </Button>
                   </div>
-                  <Button size="sm" variant="ghost" aria-label="Remove This Correction" onClick={() => set("adjustments", draft.adjustments.filter((_, j) => j !== i))}>
-                    <Trash2 className="h-4 w-4" />
+                );
+              })}
+              {adjProblem && <p className="mb-2 text-xs font-medium text-[var(--color-error)]">{adjProblem}</p>}
+              {draft.adjustments.length < 5 && !cancelled && (
+                <div className="flex flex-wrap gap-2">
+                  <Button size="sm" variant="outline" onClick={() => set("adjustments", [...draft.adjustments, { kind: "record", delta: "", method: "cash", payment_key: "", note: "", affects_captain_cash: false }])}>
+                    <Plus className="h-3.5 w-3.5" /> Record A Payment
+                  </Button>
+                  <Button size="sm" variant="outline" onClick={() => set("adjustments", [...draft.adjustments, { kind: "take_back", delta: "", method: "cash", payment_key: "", note: "", affects_captain_cash: false }])}>
+                    <Trash2 className="h-3.5 w-3.5" /> Take Back A Payment
                   </Button>
                 </div>
-              ))}
-              {draft.adjustments.length < 5 && !cancelled && (
-                <Button size="sm" variant="outline" onClick={() => set("adjustments", [...draft.adjustments, { delta: "", method: "cash", payment_key: "", note: "", affects_captain_cash: false }])}>
-                  <Plus className="h-3.5 w-3.5" /> Add A Correction
-                </Button>
               )}
             </div>
           </div>
@@ -552,6 +588,7 @@ export function AdminEditPanel({ car, cars, open, onClose }: { car: StaffBooking
               ))}
             </div>
             {STATUS_NOTE[draft.status] && <p className="text-xs font-medium text-[var(--color-text-primary)]">{STATUS_NOTE[draft.status]}</p>}
+            {completing && <PaymentOutcomeField due={dueNow} value={pay} onChange={setPay} disabled={save.isPending} testId="admin-edit-payment" />}
             {draft.status !== car.status && ["pending", "rescheduled", "awaiting_payment"].includes(draft.status) && ["assigned", "captain_on_the_way", "service_started", "completed"].includes(car.status) && (
               <p className="text-xs font-medium text-[var(--color-text-primary)]">
                 The Captain Is Released And Its Progress Is Saved In The History — Assign A New Captain Afterwards.
@@ -563,7 +600,7 @@ export function AdminEditPanel({ car, cars, open, onClose }: { car: StaffBooking
               </p>
             )}
             <p className="text-xs text-[var(--color-text-secondary)]">
-              {cancelled ? "A cancelled booking can't be re-opened." : "An admin can set any status. Skipped steps are saved in the history as forced. This records no payment. To cancel use Cancel."}
+              {cancelled ? "A cancelled booking can't be re-opened." : "An admin can set any status. Skipped steps are saved in the history as forced. Completing asks how it was paid. To cancel use Cancel."}
             </p>
           </div>
         )}
@@ -601,7 +638,7 @@ export function AdminEditPanel({ car, cars, open, onClose }: { car: StaffBooking
           <Button variant="outline" className="min-h-11 flex-1" onClick={onClose}>
             Back
           </Button>
-          <Button className="min-h-11 flex-1" disabled={!changed || !!previewError || previewing} isLoading={save.isPending} onClick={submit}>
+          <Button className="min-h-11 flex-1" disabled={!changed || !!previewError || previewing || !!payProblem || !!adjProblem} isLoading={save.isPending} onClick={submit}>
             Save Changes
           </Button>
         </div>

@@ -290,7 +290,7 @@ def _period_ids():
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("period", PERIODS, ids=_period_ids())
-@pytest.mark.parametrize("section", ["overview", "business", "customers", "captains", "financial", "marketing", "operations", "areas"])
+@pytest.mark.parametrize("section", ["overview", "business", "customers", "captains", "operations", "areas"])
 async def test_kpi_sections_match_legacy(db, dataset, section, period):
     s, e, ps, pe = resolve_period(*period)
     legacy = await getattr(LegacyKpiService(db), section)(s, e, ps, pe)
@@ -313,9 +313,37 @@ async def test_kpi_sections_match_legacy(db, dataset, section, period):
         assert_same(legacy.pop("service_mix"), new.pop("service_mix"), "$.service_mix", loose={".revenue": 0.3, ".aov": 0.3})
     if section == "overview":
         _without_society_line(new)
-    if section == "financial":
-        _without_discount_tip_lines(new)
+    _without_k1_changes(section, legacy, new)
     assert_same(legacy, new)
+
+
+def _without_k1_changes(section: str, legacy: dict, new: dict) -> None:
+    """The 12-22 KPI fixes, taken out of BOTH sides so everything else still compares number for number. What changed is pinned
+    by tests/test_kpi_definitions.py: completion / cancellation rate are now ONE cohort (bookings scheduled in the period);
+    `new_customers` is first-time bookers (sign-ups moved to `accounts_created`); the alerts follow the cohort rate; the
+    headline `kpis` block, the captain `pay` / `earned` / `pay_per_wash` and `first_time_bookers` are pure additions; the
+    assumption-based `financial` / `marketing` sections were removed."""
+    if section == "overview":
+        for out in (legacy, new):
+            out.pop("alerts", None)
+            for block in ("current", "previous"):
+                for key in ("completion_rate", "new_customers", "cancellation_rate", "accounts_created", "kpis"):
+                    out[block].pop(key, None)
+    elif section == "business":
+        for out in (legacy, new):
+            out["totals"].pop("completion_rate", None)
+            out["totals"].pop("cancellation_rate", None)
+    elif section == "customers":
+        for key in ("first_time_bookers", "first_time_bookers_growth"):
+            new.pop(key, None)
+    elif section == "captains":
+        for row in new["captains"]:
+            for key in ("pay", "earned", "pay_per_wash"):
+                row.pop(key, None)
+    elif section == "operations":
+        new.pop("on_time_rate", None)
+        for out in (legacy, new):
+            out.pop("cancellation_rate", None)
 
 
 def _without_society_line(out: dict) -> None:

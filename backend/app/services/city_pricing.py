@@ -24,6 +24,9 @@ from app.core.exceptions import BadRequestException
 
 PRICE_FIELDS = ("price", "discounted_price", "original_price", "vehicle_type_prices", "vehicle_type_discounted_prices", "vehicle_type_original_prices")
 _EMPTY = {"vehicle_type_prices": {}, "vehicle_type_discounted_prices": {}, "vehicle_type_original_prices": {}}
+# Retention: a price copy / rename keeps the sheets it replaced for recovery — only the most recent few per city.
+BACKUP_KEEP = 5
+
 LIST_FIELDS = ("include_item_ids", "exclude_item_ids")
 
 
@@ -425,7 +428,7 @@ async def copy_city(db: AsyncIOMotorDatabase, source: str, target: str) -> dict:
             update: dict[str, Any] = {"$set": {f"city_pricing.{to}": row, "updated_at": datetime.now(timezone.utc)}}
             if existing:
                 # The list this copy replaces is kept (recovery tool: a copy never destroys what was there).
-                update["$push"] = {f"city_pricing_backup.{to}": {"at": datetime.now(timezone.utc), "replaced_by_copy_of": source_name or "primary", "sheet": existing}}
+                update["$push"] = {f"city_pricing_backup.{to}": {"$each": [{"at": datetime.now(timezone.utc), "replaced_by_copy_of": source_name or "primary", "sheet": existing}], "$slice": -BACKUP_KEEP}}
             await db[collection].update_one({"_id": item["_id"]}, update)
             changed += 1
     return {"city": target_name, "source": source_name, "changed": changed}

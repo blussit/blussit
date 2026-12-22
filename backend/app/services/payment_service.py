@@ -987,6 +987,14 @@ class PaymentService:
         the order with the pass it bought, in the very write that creates it."""
         async def _hook(session, created: dict) -> None:
             await self.orders.update_one({"_id": order["_id"]}, {"$set": {"subscription_id": str(created["_id"])}}, session=session)
+            # The sale's money event + its selling center, in the very same transaction (PlanMoney.sell).
+            from app.services.plan_money import PlanMoney
+
+            await PlanMoney(self.db).sell(
+                session, order_id=order["_id"], customer_id=order.get("customer_id"), amount_paise=int(order.get("amount_paise") or 0),
+                plan_id=order.get("plan_id"), subscription_ids=[str(created["_id"])], channel=order.get("channel") or order.get("kind") or "online",
+                center_id=order.get("service_center_id"), discount_paise=int(order.get("discount_paise") or 0), coupon_code=order.get("coupon_code"),
+            )
         return _hook
 
     async def _subscription_view(self, subscription_id: str) -> dict | None:
@@ -995,7 +1003,9 @@ class PaymentService:
         sub = await UserSubscriptionService(self.db).get_subscription(subscription_id)
         if not sub:
             return None
-        view = serialize_doc(sub)
+        from app.services.subscription_service import strip_staff_pass_fields
+
+        view = strip_staff_pass_fields(serialize_doc(sub))  # a customer's own checkout response: no staff-only money keys
         plan = await self.plan_repo.find_by_id(str(sub.get("plan_id") or ""))
         view["plan_name"] = (plan or {}).get("name")
         return view
@@ -1474,6 +1484,13 @@ class PaymentService:
                     "paid_at": now_ist(),
                 },
                 session=session,
+            )
+            from app.services.plan_money import PlanMoney
+
+            await PlanMoney(self.db).sell(
+                session, order_id=f"cycle_{mandate_id}_{applied + 1}", customer_id=mandate["customer_id"], amount_paise=int(mandate.get("amount_paise") or 0),
+                plan_id=mandate.get("plan_id"), subscription_ids=[mandate.get("subscription_id")] if mandate.get("subscription_id") else [],
+                channel="autopay", center_id=mandate.get("service_center_id"), kind="renewal", cycle=applied + 1,
             )
             return "renewed", refreshed
 
@@ -2748,9 +2765,21 @@ class PaymentService:
         """MONEY-2: manager paybacks (money a center paid back to customers
         for cancelled / delayed / problem bookings) by center, in the
         window — by the day they were paid."""
+        from datetime import timedelta as _td
+
         from app.services.customer_wallet_service import CustomerWalletService
 
-        return await CustomerWalletService(self.db).paid_back_totals(self._utc_window(date_from, date_to), service_center_id)
+        out = await CustomerWalletService(self.db).paid_back_totals(self._utc_window(date_from, date_to), service_center_id)
+        # Refunds an admin settled BY HAND (RefundMoney) are money paid back to customers too: one bucket, so Money Received
+        # drops by them on every screen. Dated by the day they were settled.
+        w = self._collections_window(date_from, date_to)
+        manual = await report_buckets.manual_refunds(self.db, w["$gte"].date().isoformat(), (w["$lt"] - _td(days=1)).date().isoformat(), service_center_id)
+        for center, m in manual.items():
+            row = out.setdefault(center, self._empty_paid_back())
+            row["amount"] = round(float(row["amount"]) + m["amount"], 2)
+            row["count"] = int(row["count"]) + m["count"]
+            row["online_amount"] = round(float(row["online_amount"]) + m["amount"], 2)
+        return out
 
     @staticmethod
     def _empty_paid_back() -> dict:
@@ -3005,6 +3034,10 @@ class PaymentService:
         key = ObjectId(order_id) if ObjectId.is_valid(order_id) else order_id
         if outcome == "wallet":
             return await self._resolve_to_wallet(key, order_id, actor_id, note, refund_amount)
+        if outcome in (None, "other"):
+            row = await self.orders.find_one({"_id": key, "status": "paid_attention", "resolved_at": None, "kind": "refund_due", "purpose": "custom_plan"})
+            if row is not None:
+                return await self._waive_custom_plan_refund(row, key, order_id, actor_id, note, outcome)
         updated = await self.orders.find_one_and_update(
             {"_id": key, "status": "paid_attention", "resolved_at": None},
             {"$set": {"resolved_at": now_ist(), "resolved_by": actor_id, "resolution_note": note, "resolution": outcome}},
@@ -3019,6 +3052,48 @@ class PaymentService:
             if paise <= 0 or paise > int(updated.get("amount_paise") or 0):
                 raise BadRequestException("The refund amount must be more than ₹0 and at most what was paid.")
             await self._mark_rows_refunded([updated], paise, via="admin", actor_id=actor_id, note=note)
+            # History only: this path already nets the money (the booking reads 'refunded', a plan sale keeps `amount − refunded`),
+            # so no Finance entry — RefundMoney records the event with nothing held.
+            from app.services import refund_money
+
+            await refund_money.record(
+                self.db, None, entity_id=str(updated["_id"]), due_paise=paise, held_paise=0, center_id=updated.get("service_center_id"),
+                actor={"id": actor_id, "role": "admin"}, note=note or "", key=f"attn-refunded:{updated['_id']}",
+                customer_id=updated.get("customer_id"),
+            )
+        return {"id": order_id, "resolved": True, "outcome": outcome}
+
+    async def _waive_custom_plan_refund(self, row: dict, key, order_id: str, actor_id: str, note: str, outcome: str | None) -> dict:
+        """The admin's decision "No Refund Needed" on a custom-plan car refund. The car's refund was DECLARED (and deducted from
+        Plan Sales) when staff queued it; nothing is going back to the customer, so the deduction must come back: in ONE
+        transaction the queue row is resolved, the car's refund is marked `waived` (every plan-money reader skips a waived
+        refund) and a keyed history event (`refund_waived`, +amount) is appended. A second click finds the row resolved."""
+        from app.services import money_events
+        from app.services.customer_wallet_service import in_transaction
+
+        async def _do(s):
+            claimed = await self.orders.find_one_and_update(
+                {"_id": key, "status": "paid_attention", "resolved_at": None},
+                {"$set": {"resolved_at": now_ist(), "resolved_by": actor_id, "resolution_note": note, "resolution": outcome, "refund_status": None}},
+                return_document=ReturnDocument.AFTER, session=s,
+            )
+            if claimed is None:
+                raise NotFoundException("No open payment issue with that id")
+            cart_id = row.get("custom_plan_id")
+            if cart_id and ObjectId.is_valid(str(cart_id)) and row.get("refund_key"):
+                await self.db.custom_plans.update_one(
+                    {"_id": ObjectId(str(cart_id)), "cars.refund.key": row["refund_key"]},
+                    {"$set": {"cars.$.refund.waived": True, "cars.$.refund.waived_at": now_ist(), "cars.$.refund.waived_by": actor_id}},
+                    session=s,
+                )
+            await money_events.record_entity_event(
+                self.db, s, "plan_sale", str(row.get("custom_plan_id") or row["_id"]), "refund_waived", int(row.get("amount_paise") or 0),
+                key=f"rfw:{row.get('refund_key') or row['_id']}", actor={"id": actor_id, "role": "admin"}, center_id=row.get("service_center_id"),
+                customer_id=row.get("customer_id"), detail={"note": (note or "")[:200], "refund_key": row.get("refund_key")},
+            )
+            return claimed
+
+        await in_transaction(self.db, _do)
         return {"id": order_id, "resolved": True, "outcome": outcome}
 
     async def _resolve_to_wallet(self, key, order_id: str, actor_id: str, note: str, refund_amount: float | None) -> dict:
@@ -3135,17 +3210,13 @@ class PaymentService:
             {"razorpay_payment_id": payment_id, "kind": {"$in": [None, "link"]}}, sort=[("paid_at", -1)]
         )
         if paid_order:
-            # `$inc` is not idempotent: with a refund id the filter lets each
-            # refund add its amount to the order exactly once.
-            guard: dict = {"_id": paid_order["_id"]}
-            if refund_id:
-                guard["refund_ids"] = {"$ne": refund_id}
-            refunded = await self.orders.find_one_and_update(
-                guard,
-                {"$inc": {"refunded_amount_paise": amount_paise}, "$set": {"refunded_at": now_ist()},
-                 **({"$addToSet": {"refund_ids": refund_id}} if refund_id else {})},
-                return_document=ReturnDocument.AFTER,
-            ) or await self.orders.find_one({"_id": paid_order["_id"]})
+            # PlanMoney.refund: ONE transaction — the refund is APPENDED to the order's `refund_history` (a second refund never
+            # overwrites the first), `refunded_amount_paise` stays as the running-total cache, and a plan sale gets its keyed
+            # `refund` event. `$inc` is not idempotent, so with a refund id each refund adds its amount to the order exactly once.
+            from app.services.plan_money import PlanMoney
+
+            refunded = await PlanMoney(self.db).refund(paid_order, amount_paise, refund_id=refund_id, via=via) \
+                or await self.orders.find_one({"_id": paid_order["_id"]})
             if int(refunded.get("refunded_amount_paise") or 0) >= int(refunded.get("amount_paise") or 0):
                 await self.orders.update_one({"_id": paid_order["_id"]}, {"$set": {"refund_status": "refunded"}})
                 if not marked:
@@ -3261,6 +3332,16 @@ class PaymentService:
                     {"amount": take, "left": left, "note": note, "action": action, "via": "payment_queue"},
                     service_center_id=car.get("service_center_id"), session=s,
                 )
+                if action == "manual" and actor_id not in ("razorpay", "system"):
+                    # Paid back by hand: the books show it (history event + the Finance record that nets Money Received).
+                    from app.services import refund_money
+
+                    await refund_money.record(
+                        self.db, s, entity_id=booking_id, due_paise=int(round(take * 100)), held_paise=int(round(held_taken * 100)),
+                        center_id=car.get("service_center_id"), actor={"id": actor_id, "role": "admin"}, note=note or "",
+                        key=f"refunddue-manual:{booking_id}:{str(row.get('_id'))}", booking_number=car.get("booking_number"),
+                        customer_id=car.get("customer_id"),
+                    )
 
         await in_transaction(self.db, _do, session)
 
@@ -3953,7 +4034,7 @@ class PaymentService:
             await self._flag_order_attention({"_id": order["_id"]}, self._activation_problem(exc, "paid but subscription could not be activated"))
             return {"status": "needs_attention", "settled": False, "purpose": "subscription"}
 
-        await self._spend_plan_coupon(order.get("coupon_code"), order["customer_id"], sub["id"], order["_id"])
+        await self._spend_plan_coupon(order.get("coupon_code"), order["customer_id"], sub["id"], order["_id"], round(int(order.get("discount_paise") or 0) / 100, 2))
         await self._announce_subscription(order["customer_id"], sub, renewed=False)
         return {"status": "paid", "settled": True, "purpose": "subscription", "subscription_id": sub["id"]}
 
@@ -4241,7 +4322,17 @@ class PaymentService:
             "order_id": str(result.inserted_id), "amount": final_price,
         }
 
-    async def _spend_plan_coupon(self, coupon_code: str | None, customer_id: str, subscription_id: str, order_id) -> None:
+    async def _spend_plan_coupon_in_txn(self, session, coupon_code: str, customer_id: str, subscription_id: str, discount: float | None) -> None:
+        """Spend a plan coupon INSIDE the sale's transaction (cash sales). A refusal (the coupon just ran out, or this customer used
+        it up) raises and takes the whole sale back with it — nothing is half-sold."""
+        from app.services.coupon_service import CouponService
+
+        coupon_service = CouponService(self.db)
+        coupon = await coupon_service.repo.find_by_code(coupon_code)
+        if coupon:
+            await coupon_service.record_usage(str(coupon["_id"]), customer_id, subscription_id, session=session, discount_amount=discount)
+
+    async def _spend_plan_coupon(self, coupon_code: str | None, customer_id: str, subscription_id: str, order_id, discount: float | None = None) -> None:
         """Count the coupon use of a plan sale. The discount was fixed (and
         paid for) before this, so a failure must never cost the customer the
         plan — but it is no longer swallowed silently: the order carries
@@ -4255,7 +4346,7 @@ class PaymentService:
             coupon_service = CouponService(self.db)
             coupon = await coupon_service.repo.find_by_code(coupon_code)
             if coupon:
-                await coupon_service.record_usage(str(coupon["_id"]), customer_id, subscription_id)
+                await coupon_service.record_usage(str(coupon["_id"]), customer_id, subscription_id, discount_amount=discount)
         except Exception as exc:  # noqa: BLE001
             logger.exception("Could not record coupon usage for subscription %s", subscription_id)
             await self.orders.update_one(
@@ -4309,8 +4400,19 @@ class PaymentService:
                 "base_amount_paise": int(round(base_price * 100)), "discount_paise": int(round(discount * 100)),
                 "coupon_code": coupon_code, "amount_paise": int(round(final_price * 100)), "currency": "INR",
                 "status": "paid", "paid_at": now_ist(), "channel": "manager_cash", "issued_by": actor_id,
-                "created_at": now_ist(),
+                "created_at": now_ist(), "service_center_id": actor_center_id,
             }, session=session)
+            from app.services.plan_money import PlanMoney
+
+            await PlanMoney(self.db).sell(
+                session, order_id=f"subcash_{created['_id']}", customer_id=customer_id, amount_paise=int(round(final_price * 100)),
+                plan_id=str(plan["_id"]), subscription_ids=[str(created["_id"])], channel="manager_cash", center_id=actor_center_id,
+                discount_paise=int(round(discount * 100)), coupon_code=coupon_code, actor={"id": actor_id, "role": "manager"},
+            )
+            # The coupon use is spent in THIS transaction (the cash is only taken if the coupon still has a use left — CP2 pre-checked
+            # the headroom when the sale was priced): a limited offer can no longer be oversold by a swallowed failure.
+            if coupon_code:
+                await self._spend_plan_coupon_in_txn(session, coupon_code, customer_id, str(created["_id"]), discount)
 
         # assign() re-runs the same duplicate-pass guard validate_purchase
         # already checked — the last gate before the plan actually exists,
@@ -4318,7 +4420,6 @@ class PaymentService:
         sub = await subs.assign(AssignSubscriptionRequest(
             customer_id=customer_id, plan_id=str(plan["_id"]), vehicle_type=payload.vehicle_type, service_id=payload.service_id,
         ), actor_center_id=actor_center_id, amount_paid=final_price, extra_fields=money_fields, in_txn=_ledger)
-        await self._spend_plan_coupon(coupon_code, customer_id, sub["id"], f"subcash_{sub['id']}")
         if payload.send_whatsapp:
             await self._announce_subscription(customer_id, sub, renewed=False)
         return {"kind": "cash", "recurring": False, "subscription": sub, "amount": final_price}

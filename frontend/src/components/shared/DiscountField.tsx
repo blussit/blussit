@@ -1,7 +1,7 @@
 import { Input } from "../ui";
 
 /**
- * "Discount (If Any)" — the ONE discount input for staff, wherever a booking is created or closed (Mark As Done, Complete For
+ * "Discount Given (If Any)" — the ONE discount input for staff, wherever a booking is created or closed (Mark As Done, Complete For
  * Captain, a new staff booking, Log A Done Job). A discount is what the customer did NOT pay: it comes off the bill before
  * anything is received, so enter it here, at the moment it is true, instead of fixing the counts afterwards.
  *
@@ -16,7 +16,7 @@ export function DiscountField({
   billRupees,
   error,
   disabled,
-  label = "Discount (If Any)",
+  label = "Discount Given (If Any)",
   withReason = true,
   testId = "discount-field",
 }: {

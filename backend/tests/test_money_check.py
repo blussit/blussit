@@ -292,7 +292,7 @@ async def test_a_paid_booking_shows_the_payroll_decision_and_the_admin_acts_thro
     async with h.client() as c:
         data = (await _check(c, admin["h"], bid)).json()["data"]
         p = data["payroll"]
-        assert p["needs_decision"] and p["title"] == "Needs Your Decision: Payroll Already Paid — Add A New Dated Entry?"
+        assert p["needs_decision"] and p["title"] == "Needs Your Decision: Payroll Already Paid — Add A Correction Entry?"
         assert (p["posted"], p["correct"], p["difference"]) == (1000.0, 800.0, -200.0) and p["difference_text"].endswith("200")
         assert p["items"][0]["captain_name"] and not data["clean"]
 

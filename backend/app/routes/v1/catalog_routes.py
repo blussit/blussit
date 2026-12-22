@@ -6,6 +6,7 @@ from motor.motor_asyncio import AsyncIOMotorDatabase
 from app.controllers.upload_controller import UploadController
 from app.controllers.catalog_controller import CategoryController, ComboOfferController, IncludeItemController, ServiceController
 from app.core.permissions import allow_section
+from app.services.center_selection import ensure_city_in_scope
 from app.core.dependencies import (
     CurrentUser,
     PaginationParams,
@@ -139,7 +140,9 @@ async def update_service(service_id: str, payload: ServiceUpdateRequest, current
 
 @service_router.put("/{service_id}/cities/{city:path}", dependencies=[Depends(allow_section("services", "edit"))])
 async def set_service_city(service_id: str, city: str, payload: CityPrice, current_user: CurrentUser = Depends(get_current_user), db: AsyncIOMotorDatabase = Depends(get_db)):
-    """One city's Offered switch and prices. No prices + offered = the same as primary."""
+    """One city's Offered switch and prices. No prices + offered = the same as primary. A supervisor limited to some centers may
+    edit only the sheets of the cities those centers belong to (404 for any other city)."""
+    await ensure_city_in_scope(db, current_user, city)
     return await ServiceController(db).set_city(current_user, service_id, city, payload)
 
 
@@ -173,6 +176,7 @@ async def update_combo_offer(combo_id: str, payload: ComboOfferUpdateRequest, cu
 
 @combo_router.put("/{combo_id}/cities/{city:path}", dependencies=[Depends(allow_section("services", "edit"))])
 async def set_combo_city(combo_id: str, city: str, payload: CityPrice, current_user: CurrentUser = Depends(get_current_user), db: AsyncIOMotorDatabase = Depends(get_db)):
+    await ensure_city_in_scope(db, current_user, city)
     return await ComboOfferController(db).set_city(current_user, combo_id, city, payload)
 
 

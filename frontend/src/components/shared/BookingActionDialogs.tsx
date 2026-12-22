@@ -18,9 +18,11 @@ import { bookingServiceLabel } from "../../lib/bookingGroups";
 import { format, formatSlot } from "../../lib/date";
 import { carAndService } from "../../lib/titleCase";
 import { CaptainPicker } from "../manager/CaptainPicker";
+import { payrollApi } from "../../api/payroll";
 import { CommissionFields, commissionError, commissionPayload, emptyCommissionDraft, useCenterPayCaptains, useCommissionEnabled, type CommissionDraft } from "../payroll/CommissionFields";
 import { Button, Input, Modal, Switch } from "../ui";
 import { DiscountField, discountValue } from "./DiscountField";
+import { PaymentOutcomeField, emptyPaymentChoice, paymentChoicePayload, paymentChoiceProblem, type PaymentChoice } from "./PaymentOutcomeField";
 import type { Booking } from "../../types";
 
 /** "BK0012 · Sedan · Star Wash · 14 Dec · 9:00 AM – 12:00 PM" */
@@ -141,6 +143,8 @@ function MarkDoneForm({ booking, onClose }: { booking: Booking; onClose: () => v
   const [discountText, setDiscountText] = useState("");
   const [discountReason, setDiscountReason] = useState("");
   const [discountError, setDiscountError] = useState("");
+  // "How Was It Paid?": asked before the job closes — never closed silently, never recorded as cash nobody took.
+  const [pay, setPay] = useState<PaymentChoice>(emptyPaymentChoice);
   // The whole visit closes together, so the popup speaks for every car on it.
   const { data: group } = useQuery({
     queryKey: ["booking-group", booking.booking_group_id],
@@ -149,6 +153,15 @@ function MarkDoneForm({ booking, onClose }: { booking: Booking; onClose: () => v
   });
   const visit = booking.booking_group_id ? (group || [booking]).filter((x) => x.status !== "cancelled") : [booking];
   const base = visit.reduce((sum, x) => sum + Math.max(0, (x.subtotal || 0) - (x.discount_amount || 0)), 0);
+  // The admin's usual pay for a plan wash of this one service (Admin → Settings & Pricing → Captain Pay Rates), shown as a hint.
+  const { data: payRates } = useQuery({ queryKey: ["captain-pay-rates"], queryFn: payrollApi.captainPayRates, staleTime: 60_000, enabled: visit.some((x) => !!x.subscription_id) });
+  const planWashDefault = (() => {
+    const only = visit.length === 1 && booking.service_ids?.length === 1 ? booking.service_ids[0] : null;
+    const row = only ? payRates?.services?.[only] : null;
+    if (!row) return null;
+    const city = (booking.service_city || "").replace(/\./g, " ").split(/\s+/).filter(Boolean).join(" ").toLowerCase();
+    return row.by_city?.[city] ?? row.default_rupees ?? null;
+  })();
   const dueBefore = visit.filter((x) => x.status !== "completed").reduce((sum, x) => sum + moneyOf(x as StaffBooking).due, 0);
   const discount = discountValue(discountText);
   const due = Math.max(0, dueBefore - discount);
@@ -160,6 +173,7 @@ function MarkDoneForm({ booking, onClose }: { booking: Booking; onClose: () => v
         whatsApp,
         commissionOn ? commissionPayload(commission, captains.data) : {},
         discount > 0 ? { discount_amount: discount, discount_reason: discountReason.trim() || undefined } : {},
+        paymentChoicePayload(pay, due),
       ),
     onSuccess: (res) => {
       void refreshBookings(queryClient);
@@ -172,7 +186,7 @@ function MarkDoneForm({ booking, onClose }: { booking: Booking; onClose: () => v
       else setError(message);
     },
   });
-  const problem = commissionOn ? commissionError(commission, captains.data, Math.max(0, base - discount)) : "";
+  const problem = (commissionOn ? commissionError(commission, captains.data, Math.max(0, base - discount)) : "") || paymentChoiceProblem(pay, due);
 
   return (
     <div className="space-y-4">
@@ -181,14 +195,12 @@ function MarkDoneForm({ booking, onClose }: { booking: Booking; onClose: () => v
         {booking.booking_group_id ? " Every vehicle on this visit closes together." : ""}
         {booking.captain_id && !booking.self_assigned ? " The assigned captain is released." : ""}
       </p>
-      {due > 0 && (
-        <p className="rounded-xl bg-[#F7F9FC] p-3 text-sm text-gray-600">
-          <span className="font-mono-num font-semibold text-[#0E1A33]">₹{Math.round(due)} due</span> is recorded as{" "}
-          <span className="font-semibold text-[#0E1A33]">cash you collected</span> — collect it before you close the job.
-        </p>
-      )}
       <DiscountField amount={discountText} onAmount={setDiscountText} reason={discountReason} onReason={setDiscountReason} billRupees={dueBefore} error={discountError} disabled={done.isPending} testId="markdone-discount" />
-      <CommissionFields value={commission} onChange={setCommission} baseRupees={Math.max(0, base - discount)} vehicles={visit.length} centerId={centerId} />
+      <PaymentOutcomeField due={due} value={pay} onChange={setPay} disabled={done.isPending} testId="markdone-payment" />
+      <CommissionFields
+        value={commission} onChange={setCommission} baseRupees={Math.max(0, base - discount)} vehicles={visit.length} centerId={centerId}
+        planWash={visit.some((x) => !!x.subscription_id)} planWashDefaultRupees={planWashDefault}
+      />
       <Switch
         checked={whatsApp}
         onChange={setWhatsApp}

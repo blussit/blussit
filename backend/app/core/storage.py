@@ -528,6 +528,64 @@ async def _r2_upload(
     return f"{public_base}/{encoded_key}"
 
 
+async def _r2_delete(key: str) -> bool:
+    """Signed DELETE of one public-bucket object. True = gone (or it was never there); raises StorageUnavailableException for an
+    outage so a retention pass keeps the record and tries again on the next pass."""
+    endpoint, bucket, _, access_key, secret_key = _r2_config(None)
+    parsed = urlparse(endpoint)
+    encoded_bucket = quote(bucket, safe="")
+    encoded_key = "/".join(quote(part, safe="") for part in key.split("/"))
+    canonical_uri = f"/{encoded_bucket}/{encoded_key}"
+    url = f"{endpoint}{canonical_uri}"
+    now = datetime.now(timezone.utc)
+    amz_date = now.strftime("%Y%m%dT%H%M%SZ")
+    date_stamp = now.strftime("%Y%m%d")
+    payload_hash = hashlib.sha256(b"").hexdigest()
+    signed_headers = "host;x-amz-content-sha256;x-amz-date"
+    canonical_headers = f"host:{parsed.netloc}\nx-amz-content-sha256:{payload_hash}\nx-amz-date:{amz_date}\n"
+    canonical_request = "\n".join(("DELETE", canonical_uri, "", canonical_headers, signed_headers, payload_hash))
+    credential_scope = f"{date_stamp}/auto/s3/aws4_request"
+    string_to_sign = "\n".join(("AWS4-HMAC-SHA256", amz_date, credential_scope, hashlib.sha256(canonical_request.encode()).hexdigest()))
+    signature = hmac.new(_aws_signing_key(secret_key, date_stamp, "auto", "s3"), string_to_sign.encode(), hashlib.sha256).hexdigest()
+    authorization = f"AWS4-HMAC-SHA256 Credential={access_key}/{credential_scope}, SignedHeaders={signed_headers}, Signature={signature}"
+    try:
+        response = await _r2_http().delete(url, headers={"Authorization": authorization, "X-Amz-Content-Sha256": payload_hash, "X-Amz-Date": amz_date})
+    except httpx.HTTPError as exc:
+        logger.warning("R2 delete unreachable: %s", type(exc).__name__)
+        raise StorageUnavailableException() from exc
+    if response.status_code >= 500 or response.status_code == 429:
+        raise StorageUnavailableException()
+    if response.status_code == 404:
+        return True  # already gone
+    if response.status_code == 403:
+        logger.warning("R2 refused a photo delete (403) — check the storage credentials; the record is kept")
+        return False
+    return response.status_code < 300
+
+
+async def delete_stored_photo(key: str | None) -> bool:
+    """Remove the stored file behind an `uploaded_photos` record (its `_id` is the storage key). Never touches documents/ (KYC) keys
+    or anything outside the photo area. True = the file is gone (or was already gone); False = refused (not a photo key);
+    raises StorageUnavailableException when the store is down."""
+    key = (key or "").strip().strip("/")
+    if not key or ".." in key.split("/") or key.startswith("documents/"):
+        return False
+    if settings.STORAGE_PROVIDER == "r2":
+        return await _r2_delete(key)
+    if settings.STORAGE_PROVIDER != "local":
+        return False
+    root = upload_root().resolve()
+    target = (root / key).resolve()
+    if root not in target.parents:  # path traversal guard
+        return False
+    try:
+        target.unlink(missing_ok=True)
+    except OSError:
+        logger.warning("Could not remove a stored photo file", exc_info=True)
+        raise StorageUnavailableException()
+    return True
+
+
 async def _r2_get(bucket_name: str, key: str) -> bytes | None:
     """Signed GET of one object. None = no such object; raises for outages."""
     endpoint, bucket, _, access_key, secret_key = _r2_config(bucket_name)

@@ -824,6 +824,16 @@ class BookingAdjustService:
                 session=s,
             )
             entry = None
+            if action == "manual":
+                # The money really left the business: the books show it (history event + a Finance record that nets Money Received).
+                from app.services import refund_money
+
+                await refund_money.record(
+                    self.db, s, entity_id=booking_id, due_paise=int(round(due * 100)), held_paise=int(round(held * 100)),
+                    center_id=done.get("service_center_id"), actor={**actor, "name": actor.get("name")}, note=note,
+                    key=f"refunddue-manual:{booking_id}:{int(when.timestamp() * 1000)}", booking_number=done.get("booking_number"),
+                    customer_id=done.get("customer_id"),
+                )
             if action == "wallet":
                 entry = await wallet.admin_credit(
                     done["customer_id"], due, reason=note, actor=actor, key=f"refunddue:{booking_id}:{int(when.timestamp() * 1000)}",

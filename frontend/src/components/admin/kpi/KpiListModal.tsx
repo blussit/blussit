@@ -19,6 +19,7 @@ export function KpiListModal<T>({
   renderRow,
   getRowKey,
   emptyText = "Nothing in this period.",
+  footer,
 }: {
   open: boolean;
   onClose: () => void;
@@ -29,6 +30,8 @@ export function KpiListModal<T>({
   renderRow: (item: T) => ReactNode;
   getRowKey: (item: T) => string;
   emptyText?: string;
+  /** Optional line under the list (e.g. 'Open In Bookings'). */
+  footer?: ReactNode;
 }) {
   const [page, setPage] = useState(1);
   const drillKey = JSON.stringify(queryKey);
@@ -60,6 +63,7 @@ export function KpiListModal<T>({
           <Pager page={page} totalPages={data.meta.total_pages} onPage={setPage} busy={isFetching} />
         </div>
       )}
+      {footer && <div className="mt-3 border-t border-[#EEF2F7] pt-3 text-sm">{footer}</div>}
     </Modal>
   );
 }

@@ -679,7 +679,7 @@ class CouponService:
         {"$lt": [{"$ifNull": ["$total_used", 0]}, "$total_usage_limit"]},
     ]}
 
-    async def record_usage(self, coupon_id: str, user_id: str, booking_id: str, session=None) -> None:
+    async def record_usage(self, coupon_id: str, user_id: str, booking_id: str, session=None, discount_amount: float | None = None) -> None:
         """Spends one use, atomically on BOTH limits: the customer's own
         (usage_limit_per_user, a guarded $inc on their counter doc — see
         CouponUserCounterRepository) and the coupon's total (a guarded $inc
@@ -723,6 +723,8 @@ class CouponService:
             now = datetime.now(timezone.utc)
             await self.usage_repo.collection.insert_one({
                 "_id": row_id, "coupon_id": coupon_id, "user_id": user_id, "booking_id": booking_id,
+                # What this use took off (rupees), when the caller knows it — plan and society sales do; older rows carry none.
+                **({"discount_amount": round(float(discount_amount), 2)} if discount_amount is not None else {}),
                 "created_at": now, "updated_at": now, "is_deleted": False,
             }, session=s)
 

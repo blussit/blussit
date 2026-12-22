@@ -521,7 +521,7 @@ async def create_indexes() -> None:
     await db.slot_holds.create_index(
         [("service_center_id", 1), ("date", 1), ("slot_key", 1), ("holder_id", 1)], unique=True
     )
-    await db.slot_holds.create_index("expires_at")
+    # (slot_holds.expires_at carries a 1-day safety TTL — see _ensure_ttl below; the sweeper still releases holds the minute they lapse.)
     # Service zones: polygon coverage checks via $geoIntersects.
     await db.service_zones.create_index([("polygon", "2dsphere")])
     await db.service_zones.create_index("service_center_id")
@@ -547,6 +547,8 @@ async def create_indexes() -> None:
         except Exception as exc:  # degrade, don't die
             logger.warning("TTL index on %s.%s skipped: %s", collection.name, field, exc)
 
+    # Safety net: a hold the sweeper missed disappears a day after it expired (the retention sweep owns every other rule).
+    await _ensure_ttl(db.slot_holds, "expires_at", 24 * 3600)
     await _ensure_ttl(db.notifications, "created_at", 90 * 24 * 3600)
     # An alert is deleted a day after it was read (read_at is set wherever one is
     # marked read; rows read before the field existed get it from their last update).
@@ -565,7 +567,7 @@ async def create_indexes() -> None:
 
     await ensure_campaign_indexes(db)
     await db.wallet_transactions.create_index([("captain_id", 1), ("created_at", -1)])
-    await db.wallet_transactions.create_index("captain_id")
+    # (the single-field captain_id index is the prefix of the compound one above — not created any more)
     await db.wallet_transactions.create_index("booking_id")
 
     # Razorpay orders/links — one doc per checkout attempt; the unique ids
@@ -600,6 +602,8 @@ async def create_indexes() -> None:
     # on purpose+status+created_at, which no other index above starts with —
     # without this every dashboard load was a full collection scan.
     await db.payment_orders.create_index([("purpose", 1), ("status", 1), ("created_at", -1)])
+    # Plan sales are dated by the day they were PAID (report_buckets.plan_sale_window: paid_at, else created_at).
+    await db.payment_orders.create_index([("purpose", 1), ("status", 1), ("paid_at", -1)], name="plan_sale_paid_at")
     # PaymentService: one open checkout per customer + target (open_key),
     # and the refund queue newest-refunded first.
     await db.payment_orders.create_index([("open_key", 1), ("customer_id", 1), ("status", 1)])
@@ -650,6 +654,7 @@ async def create_indexes() -> None:
     # Photo upload records (app.core.storage, audit CAP-02) — a captain's
     # uploads newest first. No TTL: it is the audit trail of job photos.
     await db.uploaded_photos.create_index([("uploader_id", 1), ("created_at", -1)])
+    await db.uploaded_photos.create_index("created_at")  # the retention sweep's age bound
     # PERF-01: cross-instance websocket events live a few minutes only.
     from app.core.ws_manager import WS_EVENT_TTL_SECONDS
 
@@ -692,6 +697,9 @@ async def create_indexes() -> None:
     await db.booking_adjustments.create_index([("center_id", 1), ("ist_day", 1), ("kind", 1)], name="ledger_center_day_kind", partialFilterExpression=_ledger)
     await db.booking_adjustments.create_index([("captain_id", 1), ("ist_day", 1)], name="ledger_captain_day", partialFilterExpression=_ledger)
     await db.booking_adjustments.create_index([("customer_id", 1), ("ts", -1)], name="ledger_customer_ts", partialFilterExpression=_ledger)
+    # Entity events (12-22): money that is not a booking (plan sale, society payment, shop order, refund, captain pay) — one entity's history.
+    await db.booking_adjustments.create_index([("entity_type", 1), ("entity_id", 1), ("seq", 1)], name="ledger_entity_seq",
+                                              partialFilterExpression={"ledger_event": True, "entity_type": {"$exists": True}})
     # NOTIFY: once-per-event notification claims expire after 60 days; the
     # WhatsApp queue's delivery-failure view (failed rows, newest first).
     await db.notification_claims.create_index("created_at", expireAfterSeconds=60 * 24 * 3600)

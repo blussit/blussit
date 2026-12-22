@@ -211,8 +211,8 @@ export function CouponRulesFields({ rules, setRules }: { rules: RulesForm; setRu
             <TimePicker label="Window Ends" value={rules.window_end} onChange={(v) => set("window_end", v)} />
           </div>
         )}
-        <Switch label="Stack With First-Wash Offers" description="Off: a customer on a first-wash or launch price can't also use this coupon" checked={rules.stackable} onChange={(v) => set("stackable", v)} />
-        <Switch label="Allow On Visits A Plan Partly Covers" description="Off: a visit where a plan pays for a car carries no coupon" checked={rules.combine} onChange={(v) => set("combine", v)} />
+        <Switch label="Can Be Used With First-Wash Offers" description="Off: a customer on a first-wash or launch price can't also use this coupon" checked={rules.stackable} onChange={(v) => set("stackable", v)} />
+        <Switch label="Can Be Used On Plan Visits" description="Off: a visit where a plan pays for a car carries no coupon" checked={rules.combine} onChange={(v) => set("combine", v)} />
       </div>
 
       <p className="rounded-xl bg-[#FFFCF0] p-3 text-xs text-[var(--color-text-primary)] ring-1 ring-[#F3E5B5]" aria-live="polite">

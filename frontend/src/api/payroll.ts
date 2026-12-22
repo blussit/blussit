@@ -620,7 +620,17 @@ export interface Written<T> {
 }
 const withMessage = <T>(r: { data: ApiSuccess<T> }): Written<T> => ({ data: r.data.data, message: r.data.message });
 
+/** Admin-owned captain pay rates (plan washes per service + per-city override, society wash). Whole rupees; empty = not set. */
+export interface CaptainPayRates {
+  services: Record<string, { default_rupees: number | null; by_city: Record<string, number> }>;
+  society_per_wash_rupees: number | null;
+  updated_at?: string | null;
+}
+
 export const payrollApi = {
+  captainPayRates: () => apiClient.get<ApiSuccess<CaptainPayRates>>("/payroll/captain-pay-rates").then((r) => r.data.data),
+  saveCaptainPayRates: (body: CaptainPayRates) =>
+    apiClient.put<ApiSuccess<CaptainPayRates>>("/payroll/captain-pay-rates", body).then((r) => r.data),
   captains: (filters: PayrollListFilters) =>
     apiClient.get<ApiSuccess<PayrollCaptainsResult>>("/payroll/captains", { params: clean({ ...filters }) }).then((r) => r.data.data),
   summary: (filters: { center_id?: string; month?: string }) =>

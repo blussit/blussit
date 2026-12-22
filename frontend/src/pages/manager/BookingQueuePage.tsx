@@ -262,13 +262,16 @@ export default function BookingQueuePage({ centerIdOverride }: { centerIdOverrid
   const [sortOrder, setSortOrder] = useState<SortOrder>("newest");
   const [dateFrom, setDateFrom] = useState("");
   const [dateTo, setDateTo] = useState("");
+  // 'Completed, Payment Due': done washes that still owe money (same due bucket as every report); `?money=due` opens it directly.
+  const [paymentDue, setPaymentDue] = useState(() => new URLSearchParams(window.location.search).get("money") === "due");
   const [page, setPage] = useState(1);
-  useEffect(() => setPage(1), [statusFilter, query, sortOrder, dateFrom, dateTo, washType, centerId]);
+  useEffect(() => setPage(1), [statusFilter, query, sortOrder, dateFrom, dateTo, washType, centerId, paymentDue]);
   const allQuery = useQuery({
-    queryKey: ["center-bookings", centerId, "all", statusFilter, query, sortOrder, dateFrom, dateTo, washType, page],
+    queryKey: ["center-bookings", centerId, "all", statusFilter, query, sortOrder, dateFrom, dateTo, washType, paymentDue, page],
     queryFn: () =>
       bookingApi.forCenter(centerId, {
-        status: statusFilter || undefined,
+        status: paymentDue ? "completed" : statusFilter || undefined,
+        ...(paymentDue ? { payment_due: true } : {}),
         q: query || undefined,
         date_from: dateFrom || undefined,
         date_to: dateTo || undefined,
@@ -718,11 +721,16 @@ export default function BookingQueuePage({ centerIdOverride }: { centerIdOverrid
                 ))}
               </Select>,
               <div key="wash">{washSelect}</div>,
+              <Select key="payment" label="Payment" value={paymentDue ? "due" : ""} onChange={(e) => setPaymentDue(e.target.value === "due")}>
+                <option value="">All Bookings</option>
+                <option value="due">Completed, Payment Due</option>
+              </Select>,
             ]}
-            extraActive={[statusFilter, washType].filter(Boolean).length}
+            extraActive={[statusFilter, washType, paymentDue].filter(Boolean).length}
             onExtraClear={() => {
               setStatusFilter("");
               setWashType("");
+              setPaymentDue(false);
             }}
           />
 

@@ -436,7 +436,7 @@ export default function AdminServiceCentersPage() {
             accessor: (c) =>
               c.travel_free_km != null || c.travel_per_km_rate != null ? (
                 <span className="text-xs">
-                  {c.travel_free_km != null ? `${c.travel_free_km} Km Free` : "Default Free Km"} ·{" "}
+                  {c.travel_free_km != null ? `${c.travel_free_km} Km Free` : "Default Free Distance"} ·{" "}
                   {c.travel_per_km_rate != null ? `₹${c.travel_per_km_rate}/Km` : "Default Rate"}
                 </span>
               ) : (

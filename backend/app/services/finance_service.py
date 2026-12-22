@@ -20,7 +20,6 @@ as `plan_sales_*` for information and are not added to the balance.
 """
 import asyncio
 import re
-import time
 from datetime import date, timedelta
 
 from bson import ObjectId
@@ -31,6 +30,7 @@ from app.core.exceptions import BadRequestException, ConflictException, NotFound
 from app.models.base import utcnow
 from app.repositories.finance_repository import FinanceRepository
 from app.schemas.finance_schema import FinanceEntryCreate, FinanceEntryUpdate
+from app.services import finance_picture
 from app.services.audit_service import AuditService, field_changes
 from app.utils.csv_safe_finance import build_csv
 from app.utils.timezone import now_ist
@@ -40,6 +40,7 @@ SUGGESTED_CATEGORIES = [
     "Marketing", "Rent", "Product Purchase", "Product Sale", "Utilities", "Travel", "Equipment", "Repairs", "Other",
 ]
 LOCKED_MESSAGE = "Created by Salary — void it there"
+HEAD_OFFICE = "head_office"  # a manual entry no single center owns (center profit leaves it unallocated)
 
 
 def locked_message(entry: dict) -> str:
@@ -51,6 +52,8 @@ def locked_message(entry: dict) -> str:
         return "Created by Captain Salary (deposit) — void it there"
     if source == "wallet_withdrawal":
         return "Created by a Captain Wallet Withdrawal — it can't be changed here"
+    if source == "customer_refund":
+        return "Created when a refund was settled by hand — it can't be changed here"
     return LOCKED_MESSAGE
 BOOKINGS_EARNING_DEFINITION = (
     "Money Received (Bookings): money actually received for non-cancelled bookings (cash collected + paid online) minus what managers paid back "
@@ -65,17 +68,12 @@ MAX_FUTURE_DAYS = 1
 MAX_PAST_DAYS = 5 * 365 + 1
 MAX_RANGE_DAYS = 5 * 366 + 2
 CSV_MAX_ROWS = 50_000
-# Short on purpose: the balance must move as money moves. This only collapses a burst of
-# identical requests (several admin tabs polling) into one roll-up.
-_BOOKINGS_CACHE_TTL = 3.0
 _ALL_FROM, _ALL_TO = "2000-01-01", "2100-01-01"
 
-_cache: dict[tuple[str, str], tuple[float, dict]] = {}
-_locks: dict[tuple[str, str], asyncio.Lock] = {}
 
 
 def clear_cache() -> None:
-    _cache.clear()
+    finance_picture.clear_cache()
 
 
 def rupees(paise: int | None) -> float:
@@ -135,7 +133,7 @@ def _public(doc: dict) -> dict:
 
 
 def _audit_view(doc: dict) -> dict:
-    return {k: doc.get(k) for k in ("title", "type", "amount_paise", "entry_date", "category", "description", "done_by", "reference")}
+    return {k: doc.get(k) for k in ("title", "type", "amount_paise", "entry_date", "category", "description", "done_by", "reference", "service_center_id")}
 
 
 class FinanceService:
@@ -189,6 +187,7 @@ class FinanceService:
 
     async def create(self, payload: FinanceEntryCreate, actor_id: str, actor_role: str) -> dict:
         entry_date = _check_entry_date(payload.entry_date or _today().isoformat())
+        center = await self._resolve_center(payload.service_center_id)
         doc = {
             "title": payload.title,
             "type": payload.type,
@@ -198,6 +197,7 @@ class FinanceService:
             "description": payload.description or "",
             "done_by": payload.done_by,
             "reference": payload.reference,
+            "service_center_id": center,
             "created_by": actor_id,
             "deleted_by": None,
             "deleted_at": None,
@@ -208,6 +208,14 @@ class FinanceService:
             actor_id, actor_role, "FINANCE_ENTRY_CREATE", "finance", str(created["_id"]), {"after": _audit_view(created)},
         )
         return _public(created)
+
+    async def _resolve_center(self, value: str) -> str:
+        """A manual entry belongs to a center or to Head Office (a cost no single center owns). The center must exist."""
+        if value == HEAD_OFFICE:
+            return HEAD_OFFICE
+        if not ObjectId.is_valid(value or "") or not await self.db.service_centers.find_one({"_id": ObjectId(value)}, {"_id": 1}):
+            raise BadRequestException("Pick a service center, or Head Office.")
+        return value
 
     async def create_system_entry(
         self, *, title: str, type: str, amount_paise: int, category: str, source: str, source_id: str,
@@ -247,6 +255,7 @@ class FinanceService:
         await AuditService(self.db).log_action(
             actor_id, actor_role, "FINANCE_ENTRY_CREATE", "finance", str(created["_id"]),
             {"after": _audit_view(created), "source": source, "source_id": source_id}, service_center_id=service_center_id,
+            session=session,  # the audit row rolls back WITH the entry when the caller's transaction does
         )
         return _public(created)
 
@@ -271,7 +280,7 @@ class FinanceService:
         await AuditService(self.db).log_action(
             actor_id, actor_role, "FINANCE_ENTRY_VOID", "finance", str(before["_id"]),
             {"reason": reason, "before": _audit_view(before), "source": source, "source_id": source_id},
-            service_center_id=before.get("service_center_id"),
+            service_center_id=before.get("service_center_id"), session=session,
         )
         return _public(after)
 
@@ -294,6 +303,10 @@ class FinanceService:
         for key in ("title", "type", "amount_paise", "done_by"):
             if key in sent and sent[key] is None:
                 raise BadRequestException(f"'{key}' can't be empty.")
+        if "service_center_id" in sent:
+            if sent["service_center_id"] is None:
+                raise BadRequestException("Pick a service center, or Head Office.")
+            sent["service_center_id"] = await self._resolve_center(sent["service_center_id"])
         if "entry_date" in sent:
             if sent["entry_date"] is None:
                 raise BadRequestException("The date can't be empty.")
@@ -345,40 +358,8 @@ class FinanceService:
     # ---------- summary ----------
 
     async def _bookings_earning(self, date_from: str, date_to: str) -> dict:
-        """Cached 3 s in-process (the Collections roll-up runs several
-        aggregations; an all-time one is the heaviest) — just enough to
-        collapse simultaneous polls; the balance is otherwise live."""
-        key = (date_from, date_to)
-        hit = _cache.get(key)
-        if hit and time.monotonic() - hit[0] < _BOOKINGS_CACHE_TTL:
-            return hit[1]
-        lock = _locks.setdefault(key, asyncio.Lock())
-        async with lock:
-            hit = _cache.get(key)
-            if hit and time.monotonic() - hit[0] < _BOOKINGS_CACHE_TTL:
-                return hit[1]
-            from app.services.payment_service import PaymentService  # local: keeps the import graph unchanged
-
-            roll = await PaymentService(self.db).admin_collections(date_from, date_to)
-            plans = sum(
-                (roll.get(k) or {}).get("online_amount", 0) + (roll.get(k) or {}).get("cash_amount", 0)
-                for k in ("subscriptions", "society", "custom_plans")
-            )
-            # PL2: custom-plan cars refunded to a customer's WALLET are plan money given back (a wallet liability now).
-            plans -= (roll.get("custom_plans") or {}).get("wallet_refunded", 0)
-            t = roll["totals"]
-            paise = lambda k: int(round(float(t.get(k) or 0) * 100))  # noqa: E731
-            att = roll.get("attention_total") or {}
-            value = {
-                "net_paise": paise("net_collected"),
-                "plan_paise": int(round(float(plans) * 100)),
-                "unapplied_paise": int(round(float(att.get("amount") or 0) * 100)),
-                "unapplied_count": int(att.get("count") or 0),
-            }
-            if len(_cache) > 64:
-                _cache.clear()
-            _cache[key] = (time.monotonic(), value)
-            return value
+        """Booking + plan money received in the window — ONE definition, finance_picture.bookings_received (cached 3 s there)."""
+        return await finance_picture.bookings_received(self.db, date_from, date_to)
 
     async def _sum_by_type(self, flt: dict) -> dict:
         rows = await self.col.aggregate([
@@ -408,7 +389,9 @@ class FinanceService:
         lo_s0, hi_s0 = self.period_days(date_from, date_to)
         lo, hi = date.fromisoformat(lo_s0), date.fromisoformat(hi_s0)
         lo_s, hi_s = lo.isoformat(), hi.isoformat()
-        base = {"is_deleted": False}
+        # A manual customer refund is written here as a RECORD, but its money is netted inside Money Received (paid-back bucket):
+        # leaving it out of the debits keeps the same rupee from being taken off twice.
+        base = {"is_deleted": False, "source": {"$ne": "customer_refund"}}
         window = {**base, "entry_date": {"$gte": lo_s, "$lte": hi_s}}
         by_day = (hi - lo).days <= 62
         bucket = "$entry_date" if by_day else {"$substrBytes": ["$entry_date", 0, 7]}
@@ -476,6 +459,9 @@ class FinanceService:
             "plan_sales_paise": book_period["plan_paise"], "plan_sales": rupees(book_period["plan_paise"]),
             "plan_sales_note": "Subscription, society and custom-plan money received in the period (refunds taken off, including cars refunded to a customer's wallet). Counted in the balance.",
             "total_balance_definition": TOTAL_BALANCE_DEFINITION,
+            # The ONE reader of company-level figures (finance_picture): earned / received / dues / payable / plan-wash cost /
+            # shop for this period. Additive — the fields above are unchanged.
+            "picture": await finance_picture.summary(self.db, lo_s, hi_s),
             "by_category": by_category,
             "series_unit": "day" if by_day else "month",
             "series": series_rows,

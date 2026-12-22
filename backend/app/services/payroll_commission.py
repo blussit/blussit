@@ -24,6 +24,7 @@ from bson import ObjectId
 from app.core.authz import ensure_own_center
 from app.core.exceptions import BadRequestException, NotFoundException
 from app.services import booking_money as bm
+from app.services import captain_pay
 from app.services import payroll_terms as pt
 from app.services.customer_wallet_service import in_transaction
 from app.services.payroll_base import PayrollBase, ist_day, rupees_text, share_of_paise, split_by_weight, today_ist
@@ -114,6 +115,16 @@ class CommissionMixin(PayrollBase):
             override_paise = b.get("commission_override_paise")
             plan_base = bm.plan_covered_base_paise(b)
             wash = b.get("commission_plan_wash_paise")
+            # A plan wash with no amount typed by hand earns the admin's rate for the services the plan covered (CaptainPay) — fixed
+            # at the first sync so a later rate change never moves a wash that was already earned (or paid).
+            default_wash = None
+            if plan_base > 0 and wash is None and override_pct is None and override_paise is None:
+                default_wash = b.get("commission_plan_wash_default_paise")
+                if default_wash is None:
+                    default_wash = await captain_pay.default_plan_wash_paise(self.db, b, s)
+                    if default_wash is not None:
+                        set_fields["commission_plan_wash_default_paise"] = int(default_wash)
+            wash_eff = wash if wash is not None else default_wash
             decided = override_pct is not None or override_paise is not None
             if override_pct is not None:
                 target = pct_of(base, float(override_pct))
@@ -125,13 +136,13 @@ class CommissionMixin(PayrollBase):
                 # A plan / pass-covered wash is never auto-computed (§7.14): the manager sets
                 # its amount; the paid extras on the booking follow the captain's own rule.
                 extras = max(0, base - plan_base)
-                target = (pct_of(extras, float(rate or 0)) if mode == "percent" else 0) + int(wash or 0)
+                target = (pct_of(extras, float(rate or 0)) if mode == "percent" else 0) + int(wash_eff or 0)
             elif mode == "per_booking":
                 target = 0
             else:
                 target = pct_of(base, float(rate or 0))
             target = min(target, cap_of(base, cfg["max_commission_percent"]))
-            waiting = (plan_base > 0 and wash is None) or (plan_base <= 0 and mode == "per_booking")
+            waiting = (plan_base > 0 and wash_eff is None) or (plan_base <= 0 and mode == "per_booking")
             state = "pending" if (waiting and not decided) else "accrued"
 
         # (captain, delta, note, rule): rule says WHY the row exists — traceability for the accountant (Q1).
@@ -143,7 +154,7 @@ class CommissionMixin(PayrollBase):
         rule = "override" if decided else ("plan_wash" if plan_base > 0 else "auto")
         if eligible and target - posted != 0:
             if posted == 0:
-                how = f" ({float(rate):g}% of {rupees_text(base)})" if (mode == "percent" and not decided and plan_base <= 0 and rate) else (" (set by hand)" if decided else "")
+                how = f" ({float(rate):g}% of {rupees_text(base)})" if (mode == "percent" and not decided and plan_base <= 0 and rate) else (" (set by hand)" if decided else (" (plan wash rate)" if (plan_base > 0 and wash is None) else ""))
                 note = f"Commission for booking {number}{how}"
             else:
                 note = f"Booking {number} was edited — commission {rupees_text(posted)} → {rupees_text(target)}"
@@ -235,6 +246,7 @@ class CommissionMixin(PayrollBase):
                 "booking_number": number, "key": f"cmadj:{oid}:{cap_id}:{new_rev}", "note": f"Extra / cut reversed — booking {number}",
                 "rule": "reversal", **trace, "actor_id": None, "actor_name": "System", "actor_role": "system",
             }, session=s)
+        await captain_pay.note_plan_wash_rows(self.db, s, b, rows)  # one keyed captain_pay event per plan-wash row (history)
         result = {"booking_id": str(oid), "captain_id": cid, "target_paise": target, "posted_paise": posted, "rows": len(rows) + len(adj_ops)}
         if frozen:
             held_back = (target if (eligible and not want_captain) else 0) - posted + (target if want_captain else 0)
@@ -280,7 +292,9 @@ class CommissionMixin(PayrollBase):
             "amount_paise": posted + adj, "auto_paise": posted, "adjustments_paise": adj,
             "edited": decided or wash is not None,
             "not_set": b.get("commission_state") == "pending",
-            "plan_covered": plan_base > 0, "plan_base_paise": plan_base, "plan_wash_paise": wash,
+            "plan_covered": plan_base > 0, "plan_base_paise": plan_base,
+            "plan_wash_paise": wash if wash is not None else b.get("commission_plan_wash_default_paise"),
+            "plan_wash_source": "hand" if wash is not None else ("rate" if b.get("commission_plan_wash_default_paise") is not None else None),
             "max_paise": cap_of(base, cfg["max_commission_percent"]), "max_percent": cfg["max_commission_percent"],
             "reason": b.get("commission_override_reason"),
             "captain_id": b.get("commission_captain_id"),

@@ -67,6 +67,8 @@ from app.routes.v1 import (
     finance_routes,
     franchise_routes,
     payroll_routes,
+    retention_routes,
+    tax_routes,
     whatsapp_webhook_routes,
     ws_routes,
 )
@@ -1196,6 +1198,10 @@ async def _sweep_once(db, holder: str) -> None:
             # ahead and book visit days N days out (docs/SOCIETY_PLANS.md §9).
             await p.run("society schedule", lambda: _society_schedule_sweep(db, p))
         await p.run("recycle-bin purge", purge_recycle_bin)
+        # Short-lived rows (alerts, queues, logs, abandoned checkouts, old media) — money / tax records are not in its rule table.
+        from app.services.retention_service import RetentionService
+
+        await p.run("data retention", lambda: RetentionService(db).run_pass(checkpoint=p.checkpoint))
         await p.run("seat counter check", check_seat_counters)
         await p.run("review requests", request_reviews)
         await p.run("pass wash reminder", remind_pass_washes)
@@ -1964,6 +1970,8 @@ def include_business_routers(target: FastAPI) -> None:
     target.include_router(franchise_routes.router, prefix=api_prefix)
     target.include_router(franchise_routes.franchise_section_router, prefix=api_prefix)
     target.include_router(payroll_routes.router, prefix=api_prefix)
+    target.include_router(retention_routes.router, prefix=api_prefix)
+    target.include_router(tax_routes.router, prefix=api_prefix)
 
 
 if _serves_public_routes():

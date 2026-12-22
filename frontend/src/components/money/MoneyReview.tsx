@@ -8,6 +8,7 @@ import { useToast } from "../../context/ToastContext";
 import { getErrorMessage } from "../../lib/api-client";
 import { formatDateTime } from "../../lib/date";
 import { MoneyBackfillPanel } from "./MoneyBackfill";
+import { RecordPaymentDialog } from "./RecordPaymentDialog";
 
 const WINDOWS: { label: string; days: number | null }[] = [
   { label: "Last 90 Days", days: 90 },
@@ -20,9 +21,12 @@ const keyOf = (bookingId: string, code: string) => `${bookingId}|${code}`;
 
 type Dialog =
   | { kind: "leave"; bookingId: string; code: string; label: string }
+  | { kind: "pay"; bookingId: string; bookingNumber: string; due: number }
   | { kind: "payroll_add" | "payroll_leave"; bookingId: string; captainId: string; captainName: string; difference: number }
   | { kind: "confirm" }
   | null;
+/** The dialogs that ask for a reason (everything except the confirm list and Record Payment, which has its own dialog). */
+type ReasonDialog = Exclude<Dialog, null | { kind: "confirm" } | { kind: "pay" }>;
 
 /**
  * Admin only — "Needs Review": the OLDER bookings whose money does not add up, each with ONE plain suggested fix and the numbers
@@ -83,7 +87,7 @@ export function MoneyReviewPanel({
   });
 
   const decide = useMutation({
-    mutationFn: async (d: Exclude<Dialog, null | { kind: "confirm" }>) => {
+    mutationFn: async (d: ReasonDialog) => {
       if (d.kind === "leave") return moneyApi.leave(d.bookingId, d.code, reason.trim());
       if (d.kind === "payroll_add") return moneyApi.payrollAddEntry(d.bookingId, d.captainId, reason.trim());
       return moneyApi.payrollLeave(d.bookingId, d.captainId, reason.trim() || undefined);
@@ -284,12 +288,12 @@ export function MoneyReviewPanel({
       </Modal>
 
       <Modal
-        open={!!dialog && dialog.kind !== "confirm"}
+        open={!!dialog && dialog.kind !== "confirm" && dialog.kind !== "pay"}
         onClose={() => setDialog(null)}
-        title={dialog?.kind === "payroll_add" ? "Add Dated Entry" : dialog?.kind === "payroll_leave" ? "Leave Payroll As It Is" : "Leave As It Is"}
+        title={dialog?.kind === "payroll_add" ? "Add Correction Entry" : dialog?.kind === "payroll_leave" ? "Leave Payroll As It Is" : "Leave As It Is"}
         maxWidth="max-w-md"
       >
-        {dialog && dialog.kind !== "confirm" && (
+        {dialog && dialog.kind !== "confirm" && dialog.kind !== "pay" && (
           <div className="space-y-3">
             {dialog.kind === "payroll_add" && (
               <p className="text-sm">
@@ -310,6 +314,14 @@ export function MoneyReviewPanel({
           </div>
         )}
       </Modal>
+      <RecordPaymentDialog
+        open={dialog?.kind === "pay"}
+        bookingId={dialog?.kind === "pay" ? dialog.bookingId : ""}
+        bookingNumber={dialog?.kind === "pay" ? dialog.bookingNumber : undefined}
+        due={dialog?.kind === "pay" ? dialog.due : 0}
+        onClose={() => setDialog(null)}
+        onDone={refresh}
+      />
     </div>
   );
 }
@@ -401,6 +413,13 @@ function LineActions({
           return (
             <Button key="fix" size="sm" disabled={busy} onClick={() => onApprove(line.code)}>
               {a.label || "Approve Fix"}
+            </Button>
+          );
+        }
+        if (a.type === "pay") {
+          return (
+            <Button key="pay" size="sm" onClick={() => onDialog({ kind: "pay", bookingId: row.booking_id, bookingNumber: row.booking_number || "", due: Number(line.current) || 0 })}>
+              {a.label || "Record Payment"}
             </Button>
           );
         }

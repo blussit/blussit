@@ -101,6 +101,7 @@ class ComboOfferModel(BusinessRecordBase):
     vehicle_type_prices: dict[str, float] = {}
     vehicle_type_discounted_prices: dict[str, float] = {}
     image: Optional[str] = None
+    captain_fee: Optional[float] = None  # flat ₹ the captain earns for the whole combo (CaptainPay); None = sum of the services' fees, capped at the price
     is_active: bool = True
     is_featured: bool = False
     display_order: int = 0

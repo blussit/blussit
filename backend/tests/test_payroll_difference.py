@@ -68,7 +68,11 @@ class _Counting:
         return _C()
 
 
-async def test_done_map_names_every_kind_of_proof_and_ignores_void_invoices(db):
+async def test_done_map_names_every_kind_of_proof_and_ignores_void_invoices(db, cleanup):
+    # hand-built bare bookings (no created_at) must not stay in the shared session database: the KPI parity tests read EVERY booking
+    cleanup.append(("bookings", {"commission_captain_id": "capA", "commission_posted_paise": {"$exists": True}, "created_at": {"$exists": False}}))
+    cleanup.append(("payroll_settlements", {"captain_id": "capA", "key": {"$in": ["s-1"]}}))
+    cleanup.append(("payroll_invoices", {"captain_id": "capA", "key": {"$in": ["k-1", "k-2"]}}))
     docs = {}
     for name in ("copy", "row", "invoice", "void_invoice", "unpaid"):
         r = await db.bookings.insert_one({"booking_number": name, "commission_captain_id": "capA", "commission_posted_paise": 1000, "status": "completed"})
@@ -83,7 +87,9 @@ async def test_done_map_names_every_kind_of_proof_and_ignores_void_invoices(db):
     assert got[docs["invoice"]]["invoiced_by"] == ["capA"]
 
 
-async def test_done_map_is_at_most_three_queries_for_fifty_bookings(db):
+async def test_done_map_is_at_most_three_queries_for_fifty_bookings(db, cleanup):
+    cleanup.append(("bookings", {"commission_captain_id": "capA", "commission_posted_paise": {"$exists": True}, "created_at": {"$exists": False}}))
+    cleanup.append(("payroll_settlements", {"captain_id": "capA", "key": {"$regex": "^s-"}}))
     ids = []
     for i in range(50):
         r = await db.bookings.insert_one({"booking_number": f"B{i}", "commission_captain_id": "capA", "commission_posted_paise": 100 * i, "status": "completed"})

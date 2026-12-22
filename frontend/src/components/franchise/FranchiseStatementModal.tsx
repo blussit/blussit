@@ -130,7 +130,7 @@ export function FranchiseStatementModal({ center, onClose }: { center: Franchise
   const voidIt = useMutation({
     mutationFn: () => franchiseApi.voidSettlement(id!, voiding!.id, reason.trim()),
     onSuccess: (res) => {
-      pushToast({ tone: "success", title: res.message || "Entry Voided" });
+      pushToast({ tone: "success", title: res.message || "Entry Cancelled" });
       setVoiding(null);
       setReason("");
       refresh();
@@ -232,7 +232,7 @@ export function FranchiseStatementModal({ center, onClose }: { center: Franchise
                               <p className={`font-medium ${r.voided ? "text-gray-400 line-through" : "text-[var(--color-text-primary)]"}`}>
                                 {KIND_LABEL[r.kind] ?? r.kind}
                                 {r.method && <span className="ml-2 text-xs font-normal text-[var(--color-text-secondary)]">{METHODS.find((m) => m.value === r.method)?.label ?? r.method}</span>}
-                                {r.voided && <Badge className="ml-2" tone="neutral">Voided</Badge>}
+                                {r.voided && <Badge className="ml-2" tone="neutral">Cancelled</Badge>}
                               </p>
                               <p className="text-xs text-[var(--color-text-secondary)]">
                                 {r.paid_on ? formatDate(r.paid_on) : r.created_at ? formatDateTime(r.created_at) : ""}
@@ -240,14 +240,14 @@ export function FranchiseStatementModal({ center, onClose }: { center: Franchise
                                 {(r.booking_number || r.booking_id) && ` · Booking ${r.booking_number ?? `…${r.booking_id!.slice(-6)}`}`}
                               </p>
                               {r.note && <p className="break-words text-xs text-[var(--color-text-secondary)]">{r.note}</p>}
-                              {r.voided && r.void_reason && <p className="text-xs text-[var(--color-error)]">Voided: {r.void_reason}</p>}
+                              {r.voided && r.void_reason && <p className="text-xs text-[var(--color-error)]">Cancelled: {r.void_reason}</p>}
                             </div>
                             <div className="flex shrink-0 items-center gap-2">
                               <span className={`font-mono-num font-semibold ${r.voided ? "text-gray-400 line-through" : "text-[var(--color-text-primary)]"}`}>
                                 {r.amount_paise < 0 ? "-" : ""}{inr(Math.abs(r.amount_paise))}
                               </span>
                               {r.settlement_kind && !r.voided && (
-                                <Button size="sm" variant="ghost" aria-label={`Void ${KIND_LABEL[r.kind] ?? r.kind}`} title="Void" onClick={() => { setVoiding(r); setReason(""); setVoidError(""); }}>
+                                <Button size="sm" variant="ghost" aria-label={`Cancel ${KIND_LABEL[r.kind] ?? r.kind}`} title="Void" onClick={() => { setVoiding(r); setReason(""); setVoidError(""); }}>
                                   <Ban className="h-3.5 w-3.5" />
                                 </Button>
                               )}
@@ -295,7 +295,7 @@ export function FranchiseStatementModal({ center, onClose }: { center: Franchise
         </form>
       </Modal>
 
-      <Modal open={!!voiding} onClose={() => setVoiding(null)} title="Void This Entry?" maxWidth="max-w-md">
+      <Modal open={!!voiding} onClose={() => setVoiding(null)} title="Cancel This Entry?" maxWidth="max-w-md">
         <form
           className="space-y-4"
           onSubmit={(e) => {
@@ -312,7 +312,7 @@ export function FranchiseStatementModal({ center, onClose }: { center: Franchise
           {voidError && <p role="alert" className="text-sm text-[var(--color-error)]">{voidError}</p>}
           <div className="flex justify-end gap-2">
             <Button type="button" variant="outline" onClick={() => setVoiding(null)}>Keep It</Button>
-            <Button type="submit" variant="danger" isLoading={voidIt.isPending}>Void Entry</Button>
+            <Button type="submit" variant="danger" isLoading={voidIt.isPending}>Cancel Entry</Button>
           </div>
         </form>
       </Modal>

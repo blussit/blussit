@@ -15,7 +15,7 @@ from app.schemas.catalog_schema import (
     ServiceUpdateRequest,
 )
 from app.core.exceptions import NotFoundException
-from app.services.city_pricing import localized, offered_in, price_city_of, primary_listed
+from app.services.city_pricing import city_key, localized, offered_in, price_city_of, primary_listed
 from app.services.audit_service import AuditService, field_changes
 from app.services.catalog_service import CategoryService, ComboOfferService, ServiceCatalogService, public_for_city, public_service
 from app.services.service_include_service import ServiceIncludeItemService
@@ -88,8 +88,14 @@ class ServiceController:
         return success(result, "Service updated successfully")
 
     async def set_city(self, current_user: CurrentUser, service_id: str, city: str, sheet: CityPrice):
+        before = ((await self.service.repo.find_by_id(service_id)) or {}).get("city_pricing", {}).get(city_key(city))
         result = await self.service.set_city(service_id, city, sheet)
-        await self.audit.log_action(current_user.id, current_user.role, "UPDATE_SERVICE_CITY_PRICE", "services", service_id, {"city": city, **sheet.model_dump()})
+        after = ((await self.service.repo.find_by_id(service_id)) or {}).get("city_pricing", {}).get(city_key(city))
+        # Before / after of THIS city's sheet, so "who changed Indore's Star Wash, from what to what" is answerable from the log.
+        await self.audit.log_action(
+            current_user.id, current_user.role, "UPDATE_SERVICE_CITY_PRICE", "services", service_id,
+            {"city": city, **sheet.model_dump(), "before": before, "after": after},
+        )
         return success(result, "City price saved")
 
     async def delete(self, current_user: CurrentUser, service_id: str):
@@ -131,8 +137,13 @@ class ComboOfferController:
         return success(result, "Combo offer updated successfully")
 
     async def set_city(self, current_user: CurrentUser, combo_id: str, city: str, sheet: CityPrice):
+        before = ((await self.service.repo.find_by_id(combo_id)) or {}).get("city_pricing", {}).get(city_key(city))
         result = await self.service.set_city(combo_id, city, sheet)
-        await self.audit.log_action(current_user.id, current_user.role, "UPDATE_COMBO_CITY_PRICE", "combo_offers", combo_id, {"city": city, **sheet.model_dump()})
+        after = ((await self.service.repo.find_by_id(combo_id)) or {}).get("city_pricing", {}).get(city_key(city))
+        await self.audit.log_action(
+            current_user.id, current_user.role, "UPDATE_COMBO_CITY_PRICE", "combo_offers", combo_id,
+            {"city": city, **sheet.model_dump(), "before": before, "after": after},
+        )
         return success(result, "City price saved")
 
     async def delete(self, current_user: CurrentUser, combo_id: str):

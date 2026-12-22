@@ -565,7 +565,7 @@ def test_every_state_changing_booking_route_is_accounted_for():
         "/bookings/{booking_id}/assign-captain", "/bookings/{booking_id}/reassign-captain", "/bookings/{booking_id}/self-assign",
         "/bookings/{booking_id}/mark-done", "/bookings/{booking_id}/report-risk", "/bookings/{booking_id}/priority",
         "/bookings/{booking_id}/add-services", "/bookings/{booking_id}/extras", "/bookings/{booking_id}/tip",
-        "/bookings/{booking_id}/discount", "/bookings/{booking_id}/captain-discount", "/bookings/{booking_id}/details", "/bookings/{booking_id}/delete",
+        "/bookings/{booking_id}/discount", "/bookings/{booking_id}/captain-discount", "/bookings/{booking_id}/staff-payment", "/bookings/{booking_id}/details", "/bookings/{booking_id}/delete",
         "/bookings/{booking_id}/restore", "/bookings/{booking_id}/permanent",
     }
     exempt = {  # no booking row changes status / assignment, or they only move slot holds / counters

@@ -87,12 +87,17 @@ export function CommissionFields({
   baseRupees,
   vehicles = 1,
   centerId,
+  planWash = false,
+  planWashDefaultRupees = null,
 }: {
   value: CommissionDraft;
   onChange: (next: CommissionDraft) => void;
   baseRupees: number;
   vehicles?: number;
   centerId?: string;
+  /** A plan covered this wash: the amount is the captain's pay FOR THE PLAN WASH (the admin's usual rate fills in when left empty). */
+  planWash?: boolean;
+  planWashDefaultRupees?: number | null;
 }) {
   const enabled = useCommissionEnabled(true, centerId);
   const captains = useCenterPayCaptains(enabled, centerId);
@@ -130,14 +135,18 @@ export function CommissionFields({
 
       {!!cap && !noCommission && (
         <Input
-          label={vehicles > 1 ? "Captain's Commission For The Whole Visit (₹)" : "Captain's Commission (₹)"}
+          label={planWash ? "Pay For This Plan Wash (₹)" : vehicles > 1 ? "Captain's Commission For The Whole Visit (₹)" : "Captain's Commission (₹)"}
           inputMode="numeric"
           value={value.amount}
           onChange={(e) => onChange({ ...value, amount: cleanAmountInput(e.target.value) })}
-          placeholder={suggested !== null ? String(suggested) : "300"}
+          placeholder={planWash && planWashDefaultRupees != null ? String(planWashDefaultRupees) : suggested !== null ? String(suggested) : "300"}
           error={problem || undefined}
           hint={
-            baseRupees > 0
+            planWash && baseRupees <= 0
+              ? planWashDefaultRupees != null
+                ? `Leave empty for the usual ${rupeesText(planWashDefaultRupees * 100)} for this wash.`
+                : "No usual pay is set for this service — enter what the captain earns for this wash."
+              : baseRupees > 0
               ? `Max ${rupeesText(maxRupees * 100)} — ${MAX_COMMISSION_PERCENT}% of this ${rupeesText(baseRupees * 100)} job.${typedPct !== null ? ` That is ${typedPct}%.` : ""}${
                   percentMode && suggested !== null && !value.amount ? ` Leave empty for ${cap!.full_name}'s usual ${cap!.pay.commission.percent}% (${rupeesText(suggested * 100)}).` : ""
                 }${perBooking ? " Required — this captain's commission is set on each job." : ""}`

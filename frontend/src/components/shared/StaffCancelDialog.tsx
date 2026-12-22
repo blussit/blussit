@@ -225,7 +225,7 @@ export function StaffCancelDialog({
                     <span className="font-mono-num text-sm font-semibold text-[#0E1A33]">Policy ₹{computed}</span>
                   </div>
                   <Input
-                    label="Charge To Add (₹)"
+                    label="Cancellation Charge (₹)"
                     inputMode="numeric"
                     value={amount}
                     onChange={(e) => setAmount(e.target.value.replace(/\D/g, "").slice(0, 4))}
@@ -234,7 +234,7 @@ export function StaffCancelDialog({
                   />
                   <p className="flex items-start gap-1.5 text-xs text-[#5F6878]">
                     <IndianRupee className="mt-0.5 h-3.5 w-3.5 shrink-0" />
-                    Not collected now — it goes on the customer&apos;s wallet (taken from what they paid, or added to their next booking).
+                    Not Collected Now — It Is Taken From What They Paid, or Added To The Customer&apos;s Next Booking.
                   </p>
                 </div>
               )}

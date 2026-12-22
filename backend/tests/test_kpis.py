@@ -123,26 +123,14 @@ async def test_overview_combines_booking_and_plan_revenue_separately_and_togethe
 
 
 @pytest.mark.asyncio
-async def test_financial_break_even_math_from_settings(rig, db, cleanup):
+async def test_the_assumption_based_profit_sections_are_gone(db):
+    """`financial()` ("net profit" from a typed cost-per-wash and fixed cost) and `marketing()` (typed spend entries) were never
+    shown in the UI and were not the books. Profit is computed from real captain pay and center costs instead."""
     svc = KpiService(db)
-    original = await db.business_settings.find_one({"_id": "singleton"})
-    try:
-        await svc.update_settings({"variable_cost_per_wash": 100.0, "fixed_cost_monthly": 30000.0, "kit_cost": 25000.0, "kits_count": 1})
-        (c1, v1), _ = rig["ids"]
-        await rig["make_booking"](c1, v1, days_ago=1, amount=400)
-        s, e, ps, pe = resolve_period("7d", None, None)
-        out = await svc.financial(s, e, ps, pe)
-        # Contribution per wash = AOV - variable cost; break-even washes/day
-        # = daily fixed cost / contribution per wash.
-        assert out["contribution_per_wash"] == round(out["aov"] - 100.0, 2)
-        expected_be = round((30000.0 / 30) / out["contribution_per_wash"], 1)
-        assert out["break_even_washes_per_day"] == expected_be
-        assert out["variable_cost"] == out["washes"] * 100.0
-    finally:
-        if original is not None:
-            await db.business_settings.replace_one({"_id": "singleton"}, original, upsert=True)
-        else:
-            await db.business_settings.delete_one({"_id": "singleton"})
+    assert not hasattr(svc, "financial") and not hasattr(svc, "marketing")
+    from app.routes.v1.analytics_routes import _KPI_SECTIONS
+
+    assert "financial" not in _KPI_SECTIONS and "marketing" not in _KPI_SECTIONS
 
 
 @pytest.mark.asyncio

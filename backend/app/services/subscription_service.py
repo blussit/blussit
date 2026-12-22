@@ -731,7 +731,17 @@ HIDDEN_PLAN_TYPES = (SOCIETY_PLAN_TYPE, CUSTOM_PLAN_TYPE)
 STAFF_ONLY_PASS_FIELDS = (
     "discount_by", "discount_by_role", "extra_discount_total", "extra_discount_share", "tier_discount_share",
     "extra_discount_percent",
+    # 12-22 money bookkeeping: the company's tax stamp, the refund history and the selling center are between the staff and the books
+    "tax_snapshot", "refund_history", "sale_center_id", "cycle_price_paise",
 )
+
+
+def strip_staff_pass_fields(view: dict | None) -> dict | None:
+    """What a CUSTOMER may see of a pass: the staff-only money keys removed (every customer-facing return of a pass uses this)."""
+    if view:
+        for field in STAFF_ONLY_PASS_FIELDS:
+            view.pop(field, None)
+    return view
 _NOT_SOCIETY = {"plan_type": {"$nin": list(HIDDEN_PLAN_TYPES)}}
 # payment_orders purposes that are plan money (KPIs, plan-sales lists): a
 # custom cart is ONE order for all its cars, so it counts once. Defined once in
@@ -755,6 +765,7 @@ async def custom_plan_refunds(
     match: dict = {"cars.refund.at": window, "is_deleted": {"$ne": True}}
     if service_center_id:
         match["service_center_id"] = service_center_id
+    # A refund the admin decided "No Refund Needed" (`refund.waived`) was never paid back: it is not plan money returned.
     day = (
         {"$dateToString": {"format": "%Y-%m-%d", "date": "$cars.refund.at", "timezone": by_day_tz}}
         if by_day_tz else None
@@ -762,7 +773,7 @@ async def custom_plan_refunds(
     rows = await db.custom_plans.aggregate([
         {"$match": match},
         {"$unwind": "$cars"},
-        {"$match": {"cars.status": "refunded", "cars.refund.at": window}},
+        {"$match": {"cars.status": "refunded", "cars.refund.at": window, "cars.refund.waived": {"$ne": True}}},
         {"$group": {"_id": day, "amount": {"$sum": {"$ifNull": ["$cars.refund.amount", 0]}}, "n": {"$sum": 1}}},
     ]).to_list(length=None)
     out = {
@@ -783,7 +794,7 @@ async def custom_plan_refunded_by_cart(db, cart_ids) -> dict[str, float]:
     rows = await db.custom_plans.aggregate([
         {"$match": {"_id": {"$in": oids}, "cars.status": "refunded"}},
         {"$unwind": "$cars"},
-        {"$match": {"cars.status": "refunded"}},
+        {"$match": {"cars.status": "refunded", "cars.refund.waived": {"$ne": True}}},
         {"$group": {"_id": "$_id", "amount": {"$sum": {"$ifNull": ["$cars.refund.amount", 0]}}}},
     ]).to_list(length=len(oids))
     return {str(r["_id"]): round(float(r["amount"] or 0), 2) for r in rows}
@@ -1240,6 +1251,13 @@ class UserSubscriptionService:
             doc["amount_paid"] = float(amount_paid)
         if extra_fields:
             doc.update(extra_fields)
+        # What this cycle was paid, in paise — the base the per-wash revenue value splits (plan_money); and the SELLING center for
+        # reports ("sale_center_id": the manager's center, or the customer's home center at purchase; empty = Not Assigned). A new
+        # field, so a pass's own `service_center_id` keeps meaning "granted by staff of that center".
+        from app.services.plan_money import paise as _paise, resolve_center
+
+        doc["cycle_price_paise"] = _paise(plan_price_paid(doc))
+        doc["sale_center_id"] = service_center_id or await resolve_center(self.repo.db, customer_id)
         keys = pass_claim_keys(
             customer_id, plan_id=plan_id, vehicle_id=vehicle_id,
             vehicle_type=vehicle_type if service else None, service_id=service_id if service else None,
@@ -1770,22 +1788,24 @@ class UserSubscriptionService:
         names = {str(d["_id"]): d.get("name") or "Service" for d in docs}
         return {sid: names.get(sid, "Service") for sid in ids}
 
-    async def commit_consumption(self, subscription_id: str, consumption: dict) -> None:
-        """Applies a consumption plan produced by plan_consumption. Booking
-        creation calls this right after the booking document itself is
-        successfully created — never before.
+    async def commit_consumption(self, subscription_id: str, consumption: dict, session=None) -> dict:
+        """Applies a consumption plan produced by plan_consumption — in the SAME transaction as the booking insert
+        (`session`: PlanMoney.consume; a crash can no longer leave a covered wash that was never deducted — audit A2), or, for the
+        few callers outside a transaction (restoring a booking from the recycle bin), on its own with the optimistic retry.
+        Returns {"plan_wash_value_paise": …}: the recognised value of the wash spent (computed ONCE, here, from the pass's own
+        counters — see plan_money).
 
-        Atomic via optimistic concurrency (guard the write on the document's
-        own `updated_at` not having changed since we read it, retrying
-        against a fresh read on conflict) — this is what actually closes the
-        race two bookings both trying to spend the LAST remaining unit could
-        otherwise hit (same race class already fixed for coupon usage this
-        session): without it, both could read "1 remaining" before either
-        commits, and both would succeed, taking the count negative."""
-        for _ in range(5):
-            sub = await self.repo.find_by_id(subscription_id)
+        Atomic via optimistic concurrency (guard the write on the document's own `updated_at` not having changed since we read
+        it, retrying against a fresh read on conflict) — this is what actually closes the race two bookings both trying to spend
+        the LAST remaining unit could otherwise hit: without it, both could read "1 remaining" before either commits, and both
+        would succeed, taking the count negative. Inside a transaction a lost race is a write conflict: the whole booking
+        transaction retries (or fails) — it never half-happens."""
+        from app.services.plan_money import wash_value_for
+
+        for _ in range(1 if session is not None else 5):
+            sub = await self.repo.find_by_id(subscription_id, session=session)
             if not sub:
-                return
+                return {}
             update_data = self._apply_delta(sub, consumption, sign=-1)
             if (
                 update_data.get("remaining_service_count", 0) < 0
@@ -1804,9 +1824,10 @@ class UserSubscriptionService:
             # When a wash was last booked on it — the wash reminder leaves a
             # pass alone for a few days after.
             update_data["last_used_at"] = now_ist()
-            result = await self.repo.update_if(subscription_id, {"updated_at": sub["updated_at"]}, update_data)
+            value = await wash_value_for(self.repo.collection.database, sub, consumption, session)
+            result = await self.repo.update_if(subscription_id, {"updated_at": sub["updated_at"]}, update_data, session=session)
             if result is not None:
-                return
+                return {"plan_wash_value_paise": value}
         raise BadRequestException("Couldn't update this subscription right now — please try again.")
 
     async def restore_consumption(self, subscription_id: str, consumption: dict, session=None) -> None:
@@ -2318,9 +2339,21 @@ class UserSubscriptionService:
                 **self._upgraded_counts(sub, category_quotas, total),
                 **({"auto_renew": False, "razorpay_subscription_id": None} if auto_pay_retired else {}),
             }
-            updated = await self.repo.update_if(
-                subscription_id, {"updated_at": sub["updated_at"], "status": SubscriptionStatus.ACTIVE.value}, data
-            )
+            from app.services.customer_wallet_service import in_transaction
+            from app.services.plan_money import PlanMoney
+
+            async def _swap(s, data=data, sub=sub):
+                # the plan switch and its history event commit together (PlanMoney.upgrade moves no money: the switch is free)
+                got = await self.repo.update_if(
+                    subscription_id, {"updated_at": sub["updated_at"], "status": SubscriptionStatus.ACTIVE.value}, data, session=s
+                )
+                if got is not None:
+                    await PlanMoney(self.repo.db).upgrade(
+                        s, sub, from_plan_id=sub.get("plan_id"), to_plan_id=new_plan_id, actor={"id": customer_id, "role": "customer"},
+                    )
+                return got
+
+            updated = await in_transaction(self.repo.db, _swap)
             if updated is not None:
                 break
             sub = await self.repo.find_by_id(subscription_id)
@@ -2385,10 +2418,22 @@ class UserSubscriptionService:
             from app.services.payment_service import PaymentService
 
             await PaymentService(self.repo.db).cancel_autopay(mandate_id, at_cycle_end=False)
-        updated = await self.repo.update_by_id(
-            subscription_id, {"status": SubscriptionStatus.CANCELLED.value, "auto_renew": False}
-        )
+        from app.services.customer_wallet_service import in_transaction
+        from app.services.plan_money import PlanMoney
+
+        async def _cancel(s):
+            # the status flip and its history event (what was left on the pass) commit together
+            row = await self.repo.update_by_id(subscription_id, {"status": SubscriptionStatus.CANCELLED.value, "auto_renew": False}, session=s)
+            await PlanMoney(self.repo.db).cancel(s, sub, actor={"id": customer_id, "role": "customer"}, reason="Cancelled by the customer")
+            return row
+
+        updated = await in_transaction(self.repo.db, _cancel)
         await release_pass_claims_for(self.repo.db, [(sub, pass_claim_keys_of(sub))])
+        # The repo stays quiet inside a transaction; the cancel is committed now, so the owner's plans screen and the
+        # center's manager hear about it (the live-update contract in tests/test_live_updates.py).
+        from app.core.ws_manager import manager as ws_manager
+
+        await ws_manager.notify_changed("plan", users=[customer_id], center_id=(updated or sub).get("service_center_id"))
         return _with_effective_status(updated)
 
     # ------------------------------------------------------------------
@@ -2783,7 +2828,9 @@ class UserSubscriptionService:
         extra (optional): equality filters on the order itself (plan_id /
         service_id / vehicle_type) — the admin KPI explorer's plan chart
         drill-down, same slice KpiService.explorer counted."""
-        match = {"purpose": {"$in": PLAN_ORDER_PURPOSES}, "status": "paid", "created_at": {"$gte": s, "$lt": e}, **(extra or {})}
+        from app.services.report_buckets import plan_order_match
+
+        match = plan_order_match(s, e, PLAN_ORDER_PURPOSES, extra)  # the paid_at basis — the same match every plan figure uses
         if service_center_id is None:
             total = await self.repo.db.payment_orders.count_documents(match)
             orders = (

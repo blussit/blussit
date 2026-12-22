@@ -317,12 +317,41 @@ def check_d11(b: dict, *, pays_earning: bool = True) -> list[dict]:
     return [_f("D11", FIX, want, have, f"Captain Wallet Posted {_inr(have)} For This Booking, It Should Be {_inr(want)}", fixable=True)]
 
 
+# A captain normally collects right after finishing the wash, so a completed booking is only "payment due" worth a flag after this.
+COMPLETED_UNPAID_GRACE_MINUTES = 30
+
+
+def _minutes_since(value, now=None) -> float | None:
+    """Minutes since a stored datetime (Mongo hands back naive UTC; the app writes aware IST) — None when unknown."""
+    if not value:
+        return None
+    from datetime import datetime, timezone
+
+    if getattr(value, "tzinfo", None) is None:
+        value = value.replace(tzinfo=timezone.utc)
+    return ((now or datetime.now(timezone.utc)) - value).total_seconds() / 60
+
+
+def check_d12(b: dict) -> list[dict]:
+    """A booking that is COMPLETED but still owes money, a while after it was completed: nobody recorded the payment. It is never
+    fixed automatically — the person who knows (the captain, the manager) must say whether the money was taken."""
+    if _dead(b) or b.get("status") != "completed" or _terminal(b):
+        return []
+    due = bm.amount_due(b)
+    if due <= TOL:
+        return []
+    age = _minutes_since(b.get("completed_at") or b.get("closed_at"))
+    if age is not None and age < COMPLETED_UNPAID_GRACE_MINUTES:
+        return []  # (no timestamp at all on an old row = long ago: flag it)
+    return [_f("D12", DECIDE, 0.0, r2(due), f"Completed But {_inr(due)} Is Still Due — No Payment Recorded", decide=True)]
+
+
 def check_booking(b: dict, *, pays_earning: bool = True) -> list[dict]:
-    """D1–D11 over the booking row. Zero queries — safe on every row of a list page. D6 needs the catalogue (see
+    """D1–D12 over the booking row. Zero queries — safe on every row of a list page. D6 needs the catalogue (see
     `check_booking_full`)."""
     b = b or {}
     out: list[dict] = []
-    for fn in (check_d1, check_d2, check_d3, check_d4, check_d5, check_d7, check_d8, check_d9, check_d10):
+    for fn in (check_d1, check_d2, check_d3, check_d4, check_d5, check_d7, check_d8, check_d9, check_d10, check_d12):
         out.extend(fn(b))
     out.extend(check_d11(b, pays_earning=pays_earning))
     return out
@@ -383,7 +412,7 @@ def check_x2(b: dict, related: dict) -> list[dict]:
     done = payroll_done(b, related)
     msg = f"Payroll Rows Add Up To {_inr(total / 100)} But The Booking Says {_inr(posted / 100)} Was Posted"
     if done:
-        msg = "Needs Your Decision: Payroll Already Paid — Add A New Dated Entry? " + msg
+        msg = "Needs Your Decision: Payroll Already Paid — Add A Correction Entry? " + msg
     return [_f("X2", DECIDE, posted / 100, total / 100, msg, decide=True)]
 
 

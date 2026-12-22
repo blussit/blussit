@@ -336,7 +336,7 @@ class MoneyCheckService:
                 "posted": r2(diff["posted_paise"] / 100), "correct": r2(diff["target_paise"] / 100), "difference": r2(diff["difference_paise"] / 100),
                 "needs_decision": bool(diff.get("done") and diff.get("difference_paise") and not diff.get("acked")),
                 "title": (
-                    "Needs Your Decision: Payroll Already Paid — Add A New Dated Entry?" if diff.get("done") and diff.get("difference_paise") and not diff.get("acked")
+                    "Needs Your Decision: Payroll Already Paid — Add A Correction Entry?" if diff.get("done") and diff.get("difference_paise") and not diff.get("acked")
                     else "Payroll Already Paid — Left As It Is" if diff.get("done") and diff.get("acked")
                     else "Payroll Already Paid" if diff.get("done") else "Payroll Is Out Of Step With This Booking"
                 ),

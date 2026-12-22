@@ -39,6 +39,7 @@ from app.schemas.booking_schema import (
     BookingUpdateDetailsRequest,
     CaptainCancelRequest,
     CompleteForCaptainRequest,
+    StaffPaymentRequest,
     GeoApprovalRequest,
     GeoOverrideRequest,
     HeadingRequest,
@@ -55,6 +56,15 @@ from app.schemas.booking_schema import (
     ResolveIssueRequest,
     VerifyVehicleRequest,
 )
+
+def _completed_payment_due(filters: dict) -> None:
+    """Quick filter "Completed, Payment Due": status completed AND still owing (the same DUE expression KPI, Collections and
+    the reconciliation use — one definition of 'due')."""
+    from app.services import report_buckets
+
+    filters["status"] = "completed"
+    filters["$expr"] = {"$gt": [report_buckets.DUE, 0.005]}
+
 
 router = APIRouter(prefix="/bookings", tags=["Bookings"])
 
@@ -186,6 +196,7 @@ async def list_for_center(
     sort: Optional[Literal["scheduled_asc", "scheduled_desc", "created_desc"]] = None,
     service_id: Optional[str] = Query(None, pattern=r"^[0-9a-fA-F]{24}$"),
     needs_money_review: bool = False,
+    payment_due: bool = False,
     pagination: PaginationParams = Depends(),
     current_user: CurrentUser = Depends(get_current_user),
     db: AsyncIOMotorDatabase = Depends(get_db),
@@ -211,6 +222,8 @@ async def list_for_center(
         filters["service_ids"] = service_id  # the queue's "Wash Type" filter
     if needs_money_review:  # the bookings the admin's money review marked (a cache; see money_review_service)
         filters["money_review.status"] = {"$in": ["fix", "decide"]}
+    if payment_due:  # "Completed, Payment Due": done washes that still owe money (the DUE bucket every report uses)
+        _completed_payment_due(filters)
     _apply_period_filters(filters, period, start, end, date_field)
     try:
         queue = await center_queue_filters(db, scope=scope, date_from=date_from, date_to=date_to, search=q)
@@ -236,6 +249,7 @@ async def list_all(
     vehicle_type: Optional[str] = Query(None, pattern=r"^[0-9a-fA-F]{24}$"),
     source: Optional[str] = Query(None, pattern=r"^[a-z_]{2,20}$"),
     needs_money_review: bool = False,
+    payment_due: bool = False,
     period: Optional[str] = None,
     start: Optional[str] = None,
     end: Optional[str] = None,
@@ -272,6 +286,8 @@ async def list_all(
         filters["source"] = source
     if needs_money_review:  # Money Review (stage 3): the bookings the admin's review scan marked — a cache, scoped like every other filter here
         filters["money_review.status"] = {"$in": ["fix", "decide"]}
+    if payment_due:
+        _completed_payment_due(filters)
     _apply_period_filters(filters, period, start, end, date_field)
     return await BookingController(db).list_all(filters, pagination)
 
@@ -385,6 +401,18 @@ async def complete_for_captain(
     in his app. Completes it crediting HIM (same money path as his after
     photo); reason required; says how any amount due was collected."""
     return await BookingController(db).complete_for_captain(current_user, booking_id, payload)
+
+
+@router.post("/{booking_id}/staff-payment", dependencies=[Depends(require_manager_or_admin)])
+async def record_staff_payment(
+    payload: StaffPaymentRequest,
+    booking_id: str = Path(pattern=r"^[0-9a-fA-F]{24}$"),
+    current_user: CurrentUser = Depends(get_current_user),
+    db: AsyncIOMotorDatabase = Depends(get_db),
+):
+    """Record Payment: money received on a COMPLETED booking that still shows Payment Due (the captain forgot to record it). The
+    manager (own center) or an admin; whole rupees, never more than is due; one transaction through the one payment writer."""
+    return await BookingController(db).record_staff_payment(current_user, booking_id, payload)
 
 
 @router.post("/{booking_id}/location-warning/ignore", dependencies=[Depends(require_manager_or_admin)])

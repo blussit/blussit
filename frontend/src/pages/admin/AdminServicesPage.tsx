@@ -797,7 +797,7 @@ export default function AdminServicesPage() {
                 onChange={(e) => setForm({ ...form, charges_travel: e.target.checked })}
               />
               <span>
-                <span className="block text-sm font-medium text-[var(--color-text-primary)]">Charge Distance (Beyond Free Km)</span>
+                <span className="block text-sm font-medium text-[var(--color-text-primary)]">Charge For Distance</span>
                 <span className="block text-xs text-[var(--color-text-secondary)]">
                   Adds the customer distance charge to the visit — free km and ₹ per km are set in Settings & pricing.
                 </span>

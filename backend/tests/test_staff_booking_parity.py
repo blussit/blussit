@@ -131,7 +131,9 @@ async def test_mark_done_records_who_did_it(db):
     )
     await fb.slot_in(db, [b["id"]], -30)
     admin = await admin_actor(db)
-    await BookingService(db).manager_mark_done(b["id"], admin["id"], "admin", None, False)
+    # Mark As Done now ASKS how it was paid (12-22): no answer = completed as not paid + flagged. This test pins who-did-it
+    # and the paid path, so it answers explicitly.
+    await BookingService(db).manager_mark_done(b["id"], admin["id"], "admin", None, False, payment_outcome="paid_cash")
     row = await db.booking_status_history.find_one({"booking_id": b["id"], "status": "completed"})
     assert row["note"] == "Marked done by the admin"
     assert (await fb.doc(db, b["id"]))["amount_due"] == 0

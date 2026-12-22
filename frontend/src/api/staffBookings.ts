@@ -97,6 +97,8 @@ export interface BookingMoneyFields {
   /** Staff only: the Money Check chip for this row (the D-checks over the booking alone) — never sent to a customer or captain. */
   money_chip?: "clean" | "check" | "fix" | "decide";
   money_flags?: string[];
+  /** Staff only: why a COMPLETED booking still owes money (who closed it, when, and the reason they gave). */
+  completed_unpaid?: { reason?: string; by?: string; at?: string } | null;
   /** Staff only: the server's Give Discount rule — rupees a discount may still take off this car, and who may change it now. */
   discountable?: number;
   discount_admin_open?: boolean;

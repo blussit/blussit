@@ -22,6 +22,7 @@ const emptyForm = {
   service_ids: [] as string[],
   price: 0,
   discounted_price: "",
+  captain_fee: "",
   image: "",
   prepaid_only: false,
 };
@@ -62,6 +63,8 @@ export default function AdminComboOffersPage() {
     price: form.price,
     // null clears a removed first-time price (undefined would be dropped).
     discounted_price: form.discounted_price ? Number(form.discounted_price) : null,
+    // The captain's flat pay for the whole combo; empty = the sum of its services' fees (never more than the price).
+    captain_fee: form.captain_fee !== "" ? Number(form.captain_fee) : null,
     image: form.image || (editing ? "" : null), // "" clears a removed picture
     prepaid_only: form.prepaid_only,
     // A combo added from a city's view is sold only there.
@@ -109,6 +112,7 @@ export default function AdminComboOffersPage() {
       service_ids: combo.service_ids,
       price: combo.price,
       discounted_price: combo.discounted_price != null ? String(combo.discounted_price) : "",
+      captain_fee: combo.captain_fee != null ? String(combo.captain_fee) : "",
       image: combo.image || "",
       prepaid_only: !!combo.prepaid_only,
     });
@@ -285,6 +289,14 @@ export default function AdminComboOffersPage() {
               onChange={(e) => setForm({ ...form, discounted_price: e.target.value })}
             />
           </div>
+
+          <Input
+            label="Captain Fee For This Combo (₹, Optional)"
+            type="number"
+            value={form.captain_fee}
+            onChange={(e) => setForm({ ...form, captain_fee: e.target.value })}
+            hint="What the captain earns for the whole combo. Leave empty to pay the sum of its services' fees, never more than the price."
+          />
 
           <Switch
             label="Cash On Service"

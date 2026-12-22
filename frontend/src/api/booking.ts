@@ -88,6 +88,9 @@ export interface ManagerLogPayload {
   address?: { line1: string; city?: string; state?: string; pincode?: string; latitude?: number | null; longitude?: number | null };
   landmark?: string;
   payment_method: "cash" | "online";
+  /** "How Was It Paid?" — paid_cash / paid_online / not_paid (the whole bill is then due; a reason is required). */
+  payment_outcome?: "paid_cash" | "paid_online" | "not_paid";
+  unpaid_reason?: string;
   customer_notes?: string;
   /** Rupees taken off the whole bill (optional) — the saved total is what was actually paid. */
   discount_amount?: number;
@@ -105,6 +108,14 @@ export interface ManagerLogPayload {
 
 /** "Discount (If Any)" entered by staff with a booking action — whole rupees off the bill (never money received). The server
  *  applies it through the one discount writer and enforces the caps. */
+/** "How Was It Paid?" fields the staff completion endpoints take (see components/shared/PaymentOutcomeField). */
+export interface StaffPaymentFields {
+  payment_outcome?: "paid_cash" | "paid_online" | "part_paid" | "not_paid";
+  amount_received?: number;
+  payment_method?: "cash" | "online";
+  unpaid_reason?: string;
+}
+
 export interface StaffDiscount {
   discount_amount?: number;
   discount_reason?: string;
@@ -317,8 +328,8 @@ export const bookingApi = {
   managerLogCompleted: (payload: ManagerLogPayload) =>
     apiClient.post<ApiSuccess<QuickBookingResult>>("/bookings/manager-log-completed", payload).then((r) => r.data.data),
   /** The manager did this (not-yet-started) booking himself — closes it, whole visit. */
-  markDone: (id: string, sendWhatsapp: boolean, commission: DoneCommission = {}, discount: StaffDiscount = {}) =>
-    apiClient.post<ApiSuccess<{ completed: number; booking_numbers: string[] }>>(`/bookings/${id}/mark-done`, { send_whatsapp: sendWhatsapp, ...commission, ...discount }).then((r) => r.data.data),
+  markDone: (id: string, sendWhatsapp: boolean, commission: DoneCommission = {}, discount: StaffDiscount = {}, payment: StaffPaymentFields = {}) =>
+    apiClient.post<ApiSuccess<{ completed: number; booking_numbers: string[] }>>(`/bookings/${id}/mark-done`, { send_whatsapp: sendWhatsapp, ...commission, ...discount, ...payment }).then((r) => r.data.data),
   /** Same shape, booked by a manager/admin on a customer's behalf. */
   managerQuick: (payload: QuickBookingPayload) =>
     apiClient.post<ApiSuccess<QuickBookingResult>>("/bookings/manager-quick", payload).then((r) => r.data.data),
@@ -337,6 +348,8 @@ export const bookingApi = {
       scope?: CenterQueueScope; date_from?: string; date_to?: string; q?: string; sort?: CenterQueueSort; service_id?: string;
       /** Admin Money Review: only the bookings the review scan marked (money that does not add up). */
       needs_money_review?: boolean;
+      /** 'Completed, Payment Due': done washes that still owe money (the DUE bucket every report uses). */
+      payment_due?: boolean;
     },
   ) => apiClient.get<ApiPaginated<Booking>>(`/bookings/center/${serviceCenterId}`, { params }).then((r) => r.data),
 
@@ -347,6 +360,8 @@ export const bookingApi = {
     status?: string; service_center_id?: string; page?: number; page_size?: number;
     period?: string; start?: string; end?: string; date_field?: "created" | "completed";
     service_id?: string; vehicle_type?: string; source?: string;
+    /** Completed-or-not bookings that still owe money (the same due bucket every report uses). */
+    payment_due?: boolean;
   }) => apiClient.get<ApiPaginated<Booking>>("/bookings", { params }).then((r) => r.data),
 
   get: (id: string) => apiClient.get<ApiSuccess<Booking>>(`/bookings/${id}`).then((r) => r.data.data),
@@ -448,8 +463,11 @@ export const bookingApi = {
 
   /** Manager / admin: complete the job for a stuck captain — he stays the earner. `payment` says how
    *  any amount due was collected: cash / online (the manager took it) or captain (he collects it). */
-  completeForCaptain: (id: string, reason: string, payment?: "cash" | "online" | "captain", discount: StaffDiscount = {}) =>
-    apiClient.post<ApiSuccess<Booking>>(`/bookings/${id}/complete-for-captain`, { reason, payment, ...discount }).then((r) => r.data.data),
+  completeForCaptain: (id: string, reason: string, payment?: "cash" | "online" | "captain", discount: StaffDiscount = {}, outcome: StaffPaymentFields = {}) =>
+    apiClient.post<ApiSuccess<Booking>>(`/bookings/${id}/complete-for-captain`, { reason, payment, ...discount, ...outcome }).then((r) => r.data.data),
+  /** Record Payment: money received on a COMPLETED booking that still shows Payment Due (manager own center / admin). */
+  recordStaffPayment: (id: string, body: { amount: number; method: "cash" | "online"; note?: string; idempotency_key?: string }) =>
+    apiClient.post<ApiSuccess<Booking>>(`/bookings/${id}/staff-payment`, body).then((r) => r.data),
 
   geoStatus: (id: string) => apiClient.get<ApiSuccess<GeoStatus>>(`/bookings/${id}/geo-status`).then((r) => r.data.data),
 

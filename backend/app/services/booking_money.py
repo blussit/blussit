@@ -313,11 +313,14 @@ def move_tip_buckets(booking: dict, old_tip: float, new_tip: float, new_method: 
 # -- bills that are re-stated in one step (logged job, restore from the recycle bin) -----------------------
 
 
-def logged_job_money(total, payment_method) -> dict:
+def logged_job_money(total, payment_method, paid: bool = True) -> dict:
     """The money of a manager-LOGGED job: the manager took the whole (discounted) bill when the job was done, in ONE
     bucket (cash or online by the payment method) — nothing is due. The one place these four keys are written for a
     logged job (the create and the logged discount both used to spell them out)."""
     total = r2(total)
+    if not paid:
+        # "Not Paid Yet" (12-22): the manager logged a job the customer has not paid — the whole discounted bill is DUE.
+        return {"amount_paid": 0.0, "amount_due": total, "paid_cash": 0.0, "paid_online": 0.0}
     cash = payment_method == CASH
     return {"amount_paid": total, "amount_due": 0.0, "paid_cash": total if cash else 0.0, "paid_online": 0.0 if cash else total}
 

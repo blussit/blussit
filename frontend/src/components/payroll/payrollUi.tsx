@@ -45,7 +45,7 @@ export const LEDGER_LABEL: Record<LedgerKind, string> = {
   deduction: "Deduction",
   advance: "Advance",
   payout: "Payment",
-  payout_void: "Payment Voided",
+  payout_void: "Payment Cancelled",
   deposit_received: "Deposit Received",
   deposit_refund: "Deposit Refunded",
   deposit_forfeit: "Deposit Forfeited",

@@ -253,6 +253,12 @@ class AdminBookingEditRequest(BaseModel):
         "awaiting_payment", "pending", "assigned", "rescheduled", "captain_on_the_way", "service_started", "completed", "cancelled",
     ]] = None
     force_status: bool = False
+    # "How Was It Paid?" when this edit completes the booking (see StaffPaymentOutcome): the money received is recorded in the same
+    # edit; `not_paid` / absent stamps the booking "completed with payment due".
+    payment_outcome: Optional[Literal["paid_cash", "paid_online", "part_paid", "not_paid"]] = None
+    amount_received: Optional[int] = Field(default=None, ge=1, le=1_000_000)
+    payment_method: Optional[Literal["cash", "online"]] = None
+    unpaid_reason: Optional[str] = Field(default=None, max_length=200)
 
     @field_validator("reason", mode="before")
     @classmethod
@@ -321,7 +327,7 @@ class AdminBookingEditRequest(BaseModel):
 
     def changed_fields(self) -> list[str]:
         """The fields this request actually sets (for the audit row)."""
-        skip = {"reason", "dry_run", "expected_version", "idempotency_key", "force_status"}
+        skip = {"reason", "dry_run", "expected_version", "idempotency_key", "force_status", "payment_outcome", "amount_received", "payment_method", "unpaid_reason"}
         out = []
         for name in self.model_fields:
             if name in skip:

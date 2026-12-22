@@ -39,7 +39,6 @@ export function DiscountDialog({
   const [mode, setMode] = useState<"amount" | "percent">("amount");
   const [value, setValue] = useState("");
   const [reason, setReason] = useState("");
-  const [payback, setPayback] = useState<"auto" | "none">("auto");
   const [error, setError] = useState("");
   const [preview, setPreview] = useState<DiscountResult | null>(null);
   const [previewing, setPreviewing] = useState(false);
@@ -48,8 +47,6 @@ export function DiscountDialog({
   const scoped = scope === "visit" ? cars : [car];
   const current = scoped.reduce((sum, c) => sum + (Number(c.manager_discount) || 0), 0);
   const total = scoped.reduce((sum, c) => sum + (Number(c.total_amount) || 0), 0);
-  // The captain still holds cash he took for this booking: the extra can come off it instead of going to the wallet.
-  const captainCash = (preview?.captain_cash_held ?? 0) > 0;
 
   useEffect(() => {
     if (!open) return;
@@ -57,7 +54,6 @@ export function DiscountDialog({
     setMode("amount");
     setValue("");
     setReason("");
-    setPayback("auto");
     setError("");
     setPreview(null);
     keyRef.current = newIdempotencyKey();
@@ -74,8 +70,8 @@ export function DiscountDialog({
     if (mode === "amount" && !Number.isInteger(n)) return null;
     if (mode === "percent" && n > 100) return null;
     if (reason.trim().length < 5) return null;
-    return { [mode === "amount" ? "amount" : "percent"]: n, reason: reason.trim(), scope: isVisit ? scope : "booking", payback, expected_version: car.version } as const;
-  }, [value, mode, reason, scope, isVisit, car.version, payback]);
+    return { [mode === "amount" ? "amount" : "percent"]: n, reason: reason.trim(), scope: isVisit ? scope : "booking", payback: "auto", expected_version: car.version } as const;
+  }, [value, mode, reason, scope, isVisit, car.version]);
 
   // Live preview: the real transaction, aborted (dry_run).
   useEffect(() => {
@@ -115,8 +111,8 @@ export function DiscountDialog({
       message:
         `Discount ${rupees(preview.discount_before)} → ${rupees(preview.discount_after)}. ` +
         `Total ${rupees(total)} → ${rupees(preview.total_after)}. Amount due → ${rupees(preview.amount_due_after)}.` +
-        ((preview.captain_cash_shift ?? 0) > 0 ? ` ${rupees(preview.captain_cash_shift ?? 0)} comes off the cash the captain holds.` : "") +
-        ((preview.refund_due ?? 0) > 0 ? ` ${rupees(preview.refund_due ?? 0)} was already paid online — it becomes a refund due, NOT wallet money.` : "") +
+        ((preview.captain_cash_shift ?? 0) > 0 ? ` Captain Cash comes down by ${rupees(preview.captain_cash_shift ?? 0)}.` : "") +
+        ((preview.refund_due ?? 0) > 0 ? ` ${rupees(preview.refund_due ?? 0)} was paid online — it becomes a Refund Due for an admin to decide.` : "") +
         " The customer is told.",
       confirmLabel: "Yes, Save It",
       tone: "default",
@@ -173,7 +169,7 @@ export function DiscountDialog({
           ))}
         </div>
         <Input
-          label={mode === "amount" ? "Discount Amount (₹)" : "Discount (% Of The Bill)"}
+          label={mode === "amount" ? "Discount Given (₹)" : "Discount Given (% Of The Bill)"}
           inputMode={mode === "amount" ? "numeric" : "decimal"}
           autoFocus
           value={value}
@@ -187,34 +183,8 @@ export function DiscountDialog({
           maxLength={300}
           onChange={(e) => setReason(e.target.value)}
           placeholder="Customer waited 40 minutes for the captain"
-          hint="A short reason (at least 5 characters) — it stays in the booking's history."
+          hint="At least 5 characters — it stays in the booking's history."
         />
-        {preview && ((preview.refund_due ?? 0) > 0 || (preview.not_credited ?? 0) > 0 || (preview.captain_cash_shift ?? 0) > 0) && (
-          <div data-testid="discount-payback" className="space-y-2">
-            <p className="text-sm font-medium text-[#0E1A33]">The Customer Has Already Paid — What About The Extra?</p>
-            {captainCash && (
-              <div className="grid grid-cols-2 gap-2" role="radiogroup" aria-label="Extra Money Already Paid">
-                {([["auto", "Captain's Cash"], ["none", "Discount Only"]] as const).map(([k, label]) => (
-                  <button
-                    key={k}
-                    type="button"
-                    role="radio"
-                    aria-checked={payback === k}
-                    onClick={() => setPayback(k)}
-                    className={`min-h-11 rounded-xl border px-3 text-sm font-medium transition-colors ${payback === k ? "border-black bg-[var(--color-primary-light)] text-black" : "border-gray-200 text-gray-600 hover:border-gray-400"}`}
-                  >
-                    {label}
-                  </button>
-                ))}
-              </div>
-            )}
-            <p className="text-xs text-[var(--color-text-secondary)]">
-              {payback === "auto" && captainCash
-                ? "The customer paid less at the door: the extra comes off the cash the captain holds, so Take Cash shows the new amount."
-                : "A discount is never added to the customer's wallet. The bill just drops; any extra they paid online is flagged as a refund for an admin to settle."}
-            </p>
-          </div>
-        )}
         {preview && body && (
           <div className="rounded-xl border border-[#F3E5B5] bg-white p-3 text-sm" data-testid="discount-preview">
             <p className="mb-1 text-xs font-semibold uppercase tracking-wide text-[var(--color-text-secondary)]">After This Change</p>
@@ -226,13 +196,14 @@ export function DiscountDialog({
               Amount Due <span className="font-mono-num font-semibold">{rupees(preview.amount_due_after)}</span>
             </p>
             {(preview.captain_cash_shift ?? 0) > 0 && (
-              <p className="text-[var(--color-text-secondary)]">
-                {rupees(preview.captain_cash_shift ?? 0)} comes off the cash the captain holds.
+              <p className="text-[var(--color-text-secondary)]" data-testid="discount-result-cash">
+                Customer Pays <span className="font-mono-num font-semibold">{rupees(preview.total_after)}</span>. Captain Cash Becomes{" "}
+                <span className="font-mono-num font-semibold">{rupees(Math.max(0, (preview.captain_cash_held ?? 0) - (preview.captain_cash_shift ?? 0)))}</span>.
               </p>
             )}
             {(preview.refund_due ?? 0) > 0 && (
-              <p className="text-[var(--color-text-secondary)]">
-                {rupees(preview.refund_due ?? 0)} was already paid online — a refund due, not added to the wallet.
+              <p className="text-[var(--color-text-secondary)]" data-testid="discount-result-refund">
+                {rupees(preview.refund_due ?? 0)} Was Paid Online — Refund Due, An Admin Decides.
               </p>
             )}
             {unchanged && <p className="text-[var(--color-text-secondary)]">That is already the discount.</p>}

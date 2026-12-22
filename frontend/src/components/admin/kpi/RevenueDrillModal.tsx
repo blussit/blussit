@@ -85,7 +85,7 @@ export function RevenueDrillModal({
                 key={t.key}
                 type="button"
                 onClick={() => setTab(t.key)}
-                className={`flex-1 rounded-lg px-4 py-2 text-sm font-semibold transition-colors ${tab === t.key ? "bg-[#E8F0FE] text-[#0A66F0]" : "text-gray-600 hover:bg-[#EEF3FA]"}`}
+                className={`flex-1 rounded-lg px-4 py-2 text-sm font-semibold transition-colors ${tab === t.key ? "bg-[#FFF4CD] text-[#0E1A33] ring-1 ring-[#0E1A33]" : "text-gray-600 hover:bg-[#EEF3FA]"}`}
               >
                 {t.label}
               </button>

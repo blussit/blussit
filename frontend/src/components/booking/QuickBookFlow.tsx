@@ -30,6 +30,7 @@ import { adminServiceCenterApi } from "../../api/admin";
 import { Button, DiscountBadge, Input, Modal, OfferTag, Select, Spinner, Switch, discountPercent } from "../ui";
 import { Img } from "../ui/Img";
 import { DiscountField, discountValue } from "../shared/DiscountField";
+import { PaymentOutcomeField, emptyPaymentChoice, paymentChoiceProblem, type PaymentChoice } from "../shared/PaymentOutcomeField";
 import { LocationPicker, INDORE_CENTER, type LocationValue } from "../shared/LocationPicker";
 import { getPriceCity } from "../../lib/city";
 import { nextSlotCenter, previewSlotCenter } from "../../lib/slotCenter";
@@ -311,6 +312,8 @@ export function QuickBookFlow({ mode, layout }: { mode: Mode; layout?: "page" | 
   const [date, setDate] = useState(todayIST());
   const [slot, setSlot] = useState("");
   const [paymentMethod, setPaymentMethod] = useState<"cash" | "online">("cash");
+  // Log A Done Job: the same "How Was It Paid?" answer as Mark As Done (Cash / Online / Not Paid Yet). Defaults to Cash.
+  const [logPay, setLogPay] = useState<PaymentChoice>(() => ({ ...emptyPaymentChoice(), outcome: "paid_cash" }));
   // The coupon the customer APPLIED (sent with the quote and the booking) and
   // the text they are still typing — so half-typed codes are never quoted.
   const [couponCode, setCouponCode] = useState("");
@@ -348,6 +351,9 @@ export function QuickBookFlow({ mode, layout }: { mode: Mode; layout?: "page" | 
   // Log mode: who washed it and their commission (optional).
   const [commission, setCommission] = useState<CommissionDraft>(emptyCommissionDraft);
   const commissionOn = useCommissionEnabled(isLog);
+  useEffect(() => {
+    if (isLog && (logPay.outcome === "paid_cash" || logPay.outcome === "paid_online")) setPaymentMethod(logPay.outcome === "paid_online" ? "online" : "cash");
+  }, [isLog, logPay.outcome]);
   const payCaptains = useCenterPayCaptains(isLog && commissionOn);
   const [sendWhatsApp, setSendWhatsApp] = useState(true);
   const [discount, setDiscount] = useState("");
@@ -413,6 +419,7 @@ export function QuickBookFlow({ mode, layout }: { mode: Mode; layout?: "page" | 
         setSlot(saved.slot || "");
         setConfirmSlots(!!saved.confirmSlots);
         setPaymentMethod(saved.paymentMethod === "online" ? "online" : "cash");
+        if (saved.paymentMethod === "online") setLogPay({ ...emptyPaymentChoice(), outcome: "paid_online" });
         setCouponCode(saved.couponCode || "");
         setNotes(saved.notes || "");
         setLogTime(typeof saved.logTime === "string" ? saved.logTime : "");
@@ -1051,7 +1058,7 @@ export function QuickBookFlow({ mode, layout }: { mode: Mode; layout?: "page" | 
     ? `${titleCase(prepaidName)}: pay online — cash on service isn't available for it${isManager ? ". The customer gets a payment link on WhatsApp." : "."}`
     : "Extras on a plan wash are paid online.";
   const payOptions = [
-    { id: "cash", icon: Banknote, title: isManager ? "Cash" : "Pay After The Wash", sub: isManager ? "Collected at the visit" : "Cash or UPI to the captain" },
+    { id: "cash", icon: Banknote, title: isManager ? "Cash" : "Pay After The Wash", sub: isManager ? "Received at the visit" : "Cash or UPI to the captain" },
     { id: "online", icon: CreditCard, title: isManager ? "Online" : "Pay Online Now", sub: isManager ? "Customer pays online" : "UPI, card or netbanking" },
   ] as const;
   // Log mode only: rupees the manager took off the bill. What the customer
@@ -1380,6 +1387,11 @@ export function QuickBookFlow({ mode, layout }: { mode: Mode; layout?: "page" | 
       const timeError = logTimeError();
       if (timeError) next.time = timeError;
       if (discountNum > displayTotal) next.discount = `The discount can't be more than the bill (₹${displayTotal}).`;
+      if (finalTotal > 0) {
+        const payProblem = paymentChoiceProblem(logPay, finalTotal);
+        if (payProblem) next.payment = payProblem;
+        if (logPay.outcome === "not_paid" && tipNum > 0) next.payment = "A tip means money was received — choose Cash or Online.";
+      }
       setFieldErrors(next);
       return Object.keys(next).length === 0;
     }
@@ -1435,7 +1447,10 @@ export function QuickBookFlow({ mode, layout }: { mode: Mode; layout?: "page" | 
               ? { address: { line1: line1.trim(), pincode: pincode.trim() } }
               : { address_line: line1.trim() }),
         customer_notes: notes.trim() || undefined,
-        payment_method: finalTotal > 0 ? paymentMethod : "cash",
+        payment_method: finalTotal > 0 && logPay.outcome === "paid_online" ? "online" : "cash",
+        ...(finalTotal > 0 && (logPay.outcome === "paid_cash" || logPay.outcome === "paid_online" || logPay.outcome === "not_paid")
+          ? { payment_outcome: logPay.outcome, ...(logPay.outcome === "not_paid" ? { unpaid_reason: logPay.reason.trim() } : {}) }
+          : {}),
         discount_amount: discountNum > 0 ? discountNum : undefined,
         tip_amount: tipNum || undefined,
         tip_method: tipNum > 0 ? tipMethod : undefined,
@@ -1684,7 +1699,7 @@ export function QuickBookFlow({ mode, layout }: { mode: Mode; layout?: "page" | 
         ? { label: `Distance Charge · ${travelBeyondKm} km`, value: `₹${travelQuote.charge}` }
         : { label: "Distance Charge", value: `Free — within ${travelQuote.free_km} km` }
     );
-  if (extraNum > 0 && liveQuote) billRows.push({ label: extraNote.trim() ? `Extra · ${extraNote.trim()}` : "Extra Amount", value: `₹${extraNum}` });
+  if (extraNum > 0 && liveQuote) billRows.push({ label: extraNote.trim() ? `Extra · ${extraNote.trim()}` : "Extra Charge", value: `₹${extraNum}` });
   if (carriedCharge > 0) billRows.push({ label: carriedLabel, value: `₹${Math.round(carriedCharge)}` });
   if (walletApplied > 0) billRows.push({ label: "Wallet Credit", value: `−₹${Math.round(walletApplied)}` });
   if (discountNum > 0 && discountNum <= displayTotal) billRows.push({ label: "Discount", value: `−₹${discountNum}` });
@@ -2729,7 +2744,7 @@ export function QuickBookFlow({ mode, layout }: { mode: Mode; layout?: "page" | 
                   />
 
                   <Input
-                    label="Tip Given (₹, Optional)"
+                    label="Tip Amount (₹)"
                     inputMode="numeric"
                     value={tip}
                     onChange={(e) => setTip(e.target.value.replace(/\D/g, "").slice(0, 6))}
@@ -2738,7 +2753,7 @@ export function QuickBookFlow({ mode, layout }: { mode: Mode; layout?: "page" | 
                   />
                   {tipNum > 0 && (
                     <div className="-mt-3">
-                      <p className={SECTION_LABEL}>Tip Given In</p>
+                      <p className={SECTION_LABEL}>Tip Paid By</p>
                       <TipMethodToggle value={tipMethod} onChange={setTipMethod} />
                     </div>
                   )}
@@ -2746,32 +2761,16 @@ export function QuickBookFlow({ mode, layout }: { mode: Mode; layout?: "page" | 
                   {planTogglesNode}
 
                   {finalTotal > 0 && (
-                    <div>
-                      <p className={SECTION_LABEL}>How Was It Paid?</p>
-                      <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-                        {(
-                          [
-                            { id: "cash", icon: Banknote, title: "Cash", sub: "Collected by you" },
-                            { id: "online", icon: CreditCard, title: "Online / UPI", sub: "To the business account" },
-                          ] as const
-                        ).map((opt) => (
-                          <button
-                            key={opt.id}
-                            type="button"
-                            onClick={() => setPaymentMethod(opt.id)}
-                            aria-pressed={paymentMethod === opt.id}
-                            className={`flex items-start gap-3 rounded-xl p-3 text-left ${choiceClass(paymentMethod === opt.id)}`}
-                          >
-                            <opt.icon className="mt-0.5 h-4 w-4 shrink-0 text-[#0A66F0]" />
-                            <span>
-                              <span className="block text-sm font-semibold text-[#0E1A33]">{opt.title}</span>
-                              <span className="block text-xs text-[#5F6878]">{opt.sub}</span>
-                            </span>
-                          </button>
-                        ))}
-                      </div>
-                    </div>
+                    <PaymentOutcomeField
+                      due={finalTotal}
+                      value={logPay}
+                      onChange={setLogPay}
+                      allowPart={false}
+                      notPaidBlocked={tipNum > 0 ? "A tip means money was received — Not Paid Yet is off." : undefined}
+                      testId="log-payment"
+                    />
                   )}
+                  {fieldErrors.payment && <p className="-mt-3 text-xs font-medium text-[var(--color-error)]">{fieldErrors.payment}</p>}
 
                   <Input label="Note (Optional)" maxLength={500} value={notes} onChange={(e) => setNotes(e.target.value)} />
 
@@ -2917,7 +2916,7 @@ export function QuickBookFlow({ mode, layout }: { mode: Mode; layout?: "page" | 
                   {/* How to pay */}
                   {amountToPay > 0 && (
                     <div>
-                      <p className={SECTION_LABEL}>Payment</p>
+                      <p className={SECTION_LABEL}>How Will It Be Paid?</p>
                       <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
                         {payOptions
                           .filter((opt) => !onlineOnly || opt.id === "online")
@@ -2946,7 +2945,7 @@ export function QuickBookFlow({ mode, layout }: { mode: Mode; layout?: "page" | 
                   {isManager && !isLog && (
                     <div className="space-y-3" data-testid="extra-amount">
                       <Input
-                        label="Extra Amount (₹, Optional)"
+                        label="Extra Charge (₹)"
                         inputMode="numeric"
                         value={extraAmount}
                         onChange={(e) => setExtraAmount(e.target.value.split(".")[0].replace(/\D/g, "").slice(0, 6))}

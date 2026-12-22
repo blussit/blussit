@@ -13,7 +13,7 @@
  */
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 
-export const SERIES = "#0A66F0";
+export const SERIES = "#0E1A33"; // navy: the staff dashboards carry no blue
 const INK = "#0E1A33";
 const MUTED = "#5F6878";
 const AXIS = "#8A93A3";
@@ -389,7 +389,7 @@ export function BarList({
                     </div>
                   ))}
                 </dl>
-                {clickable && <p className="mt-1.5 text-[11px] font-medium text-[#0A66F0]">Click to see these bookings</p>}
+                {clickable && <p className="mt-1.5 text-[11px] font-medium text-[#0E1A33] underline underline-offset-2">Click to see these bookings</p>}
               </div>
             )}
           </li>

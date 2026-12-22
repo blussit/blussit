@@ -47,9 +47,16 @@ class ServiceCenterController:
         result = await self.managers.reset_password(center_id, current_user)
         return success(result, "Temporary password set — share it privately; they'll choose their own at the next login")
 
+    # The center fields that move money or reach customers: their before / after goes into the audit entry.
+    _AUDITED = ("name", "travel_free_km", "travel_per_km_rate", "slot_duration_minutes", "is_active", "contact_phone")
+
     async def update(self, current_user: CurrentUser, center_id: str, payload: ServiceCenterUpdateRequest):
+        before = await self.service.get(center_id)
         result = await self.service.update(center_id, payload, actor=current_user)
-        await self.audit.log_action(current_user.id, current_user.role, "UPDATE_SERVICE_CENTER", "service_centers", center_id)
+        sent = payload.model_dump(exclude_unset=True)
+        changes = {k: {"before": (before or {}).get(k), "after": (result or {}).get(k)} for k in self._AUDITED
+                   if k in sent and (before or {}).get(k) != (result or {}).get(k)}
+        await self.audit.log_action(current_user.id, current_user.role, "UPDATE_SERVICE_CENTER", "service_centers", center_id, {"changes": changes} if changes else None)
         return success(result, "Service center updated successfully")
 
     async def delete(self, current_user: CurrentUser, center_id: str):

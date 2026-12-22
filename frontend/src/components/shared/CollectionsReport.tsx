@@ -158,7 +158,7 @@ export function CollectionsReportCard({
       <CardBody>
         <p
           className="mb-3 text-xs text-[var(--color-text-secondary)]"
-          title={'Paid bookings only. "Uncollected" = completed washes with no payment recorded yet.'}
+          title={'Paid bookings only. "Payment Due" = completed washes with no payment recorded yet.'}
         >
           {PRESETS.find((option) => option.key === preset)?.label || "Selected Range"}
         </p>
@@ -178,9 +178,9 @@ export function CollectionsReportCard({
                   <th className="py-2 pr-3 font-medium">Plan Washes</th>
                   <th className="py-2 pr-3 font-medium">Cash</th>
                   <th className="py-2 pr-3 font-medium">Online</th>
-                  <th className="py-2 pr-3 font-medium">Uncollected</th>
+                  <th className="py-2 pr-3 font-medium">Payment Due</th>
                   {showExtras && <th className="py-2 pr-3 font-medium">Discount / Tip</th>}
-                  {showBack && <th className="py-2 pr-3 font-medium">Paid Back</th>}
+                  {showBack && <th className="py-2 pr-3 font-medium">Refunded</th>}
                   {showBack && <th className="py-2 font-medium">Net</th>}
                 </tr>
               </thead>
@@ -281,14 +281,14 @@ export function CollectionsReportCard({
 
         {!!back?.amount && (
           <p className="mt-3 text-sm text-[var(--color-text-secondary)]" data-testid="collections-paid-back">
-            Paid back by managers: <span className="font-mono-num font-bold text-[var(--color-text-primary)]">{money(back.amount)}</span> ({back.count}) —{" "}
+            Refunded By Managers: <span className="font-mono-num font-bold text-[var(--color-text-primary)]">{money(back.amount)}</span> ({back.count}) —{" "}
             <span className="font-mono-num">{money(back.wallet_amount)}</span> from wallets + <span className="font-mono-num">{money(back.goodwill_amount)}</span> paid by managers ·{" "}
             <span className="font-mono-num">{money(back.cash_amount)}</span> cash · <span className="font-mono-num">{money(back.online_amount)}</span> online.
           </p>
         )}
         {t?.net_collected != null && (!!t?.paid_back_by_managers || !!t?.refunded_amount) && (
           <p className="mt-1 text-sm text-[var(--color-text-secondary)]" data-testid="collections-net">
-            Net collected: <span className="font-mono-num font-bold text-[var(--color-text-primary)]">{money(t.net_collected)}</span> — cash + online, less paid back
+            Net Received: <span className="font-mono-num font-bold text-[var(--color-text-primary)]">{money(t.net_collected)}</span> — cash + online, less paid back
             {t.refunded_amount ? <> and <span className="font-mono-num">{money(t.refunded_amount)}</span> refunded to customers</> : null}.
           </p>
         )}
@@ -424,7 +424,7 @@ function AttentionRow({ item, queryKey }: { item: NonNullable<BaseReport["attent
             <legend className="mb-2 text-sm font-semibold text-[#0E1A33]">What Was Done?</legend>
             <div className="grid gap-2" role="radiogroup">
               {[
-                { value: "refunded" as const, label: "Refund Manually", sub: "Paid back in Razorpay or by hand — the booking then reads Refunded" },
+                { value: "refunded" as const, label: "Refund Manually", sub: "Refunded in Razorpay or by hand — the booking then reads Refunded" },
                 ...(item.refund_status === "due"
                   ? [{ value: "wallet" as const, label: "Add To Customer Wallet", sub: "Your decision — credits their wallet once, with your name on it" }]
                   : []),

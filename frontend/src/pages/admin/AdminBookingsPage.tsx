@@ -45,7 +45,7 @@ export default function AdminBookingsPage() {
 }
 
 function AdminBookingsPageInner() {
-  const [selectedCenterId, setSelectedCenterId] = useState<string | null>(null);
+  const [selectedCenterId, setSelectedCenterId] = useState<string | null>(() => new URLSearchParams(window.location.search).get("center"));
   const [showRecycleBin, setShowRecycleBin] = useState(false);
 
   // A booking notification lands here as ?highlight=<id> (via
@@ -175,12 +175,18 @@ function CenterBookings({ centerId, onBack, onShowRecycleBin }: { centerId: stri
   const [page, setPage] = useState(1);
   const debouncedSearch = useDebouncedValue(normalisePhoneSearch(search), 300);
   const [washType, setWashType] = useState("");
-  const [moneyReview, setMoneyReview] = useState(false);
-  const filterKey = `${status}|${washType}|${moneyReview}|${debouncedSearch}|${dateFrom}|${dateTo}|${sortOrder}`;
+  // Money filter: "" = all, "review" = Needs Money Review (last scan), "due" = Completed, Payment Due. `?money=due` opens it directly.
+  const [moneyFilter, setMoneyFilter] = useState<"" | "review" | "due">(() => {
+    const q = new URLSearchParams(window.location.search).get("money");
+    return q === "due" || q === "review" ? q : "";
+  });
+  const moneyReview = moneyFilter === "review";
+  const paymentDue = moneyFilter === "due";
+  const filterKey = `${status}|${washType}|${moneyFilter}|${debouncedSearch}|${dateFrom}|${dateTo}|${sortOrder}`;
   useEffect(() => setPage(1), [filterKey]);
 
   const { data, isLoading, isFetching, error, refetch } = useQuery({
-    queryKey: ["admin-center-bookings", centerId, status, washType, moneyReview, debouncedSearch, dateFrom, dateTo, sortOrder, page],
+    queryKey: ["admin-center-bookings", centerId, status, washType, moneyFilter, debouncedSearch, dateFrom, dateTo, sortOrder, page],
     queryFn: () =>
       bookingApi.forCenter(centerId, {
         page,
@@ -188,6 +194,7 @@ function CenterBookings({ centerId, onBack, onShowRecycleBin }: { centerId: stri
         status: status || undefined,
         service_id: washType || undefined,
         needs_money_review: moneyReview || undefined,
+        ...(paymentDue ? { payment_due: true, status: "completed" } : {}),
         q: debouncedSearch || undefined,
         date_from: dateFrom || undefined,
         date_to: dateTo || undefined,
@@ -387,11 +394,11 @@ function CenterBookings({ centerId, onBack, onShowRecycleBin }: { centerId: stri
           onDateFromChange={setDateFrom}
           dateTo={dateTo}
           onDateToChange={setDateTo}
-          extraActive={[status, washType, moneyReview].filter(Boolean).length}
+          extraActive={[status, washType, moneyFilter].filter(Boolean).length}
           onExtraClear={() => {
             setStatus("");
             setWashType("");
-            setMoneyReview(false);
+            setMoneyFilter("");
           }}
           extra={[
             <Select key="status" label="Status" value={status} onChange={(e) => setStatus(e.target.value)}>
@@ -406,8 +413,9 @@ function CenterBookings({ centerId, onBack, onShowRecycleBin }: { centerId: stri
               <option value="rescheduled">Rescheduled</option>
             </Select>,
             <WashTypeSelect key="wash" value={washType} onChange={setWashType} />,
-            <Select key="money" label="Money" value={moneyReview ? "review" : ""} onChange={(e) => setMoneyReview(e.target.value === "review")}>
+            <Select key="money" label="Money" value={moneyFilter} onChange={(e) => setMoneyFilter(e.target.value as "" | "review" | "due")}>
               <option value="">All Bookings</option>
+              <option value="due">Completed, Payment Due</option>
               <option value="review">Needs Money Review (As Of Last Scan)</option>
             </Select>,
           ]}

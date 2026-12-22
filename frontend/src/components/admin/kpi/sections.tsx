@@ -6,18 +6,13 @@
  */
 import { Fragment, useState, type ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { Card, CardBody, CardHeader, ErrorState, Spinner, StatusBadge } from "../../ui";
+import { Card, CardBody, CardHeader, ErrorState, Spinner } from "../../ui";
 import { kpiApi, adminUserApi, type KpiPeriodParams } from "../../../api/admin";
-import { bookingApi } from "../../../api/booking";
 import { Donut, HBars, MiniStat, formatINR } from "./charts";
-import { BarList } from "./vizCharts";
-import { bookingCarAndService, toTitle } from "../../../lib/titleCase";
 import { KpiListModal } from "./KpiListModal";
 import { KpiBriefModal } from "./KpiBriefModal";
-import { BookingDetailDrawer } from "../../shared/BookingDetailDrawer";
 import { CustomerDetailDrawer } from "../../shared/CustomerDetailDrawer";
-import { format, formatSlot } from "../../../lib/date";
-import type { Booking, User } from "../../../types";
+import type { User } from "../../../types";
 
 function useSection<T>(section: string, params: KpiPeriodParams) {
   return useQuery({
@@ -54,41 +49,6 @@ function useBriefDrill() {
   return { open: setDrill, modal };
 }
 
-/** "Click on it to see the list of bookings" — the real records behind a
- *  bookings/completed/cancelled/revenue tile, filtered to the SAME period
- *  the tab itself is showing, so the tile's number and the list agree. */
-function useBookingDrill(params: KpiPeriodParams) {
-  const [filter, setFilter] = useState<{ title: string; dateField: "created" | "completed"; status?: string } | null>(null);
-  const [openBooking, setOpenBooking] = useState<Booking | null>(null);
-  const modal = (
-    <>
-      <KpiListModal<Booking>
-        open={!!filter}
-        onClose={() => setFilter(null)}
-        title={filter?.title || "Bookings"}
-        queryKey={["kpi-drill-bookings", filter, params]}
-        fetchFn={(page) => bookingApi.all({ ...params, page, page_size: 50, date_field: filter?.dateField, status: filter?.status })}
-        getRowKey={(b) => b.id}
-        renderRow={(b) => (
-          <button type="button" onClick={() => setOpenBooking(b)} className="flex w-full items-center justify-between gap-3 text-left">
-            <div className="min-w-0">
-              <p className="truncate text-sm font-medium text-black">{b.customer_name || "—"} · {b.booking_number}</p>
-              <p className="truncate text-xs text-gray-600">{bookingCarAndService(b)}</p>
-              <p className="text-xs text-gray-500">{format(b.scheduled_date)} · {formatSlot(b.scheduled_slot)}</p>
-            </div>
-            <div className="flex shrink-0 items-center gap-2">
-              <span className="font-mono-num text-sm text-black">₹{b.total_amount}</span>
-              <StatusBadge status={b.status} />
-            </div>
-          </button>
-        )}
-      />
-      <BookingDetailDrawer booking={openBooking} onClose={() => setOpenBooking(null)} />
-    </>
-  );
-  return { open: setFilter, modal };
-}
-
 /** Same idea, for a customer-count tile (new customers in period, or every
  *  customer ever). Row click opens the full customer-360 view. */
 function useCustomerDrill(params: KpiPeriodParams) {
@@ -114,120 +74,6 @@ function useCustomerDrill(params: KpiPeriodParams) {
     </>
   );
   return { open: setOpen, modal };
-}
-
-/* ------------------------------------------------------------------ */
-/* Business                                                            */
-/* ------------------------------------------------------------------ */
-type BusinessData = {
-  totals: { bookings: number; completed: number; cancelled: number; completion_rate: number | null; aov: number; revenue: number; revenue_growth: number | null; booking_growth: number | null };
-  trend: { date: string; bookings: number; revenue: number }[];
-  service_mix: { name: string; bookings: number; revenue: number; aov: number; cancellation_rate: number | null }[];
-  vehicle_mix: { name: string; bookings: number; revenue: number; aov: number }[];
-  revenue_quality: { total: number; new_customer_revenue: number; repeat_customer_revenue: number; repeat_revenue_pct: number | null; subscription_revenue: number; plan_addon_revenue?: number; one_time_revenue: number };
-};
-
-export function BusinessTab({ params }: { params: KpiPeriodParams }) {
-  const { data, isLoading, isError, isFetching, refetch } = useSection<BusinessData>("business", params);
-  // Hooks run on EVERY render, loading or not — the rules of hooks don't
-  // allow calling these only once `data` exists.
-  const bookingDrill = useBookingDrill(params);
-  const briefDrill = useBriefDrill();
-  if (isLoading || !data) return <Pending failed={isError} busy={isFetching} retry={() => void refetch()} />;
-  const t = data.totals;
-  const q = data.revenue_quality;
-  return (
-    <div className="space-y-6">
-      <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
-        <MiniStat label="Bookings" value={t.bookings} tip="All bookings created in the period" onClick={() => bookingDrill.open({ title: "Bookings", dateField: "created" })} />
-        <MiniStat label="Completed" value={t.completed} onClick={() => bookingDrill.open({ title: "Completed Washes", dateField: "completed", status: "completed" })} />
-        <MiniStat label="Cancelled" value={t.cancelled} onClick={() => bookingDrill.open({ title: "Cancelled Bookings", dateField: "created", status: "cancelled" })} />
-        <MiniStat
-          label="Completion Rate" value={pct(t.completion_rate)} tip="Completed ÷ all bookings in the period"
-          onClick={() => briefDrill.open({ title: "Completion Rate", value: pct(t.completion_rate), tip: "Completed ÷ all bookings in the period", breakdown: [{ label: "Bookings", value: t.bookings }, { label: "Completed", value: t.completed }] })}
-        />
-        <MiniStat
-          label="Avg Order Value" value={formatINR(t.aov)} tip="Revenue ÷ completed washes"
-          onClick={() => briefDrill.open({ title: "Average Order Value", value: formatINR(t.aov), tip: "Revenue ÷ completed washes", breakdown: [{ label: "Revenue", value: formatINR(t.revenue) }, { label: "Completed", value: t.completed }] })}
-        />
-        <MiniStat
-          label="Growth" value={t.revenue_growth == null ? "—" : `${t.revenue_growth > 0 ? "+" : ""}${t.revenue_growth}%`} tip="Revenue vs the previous equal-length period"
-          onClick={() => briefDrill.open({ title: "Growth", value: t.revenue_growth == null ? "—" : `${t.revenue_growth > 0 ? "+" : ""}${t.revenue_growth}%`, tip: "Revenue vs the previous equal-length period", breakdown: [{ label: "Booking Growth", value: t.booking_growth == null ? "—" : `${t.booking_growth > 0 ? "+" : ""}${t.booking_growth}%` }] })}
-        />
-      </div>
-
-      <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
-        <Card>
-          <CardHeader>
-            <h3 className="text-sm font-semibold text-[var(--color-text-primary)]">Service Mix</h3>
-          </CardHeader>
-          <CardBody>
-            {/* Revenue per service as ranked bars (a donut can't compare
-                close values); bookings / AOV / cancel % in the table. The
-                over-time view and drill-downs live in Trends above. */}
-            <BarList
-              rows={data.service_mix.map((s) => ({ key: s.name, label: toTitle(s.name), value: s.revenue, rows: [{ label: "Bookings", value: s.bookings }, { label: "AOV", value: formatINR(s.aov) }] }))}
-              format={formatINR}
-            />
-            {data.service_mix.length > 0 && (
-              <div className="mt-4 overflow-x-auto">
-                <table className="w-full text-left text-xs">
-                  <thead className="text-[var(--color-text-secondary)]">
-                    <tr><th className="py-1 pr-2 font-medium">Service</th><th className="py-1 pr-2 font-medium">Bookings</th><th className="py-1 pr-2 font-medium">AOV</th><th className="py-1 font-medium">Cancel %</th></tr>
-                  </thead>
-                  <tbody className="text-[var(--color-text-primary)]">
-                    {data.service_mix.map((s) => (
-                      <tr key={s.name} className="border-t border-gray-50">
-                        <td className="py-1.5 pr-2">{toTitle(s.name)}</td>
-                        <td className="py-1.5 pr-2 font-mono-num">{s.bookings}</td>
-                        <td className="py-1.5 pr-2 font-mono-num">{formatINR(s.aov)}</td>
-                        <td className="py-1.5 font-mono-num">{pct(s.cancellation_rate)}</td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            )}
-          </CardBody>
-        </Card>
-        <div className="space-y-6">
-          <Card>
-            <CardHeader>
-              <h3 className="text-sm font-semibold text-[var(--color-text-primary)]">Vehicle Types</h3>
-            </CardHeader>
-            <CardBody>
-              <HBars rows={data.vehicle_mix.map((v) => ({ label: toTitle(v.name), value: v.bookings, sub: `${formatINR(v.revenue)} · AOV ${formatINR(v.aov)}` }))} />
-            </CardBody>
-          </Card>
-          <Card>
-            <CardHeader>
-              <h3 className="text-sm font-semibold text-[var(--color-text-primary)]">Revenue Quality</h3>
-            </CardHeader>
-            <CardBody className="space-y-2 text-sm">
-              <Row label="Total Revenue" value={formatINR(q.total)} bold />
-              <Row label="New-Customer Revenue" value={formatINR(q.new_customer_revenue)} />
-              <Row label="Repeat-Customer Revenue" value={formatINR(q.repeat_customer_revenue)} />
-              <Row label="Repeat Revenue Share" value={pct(q.repeat_revenue_pct)} bold />
-              <Row label="Plan Washes Used (Value)" value={formatINR(q.subscription_revenue)} />
-              {(q.plan_addon_revenue ?? 0) > 0 && <Row label="Plan Add-Ons (Paid)" value={formatINR(q.plan_addon_revenue ?? 0)} />}
-              <Row label="One-Time" value={formatINR(q.one_time_revenue)} />
-            </CardBody>
-          </Card>
-        </div>
-      </div>
-      {bookingDrill.modal}
-      {briefDrill.modal}
-    </div>
-  );
-}
-
-function Row({ label, value, bold }: { label: string; value: string; bold?: boolean }) {
-  return (
-    <div className="flex items-baseline justify-between gap-2">
-      <span className="text-[var(--color-text-secondary)]">{label}</span>
-      <span className={`font-mono-num ${bold ? "font-bold text-[var(--color-text-primary)]" : "text-[var(--color-text-primary)]"}`}>{value}</span>
-    </div>
-  );
 }
 
 /* ------------------------------------------------------------------ */
@@ -332,7 +178,7 @@ type CaptainsData = {
   days_in_period: number;
   target_washes_per_captain_per_day: number;
   fleet_washes_per_captain_per_day: number;
-  captains: { captain_id: string; name: string; jobs: number; washes_per_day: number; revenue: number; avg_job_minutes: number | null; avg_travel_minutes: number | null; on_time_pct: number | null; rating: number | null; complaints: number; cancellations: number; utilisation_pct: number | null }[];
+  captains: { captain_id: string; name: string; jobs: number; washes_per_day: number; revenue: number; pay?: number; earned?: number; pay_per_wash?: number | null; avg_job_minutes: number | null; avg_travel_minutes: number | null; on_time_pct: number | null; rating: number | null; complaints: number; cancellations: number; utilisation_pct: number | null }[];
 };
 
 export function CaptainsTab({ params }: { params: KpiPeriodParams }) {
@@ -371,7 +217,7 @@ export function CaptainsTab({ params }: { params: KpiPeriodParams }) {
                 <th className="py-2 pr-3 font-medium">Captain</th>
                 <th className="py-2 pr-3 font-medium">Jobs</th>
                 <th className="py-2 pr-3 font-medium">/day</th>
-                <th className="py-2 pr-3 font-medium">Revenue</th>
+                <th className="py-2 pr-3 font-medium" title="What the captain was paid for the washes completed in the period">Captain Pay</th>
                 <th className="py-2 pr-3 font-medium">Rating</th>
                 <th className="py-2 pr-3 font-medium">On-Time</th>
                 <th className="py-2 pr-3 font-medium">Utilisation</th>
@@ -384,7 +230,7 @@ export function CaptainsTab({ params }: { params: KpiPeriodParams }) {
                     <td className="py-2.5 pr-3 font-medium">{c.name}</td>
                     <td className="py-2.5 pr-3 font-mono-num">{c.jobs}</td>
                     <td className="py-2.5 pr-3 font-mono-num font-semibold">{c.washes_per_day}</td>
-                    <td className="py-2.5 pr-3 font-mono-num">{formatINR(c.revenue)}</td>
+                    <td className="py-2.5 pr-3 font-mono-num">{formatINR(c.pay ?? c.revenue)}</td>
                     <td className="py-2.5 pr-3 font-mono-num">{c.rating ? `${c.rating}★` : "—"}</td>
                     <td className="py-2.5 pr-3 font-mono-num">{pct(c.on_time_pct)}</td>
                     <td className="py-2.5 pr-3">
@@ -417,53 +263,5 @@ export function CaptainsTab({ params }: { params: KpiPeriodParams }) {
       </Card>
       {briefDrill.modal}
     </div>
-  );
-}
-
-/* ------------------------------------------------------------------ */
-/* Areas                                                               */
-/* ------------------------------------------------------------------ */
-type AreasData = { areas: { area: string; bookings: number; revenue: number; customers: number; repeat_rate: number | null }[] };
-
-export function AreasTab({ params }: { params: KpiPeriodParams }) {
-  const { data, isLoading, isError, isFetching, refetch } = useSection<AreasData>("areas", params);
-  if (isLoading || !data) return <Pending failed={isError} busy={isFetching} retry={() => void refetch()} />;
-  return (
-    <Card>
-      <CardHeader>
-        <div>
-          <h3 className="text-sm font-semibold text-[var(--color-text-primary)]">Area Performance</h3>
-          <p className="mt-0.5 text-xs text-[var(--color-text-secondary)]">Where demand is, and where to add captains next.</p>
-        </div>
-      </CardHeader>
-      <CardBody className="overflow-x-auto">
-        {data.areas.length === 0 ? (
-          <p className="py-6 text-center text-sm text-[var(--color-text-secondary)]">No bookings in this period.</p>
-        ) : (
-          <table className="w-full min-w-[520px] text-left text-sm">
-            <thead className="text-xs text-[var(--color-text-secondary)]">
-              <tr>
-                <th className="py-2 pr-3 font-medium">Area</th>
-                <th className="py-2 pr-3 font-medium">Bookings</th>
-                <th className="py-2 pr-3 font-medium">Revenue</th>
-                <th className="py-2 pr-3 font-medium">Customers</th>
-                <th className="py-2 font-medium">Repeat Rate</th>
-              </tr>
-            </thead>
-            <tbody className="text-[var(--color-text-primary)]">
-              {data.areas.map((a) => (
-                <tr key={a.area} className="border-t border-gray-50">
-                  <td className="py-2.5 pr-3 font-medium">{a.area}</td>
-                  <td className="py-2.5 pr-3 font-mono-num">{a.bookings}</td>
-                  <td className="py-2.5 pr-3 font-mono-num">{formatINR(a.revenue)}</td>
-                  <td className="py-2.5 pr-3 font-mono-num">{a.customers}</td>
-                  <td className="py-2.5 font-mono-num">{a.repeat_rate == null ? "—" : `${a.repeat_rate}%`}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        )}
-      </CardBody>
-    </Card>
   );
 }

@@ -19,7 +19,9 @@ def day(offset: int) -> str:
 
 
 def body(**kw) -> dict:
-    b = {"title": "Office rent", "type": "debit", "amount_paise": 1500000, "category": "Rent", "description": "October", "done_by": "Asha"}
+    # service_center_id is REQUIRED on a manual entry since 12-22 (a center id or "head_office"); these tests are about the book, not the center.
+    b = {"title": "Office rent", "type": "debit", "amount_paise": 1500000, "category": "Rent", "description": "October", "done_by": "Asha",
+         "service_center_id": "head_office"}
     b.update(kw)
     return {k: v for k, v in b.items() if v is not None}
 

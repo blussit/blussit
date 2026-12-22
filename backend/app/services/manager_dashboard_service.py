@@ -68,13 +68,16 @@ class ManagerDashboardService:
             {"_id": ObjectId(service_center_id)} if ObjectId.is_valid(service_center_id) else {"_id": None},
             {"name": 1, "working_hours_start": 1, "working_hours_end": 1, "slot_duration_minutes": 1, "default_slot_capacity": 1},
         )
-        sales, mix, plans, today, captains, ops = await asyncio.gather(
-            KpiService(self.db).manager_overview(service_center_id, s, e, ps, pe),
+        kpi = KpiService(self.db)
+        sales, mix, plans, today, captains, ops, kpis, quality = await asyncio.gather(
+            kpi.manager_overview(service_center_id, s, e, ps, pe),
             self._wash_mix(service_center_id, s, e),
             self._plan_sales(service_center_id, s, e),
             self._today_schedule(service_center_id, center),
             self._captain_availability(service_center_id),
             self._ops(service_center_id),
+            kpi.headline_kpis(s, e, ps, pe, [service_center_id]),
+            kpi.center_quality(s, e, service_center_id),
         )
         return {
             "center": {"id": service_center_id, "name": (center or {}).get("name")},
@@ -87,6 +90,10 @@ class ManagerDashboardService:
             "today": today,
             "captains": captains,
             "ops": ops,
+            # The simple KPI set (Outstanding Dues, Average Ticket, completion / on-time / discount rate, slot use, rating) and
+            # the period-aware Service Quality strip — same readers as the admin dashboard, filtered to this center.
+            "kpis": kpis,
+            "quality": quality,
         }
 
     # ------------------------------------------------------------ washes

@@ -46,7 +46,7 @@ NAMES = {
     "D1": "Received By Method", "D2": "Amount Due", "D3": "Received Vs Bill", "D4": "Captain Cash", "D5": "Captain + Platform Share", "D6": "Bill Rows",
     "D7": "Discount Parts", "D8": "Refund Due", "D9": "Tip", "D10": "Payroll", "D11": "Captain Wallet",
     "X1": "Captain Wallet Rows", "X2": "Payroll Rows", "X3": "Customer Wallet Rows", "X4": "Cash Receipts", "X5": "Gateway Orders", "X6": "Paybacks",
-    "X7": "History Row", "X8": "Plan Counters", "X9": "Franchise Rows", "PAYROLL": "Payroll Already Paid", "E1": "Money History",
+    "X7": "History Row", "D12": "Completed, Payment Due", "X8": "Plan Counters", "X9": "Franchise Rows", "PAYROLL": "Payroll Already Paid", "E1": "Money History",
 }
 
 
@@ -106,6 +106,14 @@ def suggest(booking: dict, finding: dict) -> dict:
             text = f"Online money recorded ({c}) is above what the booking received ({s}) — the customer may be owed a refund; decide."
         elif code == "D4":
             text = f"Captain is recorded holding {c} but only {s} was received — check the cash, then decide."
+        elif code == "D12":
+            from app.services.payroll_base import ist_day
+
+            day = ist_day((booking or {}).get("completed_at")) or "an earlier day"
+            reason = ((booking or {}).get("completed_unpaid") or {}).get("reason")
+            text = (f"Completed on {day} but {_inr(finding['found'])} is still due"
+                    + (f" (marked: {reason})" if reason else "")
+                    + " — ask the captain if cash was taken, then record the payment, or leave it if the customer owes it.")
         elif code in ("D8",):
             text = f"{finding['message']} — check the refund and decide."
         else:
@@ -118,6 +126,8 @@ def suggest(booking: dict, finding: dict) -> dict:
     if status == "needs_decision" and fixer and finding.get("fix_label"):
         # a decision that still has ONE safe fix on offer (e.g. lower an online amount nobody paid): the admin picks Fix or Leave.
         actions.append({"type": "fix", "label": finding["fix_label"], "code": code})
+    if status == "needs_decision" and code == "D12":
+        actions.append({"type": "pay", "label": "Record Payment", "code": code})
     if status == "needs_decision" and p["can_leave"]:
         actions.append({"type": "leave", "label": "Leave As It Is", "code": code})
     if status == "needs_decision":
@@ -140,10 +150,10 @@ def payroll_item(diff: dict, names: dict[str, str]) -> dict | None:
     posted, correct, d = diff["posted_paise"] / 100, diff["target_paise"] / 100, diff["difference_paise"] / 100
     return {
         "code": "PAYROLL", "name": NAMES["PAYROLL"], "status": "needs_decision",
-        "suggestion": (f"Needs Your Decision: Payroll Already Paid — Add A New Dated Entry? Posted {_inr(posted)}, this booking now earns {_inr(correct)} "
-                       f"(difference {_inr(d)}). Add a dated entry of {_inr(d)}, or leave payroll as it is."),
+        "suggestion": (f"Needs Your Decision: Payroll Already Paid — Add A Correction Entry? Posted {_inr(posted)}, this booking now earns {_inr(correct)} "
+                       f"(difference {_inr(d)}). Add a correction entry of {_inr(d)}, or leave payroll as it is."),
         "current": _num(posted), "suggested": _num(correct), "difference": _num(d), "items": items, "fix_label": None,
-        "actions": [{"type": "payroll_add", "label": "Add Dated Entry"}, {"type": "payroll_leave", "label": "Leave Payroll As It Is"}],
+        "actions": [{"type": "payroll_add", "label": "Add Correction Entry"}, {"type": "payroll_leave", "label": "Leave Payroll As It Is"}],
     }
 
 

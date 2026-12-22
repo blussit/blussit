@@ -29,6 +29,9 @@ class FinanceEntryCreate(_Fields):
     description: str = Field(default="", max_length=500)
     done_by: str = Field(min_length=1, max_length=100)
     reference: str | None = Field(default=None, max_length=80)
+    # REQUIRED (12-22): which center this money belongs to, or "head_office" for a cost no single center owns — center profit
+    # needs it. (Older entries have none and show as Not Assigned.)
+    service_center_id: str = Field(pattern=r"^([0-9a-fA-F]{24}|head_office)$")
 
 
 class FinanceEntryUpdate(_Fields):
@@ -40,6 +43,7 @@ class FinanceEntryUpdate(_Fields):
     description: str | None = Field(default=None, max_length=500)
     done_by: str | None = Field(default=None, min_length=1, max_length=100)
     reference: str | None = Field(default=None, max_length=80)
+    service_center_id: str | None = Field(default=None, pattern=r"^([0-9a-fA-F]{24}|head_office)$")
 
 
 class FinanceVoidRequest(_Fields):

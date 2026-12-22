@@ -640,12 +640,18 @@ async def test_a_visit_car_losing_its_pass_race_keeps_a_strangers_seat_and_stays
     async def lost_race(*args, **kwargs):
         raise BadRequestException("This subscription's remaining services just ran out — someone else may have just booked with it.")
 
-    bs.subscription_service.commit_consumption = lost_race
-    with pytest.raises(BadRequestException, match="ran out"):
-        await bs.create_booking_group(customer_id, BookingGroupCreateRequest(
-            vehicles=[GroupVehicleRequest(vehicle_id=vehicle_id, service_ids=[service]),
-                      GroupVehicleRequest(vehicle_id=v2, service_ids=[service], subscription_id=sub_id)],
-            address_id=address_id, scheduled_date=when, scheduled_slot=slot, payment_method="cash"))
+    # The plan wash is now spent by PlanMoney.consume (inside the booking transaction), which builds its own
+    # UserSubscriptionService — so the lost race is injected on the class, not on the BookingService's instance.
+    from unittest.mock import patch
+
+    from app.services.subscription_service import UserSubscriptionService
+
+    with patch.object(UserSubscriptionService, "commit_consumption", lost_race):
+        with pytest.raises(BadRequestException, match="ran out"):
+            await bs.create_booking_group(customer_id, BookingGroupCreateRequest(
+                vehicles=[GroupVehicleRequest(vehicle_id=vehicle_id, service_ids=[service]),
+                          GroupVehicleRequest(vehicle_id=v2, service_ids=[service], subscription_id=sub_id)],
+                address_id=address_id, scheduled_date=when, scheduled_slot=slot, payment_method="cash"))
     assert await _seats(db, center_id, when, slot) == 1, "the stranger's seat is untouched"
     assert not any(c["user_id"] == customer_id and "cancelled" in c["title"].lower() for c in sent)
 

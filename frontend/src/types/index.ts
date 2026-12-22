@@ -250,6 +250,8 @@ export interface ComboOffer {
   vehicle_types: VehicleType[];
   price: number;
   discounted_price?: number | null;
+  /** The captain's flat pay for the whole combo (CaptainPay); empty = the sum of its services' fees, capped at the price. */
+  captain_fee?: number | null;
   vehicle_type_prices?: Record<string, number>;
   vehicle_type_discounted_prices?: Record<string, number>;
   image?: string | null;

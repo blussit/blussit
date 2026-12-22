@@ -955,7 +955,8 @@ class MoneyService:
                     "manager_discount": share,
                     "manager_discount_by": actor_id,
                     "manager_discount_at": now,
-                    **bm.logged_job_money(new_total, car.get("payment_method")),
+                    **bm.logged_job_money(new_total, car.get("payment_method"), paid=not car.get("completed_unpaid")),
+                    **({"payment_status": bm.PENDING} if car.get("completed_unpaid") else {}),
                     "money_rev": rev + 1,
                     "updated_at": now,
                 }

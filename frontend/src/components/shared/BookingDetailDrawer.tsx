@@ -240,7 +240,7 @@ export function BookingDetailDrawer({
         one.addService && action(`Add Service${perCar}`, Plus, () => setAddFor(car), { testId: "drawer-add-service" }),
         canDiscount && action(discountCar ? "Change Discount" : "Give Discount", BadgePercent, () => setDialog("discount"), { testId: "drawer-discount" }),
         visit.tip && action(visitTip > 0 ? "Edit Tip" : "Add Tip", HandHeart, () => setDialog("tip"), { testId: "drawer-tip" }),
-        paybackChoices.length > 0 && !!booking?.customer_id && action("Pay Back To Customer", HandCoins, () => setDialog("payback"), { testId: "drawer-payback" }),
+        paybackChoices.length > 0 && !!booking?.customer_id && action("Refund To Customer", HandCoins, () => setDialog("payback"), { testId: "drawer-payback" }),
         one.captainMoney && action("Captain Money", Coins, () => setDialog("captain-money"), { testId: "drawer-captain-money" }),
         visit.details && action("Notes & Contact", Pencil, () => openFor("details", visit.details), { testId: "drawer-details" }),
         visit.cancel && action(isVisit ? "Cancel Visit" : "Cancel Booking", Ban, () => openFor("cancel", visit.cancel), { danger: true, testId: "drawer-cancel" }),
@@ -457,6 +457,11 @@ export function BookingDetailDrawer({
           </Section>
 
           <Section title="Money" icon={CreditCard}>
+            {isStaff && !allCancelled && money.due > 0.004 && billed.some((c) => c.status === "completed") && (
+              <p className="rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-xs font-semibold text-amber-800" data-testid="drawer-completed-unpaid">
+                Completed With Payment Due — {(billed.find((c) => c.completed_unpaid?.reason)?.completed_unpaid?.reason) || "Not Recorded"}
+              </p>
+            )}
             {billed.every((c) => !!c.bill) && (
               <PriceBreakup
                 discountBy={isStaff ? byLine(discountCar?.manager_discount_by_name, discountCar?.manager_discount_at) || undefined : undefined}
@@ -470,8 +475,8 @@ export function BookingDetailDrawer({
             {money.wallet > 0 && <Row label="Paid From Wallet" value={<span className="font-mono-num">₹{Math.round(money.wallet)}</span>} />}
             {!allCancelled && !refundCars.length && (
               <>
-                <Row label="Paid" value={<span className="font-mono-num text-[var(--color-success)]">₹{Math.round(money.paid)}</span>} />
-                <Row label="Due" value={<span className={`font-mono-num ${money.due > 0 ? "font-bold text-amber-700" : ""}`} data-testid="drawer-due">₹{Math.round(money.due)}</span>} />
+                <Row label="Amount Received" value={<span className="font-mono-num text-[var(--color-success)]">₹{Math.round(money.paid)}</span>} />
+                <Row label="Amount Due" value={<span className={`font-mono-num ${money.due > 0 ? "font-bold text-amber-700" : ""}`} data-testid="drawer-due">₹{Math.round(money.due)}</span>} />
               </>
             )}
             <Row label="Method" value={toTitle(lead.payment_method)} />
@@ -490,7 +495,7 @@ export function BookingDetailDrawer({
             {refundDone && refundedAt && <Row label="Refunded On" value={<span className="font-mono-num text-xs">{formatDateTime(asUtcInstant(refundedAt))}</span>} />}
             {isStaff && visitTip > 0 && (
               <Row
-                label="Tip (In The Total)"
+                label="Tip"
                 value={
                   <span className="font-mono-num">
                     ₹{visitTip} ({TIP_METHOD_LABELS[tipCar?.tip_method === "online" ? "online" : "cash"]})
@@ -501,7 +506,7 @@ export function BookingDetailDrawer({
             )}
             {isStaff && visitTip > 0 && (Number(tipCar?.tip_captain_share) || 0) > 0 && (
               <Row
-                label="Tip Split"
+                label="Shared With Captain"
                 value={
                   <span className="font-mono-num">
                     Captain ₹{Number(tipCar?.tip_captain_share)} · Blussit ₹{visitTip - Number(tipCar?.tip_captain_share)}
@@ -515,7 +520,7 @@ export function BookingDetailDrawer({
                 {paybacks.map((p, i) => (
                   <p key={p.id || i} className="text-sm text-[var(--color-text-primary)]">
                     <span className="font-semibold">
-                      Paid Back <span className="font-mono-num">₹{Math.round(p.amount)}</span>
+                      Refunded <span className="font-mono-num">₹{Math.round(p.amount)}</span>
                       {p.by_name ? ` By ${p.by_name}` : ""}
                     </span>
                     <span className="text-[var(--color-text-secondary)]">
@@ -532,7 +537,7 @@ export function BookingDetailDrawer({
                     {p.at && <span className="block text-xs text-[var(--color-text-secondary)]">{formatDateTime(asUtcInstant(p.at))}</span>}
                   </p>
                 ))}
-                <Row label="Paid Back Total" value={<span className="font-mono-num">₹{Math.round(paidBackTotal)}</span>} />
+                <Row label="Refunded To Customer" value={<span className="font-mono-num">₹{Math.round(paidBackTotal)}</span>} />
               </div>
             )}
           </Section>

@@ -47,10 +47,10 @@ export function CashFromCaptainCard({ captainId }: { captainId: string }) {
                 {r.allocations.length ? ` · ${r.allocations.map((a) => a.booking_number).filter(Boolean).slice(0, 3).join(", ")}${r.allocations.length > 3 ? "…" : ""}` : ""}
               </span>
               {r.status === "void" ? (
-                <Badge tone="error">Undone</Badge>
+                <Badge tone="error">Cancelled</Badge>
               ) : (
-                <Button size="sm" variant="ghost" aria-label={`Undo cash received ${rupeesText(r.amount_paise)}`} onClick={() => setUndoing(r)}>
-                  <Undo2 className="h-3.5 w-3.5" /> Undo
+                <Button size="sm" variant="ghost" aria-label={`Cancel cash receipt ${rupeesText(r.amount_paise)}`} onClick={() => setUndoing(r)}>
+                  <Undo2 className="h-3.5 w-3.5" /> Cancel
                 </Button>
               )}
             </li>
@@ -105,9 +105,9 @@ function ReceiveForm({ captainId, heldPaise, bookingId, onClose }: { captainId: 
     >
       <p className="text-sm text-[var(--color-text-secondary)]">
         Held: <span className="font-mono-num font-semibold text-[var(--color-text-primary)]">{rupeesText(heldPaise)}</span>
-        {bookingId ? " from this booking" : ""}. Record what was actually handed over{bookingId ? "" : " — the oldest bookings are marked as handed in first"}. You can undo it.
+        {bookingId ? " from this booking" : ""}. Record what was actually handed over{bookingId ? "" : " — the oldest bookings are marked as handed in first"}. You can cancel the receipt later.
       </p>
-      <Input label="Amount Received (₹)" inputMode="numeric" value={amount} onChange={(e) => setAmount(cleanAmountInput(e.target.value))} autoFocus />
+      <Input label="Cash Handed In (₹)" inputMode="numeric" value={amount} onChange={(e) => setAmount(cleanAmountInput(e.target.value))} autoFocus />
       <Input label="Note (Optional)" maxLength={200} value={note} onChange={(e) => setNote(e.target.value)} placeholder="Evening handover" />
       {error && (
         <p role="alert" className="text-sm text-[var(--color-error)]">
@@ -119,7 +119,7 @@ function ReceiveForm({ captainId, heldPaise, bookingId, onClose }: { captainId: 
           Cancel
         </Button>
         <Button type="submit" className="flex-1" isLoading={mutation.isPending}>
-          Record Cash Received
+          Record Cash Handed In
         </Button>
       </div>
     </form>
@@ -128,7 +128,7 @@ function ReceiveForm({ captainId, heldPaise, bookingId, onClose }: { captainId: 
 
 function UndoReceiptModal({ receipt, onClose }: { receipt: CashReceipt | null; onClose: () => void }) {
   return (
-    <Modal open={!!receipt} onClose={onClose} title="Undo Cash Received?">
+    <Modal open={!!receipt} onClose={onClose} title="Cancel Cash Receipt?">
       {receipt && <UndoForm receipt={receipt} onClose={onClose} />}
     </Modal>
   );
@@ -141,7 +141,7 @@ function UndoForm({ receipt, onClose }: { receipt: CashReceipt; onClose: () => v
   const mutation = useMutation({
     mutationFn: () => payrollApi.voidCashReceipt(receipt.id, reason.trim()),
     onSuccess: (res) => {
-      write.ok("Cash Receipt Undone", res.message);
+      write.ok("Cash Receipt Cancelled", res.message);
       onClose();
     },
     onError: (err) => setError(getErrorMessage(err)),
@@ -151,7 +151,7 @@ function UndoForm({ receipt, onClose }: { receipt: CashReceipt; onClose: () => v
       <p className="text-sm text-[var(--color-text-secondary)]">
         The {rupeesText(receipt.amount_paise)} goes back to what the captain holds. The receipt stays on record, marked undone.
       </p>
-      <Input label="Reason" maxLength={200} value={reason} onChange={(e) => setReason(e.target.value)} placeholder="Counted wrong" autoFocus />
+      <Input label="Reason (Required)" maxLength={200} value={reason} onChange={(e) => setReason(e.target.value)} placeholder="Counted wrong" autoFocus />
       {error && (
         <p role="alert" className="text-sm text-[var(--color-error)]">
           {error}
@@ -162,7 +162,7 @@ function UndoForm({ receipt, onClose }: { receipt: CashReceipt; onClose: () => v
           Keep It
         </Button>
         <Button variant="danger" className="flex-1" disabled={reason.trim().length < 3} isLoading={mutation.isPending} onClick={() => mutation.mutate()}>
-          Undo
+          Cancel Receipt
         </Button>
       </div>
     </div>

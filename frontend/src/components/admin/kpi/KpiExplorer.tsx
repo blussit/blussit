@@ -180,7 +180,7 @@ export function KpiExplorer() {
                 setPreset(pr.key);
                 setShowCustom(false);
               }}
-              className={`h-9 rounded-[10px] px-3 text-xs font-semibold transition-colors ${preset === pr.key ? "border border-[#0A66F0] bg-[#E8F0FE] text-[#0A66F0]" : "border border-[#E4E9F1] bg-white text-[#5F6878] hover:border-[#C9D6EA] hover:text-[#0E1A33]"}`}
+              className={`h-9 rounded-[10px] px-3 text-xs font-semibold transition-colors ${preset === pr.key ? "border border-[#0E1A33] bg-[#FFF4CD] text-[#0E1A33]" : "border border-[#E4E9F1] bg-white text-[#5F6878] hover:border-[#C9D6EA] hover:text-[#0E1A33]"}`}
             >
               {pr.label}
             </button>
@@ -189,7 +189,7 @@ export function KpiExplorer() {
             type="button"
             onClick={() => setShowCustom((v) => !v)}
             aria-expanded={showCustom}
-            className={`inline-flex h-9 items-center gap-1 rounded-[10px] px-3 text-xs font-semibold transition-colors ${preset === "custom" ? "border border-[#0A66F0] bg-[#E8F0FE] text-[#0A66F0]" : "border border-[#E4E9F1] bg-white text-[#5F6878] hover:border-[#C9D6EA] hover:text-[#0E1A33]"}`}
+            className={`inline-flex h-9 items-center gap-1 rounded-[10px] px-3 text-xs font-semibold transition-colors ${preset === "custom" ? "border border-[#0E1A33] bg-[#FFF4CD] text-[#0E1A33]" : "border border-[#E4E9F1] bg-white text-[#5F6878] hover:border-[#C9D6EA] hover:text-[#0E1A33]"}`}
           >
             <SlidersHorizontal className="h-3 w-3" /> {preset === "custom" && custom.start ? `${dayLabel(custom.start)} – ${dayLabel(custom.end)}` : "Custom"}
           </button>
@@ -237,7 +237,7 @@ export function KpiExplorer() {
                 setSource("");
                 setGranularity("auto");
               }}
-              className="inline-flex h-10 items-center justify-center gap-1 rounded-[10px] px-2.5 text-xs font-semibold text-[#0A66F0] hover:bg-[#E8F0FE]"
+              className="inline-flex h-10 items-center justify-center gap-1 rounded-[10px] px-2.5 text-xs font-semibold text-[#0E1A33] hover:bg-[#FFF4CD]"
             >
               <RotateCcw className="h-3 w-3" /> Reset
             </button>
@@ -254,7 +254,7 @@ export function KpiExplorer() {
                 setPreset("custom");
                 setShowCustom(false);
               }}
-              className="h-11 rounded-[10px] bg-[#0A66F0] px-4 text-sm font-semibold text-white hover:bg-[#0857D0] disabled:opacity-40"
+              className="h-11 rounded-[10px] bg-[#FFDA05] px-4 text-sm font-bold text-[#0E1A33] hover:bg-[#F0CC00] disabled:opacity-40"
             >
               Apply
             </button>
@@ -274,7 +274,7 @@ export function KpiExplorer() {
               {[
                 { label: "Bookings", value: t.bookings.toLocaleString("en-IN"), cur: t.bookings, prev: p.bookings },
                 { label: "Completed", value: t.completed.toLocaleString("en-IN"), cur: t.completed, prev: p.completed },
-                { label: "Booking Revenue", value: formatRupees(t.revenue), cur: t.revenue, prev: p.revenue },
+                { label: "Earned (Bookings)", value: formatRupees(t.revenue), cur: t.revenue, prev: p.revenue },
                 { label: "Avg Per Wash", value: formatRupees(t.aov), cur: t.aov, prev: p.aov },
                 { label: "Plans Sold", value: t.plans_sold.toLocaleString("en-IN"), cur: t.plans_sold, prev: p.plans_sold },
                 { label: "Plan Sales Received", value: formatRupees(t.plan_revenue), cur: t.plan_revenue, prev: p.plan_revenue },

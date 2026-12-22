@@ -16,6 +16,7 @@ from motor.motor_asyncio import AsyncIOMotorDatabase
 from app.core.dependencies import CurrentUser, get_current_user, get_db, get_optional_user, require_manager_or_admin
 from app.core.exceptions import ForbiddenException
 from app.core.permissions import allow_section
+from app.services.center_selection import ensure_city_in_scope, is_restricted
 from app.core.responses import success
 from app.schemas.plan_builder_schema import (
     PlanBuildCreateRequest,
@@ -102,11 +103,20 @@ async def plan_build_settings(db: AsyncIOMotorDatabase = Depends(get_db)):
 async def plan_build_save_settings(
     payload: PlanBuildSettingsRequest, current_user: CurrentUser = Depends(get_current_user), db: AsyncIOMotorDatabase = Depends(get_db),
 ):
+    # A supervisor limited to some centers may change only the discount tiers of THEIR cities — never the company-wide default
+    # tiers or the fixed-plans switch.
+    if is_restricted(current_user):
+        if payload.plan_discount_tiers is not None or payload.fixed_plans_open is not None:
+            raise ForbiddenException("The company-wide plan settings are for an admin. You can change your own city's discount tiers.")
+        for city in (payload.plan_discount_tiers_by_city or {}):
+            await ensure_city_in_scope(db, current_user, city)
+    before = await settings_store.read_all(db)
     result = await settings_store.save(
         db, tiers=payload.plan_discount_tiers, tiers_by_city=payload.plan_discount_tiers_by_city,
         fixed_open=payload.fixed_plans_open, actor_id=current_user.id,
     )
     await AuditService(db).log_action(
-        current_user.id, current_user.role, "UPDATE_PLAN_BUILDER_SETTINGS", "settings", settings_store.SETTING_KEY, result,
+        current_user.id, current_user.role, "UPDATE_PLAN_BUILDER_SETTINGS", "settings", settings_store.SETTING_KEY,
+        {"before": before, "after": result},
     )
     return success(result, "Saved")

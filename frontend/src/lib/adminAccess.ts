@@ -32,6 +32,7 @@ const ACCESS: { path: string; any: SupervisorSection[] }[] = [
   { path: "/admin/society-plans", any: ["plans_societies"] },
   { path: "/admin/plan-enquiries", any: ["plans_societies"] },
   { path: "/admin/finance", any: ["finance"] },
+  { path: "/admin/tax-report", any: ["finance"] },
   { path: "/admin/franchise", any: ["finance"] },
   { path: "/admin/complaints", any: ["customer_care"] },
   { path: "/admin/reviews", any: ["customer_care"] },

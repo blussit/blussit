@@ -1,330 +1,372 @@
 /**
- * Admin analytics dashboard — the KPI/analytics area only (sidebar,
- * header, nav and design language untouched).
+ * Admin dashboard — the business in one screen, and the same numbers as Finance.
  *
- * Hierarchy: PRIMARY (6 cards answering "how is the business, right
- * now?") -> Action Required (only triggered exceptions) -> SECONDARY
- * (one tab at a time: Business / Customers / Captains / Areas). One
- * global period filter drives
- * everything; every number compares against the previous equal-length
- * period.
+ *   filters  Period · City · Center (one set, drives everything below)
+ *   hero     Earned · Money Received · Outstanding Dues · Profit
+ *   next     Washes · Completion & Cancellation · On-Time Start · Repeat (60 Days)
+ *   small    Slot Use · Unused Plan Washes · Discount Rate · Refunds Due · Rating
+ *   then     only-if-needed actions, three charts, the Centers table
+ *   folded   "Why Earned And Money Received Differ", "How Profit Is Built" (closed unless someone opens them)
+ *
+ * Nothing on this page is calculated in the browser: `useDashboardData` reads each figure from the same reader Finance uses.
  */
-import { DiscountsGivenPanel } from "../../components/shared/DiscountsGivenPanel";
-import { useMemo, useState, type ReactNode } from "react";
+import { useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { AlertTriangle, CheckCircle2, Globe, IndianRupee, Percent, Repeat, ShoppingBag, SlidersHorizontal, Sparkles, UserPlus } from "lucide-react";
-import { analyticsApi, kpiApi, adminUserApi } from "../../api/admin";
+import { Link } from "react-router-dom";
+import { AlertTriangle, BarChart3, Sparkles } from "lucide-react";
+import { adminServiceCenterApi } from "../../api/admin";
 import { bookingApi } from "../../api/booking";
-import { Card, CardBody, ErrorState, PageLoader, Panel, SegmentedTabs, StatCard, StatusBadge } from "../../components/ui";
-import { DatePicker } from "../../components/ui/DatePicker";
-import { DeltaPill, InfoTip, TargetChip, formatINR } from "../../components/admin/kpi/charts";
-import { AreasTab, BusinessTab, CaptainsTab, CustomersTab } from "../../components/admin/kpi/sections";
+import { DiscountsGivenPanel } from "../../components/shared/DiscountsGivenPanel";
+import { ErrorState, PageLoader } from "../../components/ui";
+import { DeltaPill, formatINR } from "../../components/admin/kpi/charts";
+import { CaptainsTab, CustomersTab } from "../../components/admin/kpi/sections";
 import { KpiListModal } from "../../components/admin/kpi/KpiListModal";
-import { KpiBriefModal } from "../../components/admin/kpi/KpiBriefModal";
 import { RevenueDrillModal } from "../../components/admin/kpi/RevenueDrillModal";
 import { KpiExplorer } from "../../components/admin/kpi/KpiExplorer";
 import { BookingDetailDrawer } from "../../components/shared/BookingDetailDrawer";
-import { CustomerDetailDrawer } from "../../components/shared/CustomerDetailDrawer";
-import { format, formatSlot, todayIST } from "../../lib/date";
-import { bookingCarAndService } from "../../lib/titleCase";
-import { PERIODS, REVENUE_SCOPES, periodDays, type RevenueScope } from "../../lib/kpiPeriods";
-import { EARNED_DEFINITION } from "../../lib/moneyDefinitions";
+import { StatusBadge } from "../../components/ui";
 import { EarnedReceivedBridge } from "../../components/finance/EarnedReceivedBridge";
-import type { Booking, User } from "../../types";
+import { CentersTable } from "../../components/dashboard/CentersTable";
+import { ByCenterChart, EarnedByDayChart, WashesByDayChart } from "../../components/dashboard/DashboardCharts";
+import { DashboardFilters, type CenterOption, type DashboardFilter } from "../../components/dashboard/DashboardFilters";
+import { KpiTile } from "../../components/dashboard/KpiTile";
+import { ProfitBridge } from "../../components/dashboard/ProfitBridge";
+import { useDashboardData } from "../../hooks/useDashboardData";
+import { useAuth } from "../../context/AuthContext";
+import { canAccess } from "../../lib/adminAccess";
+import { format, formatSlot } from "../../lib/date";
+import { EARNED_DEFINITION, RECEIVED_DEFINITION } from "../../lib/moneyDefinitions";
+import { bookingCarAndService, toTitle } from "../../lib/titleCase";
+import type { Booking } from "../../types";
 
-const TABS = [
-  { key: "business", label: "Business" },
+const MORE = [
   { key: "customers", label: "Customers" },
   { key: "captains", label: "Captains" },
-  { key: "areas", label: "Areas" },
+  { key: "marketing", label: "Website Visitors" },
+  { key: "discounts", label: "Discounts Given" },
 ] as const;
+type MoreKey = (typeof MORE)[number]["key"];
 
-const VISITORS_TIP = "Unique devices on the website each day — a device counts once per day, so a longer period adds the days up.";
-
-type OverviewBlock = {
-  bookings: number; completed: number; revenue: number; completion_rate: number | null; repeat_customer_rate: number | null;
-  new_customers: number;
-  /** Money paid for subscription plans in the period — separate from booking revenue. */
-  plan_revenue: number;
-  /** revenue + plan_revenue — the one number that's "everything we took in". */
-  combined_revenue: number;
-};
-type OverviewData = {
-  current: OverviewBlock;
-  previous: OverviewBlock;
-  targets: { repeat_rate_pct: number };
-  alerts: { severity: string; text: string }[];
-};
+const pct = (v: number | null | undefined) => (v == null ? "—" : `${v}%`);
 
 export default function AdminDashboardPage() {
-  const [periodKey, setPeriodKey] = useState<string>("today");
-  const [custom, setCustom] = useState<{ start: string; end: string }>({ start: "", end: "" });
+  const { user } = useAuth();
+  const scope = user?.role === "supervisor" ? user.center_scope ?? null : null;
+  const restricted = !!scope && scope.length > 0;
+  const canSeeFinance = canAccess(user, "finance", "view");
+
+  const [filter, setFilter] = useState<DashboardFilter>(() => ({ periodKey: "this_month", custom: { start: "", end: "" }, city: "", centerId: restricted ? scope![0] : "" }));
   const [showCustom, setShowCustom] = useState(false);
-  const [tab, setTab] = useState<(typeof TABS)[number]["key"]>("business");
-  const [revenueScope, setRevenueScope] = useState<RevenueScope>("combined");
-  // Which primary tile's drill-down is open — a real list for a count that
-  // maps to actual records, a brief popup (definition + numbers already on
-  // screen) for a ratio. Only one of these two is ever non-null at once.
-  const [listDrill, setListDrill] = useState<"bookings-created" | "bookings-completed" | "new-customers" | null>(null);
-  const [briefDrill, setBriefDrill] = useState<{ title: string; value: ReactNode; tip: string; breakdown?: { label: string; value: ReactNode }[] } | null>(null);
+  const [more, setMore] = useState<MoreKey | null>(null);
+  const [explore, setExplore] = useState(false);
+  const [earnedDrill, setEarnedDrill] = useState(false);
+  const [list, setList] = useState<"washes" | "dues" | null>(null);
   const [openBooking, setOpenBooking] = useState<Booking | null>(null);
-  const [openCustomerId, setOpenCustomerId] = useState<string | null>(null);
-  // The revenue tile can be explained by bookings, plans, or both — its own
-  // tabbed drill-down (not listDrill/briefDrill) so a plans-only period
-  // doesn't show an empty bookings list with no hint the money was a plan sale.
-  const [revenueDrillOpen, setRevenueDrillOpen] = useState(false);
 
-  const params = useMemo(
-    () => (periodKey === "custom" && custom.start && custom.end ? { start: custom.start, end: custom.end } : { period: periodKey === "custom" ? "30d" : periodKey }),
-    [periodKey, custom],
+  const centersQuery = useQuery({
+    queryKey: ["dash", "centers"],
+    queryFn: () => adminServiceCenterApi.list({ page: 1, page_size: 100, include_archived: true }),
+    staleTime: 5 * 60_000,
+  });
+  const centers: CenterOption[] = useMemo(
+    () =>
+      (centersQuery.data?.data ?? [])
+        .filter((c) => !restricted || scope!.includes(c.id))
+        .map((c) => ({ id: c.id, name: c.name, city: c.location?.city || null, status: (c as { status?: string }).status, is_active: c.is_active })),
+    [centersQuery.data, restricted, scope],
   );
+  const centerIdsOfCity = useMemo(() => (filter.city ? centers.filter((c) => c.city === filter.city).map((c) => c.id) : []), [centers, filter.city]);
 
-  const { data, isLoading, isError, isFetching, refetch } = useQuery({
-    queryKey: ["kpi", "overview", params],
-    queryFn: () => kpiApi.section<OverviewData>("overview", params),
-  });
-  const { data: visitors } = useQuery({
-    queryKey: ["analytics-visitors", params],
-    queryFn: () => analyticsApi.visitors(params),
-  });
+  const d = useDashboardData(filter, { centerIdsOfCity, canSeeFinance });
+  const cur = d.overview.data?.current;
+  const prev = d.overview.data?.previous;
+  const k = cur?.kpis;
+  const pk = prev?.kpis;
+  const profit = d.profit.data; // null = not live on this server yet
+  const profitLive = !!profit && !d.profit.isError;
+  // Profit headline: after Head Office / shared costs when the server gives it (all-centers callers); otherwise the centers' total, and say so
+  // when shared costs exist but the "after" figure is missing. A scoped supervisor has no shared-costs block at all.
+  const unalloc = profit?.unallocated ?? null;
+  const profitShown = profitLive ? (unalloc?.profit_after_unallocated ?? profit!.totals.profit) : undefined;
+  const profitHint = !profitLive
+    ? d.profit.isError ? "Couldn't load" : "Coming With This Release"
+    : unalloc?.profit_after_unallocated != null
+      ? `After Head Office And Shared Costs ${formatINR(unalloc.center_costs)}`
+      : unalloc && unalloc.center_costs > 0
+        ? "Before Shared Costs"
+        : profit!.totals.margin_pct != null ? `${profit!.totals.margin_pct}% margin · completed-day basis` : "Completed-day basis";
+  const bridge = d.bridge.data;
+  const picture = d.picture.data;
 
-  if (isLoading && !data) return <PageLoader />;
-  // A failed overview read left no tiles and "No exceptions need attention"
-  // — which reads as a quiet, healthy period. Say it failed instead.
-  const overviewFailed = isError && !data;
+  if (d.overview.isLoading && !cur) return <PageLoader />;
+  if (d.overview.isError && !cur) return <ErrorState message="Couldn't load the dashboard." onRetry={() => void d.overview.refetch()} busy={d.overview.isFetching} />;
 
-  const periodNoun = periodKey === "today" ? "yesterday" : "previous period";
-  const cur = data?.current;
-  const prev = data?.previous;
-  const alerts = data?.alerts || [];
+  const scopeName = d.effectiveCenterId
+    ? toTitle(centers.find((c) => c.id === d.effectiveCenterId)?.name || "This Center")
+    : filter.city
+      ? `All Centers In ${filter.city}`
+      : "All Centers";
+  const periodNoun = filter.periodKey === "today" ? "yesterday" : "the previous period";
 
-  const revenueFor = (block?: OverviewBlock) =>
-    !block ? 0 : revenueScope === "bookings" ? block.revenue : revenueScope === "plans" ? block.plan_revenue : block.combined_revenue;
-  const revenueLabel =
-    (periodKey === "today" ? "Earned Today" : "Revenue Earned") +
-    (revenueScope === "bookings" ? " — Bookings" : revenueScope === "plans" ? " — Plan Sales Received" : "");
-  const revenueTip =
-    revenueScope === "bookings"
-      ? "Billed value of the washes completed in the period, after discounts. Money received is on the Finance page — it explains any difference"
-      : revenueScope === "plans"
-        ? "Plan Sales Received: money paid for plans in the period. Not the value of washes used from plans"
-        : EARNED_DEFINITION;
+  // Money tiles. One center or the company: the reconciliation (identical to Finance and the bridge). A whole city: the KPI overview
+  // for Earned and the profit totals for money received (bookings only) — said in the hint, never mixed silently.
+  const earnedValue = bridge ? bridge.earned_total : cur?.combined_revenue;
+  const receivedValue = bridge ? bridge.received_total : d.cityWide && profitLive ? profit!.totals.received : undefined;
+  const receivedHint = bridge ? "Cash + online + plan sales" : d.cityWide ? (profitLive ? "Bookings only — pick a center for the full figure" : "Pick a center to see it") : "Cash + online + plan sales";
+  const dues = k?.outstanding_dues;
+  const refunds = k?.refunds_due;
 
-  const primary = cur && prev ? [
-    {
-      label: periodKey === "today" ? "Today's Bookings" : "Bookings", value: String(cur.bookings), icon: ShoppingBag,
-      delta: <DeltaPill current={cur.bookings} previous={prev.bookings} />, tip: "Bookings created in the selected period",
-      onClick: () => setListDrill("bookings-created"),
-    },
-    {
-      label: "Completed Washes", value: String(cur.completed), icon: CheckCircle2,
-      delta: <DeltaPill current={cur.completed} previous={prev.completed} />, tip: "Washes finished in the selected period",
-      onClick: () => setListDrill("bookings-completed"),
-    },
-    {
-      label: revenueLabel, value: formatINR(revenueFor(cur)), icon: IndianRupee,
-      delta: <DeltaPill current={revenueFor(cur)} previous={revenueFor(prev)} />, tip: revenueTip,
-      onClick: () => setRevenueDrillOpen(true),
-    },
-    {
-      label: "Completion Rate", value: cur.completion_rate == null ? "—" : `${cur.completion_rate}%`, icon: Percent,
-      delta: <DeltaPill current={cur.completion_rate} previous={prev.completion_rate} />, tip: "Completed ÷ all bookings",
-      onClick: () =>
-        setBriefDrill({
-          title: "Completion Rate", value: cur.completion_rate == null ? "—" : `${cur.completion_rate}%`, tip: "Completed ÷ all bookings in the period",
-          breakdown: [
-            { label: "Bookings Created", value: cur.bookings },
-            { label: "Completed", value: cur.completed },
-          ],
-        }),
-    },
-    {
-      label: "New Customers", value: String(cur.new_customers), icon: UserPlus,
-      delta: <DeltaPill current={cur.new_customers} previous={prev.new_customers} />, tip: "Customer accounts created in the period",
-      onClick: () => setListDrill("new-customers"),
-    },
-    {
-      label: "Repeat Customer Rate", value: cur.repeat_customer_rate == null ? "—" : `${cur.repeat_customer_rate}%`, icon: Repeat,
-      delta: <DeltaPill current={cur.repeat_customer_rate} previous={prev.repeat_customer_rate} />, tip: "Share of this period's customers who had booked before it",
-      target: <TargetChip actual={cur.repeat_customer_rate} target={data?.targets?.repeat_rate_pct} unit="%" />,
-      onClick: () =>
-        setBriefDrill({
-          title: "Repeat Customer Rate", value: cur.repeat_customer_rate == null ? "—" : `${cur.repeat_customer_rate}%`,
-          tip: "Share of this period's customers who had booked before it started — a rising rate means BLUSSIT is becoming a habit, not a one-time purchase.",
-        }),
-    },
-  ] : [];
+  const alerts: { key: string; text: string }[] = [
+    ...(dues && dues.count > 0 ? [{ key: "dues", text: `${dues.count} completed wash${dues.count === 1 ? "" : "es"} still show payment due — ${formatINR(dues.amount)}` }] : []),
+    ...(refunds && refunds.count > 0 ? [{ key: "refunds", text: `${refunds.count} refund${refunds.count === 1 ? "" : "s"} due to customers — ${formatINR(refunds.amount)} waiting for a decision` }] : []),
+    ...(d.overview.data?.alerts || []).map((a) => ({ key: a.text, text: a.text })),
+  ];
 
-  // Revenue leads (it is THE business number); the rest support it.
-  const hero = primary.find((p) => p.label.startsWith(periodKey === "today" ? "Earned Today" : "Revenue Earned"));
-  // The bridge to Finance's Money Received reads the SAME days as the cards above (a custom range without dates falls back to 30 days, exactly as `params` does).
-  const bridgeDays = periodDays(periodKey === "custom" && !(custom.start && custom.end) ? "30d" : periodKey, todayIST(), custom);
-  const rest = primary.filter((p) => p !== hero);
+  const selectCenter = (id: string) => {
+    setFilter((f) => ({ ...f, centerId: id }));
+    window.scrollTo({ top: 0, behavior: "smooth" });
+  };
 
   return (
     <div className="space-y-5">
-      <div className="flex flex-wrap items-end justify-between gap-3">
-        <div>
-          <h1 className="text-2xl font-bold text-black">Analytics</h1>
-          <p className="mt-1 text-sm text-gray-500">Business health, compared with {periodNoun}.</p>
-        </div>
-        <div className="flex flex-wrap items-center gap-1.5">
-          {PERIODS.map((p) => (
-            <button
-              key={p.key}
-              type="button"
-              onClick={() => { setPeriodKey(p.key); setShowCustom(false); }}
-              className={`rounded-full px-3 py-1.5 text-xs font-semibold transition-colors ${periodKey === p.key ? "border border-[#0A66F0] bg-[#E8F0FE] text-[#0A66F0]" : "border border-[#E4E9F1] bg-white text-gray-600 hover:border-[#C9D6EA]"}`}
-            >
-              {p.label}
-            </button>
-          ))}
+      <header>
+        <div className="flex flex-wrap items-end justify-between gap-3">
+          <div>
+            <h1 className="text-2xl font-bold text-[#0E1A33]">Dashboard</h1>
+            <p className="mt-1 text-sm text-[#5F6878]">
+              {scopeName} · compared with {periodNoun}
+            </p>
+          </div>
           <button
             type="button"
-            onClick={() => { setShowCustom((v) => !v); if (custom.start && custom.end) setPeriodKey("custom"); }}
-            className={`inline-flex items-center gap-1 rounded-full px-3 py-1.5 text-xs font-semibold transition-colors ${periodKey === "custom" ? "border border-[#0A66F0] bg-[#E8F0FE] text-[#0A66F0]" : "border border-[#E4E9F1] bg-white text-gray-600 hover:border-[#C9D6EA]"}`}
+            onClick={() => setExplore((v) => !v)}
+            aria-expanded={explore}
+            className="inline-flex h-10 items-center gap-1.5 rounded-[10px] border border-[#E4E9F1] bg-white px-3.5 text-sm font-semibold text-[#0E1A33] transition-colors hover:border-[#0E1A33]"
           >
-            <SlidersHorizontal className="h-3 w-3" /> Custom
+            <BarChart3 className="h-4 w-4" /> {explore ? "Hide Trends" : "Explore Trends"}
           </button>
         </div>
-      </div>
+        <div className="mt-3 h-px bg-[#FFDA05]" aria-hidden />
+      </header>
 
-      {showCustom && (
-        <Card>
-          <CardBody className="flex flex-wrap items-end gap-3 p-4">
-            <DatePicker label="From" value={custom.start} onChange={(v) => setCustom((c) => ({ ...c, start: v }))} />
-            <DatePicker label="To" value={custom.end} onChange={(v) => setCustom((c) => ({ ...c, end: v }))} />
-            <button
-              type="button"
-              disabled={!custom.start || !custom.end}
-              onClick={() => { setPeriodKey("custom"); setShowCustom(false); }}
-              className="rounded-lg bg-[var(--color-primary)] px-4 py-2 text-sm font-semibold text-white disabled:opacity-40"
-            >
-              Apply
-            </button>
-          </CardBody>
-        </Card>
-      )}
+      <DashboardFilters value={filter} onChange={setFilter} centers={centers} showCustom={showCustom} onToggleCustom={setShowCustom} allowAll={!restricted} />
 
-      {/* PRIMARY — revenue is the headline, the rest are supporting tiles.
-          Same console shape as every other panel in the product. */}
-      {overviewFailed && <ErrorState message="Couldn't load the business overview." onRetry={() => void refetch()} busy={isFetching} />}
-      {hero && (
-        <div>
-          <div className="mb-1.5 flex gap-1.5">
-            {REVENUE_SCOPES.map((s) => (
-              <button
-                key={s.key}
-                type="button"
-                onClick={() => setRevenueScope(s.key)}
-                className={`rounded-full px-2.5 py-1 text-[11px] font-semibold transition-colors ${revenueScope === s.key ? "border border-[#0A66F0] bg-[#E8F0FE] text-[#0A66F0]" : "border border-[#E4E9F1] bg-white text-gray-500 hover:border-[#C9D6EA]"}`}
-              >
-                {s.label}
-              </button>
-            ))}
-          </div>
-          <StatCard
-            label={hero.label}
-            labelAfter={<InfoTip text={hero.tip} />}
-            value={hero.value}
-            hint={
-              <span className="flex items-center gap-1.5">
-                {hero.delta} <span>vs {periodNoun}</span>
-              </span>
-            }
-            icon={hero.icon}
-            onClick={hero.onClick}
-            linkLabel="Details"
-          />
-          <div className="mt-2">
-            <EarnedReceivedBridge from={bridgeDays.from} to={bridgeDays.to} collapsible />
-          </div>
-        </div>
-      )}
-      <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3 sm:gap-4 xl:grid-cols-6">
-        {rest.map((s) => (
-          <StatCard
-            key={s.label}
-            label={s.label}
-            labelAfter={<InfoTip text={s.tip} />}
-            value={s.value}
-            icon={s.icon}
-            hint={
-              <span className="flex flex-wrap items-center gap-1.5">
-                {s.delta} <span>vs {periodNoun}</span>
-                {"target" in s ? s.target : null}
-              </span>
-            }
-            onClick={s.onClick}
-            linkLabel="Details"
-          />
-        ))}
-        <StatCard
-          label="Website Visitors"
-          labelAfter={<InfoTip text={VISITORS_TIP} />}
-          value={visitors ? visitors.total.toLocaleString("en-IN") : "—"}
-          icon={Globe}
-          hint={
-            <span className="flex flex-wrap items-center gap-1.5">
-              <DeltaPill current={visitors?.total} previous={visitors?.previous_total} /> <span>vs {periodNoun}</span>
-              {visitors && periodKey !== "today" && <span>· {visitors.today.toLocaleString("en-IN")} today</span>}
-            </span>
-          }
-          onClick={
-            visitors
-              ? () =>
-                  setBriefDrill({
-                    title: "Website Visitors",
-                    value: visitors.total.toLocaleString("en-IN"),
-                    tip: VISITORS_TIP,
-                    breakdown: [...visitors.daily].reverse().map((d) => ({ label: format(d.date), value: d.visitors })),
-                  })
-              : undefined
-          }
-          linkLabel="Details"
+      {/* Hero — the four numbers the business is run on. */}
+      <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+        <KpiTile
+          size="hero"
+          label="Earned"
+          tip={EARNED_DEFINITION}
+          value={formatINR(earnedValue)}
+          delta={<DeltaPill current={cur?.combined_revenue} previous={prev?.combined_revenue} />}
+          hint="Bookings + plan sales"
+          onClick={d.cityWide ? undefined : () => setEarnedDrill(true)}
+        />
+        <KpiTile
+          size="hero"
+          label="Money Received"
+          tip={RECEIVED_DEFINITION}
+          value={receivedValue == null ? "—" : formatINR(receivedValue)}
+          tone={receivedValue == null ? "muted" : "default"}
+          hint={receivedHint}
+        />
+        <KpiTile
+          size="hero"
+          label="Outstanding Dues"
+          tip="Completed washes still unpaid, as of now. The captain's cash not yet handed in is in Collections."
+          value={dues ? formatINR(dues.amount) : "—"}
+          tone={dues && dues.amount > 0 ? "warning" : "default"}
+          hint={dues ? `${dues.count} booking${dues.count === 1 ? "" : "s"} · as of now` : undefined}
+          onClick={dues && dues.count > 0 ? () => setList("dues") : undefined}
+        />
+        <KpiTile
+          size="hero"
+          label="Profit"
+          tip="Earned + plan washes − captain pay − franchise share − center costs − refunds, by completed day."
+          value={profitLive ? formatINR(profitShown!) : "—"}
+          tone={!profitLive ? "muted" : profitShown! < 0 ? "error" : "default"}
+          hint={profitHint}
         />
       </div>
 
-      {/* Action required — only triggered exceptions, invisible when healthy. */}
-      {overviewFailed ? null : alerts.length > 0 ? (
-        <Panel title="Action Required">
-          <ul className="space-y-1.5">
+      <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+        <KpiTile
+          label="Washes Completed"
+          value={k ? k.washes : "—"}
+          delta={<DeltaPill current={k?.washes} previous={pk?.washes} />}
+          hint={k ? `Average ticket ${formatINR(k.avg_ticket)}` : undefined}
+          onClick={() => setList("washes")}
+        />
+        <KpiTile
+          label="Completion & Cancellation"
+          tip="Of the bookings scheduled in the period that are no longer open: how many were completed, and how many cancelled."
+          value={pct(k?.completion_rate)}
+          delta={<DeltaPill current={k?.completion_rate} previous={pk?.completion_rate} />}
+          hint={k ? `${pct(k.cancellation_rate)} cancelled · ${k.scheduled} scheduled` : undefined}
+        />
+        <KpiTile
+          label="On-Time Start"
+          tip="Captains who started on time or early, out of all that started."
+          value={pct(k?.on_time_rate)}
+          delta={<DeltaPill current={k?.on_time_rate} previous={pk?.on_time_rate} />}
+          hint="Of washes started"
+        />
+        <KpiTile
+          label="Repeat (60 Days)"
+          tip="Of customers whose first booking was 60+ days ago, the share who booked again within 60 days."
+          value={pct(k?.repeat_60d?.rate)}
+          hint={k?.repeat_60d ? `${k.repeat_60d.eligible} customers measured` : undefined}
+        />
+      </div>
+
+      <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5">
+        <KpiTile
+          size="small"
+          label="Slot Use"
+          tip="Seats booked ÷ seats available, for days up to today."
+          value={pct(k?.slot_utilisation.pct)}
+          hint={k ? `${k.slot_utilisation.booked} of ${k.slot_utilisation.capacity} seats` : undefined}
+        />
+        <KpiTile
+          size="small"
+          label="Unused Plan Washes"
+          tip="Prepaid washes customers still hold, valued at what each was sold for. Information only — plan sales stay what was paid."
+          value={picture?.plan_unused_washes ? formatINR(picture.plan_unused_washes.value) : "—"}
+          hint={picture?.plan_unused_washes ? `${picture.plan_unused_washes.washes} washes` : d.cityWide ? "Pick a center" : undefined}
+        />
+        <KpiTile size="small" label="Discount Rate" tip="Discounts given ÷ bill before discounts (plan washes left out)." value={pct(k?.discount_rate)} hint={k ? `${formatINR(k.discount_amount)} given` : undefined} />
+        <KpiTile
+          size="small"
+          label="Refunds Due"
+          tip="Money customers are owed that an admin has not decided yet."
+          value={refunds ? formatINR(refunds.amount) : "—"}
+          tone={refunds && refunds.count > 0 ? "warning" : "default"}
+          hint={refunds ? `${refunds.count} waiting` : undefined}
+        />
+        <KpiTile size="small" label="Rating" value={k?.rating.avg != null ? `${k.rating.avg}★` : "—"} hint={k ? `${k.rating.count} review${k.rating.count === 1 ? "" : "s"}` : undefined} />
+      </div>
+
+      {alerts.length > 0 ? (
+        <section className="rounded-2xl border border-[#F3E5B5] bg-[#FFFCF0] px-4 py-3.5">
+          <h2 className="text-sm font-bold text-[#0E1A33]">Action Required</h2>
+          <ul className="mt-1.5 space-y-1">
             {alerts.map((a) => (
-              <li key={a.text} className="flex items-start gap-2 text-sm text-gray-700">
-                <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-600" />
-                {a.text}
+              <li key={a.key} className="flex items-start gap-2 text-sm text-[#0E1A33]">
+                <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[#B45309]" /> {a.text}
               </li>
             ))}
           </ul>
-        </Panel>
+        </section>
       ) : (
-        <p className="flex items-center gap-1.5 text-xs text-gray-400">
-          <Sparkles className="h-3.5 w-3.5" /> No exceptions need attention in this period.
+        <p className="flex items-center gap-1.5 text-xs text-[#9AA3B2]">
+          <Sparkles className="h-3.5 w-3.5" /> Nothing needs attention in this period.
         </p>
       )}
 
-      {/* Interactive trends: its own filter row (period, center, service,
-          car type, channel) scopes every chart in it; every bar drills in. */}
-      <KpiExplorer />
+      {/* Charts — three, no more. */}
+      {d.cityWide ? (
+        <p className="rounded-2xl border border-dashed border-[#E4E9F1] px-4 py-5 text-center text-sm text-[#5F6878]">Pick one center to see its daily trends. The table below compares every center in {filter.city}.</p>
+      ) : (
+        <div className="grid grid-cols-1 gap-3 lg:grid-cols-3">
+          <EarnedByDayChart data={d.explorer.data} />
+          <WashesByDayChart data={d.explorer.data} />
+          <ByCenterChart profit={profitLive ? profit : null} explorer={d.explorer.data} onSelect={selectCenter} />
+        </div>
+      )}
 
-      {/* SECONDARY — one focus area at a time. */}
-      <SegmentedTabs tabs={TABS} value={tab} onChange={setTab} label="Dashboard sections" />
+      {/* Centers — who makes the money. */}
+      <section className="rounded-2xl border border-[#E4E9F1] bg-white">
+        <header className="flex flex-wrap items-baseline justify-between gap-2 border-b border-[#EEF2F7] px-4 py-3.5 sm:px-5">
+          <div>
+            <h2 className="text-sm font-bold text-[#0E1A33]">Centers</h2>
+            <p className="text-xs text-[#5F6878]">Earned and Money Received here are bookings only — plan sales stay in the totals above. Profit is on completed-day basis. Click a center to filter the whole dashboard to it.</p>
+          </div>
+          {d.profit.isFetching && <span className="text-xs text-[#9AA3B2]">Updating…</span>}
+        </header>
+        <div className="p-2 sm:p-3">
+          {profitLive ? (
+            profit!.rows.length ? (
+              <CentersTable data={profit!} selectedId={d.effectiveCenterId} onSelect={selectCenter} />
+            ) : (
+              <p className="px-3 py-6 text-center text-sm text-[#5F6878]">No center activity in this period.</p>
+            )
+          ) : d.profit.isError ? (
+            <p className="px-3 py-6 text-center text-sm text-[#B42318]">Couldn't load the center comparison. Try again in a moment.</p>
+          ) : (
+            <p className="px-3 py-6 text-center text-sm text-[#5F6878]">Center-wise profit — earned, received, dues, captain pay and profit for each center — arrives with this release.</p>
+          )}
+        </div>
+      </section>
 
-      {tab === "business" && <BusinessTab params={params} />}
-      {tab === "customers" && <CustomersTab params={params} />}
-      {tab === "captains" && <CaptainsTab params={params} />}
-      {tab === "areas" && <AreasTab params={params} />}
+      {/* Reference panels: closed unless someone needs them. */}
+      {canSeeFinance && !d.cityWide && <EarnedReceivedBridge from={d.days.from} to={d.days.to} centerId={d.effectiveCenterId || undefined} />}
+      {profitLive && <ProfitBridge data={profit!} centerId={d.effectiveCenterId} from={d.days.from} to={d.days.to} />}
 
+      {/* More detail — one at a time. */}
+      <section className="space-y-3">
+        <div className="flex flex-wrap items-center gap-1.5" role="radiogroup" aria-label="More detail">
+          <span className="mr-1 text-sm font-bold text-[#0E1A33]">More Detail</span>
+          {MORE.filter((m) => m.key !== "marketing" || (canSeeFinance && !d.effectiveCenterId && !filter.city)).map((m) => (
+            <button
+              key={m.key}
+              type="button"
+              role="radio"
+              aria-checked={more === m.key}
+              onClick={() => setMore(more === m.key ? null : m.key)}
+              className={`min-h-9 rounded-full border px-3 text-xs font-semibold transition-colors ${more === m.key ? "border-[#0E1A33] bg-[#FFF4CD] text-[#0E1A33]" : "border-[#E4E9F1] bg-white text-[#5F6878] hover:border-[#0E1A33] hover:text-[#0E1A33]"}`}
+            >
+              {m.label}
+            </button>
+          ))}
+        </div>
+        {more === "customers" && <CustomersTab params={d.kpiParams} />}
+        {more === "captains" && <CaptainsTab params={d.kpiParams} />}
+        {more === "discounts" && <DiscountsGivenPanel scope="admin" />}
+        {more === "marketing" && (
+          <div className="rounded-2xl border border-[#E4E9F1] bg-white p-4 sm:p-5">
+            <p className="text-sm font-semibold text-[#0E1A33]">Website Visitors</p>
+            <p className="mt-1 text-xs text-[#5F6878]">Unique devices on the website each day — a device counts once per day, so a longer period adds the days up.</p>
+            <div className="mt-3 flex flex-wrap items-center gap-3">
+              <span className="font-mono-num text-2xl font-bold text-[#0E1A33]">{d.visitors.data ? d.visitors.data.total.toLocaleString("en-IN") : "—"}</span>
+              {d.visitors.data && <DeltaPill current={d.visitors.data.total} previous={d.visitors.data.previous_total} />}
+              {d.visitors.data && <span className="text-xs text-[#5F6878]">{d.visitors.data.today.toLocaleString("en-IN")} today</span>}
+            </div>
+          </div>
+        )}
+      </section>
+
+      {explore && <KpiExplorer />}
+
+      <RevenueDrillModal
+        open={earnedDrill}
+        onClose={() => setEarnedDrill(false)}
+        params={d.kpiParams}
+        defaultTab="bookings"
+        serviceCenterId={d.effectiveCenterId || undefined}
+      />
       <KpiListModal<Booking>
-        open={listDrill === "bookings-created" || listDrill === "bookings-completed"}
-        onClose={() => setListDrill(null)}
-        title={listDrill === "bookings-completed" ? "Completed Washes" : "Bookings"}
-        queryKey={["kpi-drill", listDrill, params]}
+        open={list !== null}
+        onClose={() => setList(null)}
+        title={list === "dues" ? "Completed, Payment Due" : "Completed Washes"}
+        footer={
+          list === "dues" ? (
+            d.effectiveCenterId ? (
+              <Link to={`/admin/bookings?center=${encodeURIComponent(d.effectiveCenterId)}&money=due`} className="font-semibold text-black underline underline-offset-2">
+                Open In Bookings
+              </Link>
+            ) : (
+              <span className="text-xs text-[#5F6878]">Pick A Center To Open This List In Bookings.</span>
+            )
+          ) : undefined
+        }
+        queryKey={["dash-drill", list, d.kpiParams]}
         fetchFn={(page) =>
           bookingApi.all({
-            ...params, page, page_size: 50,
-            date_field: listDrill === "bookings-completed" ? "completed" : "created",
-            status: listDrill === "bookings-completed" ? "completed" : undefined,
+            ...d.kpiParams,
+            ...(d.effectiveCenterId ? { service_center_id: d.effectiveCenterId } : {}),
+            page,
+            page_size: 50,
+            ...(list === "dues" ? { status: "completed", payment_due: true } : { status: "completed", date_field: "completed" as const }),
           })
         }
         getRowKey={(b) => b.id}
@@ -342,34 +384,8 @@ export default function AdminDashboardPage() {
           </button>
         )}
       />
-
-      <KpiListModal<User>
-        open={listDrill === "new-customers"}
-        onClose={() => setListDrill(null)}
-        title="New Customers"
-        queryKey={["kpi-drill-new-customers", params]}
-        fetchFn={(page) => adminUserApi.list({ ...params, role: "customer", page, page_size: 50 })}
-        getRowKey={(u) => u.id}
-        renderRow={(u) => (
-          <button type="button" onClick={() => setOpenCustomerId(u.id)} className="flex w-full items-center justify-between gap-3 text-left">
-            <span className="text-sm font-medium text-black">{u.full_name}</span>
-            <span className="text-xs text-gray-500">{u.phone}</span>
-          </button>
-        )}
-      />
-
-      {briefDrill && (
-        <KpiBriefModal open={!!briefDrill} onClose={() => setBriefDrill(null)} title={briefDrill.title} value={briefDrill.value} tip={briefDrill.tip} breakdown={briefDrill.breakdown} />
-      )}
-      <DiscountsGivenPanel scope="admin" />
-      <RevenueDrillModal
-        open={revenueDrillOpen}
-        onClose={() => setRevenueDrillOpen(false)}
-        params={params}
-        defaultTab={revenueScope === "plans" ? "plans" : "bookings"}
-      />
       <BookingDetailDrawer booking={openBooking} onClose={() => setOpenBooking(null)} />
-      <CustomerDetailDrawer customerId={openCustomerId} onClose={() => setOpenCustomerId(null)} />
     </div>
   );
 }
+

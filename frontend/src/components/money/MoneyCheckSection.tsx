@@ -8,6 +8,7 @@ import { refreshBookings } from "../../lib/bookingActions";
 import { useToast } from "../../context/ToastContext";
 import { Button, Input, Modal } from "../ui";
 import { MoneyChip } from "./MoneyChip";
+import { RecordPaymentDialog } from "./RecordPaymentDialog";
 
 const rupees = (n: number) => `₹${(Number(n) || 0).toLocaleString("en-IN", { maximumFractionDigits: 2 })}`;
 
@@ -29,7 +30,7 @@ type Pending =
  * Staff, inside the booking drawer: what the booking says against what the other tables say, for every money check, with a
  * Fix button where the booking's OWN received amount settles it (admin only) and 'Leave As It Is' where a person must decide.
  * A booking whose payroll was already paid never gets rewritten: it shows "Needs Your Decision" with the posted / correct /
- * difference amounts and two buttons — Add Dated Entry (one new row dated today) or Leave Payroll As It Is.
+ * difference amounts and two buttons — Add Correction Entry (one new correction row dated today) or Leave Payroll As It Is.
  */
 export function MoneyCheckSection({ cars, isAdmin }: { cars: StaffBooking[]; isAdmin: boolean }) {
   const queryClient = useQueryClient();
@@ -38,6 +39,7 @@ export function MoneyCheckSection({ cars, isAdmin }: { cars: StaffBooking[]; isA
   const [pending, setPending] = useState<Pending>(null);
   const [reason, setReason] = useState("");
   const [error, setError] = useState("");
+  const [payFor, setPayFor] = useState<{ id: string; number: string; due: number } | null>(null);
   // A flagged car is checked at once; a clean one only when the admin asks (the full check reads the other tables).
   const wanted = cars.filter((c) => forced || (c.money_chip && c.money_chip !== "clean"));
   const results = useQueries({
@@ -60,7 +62,7 @@ export function MoneyCheckSection({ cars, isAdmin }: { cars: StaffBooking[]; isA
       if (p.kind === "fix") return moneyApi.fix(id, p.finding.code).then((r) => ({ title: r.status === "fixed" ? "Money Corrected" : "Nothing Changed", message: r.message }));
       if (p.kind === "leave") return moneyApi.leave(id, p.finding.code, reason.trim()).then((r) => ({ title: "Left As It Is", message: r.message }));
       const captain = p.car.payroll?.items.find((i) => i.difference_paise !== 0)?.captain_id || p.car.payroll?.captain_id || "";
-      if (p.kind === "payroll-add") return moneyApi.payrollAddEntry(id, captain, reason.trim()).then((r) => ({ title: "Dated Entry Added", message: r.message || "One new entry dated today." }));
+      if (p.kind === "payroll-add") return moneyApi.payrollAddEntry(id, captain, reason.trim()).then((r) => ({ title: "Correction Entry Added", message: r.message || "One new entry dated today." }));
       return moneyApi.payrollLeave(id, captain, reason.trim()).then((r) => ({ title: "Payroll Left As It Is", message: r.message || "Nothing in payroll changed." }));
     },
     onSuccess: (r) => done(r.title, r.message || ""),
@@ -101,6 +103,13 @@ export function MoneyCheckSection({ cars, isAdmin }: { cars: StaffBooking[]; isA
                   Booking Shows <span className="font-mono-num font-semibold">{show(f.booking_says)}</span> → {f.other_label}{" "}
                   <span className="font-mono-num font-semibold">{show(f.other_says)}</span>
                 </p>
+                {f.code === "D12" && (
+                  <div className="mt-1.5">
+                    <button type="button" className="text-xs font-semibold text-black underline underline-offset-2" data-testid="money-record-payment" onClick={() => setPayFor({ id: car.booking_id, number: car.booking_number || "", due: Number(f.booking_says) || 0 })}>
+                      Record Payment
+                    </button>
+                  </div>
+                )}
                 {isAdmin && (f.fix || f.can_leave) && (
                   <div className="mt-1.5 flex flex-wrap gap-3">
                     {f.fix && (
@@ -128,7 +137,7 @@ export function MoneyCheckSection({ cars, isAdmin }: { cars: StaffBooking[]; isA
                 {isAdmin && car.payroll.needs_decision && (
                   <div className="mt-1.5 flex flex-wrap gap-3">
                     <button type="button" className="text-xs font-semibold text-black underline underline-offset-2" onClick={() => { setError(""); setReason(""); setPending({ kind: "payroll-add", car }); }}>
-                      Add Dated Entry
+                      Add Correction Entry
                     </button>
                     <button type="button" className="text-xs font-semibold text-[var(--color-text-secondary)] underline underline-offset-2" onClick={() => { setError(""); setReason(""); setPending({ kind: "payroll-leave", car }); }}>
                       Leave Payroll As It Is
@@ -141,7 +150,8 @@ export function MoneyCheckSection({ cars, isAdmin }: { cars: StaffBooking[]; isA
         ))}
       </div>
 
-      <Modal open={!!pending} onClose={() => setPending(null)} title={pending?.kind === "fix" ? "Fix This Money Check" : pending?.kind === "payroll-add" ? "Add A New Dated Entry" : "Leave As It Is"} maxWidth="max-w-sm">
+      <RecordPaymentDialog open={!!payFor} bookingId={payFor?.id || ""} bookingNumber={payFor?.number} due={payFor?.due || 0} onClose={() => setPayFor(null)} />
+      <Modal open={!!pending} onClose={() => setPending(null)} title={pending?.kind === "fix" ? "Fix This Money Check" : pending?.kind === "payroll-add" ? "Add A Correction Entry" : "Leave As It Is"} maxWidth="max-w-sm">
         {pending && (
           <div className="space-y-4">
             <p className="text-sm text-[var(--color-text-secondary)]">

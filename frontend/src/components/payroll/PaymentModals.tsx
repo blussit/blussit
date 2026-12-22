@@ -126,7 +126,7 @@ function MoneyForm({ captain, onClose, kind }: { captain: CaptainLite; onClose: 
 /** Void a payment (a mistake is reversed, never deleted) — a reason is required. */
 export function VoidPaymentModal({ ledgerId, label, onClose }: { ledgerId: string | null; label: string; onClose: () => void }) {
   return (
-    <Modal open={!!ledgerId} onClose={onClose} title="Void Payment?">
+    <Modal open={!!ledgerId} onClose={onClose} title="Cancel Payment?">
       {ledgerId && <VoidForm ledgerId={ledgerId} label={label} onClose={onClose} />}
     </Modal>
   );
@@ -139,7 +139,7 @@ function VoidForm({ ledgerId, label, onClose }: { ledgerId: string; label: strin
   const mutation = useMutation({
     mutationFn: () => payrollApi.voidPayment(ledgerId, reason.trim()),
     onSuccess: (res) => {
-      write.ok("Payment Voided", res.message);
+      write.ok("Payment Cancelled", res.message);
       onClose();
     },
     onError: (err) => setError(getErrorMessage(err)),
@@ -160,7 +160,7 @@ function VoidForm({ ledgerId, label, onClose }: { ledgerId: string; label: strin
           Keep It
         </Button>
         <Button variant="danger" className="flex-1" disabled={reason.trim().length < 3} isLoading={mutation.isPending} onClick={() => mutation.mutate()}>
-          Void Payment
+          Cancel Payment
         </Button>
       </div>
     </div>

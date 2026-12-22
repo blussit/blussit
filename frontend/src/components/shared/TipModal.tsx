@@ -13,7 +13,7 @@ import type { Booking } from "../../types";
  *  independent of how the job was paid. 44px taps. */
 export function TipMethodToggle({ value, onChange, className = "" }: { value: TipMethod; onChange: (m: TipMethod) => void; className?: string }) {
   return (
-    <div className={`grid grid-cols-2 gap-2 ${className}`} role="radiogroup" aria-label="How Was The Tip Given?">
+    <div className={`grid grid-cols-2 gap-2 ${className}`} role="radiogroup" aria-label="Tip Paid By">
       {(["cash", "online"] as const).map((m) => (
         <button
           key={m}
@@ -113,7 +113,7 @@ export function TipModal({
           />
           {tip > 0 && (
             <div>
-              <p className="mb-1.5 text-sm font-medium text-[#0E1A33]">Tip Given In</p>
+              <p className="mb-1.5 text-sm font-medium text-[#0E1A33]">Tip Paid By</p>
               <TipMethodToggle value={method} onChange={setMethod} />
             </div>
           )}

@@ -300,7 +300,7 @@ async def test_mark_done_releases_the_captain_pays_nothing_and_sends_one_message
     wallet_before = await db.captain_wallets.find_one({"captain_id": captain_id})
     before = len(await _outbox(db, phone))
 
-    out = await bs.manager_mark_done(booking["id"], rig["manager_id"], "manager", rig["center_id"], send_whatsapp=True)
+    out = await bs.manager_mark_done(booking["id"], rig["manager_id"], "manager", rig["center_id"], send_whatsapp=True, payment_outcome="paid_cash")
     assert out["completed"] == 1
 
     done = await db.bookings.find_one({"_id": ObjectId(booking["id"])})

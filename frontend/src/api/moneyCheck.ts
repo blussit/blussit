@@ -108,7 +108,7 @@ export interface MoneyHealth {
 // ---- Stage 3: backfill of the money history + the "Needs Review" report for older bookings (admin only) -------------------------
 
 export interface ReviewAction {
-  type: "fix" | "leave" | "open" | "payroll_add" | "payroll_leave";
+  type: "fix" | "leave" | "open" | "pay" | "payroll_add" | "payroll_leave";
   label: string;
   code?: string;
 }
@@ -197,14 +197,14 @@ export interface BackfillRun {
 
 export const REVIEW_CODES: { code: string; label: string }[] = [
   { code: "D1", label: "Received By Method" }, { code: "D2", label: "Amount Due" }, { code: "D3", label: "Received Vs Bill" },
-  { code: "D4", label: "Captain Cash" }, { code: "D9", label: "Tip" }, { code: "D11", label: "Captain Wallet" }, { code: "PAYROLL", label: "Payroll Already Paid" },
+  { code: "D4", label: "Captain Cash" }, { code: "D12", label: "Completed, Payment Due" }, { code: "D9", label: "Tip" }, { code: "D11", label: "Captain Wallet" }, { code: "PAYROLL", label: "Payroll Already Paid" },
 ];
 
 export const CHIP_LABELS: Record<MoneyChip, string> = { clean: "Money Clean", check: "Check Money", fix: "Fix Money", decide: "Money Needs Decision" };
 
 export const CHECK_NAMES: Record<string, string> = {
   D1: "Received By Method", D2: "Amount Due", D3: "Received Vs Bill", D4: "Captain Cash", D5: "Captain + Platform Share", D6: "Bill Rows",
-  D7: "Discount Parts", D8: "Refund Due", D9: "Tip", D10: "Payroll", D11: "Captain Wallet",
+  D7: "Discount Parts", D8: "Refund Due", D9: "Tip", D10: "Payroll", D11: "Captain Wallet", D12: "Completed, Payment Due",
   X1: "Captain Wallet Rows", X2: "Payroll Rows", X3: "Customer Wallet Rows", X4: "Cash Receipts", X5: "Gateway Orders", X6: "Paybacks",
   X7: "History Row", X8: "Plan Counters", X9: "Franchise Rows", I10: "Customer Wallet", I11: "Coupon Counter", CW3: "Captain Wallet",
 };

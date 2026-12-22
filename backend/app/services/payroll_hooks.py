@@ -47,6 +47,10 @@ async def after_booking_money_change(db, booking_id_or_doc, session=None) -> Non
         booking = await db.bookings.find_one({"_id": oid}, session=session)
         if booking:
             await FranchiseService(db).sync_share(booking, session=session)
+            # Tax: a booking that is now COMPLETED gets its immutable rate snapshot once (time of supply). No extra read.
+            from app.services import tax_money
+
+            await tax_money.stamp_booking(db, booking, session=session)
 
 
 async def after_bookings_money_change(db, booking_ids, session=None) -> None:

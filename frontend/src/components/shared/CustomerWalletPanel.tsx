@@ -42,7 +42,7 @@ const KIND_LABELS: Record<string, string> = {
   overpayment: "Extra Payment Kept",
   booking_payment: "Used For Booking",
   previous_balance_paid: "Due Paid",
-  payout: "Paid Back By Manager",
+  payout: "Refunded By Manager",
   adjustment: "Admin Adjustment",
 };
 
@@ -148,11 +148,11 @@ export function CustomerWalletPanel({ customerId, customerName }: { customerId: 
           </div>
           <div className="flex flex-wrap gap-2">
             <Button size="sm" variant="outline" className="min-h-11 sm:min-h-0" onClick={() => setPayoutOpen(true)}>
-              <HandCoins className="h-3.5 w-3.5" /> Pay Back To Customer
+              <HandCoins className="h-3.5 w-3.5" /> Refund To Customer
             </Button>
             {isAdmin && (
               <Button size="sm" variant="outline" className="min-h-11 sm:min-h-0" onClick={() => setAdjustOpen(true)}>
-                <SlidersHorizontal className="h-3.5 w-3.5" /> Adjust
+                <SlidersHorizontal className="h-3.5 w-3.5" /> Add Or Remove Money
               </Button>
             )}
           </div>
@@ -258,7 +258,7 @@ export function AdjustWalletDialog({
   });
 
   return (
-    <Modal open={open} onClose={onClose} title="Adjust Wallet" maxWidth="max-w-sm">
+    <Modal open={open} onClose={onClose} title="Customer Wallet" maxWidth="max-w-sm">
       <div className="space-y-4">
         <p className="text-sm text-[var(--color-text-secondary)]">
           {customerName || "Customer"} · balance{" "}
@@ -266,13 +266,13 @@ export function AdjustWalletDialog({
             {balance < 0 ? "−" : ""}
             {rupees(balance)}
           </span>
-          . The customer is told on WhatsApp.
+          . The customer is told on WhatsApp. Money reaches a wallet only when an admin adds it here.
         </p>
         <div className="grid grid-cols-2 gap-2" role="radiogroup">
           {(
             [
-              { id: "credit", label: "Add Credit" },
-              { id: "debit", label: "Take Off" },
+              { id: "credit", label: "Add Money" },
+              { id: "debit", label: "Remove Money" },
             ] as const
           ).map((o) => (
             <button
@@ -291,7 +291,7 @@ export function AdjustWalletDialog({
         </div>
         <Input label="Amount (₹)" inputMode="numeric" value={amount} onChange={(e) => setAmount(e.target.value.split(".")[0].replace(/\D/g, "").slice(0, 7))} />
         <Input
-          label="Reason"
+          label="Reason (Required)"
           maxLength={300}
           value={note}
           onChange={(e) => setNote(e.target.value)}
@@ -313,7 +313,7 @@ export function AdjustWalletDialog({
             Back
           </Button>
           <Button className="min-h-11 flex-1" isLoading={save.isPending} disabled={!ok} onClick={() => save.mutate()}>
-            {direction === "credit" ? "Add Credit" : "Take Off"}
+            {direction === "credit" ? "Add Money" : "Remove Money"}
           </Button>
         </div>
       </div>
@@ -322,7 +322,7 @@ export function AdjustWalletDialog({
 }
 
 const SOURCE_LABELS: Record<string, string> = {
-  manager_payback: "Payback",
+  manager_payback: "Refund",
   wallet_payout: "Older Payout",
   razorpay_refund: "Razorpay Refund",
 };
@@ -425,7 +425,7 @@ export function PaybacksList({ onOpenCustomer }: { onOpenCustomer?: (customerId:
         error={error}
         onRetry={() => void refetch()}
         onRowClick={onOpenCustomer ? (r) => onOpenCustomer(r.customer_id) : undefined}
-        emptyTitle="No Paybacks"
+        emptyTitle="No Refunds"
         emptyDescription={filtered ? "Nothing for these filters." : "Money managers paid back to customers for a cancelled, delayed or problem booking shows up here."}
       />
       {data?.meta && <Pager page={page} totalPages={data.meta.total_pages} total={data.meta.total} onPage={setPage} busy={isFetching} />}

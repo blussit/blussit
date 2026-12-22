@@ -16,6 +16,7 @@ from app.schemas.payroll_schema import (
     AdjustmentCreate, AttendanceOverride, CashReceived, CaptainCashReconcile, CommissionSet, EntryEdit, DepositAction, FinalizeRequest, InvoicePay, KitReturn, KitUpdate, MarkPaidRequest, MarkUnpaidRequest, PaymentCreate,
     PayTermsUpdate, ReasonRequest,
 )
+from app.schemas.captain_pay_schema import CaptainPayRatesUpdate
 from app.schemas.money_check_schema import (
     BackfillPreviewRequest, BackfillRunRequest, MoneyAckRequest, MoneyCheckPage, MoneyFixRequest, MoneyFixSelected, MoneyLedgerSwitch, PayrollEntryRequest,
     PayrollLeaveRequest, ReviewScanRequest,
@@ -171,6 +172,42 @@ async def money_ledger_switch(
         current_user.id, current_user.role, "MONEY_LEDGER_ON" if payload.enabled else "MONEY_LEDGER_OFF", "settings", "money_ledger_write", result,
     )
     return success(result, "Money history is on" if payload.enabled else "Money history is off")
+
+
+# ---- Captain pay rates (plan washes, society washes). Admin-owned data: read by managers/admins, written by admins only, audited. ----
+
+
+@router.get("/captain-pay-rates")
+async def captain_pay_rates(current_user: CurrentUser = Depends(require_manager_or_admin), db: AsyncIOMotorDatabase = Depends(get_db)):
+    """What a captain earns for a plan wash (per service, per-city override) and for a society wash — rupees. Empty = not set."""
+    from app.services import captain_pay
+
+    view = captain_pay.view_rates(await captain_pay.get_rates(db))
+    if current_user.role != "admin":
+        # A manager reads the rates of HIS center's city only (the default + that city's override), never the company-wide table.
+        from bson import ObjectId
+
+        from app.services.city_pricing import center_city, city_key
+
+        center = await db.service_centers.find_one({"_id": ObjectId(current_user.service_center_id)}) if current_user.service_center_id and ObjectId.is_valid(current_user.service_center_id) else None
+        mine = city_key(center_city(center)) if center else ""
+        for row in view["services"].values():
+            row["by_city"] = {c: v for c, v in row["by_city"].items() if mine and city_key(c) == mine}
+    return success(view)
+
+
+@router.put("/captain-pay-rates")
+async def set_captain_pay_rates(
+    payload: CaptainPayRatesUpdate, current_user: CurrentUser = Depends(require_admin), db: AsyncIOMotorDatabase = Depends(get_db),
+):
+    from app.services import captain_pay
+    from app.services.audit_service import AuditService
+
+    before = captain_pay.view_rates(await captain_pay.get_rates(db))
+    rates = await captain_pay.set_rates(db, payload.model_dump(), current_user.id)
+    after = captain_pay.view_rates(rates)
+    await AuditService(db).log_action(current_user.id, current_user.role, "CAPTAIN_PAY_RATES_SET", "settings", captain_pay.RATES_KEY, {"before": before, "after": after})
+    return success(after, "Captain pay rates saved")
 
 
 # ---- Stage 3: backfill the money history of older bookings, then review the ones whose money does not add up. ADMIN ONLY.

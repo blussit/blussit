@@ -35,6 +35,8 @@ export interface FinanceEntryInput {
   description?: string;
   done_by: string;
   reference?: string | null;
+  /** A center id, or "head_office". Required when creating; older entries have none ("Not Assigned"). */
+  service_center_id?: string;
 }
 
 export interface FinanceFilters {
@@ -49,7 +51,30 @@ export interface FinanceFilters {
   source?: string;
 }
 
+/** The company-level figures from the ONE reader (backend finance_picture): rupees. */
+export interface FinancePicture {
+  period: { from: string; to: string };
+  center_id: string | null;
+  earned: { bookings: number; plan: number; total: number };
+  received: { bookings: number; plan: number; total: number; bookings_gross?: number; paid_back?: number; refunded?: number };
+  dues: { amount: number; count: number };
+  payable: {
+    lines: { key: string; label: string; amount: number; count: number | null }[];
+    total: number;
+    information: { key: string; label: string; amount: number }[];
+  };
+  plan_wash_cost: { amount: number; count: number; pending: boolean; note?: string; lines?: { key: string; label: string; amount: number; count: number }[] };
+  /** Captain pay in one picture: accrued and paid in the period, and payable now (accrued − paid ties to what is owed). */
+  captain_pay?: { accrued: number; paid: number; payable_now: number; recoverable: number };
+  shop: { revenue: number; orders: number; billed: number; shipping_and_cod: number; refunded: number; note: string };
+  /** Information only (never in a total): prepaid plan washes customers still hold, valued at what each wash was sold for. */
+  plan_unused_washes?: { value: number; washes: number; passes: number; by_center: { center_id: string | null; value: number; washes: number; passes: number }[]; note?: string };
+  gap: number;
+}
+
 export interface FinanceSummary {
+  /** The one reader's picture for the same period (additive). */
+  picture?: FinancePicture;
   period: { from: string; to: string };
   bookings_earning_paise: number;
   bookings_earning_definition: string;
@@ -100,7 +125,7 @@ export interface RevenueReconciliation {
   /** The plan money Analytics counts (before custom-plan cars given back to a customer's wallet). */
   plan_earned: number;
   plan_wallet_refunds: number;
-  /** The two headline numbers: Analytics' 'Revenue Earned' (bookings + plans) and Finance's Money Received + Plan Sales. */
+  /** The two headline numbers: the dashboard's 'Earned' (bookings + plans) and Finance's Money Received + Plan Sales. */
   earned_total: number;
   received_total: number;
   lines: RevenueLine[];
@@ -130,10 +155,14 @@ export const financeApi = {
     apiClient.post<ApiSuccess<FinanceEntry>>(`/admin/finance/entries/${id}/void`, { reason }).then((r) => r.data.data),
   summary: (from: string, to: string) =>
     apiClient.get<ApiSuccess<FinanceSummary>>("/admin/finance/summary", { params: { from, to } }).then((r) => r.data.data),
-  reconciliation: (from: string, to: string) =>
-    apiClient.get<ApiSuccess<RevenueReconciliation>>("/admin/finance/reconciliation", { params: { from, to } }).then((r) => r.data.data),
-  reconciliationLine: (line: string, from: string, to: string) =>
-    apiClient.get<ApiSuccess<RevenueLineBooking[]>>(`/admin/finance/reconciliation/lines/${line}`, { params: { from, to } }).then((r) => r.data.data),
+  /** Earned → Money Received for the same days; `centerId` narrows it to one center (the dashboards' Center filter). */
+  reconciliation: (from: string, to: string, centerId?: string) =>
+    apiClient.get<ApiSuccess<RevenueReconciliation>>("/admin/finance/reconciliation", { params: { from, to, ...(centerId ? { service_center_id: centerId } : {}) } }).then((r) => r.data.data),
+  reconciliationLine: (line: string, from: string, to: string, centerId?: string) =>
+    apiClient.get<ApiSuccess<RevenueLineBooking[]>>(`/admin/finance/reconciliation/lines/${line}`, { params: { from, to, ...(centerId ? { service_center_id: centerId } : {}) } }).then((r) => r.data.data),
+  /** The one reader's picture (earned, received, dues, payable, captain pay, plan wash cost, unused plan washes) — company or one center. */
+  picture: (from: string, to: string, centerId?: string) =>
+    apiClient.get<ApiSuccess<FinancePicture>>("/admin/finance/picture", { params: { from, to, ...(centerId ? { service_center_id: centerId } : {}) } }).then((r) => r.data.data),
   categories: () =>
     apiClient.get<ApiSuccess<{ suggested: string[]; used: string[]; all: string[] }>>("/admin/finance/categories").then((r) => r.data.data),
   exportCsv: (filters: FinanceFilters) =>

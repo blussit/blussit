@@ -30,7 +30,7 @@ from bson import ObjectId
 from motor.motor_asyncio import AsyncIOMotorDatabase
 
 from app.core.exceptions import BadRequestException
-from app.services.city_pricing import center_city, city_key
+from app.services.city_pricing import BACKUP_KEEP, center_city, city_key
 
 logger = logging.getLogger(__name__)
 
@@ -146,13 +146,13 @@ class CityRenameService:
                     if existing is None:
                         continue
                     update = {"$unset": {f"city_pricing.{nf}": ""}, "$set": {"updated_at": now},
-                              "$push": {f"{BACKUP}.{nf}": {"at": now, "replaced_by_rename_of": plan["old_city"], "sheet": existing}}}
+                              "$push": {f"{BACKUP}.{nf}": {"$each": [{"at": now, "replaced_by_rename_of": plan["old_city"], "sheet": existing}], "$slice": -BACKUP_KEEP}}}
                 elif existing == own:
                     continue
                 else:
                     update = {"$set": {f"city_pricing.{nf}": own, "updated_at": now}}
                     if existing is not None:
-                        update["$push"] = {f"{BACKUP}.{nf}": {"at": now, "replaced_by_rename_of": plan["old_city"], "sheet": existing}}
+                        update["$push"] = {f"{BACKUP}.{nf}": {"$each": [{"at": now, "replaced_by_rename_of": plan["old_city"], "sheet": existing}], "$slice": -BACKUP_KEEP}}
                 await self.db[collection].update_one({"_id": item["_id"]}, update, session=session)
         await self._tiers_phase(of, nf, plan, now, session)
 
@@ -172,7 +172,7 @@ class CityRenameService:
         else:
             update["$unset"] = {f"value.plan_discount_tiers_by_city.{nf}": ""}
         if existing is not None:
-            update["$push"] = {f"value.{TIERS_BACKUP}.{nf}": {"at": now, "replaced_by_rename_of": plan["old_city"], "tiers": existing}}
+            update["$push"] = {f"value.{TIERS_BACKUP}.{nf}": {"$each": [{"at": now, "replaced_by_rename_of": plan["old_city"], "tiers": existing}], "$slice": -BACKUP_KEEP}}
         if not update["$set"]:
             update.pop("$set")
         await self.db["settings"].update_one({"key": SETTING_KEY}, update, session=session)
