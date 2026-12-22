@@ -2551,7 +2551,8 @@ export function QuickBookFlow({ mode, layout }: { mode: Mode; layout?: "page" | 
                             const cardLine = lineFor({ ...draft, base: g.key, addons: [] });
                             const inPlan = !!cardLine?.payload && !!passFor(draft.typeId, cardLine.payload.service_ids, new Set());
                             const inc = parseIncludes(g.primary.description);
-                            const items = inc.items.length ? inc.items.map(titleCase) : inc.summary ? [inc.summary] : [];
+                            // Staff already know what each service covers: name and price only.
+                            const items = isManager ? [] : inc.items.length ? inc.items.map(titleCase) : inc.summary ? [inc.summary] : [];
                             return (
                               <button
                                 key={g.key}
@@ -2563,14 +2564,14 @@ export function QuickBookFlow({ mode, layout }: { mode: Mode; layout?: "page" | 
                                 <span className="flex items-start justify-between gap-3">
                                   <span className="text-sm font-semibold text-[#0E1A33]">{titleCase(g.label)}</span>
                                   <span className="shrink-0 text-right">
-                                    {struck != null && <span className="mr-1 text-xs text-[#9AA3B2] line-through">₹{struck}</span>}
+                                    {!isManager && struck != null && <span className="mr-1 text-xs text-[#9AA3B2] line-through">₹{struck}</span>}
                                     <span className="font-mono-num text-sm font-bold text-[#0E1A33]">₹{shown}</span>
                                   </span>
                                 </span>
-                                {(pct != null || offerTag || inPlan || shown < price) && (
+                                {((!isManager && (pct != null || offerTag)) || inPlan || shown < price) && (
                                   <span className="mt-1.5 flex flex-wrap items-center gap-1.5">
-                                    <DiscountBadge percent={pct} />
-                                    <OfferTag label={offerTag} />
+                                    {!isManager && <DiscountBadge percent={pct} />}
+                                    {!isManager && <OfferTag label={offerTag} />}
                                     {shown < price && <span className="text-[12px] text-[#5F6878]">First Wash</span>}
                                     {inPlan && (
                                       <span className="inline-flex items-center gap-1 text-[12px] font-semibold text-[#0E1A33]">
@@ -2985,7 +2986,7 @@ export function QuickBookFlow({ mode, layout }: { mode: Mode; layout?: "page" | 
                     )}
                   </div>
 
-                  <ServicePrepNotice services={allServices} />
+                  {!isManager && <ServicePrepNotice services={allServices} />}
                 </>
               )}
             </div>

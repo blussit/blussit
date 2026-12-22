@@ -1,33 +1,33 @@
 {
   "siteUrl": "https://blussit.com",
-  "defaultTitle": "Blussit: Doorstep Car Wash in Indore | Car Wash at Home",
-  "defaultDescription": "Car wash at your doorstep in Indore by Blussit — Jet Wash, foam Star Wash, waterless wash, car deep cleaning and bike wash. Verified captains. Book in a minute.",
+  "defaultTitle": "Blussit: Doorstep Car Wash in Indore & Delhi NCR | At Home",
+  "defaultDescription": "Car wash at your doorstep in Indore, Delhi, Noida, Gurugram, Ghaziabad and Faridabad by Blussit: Star Wash, deep cleaning, rubbing & polishing and more.",
   "pages": [
     {
       "path": "/",
-      "title": "Blussit: Doorstep Car Wash in Indore | Car Wash at Home",
-      "description": "Car wash at your doorstep in Indore by Blussit — Jet Wash, foam Star Wash, waterless wash, car deep cleaning and bike wash. Verified captains. Book in a minute.",
+      "title": "Blussit: Doorstep Car Wash in Indore & Delhi NCR | At Home",
+      "description": "Car wash at your doorstep in Indore, Delhi, Noida, Gurugram, Ghaziabad and Faridabad by Blussit: Star Wash, deep cleaning, rubbing & polishing and more.",
       "changefreq": "daily",
       "priority": "1.0"
     },
     {
       "path": "/plans",
-      "title": "Monthly Car Wash Plans in Indore | Blussit",
-      "description": "Monthly car wash plans in Indore: build your own plan with the washes you need, or request a Society Plan for daily car cleaning in your housing society.",
+      "title": "Monthly Car Wash Plans in Indore & Delhi NCR | Blussit",
+      "description": "Monthly car wash plans in Indore and Delhi NCR: build your own plan with the washes you need, or request a Society Plan for daily car cleaning in your society.",
       "changefreq": "weekly",
       "priority": "0.8"
     },
     {
       "path": "/book",
-      "title": "Book a Car Wash at Home in Indore | Blussit",
-      "description": "Book a doorstep car or bike wash in Indore in under two minutes. Pick your wash and a time slot — a verified Blussit captain comes to you.",
+      "title": "Book a Car Wash at Home in Indore & Delhi NCR | Blussit",
+      "description": "Book a doorstep car or bike wash in Indore or Delhi NCR in under two minutes. Pick your city, wash and time slot, and a verified Blussit captain comes to you.",
       "changefreq": "weekly",
       "priority": "0.9"
     },
     {
       "path": "/offers",
-      "title": "Offers And Coupon Codes | Blussit",
-      "description": "Current Blussit offers and coupon codes for doorstep car and bike washes in Indore. See every live offer in one place and copy a code when you book.",
+      "title": "Car Wash Offers And Coupon Codes | Blussit",
+      "description": "Current Blussit offers and coupon codes for doorstep car and bike washes in Indore and Delhi NCR. See every live offer in one place and copy a code at booking.",
       "changefreq": "weekly",
       "priority": "0.6"
     },
@@ -69,15 +69,15 @@
     },
     {
       "path": "/plans/monthly",
-      "title": "Build Your Monthly Car Wash Plan in Indore | Blussit",
-      "description": "Build your own monthly car wash plan in Indore: pick your car, the washes you want and how many, and save more with every extra wash. Doorstep service.",
+      "title": "Build Your Monthly Car Wash Plan | Indore, Delhi NCR",
+      "description": "Build your own monthly car wash plan in Indore or Delhi NCR: pick your car, the washes and how many, and save more with every extra wash. Doorstep service.",
       "changefreq": "weekly",
       "priority": "0.7"
     },
     {
       "path": "/plans/society",
-      "title": "Society Car Wash Plans in Indore | Blussit",
-      "description": "Daily car washing for your housing society in Indore: a dedicated Blussit captain, one monthly plan per car. Request a plan for your society.",
+      "title": "Society Car Wash Plans in Indore & Delhi NCR | Blussit",
+      "description": "Daily car washing for your housing society in Indore or Delhi NCR: a dedicated Blussit captain, one monthly plan per car. Request a plan for your society.",
       "changefreq": "weekly",
       "priority": "0.7"
     },

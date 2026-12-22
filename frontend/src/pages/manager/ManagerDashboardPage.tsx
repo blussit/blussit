@@ -205,28 +205,25 @@ export default function ManagerDashboardPage() {
               to="/manager/bookings"
             />
             <KpiTile
+              label="Bookings"
+              tip="Bookings created in the period."
+              value={cur ? cur.bookings : "—"}
+              delta={<DeltaPill current={cur?.bookings} previous={prev?.bookings} />}
+            />
+            <KpiTile
               label="Washes Done"
               value={k ? k.washes : cur?.completed ?? "—"}
               delta={<DeltaPill current={k?.washes ?? cur?.completed} previous={pk?.washes ?? prev?.completed} />}
-              hint={k ? `Average ticket ${formatINR(k.avg_ticket)}` : undefined}
               onClick={() => {
                 setDrillTab("bookings");
                 setDrillOpen(true);
               }}
             />
             <KpiTile
-              label="On-Time Start"
-              tip="Captains who started on time or early, out of all that started."
-              value={k?.on_time_rate != null ? `${k.on_time_rate}%` : "—"}
-              delta={<DeltaPill current={k?.on_time_rate} previous={pk?.on_time_rate} />}
-              hint={data.quality?.avg_travel_minutes != null ? `Average travel ${data.quality.avg_travel_minutes} min` : "Of washes started"}
-            />
-            <KpiTile
-              label="Rating"
-              value={k?.rating.avg != null ? `${k.rating.avg}★` : "—"}
-              delta={<DeltaPill current={k?.rating.avg} previous={pk?.rating.avg} />}
-              hint={k ? `${k.rating.count} review${k.rating.count === 1 ? "" : "s"}` : undefined}
-              to="/manager/reviews"
+              label="Avg Per Wash"
+              tip="Earned from completed washes ÷ washes completed, after discounts."
+              value={k ? formatINR(k.avg_ticket) : "—"}
+              delta={<DeltaPill current={k?.avg_ticket} previous={pk?.avg_ticket} />}
             />
           </div>
         )}

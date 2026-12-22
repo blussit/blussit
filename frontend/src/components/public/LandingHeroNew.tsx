@@ -71,10 +71,18 @@ const POINTS: Point[] = [
   { icon: ShieldCheck, label: "Verified Captains" },
   {
     icon: Droplets,
+    // The animated number starts at 0, and a crawler (or a screen reader) reads the page before it counts up — so the real
+    // figure is also in the page as text, and the moving copy is hidden from assistive tech.
     label: (
       <span>
-        <CountUp to={WATER_SAVED.to} group={false} />
-        {WATER_SAVED.suffix} Water Saved
+        <span aria-hidden="true">
+          <CountUp to={WATER_SAVED.to} group={false} />
+          {WATER_SAVED.suffix} Water Saved
+        </span>
+        <span className="sr-only">
+          {WATER_SAVED.to}
+          {WATER_SAVED.suffix} Water Saved
+        </span>
       </span>
     ),
   },
@@ -82,8 +90,14 @@ const POINTS: Point[] = [
     icon: Users,
     label: (
       <span>
-        <CountUp to={HAPPY_CUSTOMERS.to} group={false} />
-        {HAPPY_CUSTOMERS.suffix} Happy Customers
+        <span aria-hidden="true">
+          <CountUp to={HAPPY_CUSTOMERS.to} group={false} />
+          {HAPPY_CUSTOMERS.suffix} Happy Customers
+        </span>
+        <span className="sr-only">
+          {HAPPY_CUSTOMERS.to}
+          {HAPPY_CUSTOMERS.suffix} Happy Customers
+        </span>
       </span>
     ),
   },

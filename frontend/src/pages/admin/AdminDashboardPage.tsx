@@ -3,9 +3,9 @@
  *
  *   filters  Period · City · Center (one set, drives everything below)
  *   hero     Earned · Money Received · Outstanding Dues · Profit
- *   next     Washes · Completion & Cancellation · On-Time Start · Repeat (60 Days)
- *   small    Slot Use · Unused Plan Washes · Discount Rate · Refunds Due · Rating
- *   then     only-if-needed actions, three charts, the Centers table
+ *   next     Bookings · Washes Completed · Avg Per Wash · Completion & Cancellation
+ *   then     New Customers · Repeat (60 Days) · Discount Rate · Website Visitors
+ *   below    only-if-needed actions, ONE chart (earned + washes by day) beside Bookings By Source, the Centers table
  *   folded   "Why Earned And Money Received Differ", "How Profit Is Built" (closed unless someone opens them)
  *
  * Nothing on this page is calculated in the browser: `useDashboardData` reads each figure from the same reader Finance uses.
@@ -27,7 +27,7 @@ import { BookingDetailDrawer } from "../../components/shared/BookingDetailDrawer
 import { StatusBadge } from "../../components/ui";
 import { EarnedReceivedBridge } from "../../components/finance/EarnedReceivedBridge";
 import { CentersTable } from "../../components/dashboard/CentersTable";
-import { ByCenterChart, EarnedByDayChart, WashesByDayChart } from "../../components/dashboard/DashboardCharts";
+import { BookingSourcesCard, EarnedAndWashesChart } from "../../components/dashboard/DashboardCharts";
 import { DashboardFilters, type CenterOption, type DashboardFilter } from "../../components/dashboard/DashboardFilters";
 import { KpiTile } from "../../components/dashboard/KpiTile";
 import { ProfitBridge } from "../../components/dashboard/ProfitBridge";
@@ -42,7 +42,6 @@ import type { Booking } from "../../types";
 const MORE = [
   { key: "customers", label: "Customers" },
   { key: "captains", label: "Captains" },
-  { key: "marketing", label: "Website Visitors" },
   { key: "discounts", label: "Discounts Given" },
 ] as const;
 type MoreKey = (typeof MORE)[number]["key"];
@@ -60,7 +59,7 @@ export default function AdminDashboardPage() {
   const [more, setMore] = useState<MoreKey | null>(null);
   const [explore, setExplore] = useState(false);
   const [earnedDrill, setEarnedDrill] = useState(false);
-  const [list, setList] = useState<"washes" | "dues" | null>(null);
+  const [list, setList] = useState<"washes" | "dues" | "bookings" | null>(null);
   const [openBooking, setOpenBooking] = useState<Booking | null>(null);
 
   const centersQuery = useQuery({
@@ -96,7 +95,6 @@ export default function AdminDashboardPage() {
         ? "Before Shared Costs"
         : profit!.totals.margin_pct != null ? `${profit!.totals.margin_pct}% margin · completed-day basis` : "Completed-day basis";
   const bridge = d.bridge.data;
-  const picture = d.picture.data;
 
   if (d.overview.isLoading && !cur) return <PageLoader />;
   if (d.overview.isError && !cur) return <ErrorState message="Couldn't load the dashboard." onRetry={() => void d.overview.refetch()} busy={d.overview.isFetching} />;
@@ -191,11 +189,23 @@ export default function AdminDashboardPage() {
 
       <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
         <KpiTile
+          label="Bookings"
+          tip="Bookings created in the period, from every source."
+          value={cur ? cur.bookings : "—"}
+          delta={<DeltaPill current={cur?.bookings} previous={prev?.bookings} />}
+          onClick={() => setList("bookings")}
+        />
+        <KpiTile
           label="Washes Completed"
           value={k ? k.washes : "—"}
           delta={<DeltaPill current={k?.washes} previous={pk?.washes} />}
-          hint={k ? `Average ticket ${formatINR(k.avg_ticket)}` : undefined}
           onClick={() => setList("washes")}
+        />
+        <KpiTile
+          label="Avg Per Wash"
+          tip="Earned from completed washes ÷ washes completed, after discounts."
+          value={k ? formatINR(k.avg_ticket) : "—"}
+          delta={<DeltaPill current={k?.avg_ticket} previous={pk?.avg_ticket} />}
         />
         <KpiTile
           label="Completion & Cancellation"
@@ -204,12 +214,14 @@ export default function AdminDashboardPage() {
           delta={<DeltaPill current={k?.completion_rate} previous={pk?.completion_rate} />}
           hint={k ? `${pct(k.cancellation_rate)} cancelled · ${k.scheduled} scheduled` : undefined}
         />
+      </div>
+
+      <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
         <KpiTile
-          label="On-Time Start"
-          tip="Captains who started on time or early, out of all that started."
-          value={pct(k?.on_time_rate)}
-          delta={<DeltaPill current={k?.on_time_rate} previous={pk?.on_time_rate} />}
-          hint="Of washes started"
+          label="New Customers"
+          tip="Customer accounts created in the period."
+          value={cur?.new_customers ?? "—"}
+          delta={<DeltaPill current={cur?.new_customers} previous={prev?.new_customers} />}
         />
         <KpiTile
           label="Repeat (60 Days)"
@@ -217,33 +229,16 @@ export default function AdminDashboardPage() {
           value={pct(k?.repeat_60d?.rate)}
           hint={k?.repeat_60d ? `${k.repeat_60d.eligible} customers measured` : undefined}
         />
-      </div>
-
-      <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5">
-        <KpiTile
-          size="small"
-          label="Slot Use"
-          tip="Seats booked ÷ seats available, for days up to today."
-          value={pct(k?.slot_utilisation.pct)}
-          hint={k ? `${k.slot_utilisation.booked} of ${k.slot_utilisation.capacity} seats` : undefined}
-        />
-        <KpiTile
-          size="small"
-          label="Unused Plan Washes"
-          tip="Prepaid washes customers still hold, valued at what each was sold for. Information only — plan sales stay what was paid."
-          value={picture?.plan_unused_washes ? formatINR(picture.plan_unused_washes.value) : "—"}
-          hint={picture?.plan_unused_washes ? `${picture.plan_unused_washes.washes} washes` : d.cityWide ? "Pick a center" : undefined}
-        />
-        <KpiTile size="small" label="Discount Rate" tip="Discounts given ÷ bill before discounts (plan washes left out)." value={pct(k?.discount_rate)} hint={k ? `${formatINR(k.discount_amount)} given` : undefined} />
-        <KpiTile
-          size="small"
-          label="Refunds Due"
-          tip="Money customers are owed that an admin has not decided yet."
-          value={refunds ? formatINR(refunds.amount) : "—"}
-          tone={refunds && refunds.count > 0 ? "warning" : "default"}
-          hint={refunds ? `${refunds.count} waiting` : undefined}
-        />
-        <KpiTile size="small" label="Rating" value={k?.rating.avg != null ? `${k.rating.avg}★` : "—"} hint={k ? `${k.rating.count} review${k.rating.count === 1 ? "" : "s"}` : undefined} />
+        <KpiTile label="Discount Rate" tip="Discounts given ÷ bill before discounts (plan washes left out)." value={pct(k?.discount_rate)} hint={k ? `${formatINR(k.discount_amount)} given` : undefined} />
+        {d.visitors.data && (
+          <KpiTile
+            label="Website Visitors"
+            tip="Unique devices on the website each day — a device counts once per day, so a longer period adds the days up."
+            value={d.visitors.data.total.toLocaleString("en-IN")}
+            delta={<DeltaPill current={d.visitors.data.total} previous={d.visitors.data.previous_total} />}
+            hint={`${d.visitors.data.today.toLocaleString("en-IN")} today`}
+          />
+        )}
       </div>
 
       {alerts.length > 0 ? (
@@ -263,14 +258,15 @@ export default function AdminDashboardPage() {
         </p>
       )}
 
-      {/* Charts — three, no more. */}
+      {/* One chart, plus where bookings come from. */}
       {d.cityWide ? (
-        <p className="rounded-2xl border border-dashed border-[#E4E9F1] px-4 py-5 text-center text-sm text-[#5F6878]">Pick one center to see its daily trends. The table below compares every center in {filter.city}.</p>
+        <p className="rounded-2xl border border-dashed border-[#E4E9F1] px-4 py-5 text-center text-sm text-[#5F6878]">Pick one center to see its daily trend. The table below compares every center in {filter.city}.</p>
       ) : (
         <div className="grid grid-cols-1 gap-3 lg:grid-cols-3">
-          <EarnedByDayChart data={d.explorer.data} />
-          <WashesByDayChart data={d.explorer.data} />
-          <ByCenterChart profit={profitLive ? profit : null} explorer={d.explorer.data} onSelect={selectCenter} />
+          <div className="lg:col-span-2">
+            <EarnedAndWashesChart data={d.explorer.data} />
+          </div>
+          <BookingSourcesCard data={d.explorer.data} />
         </div>
       )}
 
@@ -306,7 +302,7 @@ export default function AdminDashboardPage() {
       <section className="space-y-3">
         <div className="flex flex-wrap items-center gap-1.5" role="radiogroup" aria-label="More detail">
           <span className="mr-1 text-sm font-bold text-[#0E1A33]">More Detail</span>
-          {MORE.filter((m) => m.key !== "marketing" || (canSeeFinance && !d.effectiveCenterId && !filter.city)).map((m) => (
+          {MORE.map((m) => (
             <button
               key={m.key}
               type="button"
@@ -322,17 +318,6 @@ export default function AdminDashboardPage() {
         {more === "customers" && <CustomersTab params={d.kpiParams} />}
         {more === "captains" && <CaptainsTab params={d.kpiParams} />}
         {more === "discounts" && <DiscountsGivenPanel scope="admin" />}
-        {more === "marketing" && (
-          <div className="rounded-2xl border border-[#E4E9F1] bg-white p-4 sm:p-5">
-            <p className="text-sm font-semibold text-[#0E1A33]">Website Visitors</p>
-            <p className="mt-1 text-xs text-[#5F6878]">Unique devices on the website each day — a device counts once per day, so a longer period adds the days up.</p>
-            <div className="mt-3 flex flex-wrap items-center gap-3">
-              <span className="font-mono-num text-2xl font-bold text-[#0E1A33]">{d.visitors.data ? d.visitors.data.total.toLocaleString("en-IN") : "—"}</span>
-              {d.visitors.data && <DeltaPill current={d.visitors.data.total} previous={d.visitors.data.previous_total} />}
-              {d.visitors.data && <span className="text-xs text-[#5F6878]">{d.visitors.data.today.toLocaleString("en-IN")} today</span>}
-            </div>
-          </div>
-        )}
       </section>
 
       {explore && <KpiExplorer />}
@@ -347,7 +332,7 @@ export default function AdminDashboardPage() {
       <KpiListModal<Booking>
         open={list !== null}
         onClose={() => setList(null)}
-        title={list === "dues" ? "Completed, Payment Due" : "Completed Washes"}
+        title={list === "dues" ? "Completed, Payment Due" : list === "bookings" ? "Bookings Created" : "Completed Washes"}
         footer={
           list === "dues" ? (
             d.effectiveCenterId ? (
@@ -366,7 +351,7 @@ export default function AdminDashboardPage() {
             ...(d.effectiveCenterId ? { service_center_id: d.effectiveCenterId } : {}),
             page,
             page_size: 50,
-            ...(list === "dues" ? { status: "completed", payment_due: true } : { status: "completed", date_field: "completed" as const }),
+            ...(list === "dues" ? { status: "completed", payment_due: true } : list === "bookings" ? { date_field: "created" as const } : { status: "completed", date_field: "completed" as const }),
           })
         }
         getRowKey={(b) => b.id}

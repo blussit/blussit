@@ -19,6 +19,7 @@ const MUTED = "#5F6878";
 const AXIS = "#8A93A3";
 const GRID = "#EEF2F7";
 const BASELINE = "#C9D6EA";
+const OVERLAY = "#B8860B"; // gold-dark line for the second series
 
 export function formatRupees(v: number | null | undefined): string {
   if (v == null) return "—";
@@ -125,6 +126,7 @@ export function ColumnChart({
   onSelect,
   height = 220,
   ariaLabel,
+  overlay,
 }: {
   points: SeriesPoint[];
   format?: (v: number) => string;
@@ -132,19 +134,26 @@ export function ColumnChart({
   onSelect?: (p: SeriesPoint) => void;
   height?: number;
   ariaLabel: string;
+  /** A second series drawn as a line on its own right-hand axis (one value per point, same order) — e.g. washes over earned. */
+  overlay?: { values: number[]; axisFormat?: (v: number) => string };
 }) {
   const [ref, width] = useWidth<HTMLDivElement>();
   const [hover, setHover] = useState<number | null>(null);
   const max = Math.max(0, ...points.map((p) => p.value));
   const ticks = useMemo(() => niceTicks(max), [max]);
   const top = ticks[ticks.length - 1] || 1;
-  const PAD_L = 44, PAD_R = 8, PAD_T = 10, PAD_B = 26;
+  const ovMax = overlay ? Math.max(0, ...overlay.values) : 0;
+  const ovTicks = useMemo(() => niceTicks(ovMax), [ovMax]);
+  const ovTop = ovTicks[ovTicks.length - 1] || 1;
+  const PAD_L = 44, PAD_R = overlay ? 34 : 8, PAD_T = 10, PAD_B = 26;
   const plotW = Math.max(width - PAD_L - PAD_R, 10);
   const plotH = height - PAD_T - PAD_B;
   const band = plotW / Math.max(points.length, 1);
   const barW = Math.max(Math.min(24, band * 0.62), 2);
   const y = (v: number) => PAD_T + plotH - (v / top) * plotH;
   const labelEvery = Math.max(1, Math.ceil(points.length / Math.max(Math.floor(plotW / 64), 1)));
+  const yo = (v: number) => PAD_T + plotH - (v / ovTop) * plotH;
+  const ovPts = overlay ? overlay.values.slice(0, points.length).map((v, i) => `${PAD_L + band * i + band / 2},${yo(v)}`) : [];
 
   return (
     <div ref={ref} className="relative w-full select-none" onMouseLeave={() => setHover(null)}>
@@ -158,6 +167,12 @@ export function ColumnChart({
               </text>
             </g>
           ))}
+          {overlay &&
+            ovTicks.map((t) => (
+              <text key={`o${t}`} x={width - PAD_R + 6} y={yo(t)} dy="0.32em" textAnchor="start" fontSize={11} fill={OVERLAY} className="font-mono-num">
+                {(overlay.axisFormat ?? compactCount)(t)}
+              </text>
+            ))}
           {points.map((p, i) => {
             const cx = PAD_L + band * i + band / 2;
             const h = Math.max(y(0) - y(p.value), p.value > 0 ? 2 : 0);
@@ -195,6 +210,12 @@ export function ColumnChart({
               </g>
             );
           })}
+          {overlay && ovPts.length > 0 && (
+            <g pointerEvents="none">
+              <polyline points={ovPts.join(" ")} fill="none" stroke={OVERLAY} strokeWidth={2} strokeLinejoin="round" strokeLinecap="round" />
+              {ovPts.length <= 31 && ovPts.map((pt, i) => <circle key={i} cx={pt.split(",")[0]} cy={pt.split(",")[1]} r={2.5} fill="#fff" stroke={OVERLAY} strokeWidth={1.5} />)}
+            </g>
+          )}
         </svg>
       )}
       {hover != null && points[hover] && (

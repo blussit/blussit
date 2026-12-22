@@ -29,27 +29,36 @@ export function ChartCard({ title, note, children }: { title: string; note?: str
   );
 }
 
-/** Earned by day: bookings earned (completed day) + plan sales received — the two parts of the Earned tile, by bucket. */
-export function EarnedByDayChart({ data }: { data: KpiExplorerData | undefined }) {
+/** Earned (bars) and washes completed (line, right axis) by day — one chart. Earned = bookings earned + plan sales received. */
+export function EarnedAndWashesChart({ data }: { data: KpiExplorerData | undefined }) {
+  const series = data?.series || [];
   const points = useMemo(
-    () => (data?.series || []).map((b) => point(b, b.revenue + b.plan_revenue, [{ label: "Bookings Earned", value: formatRupees(b.revenue) }, { label: "Plan Sales", value: formatRupees(b.plan_revenue) }])),
-    [data],
+    () =>
+      series.map((b) =>
+        point(b, b.revenue + b.plan_revenue, [
+          { label: "Washes Completed", value: String(b.completed) },
+          { label: "Bookings Earned", value: formatRupees(b.revenue) },
+          { label: "Plan Sales", value: formatRupees(b.plan_revenue) },
+          { label: "Cancelled", value: String(b.cancelled) },
+        ]),
+      ),
+    [series],
   );
+  const washes = useMemo(() => series.map((b) => b.completed), [series]);
   return (
-    <ChartCard title="Earned By Day" note="Bookings earned + plan sales received">
-      <ColumnChart points={points} format={formatRupees} axisFormat={compactRupees} height={200} ariaLabel="Earned by day" />
+    <ChartCard title="Earned And Washes By Day" note="Bars: earned (left). Line: washes completed (right).">
+      <ColumnChart points={points} format={formatRupees} axisFormat={compactRupees} height={240} ariaLabel="Earned and washes completed by day" overlay={{ values: washes, axisFormat: (v) => (Number.isInteger(v) ? compactCount(v) : "") }} />
     </ChartCard>
   );
 }
 
-export function WashesByDayChart({ data }: { data: KpiExplorerData | undefined }) {
-  const points = useMemo(
-    () => (data?.series || []).map((b) => point(b, b.completed, [{ label: "Cancelled", value: String(b.cancelled) }, { label: "Bookings", value: String(b.bookings) }])),
-    [data],
-  );
+/** Where bookings come from — website / app, WhatsApp, staff — for the period. */
+export function BookingSourcesCard({ data }: { data: KpiExplorerData | undefined }) {
+  const rows: BarRow[] = (data?.by_source || []).map((s) => ({ key: s.key, label: s.name, value: s.bookings, rows: [{ label: "Earned", value: formatRupees(s.revenue) }] }));
+  const total = rows.reduce((n, r) => n + r.value, 0);
   return (
-    <ChartCard title="Washes Completed By Day" note="Cancellations are in each bar's tooltip">
-      <ColumnChart points={points} axisFormat={(v) => (Number.isInteger(v) ? compactCount(v) : "")} height={200} ariaLabel="Washes completed by day" />
+    <ChartCard title="Bookings By Source" note={total ? `${total} bookings created in this period` : "Where bookings come from"}>
+      <BarList rows={rows} format={(v) => String(v)} limit={6} emptyText="No bookings in this period." />
     </ChartCard>
   );
 }

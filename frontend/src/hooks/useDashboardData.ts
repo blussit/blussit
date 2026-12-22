@@ -10,6 +10,7 @@ import { todayIST } from "../lib/date";
 export type DashboardOverviewBlock = {
   bookings: number;
   completed: number;
+  new_customers?: number;
   revenue: number;
   plan_revenue: number;
   combined_revenue: number;
@@ -32,7 +33,6 @@ const REFRESH = { staleTime: 30_000, retry: 1 } as const;
  *   Outstanding Dues, Washes, Avg Ticket, Completion, On-Time, Repeat 60d, Slot Use, Discount Rate, Rating, Refunds Due
  *                            → GET /analytics/kpis/overview  (current.kpis, previous.kpis)
  *   Profit, Centers table    → GET /analytics/center-profit  (null while the server does not have it yet)
- *   Unused Plan Washes       → GET /admin/finance/picture
  *
  * A City pick covers several centers; the finance reconciliation takes exactly one, so with a City (and no single center) the money
  * tiles fall back to the KPI overview and the profit totals, and say so — they never mix two definitions silently.
@@ -75,14 +75,6 @@ export function useDashboardData(filter: DashboardFilter, opts: { centerIdsOfCit
     ...REFRESH,
     retry: false,
   });
-  const picture = useQuery({
-    queryKey: ["dash", "picture", days.from, days.to, effectiveCenterId],
-    queryFn: () => financeApi.picture(days.from, days.to, effectiveCenterId || undefined),
-    enabled: opts.canSeeFinance && !cityWide,
-    placeholderData: keepPreviousData,
-    ...REFRESH,
-    retry: false,
-  });
   const explorer = useQuery({
     queryKey: ["dash", "explorer", kpiParams],
     queryFn: () =>
@@ -102,5 +94,5 @@ export function useDashboardData(filter: DashboardFilter, opts: { centerIdsOfCit
     retry: false,
   });
 
-  return { kpiParams, days, effectiveCenterId, cityWide, customReady, overview, bridge, profit, picture, explorer, visitors };
+  return { kpiParams, days, effectiveCenterId, cityWide, customReady, overview, bridge, profit, explorer, visitors };
 }

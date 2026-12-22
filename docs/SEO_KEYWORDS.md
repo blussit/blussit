@@ -48,10 +48,22 @@ Rules that keep this working:
 
 ## AI / LLM visibility
 
-`frontend/public/llms.txt` (served at https://blussit.com/llms.txt) is a plain-text
-summary of the business, services and key pages for AI assistants and crawlers.
-Keep it in step with the site: a new service or page → add its line; never put
-prices in it (they differ by car type and change in the admin).
+`frontend/public/llms.txt` (short index) and `llms-full.txt` (everything an AI assistant
+needs: what Blussit is, cities, washes per city, booking, payment, cancellation, plans,
+contact) are GENERATED on every build by `scripts/generate-llms.mjs` from the same city list
+and `pages.json` the sitemap uses, plus the public `/services?city=` read for wash names.
+Do not hand-edit them. They deliberately list NO prices (they differ by city and car type and
+change in the admin). Business facts (phone, office, hours) are copied from `BUSINESS` in
+`src/seo/content.ts` inside the script — change both together.
+
+`scripts/indexnow.mjs` pings IndexNow (Bing, which feeds ChatGPT search and Copilot) with the
+sitemap URLs. Run it by hand after a deploy is live. The key file `public/<key>.txt` is public by design.
+Google does not use IndexNow: use Search Console (Sitemaps, URL Inspection).
+
+AI-readability rules for pages: the answer-first intro lives in `AboutBlussit` (home) and the
+"What Is Blussit?" built-in FAQ; real figures must be in the HTML as text (the hero counters
+start at 0 — their final values are in a screen-reader-only copy); FAQ answers must match what
+the page shows and what is true today (the FAQPage JSON-LD reads the same list).
 
 ## Off-site checklist — this is most of "near me"
 

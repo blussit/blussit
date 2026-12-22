@@ -13,6 +13,7 @@ import { PlansBanners } from "../../components/public/landing/PlansBanners";
 import { VideoReviews } from "../../components/public/landing/VideoReviews";
 import { ReviewsShowcase } from "../../components/public/landing/ReviewsShowcase";
 import { FaqSection } from "../../components/public/landing/FaqSection";
+import { AboutBlussit } from "../../components/public/landing/AboutBlussit";
 import { LaunchOfferPopup, useActiveOffers } from "../../components/public/LaunchOfferPopup";
 import { OfferBar } from "../../components/public/landing/OfferBar";
 import { PageSeo } from "../../components/shared/PageSeo";
@@ -81,6 +82,7 @@ export default function LandingPage() {
       <VideoReviews id="reviews" />
       <ReviewsShowcase />
       <FaqSection />
+      <AboutBlussit />
       </main>
       <PublicFooter />
     </div>

@@ -25,6 +25,12 @@ export function withPolicyAnswers<T extends { question: string; answer: string }
 
 export const FAQS: Faq[] = [
   {
+    id: "what-is-blussit",
+    question: "What Is Blussit?",
+    answer:
+      "Blussit is a doorstep car and bike wash service in Indore and Delhi NCR. A trained, ID-verified captain comes to your home, office or society parking with everything needed and washes your vehicle where it is parked. Book online or on WhatsApp.",
+  },
+  {
     id: "how-it-works",
     question: "How Does Blussit Work?",
     answer:
@@ -34,7 +40,7 @@ export const FAQS: Faq[] = [
     id: "areas",
     question: "Which Areas Do You Serve?",
     answer:
-      "Every colony in Indore. Drop a pin while booking and a captain comes to that spot. If a distance charge applies to your address, you see it before you confirm.",
+      "Indore, Delhi, Noida, Greater Noida, Gurugram, Ghaziabad and Faridabad. Choose your city and drop a pin while booking, and a captain comes to that spot. If a distance charge applies to your address, you see it before you confirm.",
   },
   {
     id: "keep-ready",
