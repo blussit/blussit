@@ -1,0 +1,69 @@
+# Blussit on one Lightsail VM: Caddy (HTTPS) -> api, plus the worker. One image, two roles,
+# exactly like the two Cloud Run services (RUN_MODE decides what starts). Deployed by
+# scripts/deploy-lightsail.sh into /opt/blussit.
+#
+# The live settings file is NOT passed through compose's env_file (compose would expand a "$"
+# inside a password); the app reads it itself (ENV_FILE), the same parser the GCP deploy checks.
+name: blussit
+
+x-backend: &backend
+  image: blussit-backend:current
+  restart: unless-stopped
+  init: true
+  stop_grace_period: 20s
+  volumes:
+    - ./secrets/.env.production:/run/blussit/.env.production:ro
+  networks: [internal]
+
+services:
+  api:
+    <<: *backend
+    environment:
+      RUN_MODE: api
+      ENV_FILE: /run/blussit/.env.production
+      PORT: "8080"
+    mem_limit: 1000m
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/api/ready', timeout=4).read()"]
+      interval: 30s
+      timeout: 6s
+      retries: 3
+      start_period: 120s
+
+  worker:
+    <<: *backend
+    environment:
+      RUN_MODE: worker
+      ENV_FILE: /run/blussit/.env.production
+      PORT: "8080"
+    mem_limit: 500m
+    # 503 from /api/health means a background loop died: restart the container.
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/api/health', timeout=4).read()"]
+      interval: 60s
+      timeout: 6s
+      retries: 3
+      start_period: 120s
+
+  caddy:
+    image: caddy:2
+    restart: unless-stopped
+    depends_on: [api]
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    environment:
+      API_HOSTS: ${API_HOSTS:-api-new.blussit.com}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    networks: [internal]
+
+networks:
+  internal: {}
+
+volumes:
+  caddy_data: {}
+  caddy_config: {}

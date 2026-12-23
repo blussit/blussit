@@ -1,0 +1,24 @@
+# HTTPS front door. API_HOSTS (in /opt/blussit/.env) is a space-separated list of host names:
+#   testing:  api-new.blussit.com
+#   cutover:  api-new.blussit.com api.blussit.com   (add api.blussit.com only AFTER its DNS points here,
+#             otherwise Caddy's certificate attempts fail and back off)
+# Certificates are issued and renewed automatically (Let's Encrypt). Caddy replaces any client-sent
+# X-Forwarded-For with the real client address — the app runs with TRUSTED_PROXY_COUNT=1.
+{$API_HOSTS} {
+	encode zstd gzip
+	reverse_proxy api:8080 {
+		# WebSockets and streamed responses pass straight through.
+		flush_interval -1
+		health_uri /api/health
+		health_interval 30s
+	}
+	header {
+		-Server
+		Strict-Transport-Security "max-age=31536000"
+	}
+	log {
+		output stdout
+		format console
+		level WARN
+	}
+}
