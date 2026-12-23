@@ -22,6 +22,9 @@ services:
       RUN_MODE: api
       ENV_FILE: /run/blussit/.env.production
       PORT: "8080"
+      # Server-only override (set in /opt/blussit/.env) so a test site can be
+      # allowed here without touching backend/.env.production, which GCP deploys read.
+      CORS_ORIGINS: ${CORS_ORIGINS:-https://blussit.com,https://www.blussit.com}
     mem_limit: 1000m
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/api/ready', timeout=4).read()"]
