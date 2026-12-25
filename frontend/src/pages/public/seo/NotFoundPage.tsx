@@ -11,7 +11,7 @@ import { MUTED, NAVY } from "./SeoKit";
  */
 export default function NotFoundPage() {
   return (
-    <div className="min-h-screen bg-white" style={{ color: NAVY }}>
+    <div className="min-h-dvh bg-white" style={{ color: NAVY }}>
       <Helmet>
         <title>Page Not Found | Blussit</title>
         <meta name="robots" content="noindex" />

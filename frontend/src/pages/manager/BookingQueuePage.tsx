@@ -387,10 +387,28 @@ export default function BookingQueuePage({ centerIdOverride }: { centerIdOverrid
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [searchParams]);
 
+  // Optimistic: the dropdown flips at once in every cached queue list (infinite pages and the
+  // paged "all" list); a failed call restores the snapshot and shows the same error toast.
   const priorityMutation = useMutation({
     mutationFn: ({ id, priority }: { id: string; priority: "high" | "medium" | "low" }) => bookingApi.updatePriority(id, priority),
-    onSuccess: () => void refreshBookings(queryClient),
-    onError: (err) => pushToast({ tone: "error", title: "Couldn't Change The Priority", message: getErrorMessage(err) }),
+    onMutate: async ({ id, priority }) => {
+      const key = ["center-bookings", centerId];
+      await queryClient.cancelQueries({ queryKey: key });
+      const snapshot = queryClient.getQueriesData<unknown>({ queryKey: key });
+      const patchRows = (rows: Booking[]) => rows.map((b) => (b.id === id ? { ...b, priority } : b));
+      queryClient.setQueriesData<unknown>({ queryKey: key }, (old: unknown) => {
+        const o = old as { pages?: { data?: Booking[] }[]; data?: Booking[] } | undefined;
+        if (o?.pages) return { ...o, pages: o.pages.map((p) => (Array.isArray(p.data) ? { ...p, data: patchRows(p.data) } : p)) };
+        if (Array.isArray(o?.data)) return { ...o, data: patchRows(o!.data!) };
+        return old;
+      });
+      return { snapshot };
+    },
+    onError: (err, _vars, ctx) => {
+      ctx?.snapshot.forEach(([k, v]) => queryClient.setQueryData(k, v));
+      pushToast({ tone: "error", title: "Couldn't Change The Priority", message: getErrorMessage(err) });
+    },
+    onSettled: () => void refreshBookings(queryClient),
   });
 
   const prioritySelector = (b: Booking) => (

@@ -33,7 +33,7 @@ export function ShopOfflineBar() {
  */
 export function ShopRoute({ children }: { children: ReactNode }) {
   const state = useShopState();
-  if (state === "loading") return <div className="min-h-screen bg-white" aria-busy="true" />;
+  if (state === "loading") return <div className="min-h-dvh bg-white" aria-busy="true" />;
   if (state === "closed") {
     return (
       <ShopFrame>

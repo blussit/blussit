@@ -14,7 +14,7 @@ import { vehicleApi } from "../../api/profile";
 import { useSocietyEnabled } from "../../hooks/useFeatures";
 import { SocietyIssueModal, type IssueSociety } from "../../components/society/SocietyIssueModal";
 import { bookingApi } from "../../api/booking";
-import { Button, EmptyState, ErrorState, Input, Modal, PageLoader, Select, StatusBadge } from "../../components/ui";
+import { Button, EmptyState, ErrorState, Input, Modal, Select, StatusBadge, Skeleton } from "../../components/ui";
 import { getErrorMessage } from "../../lib/api-client";
 import { format, formatDateTime } from "../../lib/date";
 import type { Complaint } from "../../types";
@@ -155,7 +155,9 @@ export default function SupportPage() {
         onRaised={() => queryClient.invalidateQueries({ queryKey: ["my-complaints"] })} />
 
       {isLoading ? (
-        <PageLoader />
+        <div className="space-y-2.5" aria-busy="true">
+          {[0, 1, 2].map((i) => <Skeleton key={i} className="h-20" />)}
+        </div>
       ) : isError && !data ? (
         <ErrorState message="Couldn't load your support requests." busy={isFetching} onRetry={() => void refetch()} />
       ) : !tickets.length ? (

@@ -19,7 +19,7 @@ export function UploadedPicker({ value, onPick }: { value?: string | null; onPic
             <div className="grid max-h-52 grid-cols-3 gap-2 overflow-y-auto sm:grid-cols-5">
               {data.map((url) => (
                 <button key={url} type="button" onClick={() => { onPick(url); setOpen(false); }} aria-pressed={url === value} className={`aspect-square overflow-hidden rounded-lg border-2 ${url === value ? "border-[var(--color-primary)]" : "border-transparent hover:border-[#C9D3E3]"}`}>
-                  <img src={url} alt="Uploaded" loading="lazy" className="h-full w-full object-cover" />
+                  <img src={url} alt="Uploaded" loading="lazy" decoding="async" className="h-full w-full object-cover" />
                 </button>
               ))}
             </div>

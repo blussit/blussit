@@ -318,6 +318,7 @@ function VideoCard({
             }}
             alt={video.label}
             loading="lazy"
+            decoding="async"
             className="absolute inset-0 h-full w-full object-cover object-center scale-[1.52] transition-transform duration-700 ease-out group-hover:scale-[1.58]"
           />
 

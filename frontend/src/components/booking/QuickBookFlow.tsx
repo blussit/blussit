@@ -3373,7 +3373,7 @@ export function QuickBookFlow({ mode, layout }: { mode: Mode; layout?: "page" | 
 
       <ServiceIncludesPopup service={infoService} all={services} onClose={() => setInfoService(null)} />
 
-      <div className={pageLayout ? "min-h-screen bg-[#F6F8FC] pb-16 font-sans" : "font-sans"} style={V2_THEME}>
+      <div className={pageLayout ? "min-h-dvh bg-[#F6F8FC] pb-16 font-sans" : "font-sans"} style={V2_THEME}>
         {step === 0 && <BookHero variant={pageLayout ? "page" : "app"} />}
 
         <div className={pageLayout ? `relative mx-auto w-full max-w-[1200px] px-4 sm:px-6 ${step === 0 ? "-mt-6 sm:-mt-12" : "pt-5 sm:pt-8"}` : ""}>

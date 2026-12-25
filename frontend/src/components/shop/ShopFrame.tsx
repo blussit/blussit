@@ -23,7 +23,7 @@ export function ShopFrame({ seo, children }: { seo?: { path: string; crumbs?: Cr
   const customer = useAuth().user?.role === "customer";
   if (inApp) {
     return (
-      <Suspense fallback={<div className="min-h-screen bg-white" />}>
+      <Suspense fallback={<div className="min-h-dvh bg-white" />}>
         <CustomerShell>{children}</CustomerShell>
       </Suspense>
     );
@@ -36,7 +36,7 @@ export function ShopFrame({ seo, children }: { seo?: { path: string; crumbs?: Cr
   );
   if (seo) return <SeoPage path={seo.path} crumbs={seo.crumbs}>{body}</SeoPage>;
   return (
-    <div className="min-h-screen bg-white">
+    <div className="min-h-dvh bg-white">
       <PublicNavbar />
       {body}
       <PublicFooter />

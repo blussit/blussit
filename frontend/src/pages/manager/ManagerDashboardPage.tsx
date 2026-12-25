@@ -657,7 +657,7 @@ function CaptainList({ captains }: { captains: ManagerDashboard["captains"] }) {
         return (
           <li key={c.id} className="flex items-center gap-3 py-2.5 first:pt-0">
             {c.photo_url ? (
-              <img src={c.photo_url} alt="" className="h-9 w-9 shrink-0 rounded-full object-cover" />
+              <img src={c.photo_url} alt="" loading="lazy" decoding="async" className="h-9 w-9 shrink-0 rounded-full object-cover" />
             ) : (
               <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-[#EEF3FA] text-sm font-bold text-[#0E1A33]">
                 {c.name.charAt(0).toUpperCase()}

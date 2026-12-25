@@ -1,6 +1,7 @@
 import { Suspense } from "react";
 import { Outlet } from "react-router-dom";
 import { RouteFallback } from "../../components/shared/RouteFallback";
+import { PageTransition } from "../../components/shared/PageTransition";
 import { useQuery } from "@tanstack/react-query";
 import { adminInboxApi, whatsappCrmApi } from "../../api/admin";
 import {
@@ -180,7 +181,7 @@ export default function AdminLayout() {
   return (
     <DashboardShell navItems={items} portalLabel={isAdmin ? "Super Admin" : "Supervisor"} headerRight={isAdmin ? <CustomerLookup /> : undefined} workspaceSwitch={<WorkspaceSwitch current="bookings" />}>
       <AdminAccessGate home={firstPage} front="/admin">
-        <Suspense fallback={<RouteFallback />}><Outlet /></Suspense>
+        <Suspense fallback={<RouteFallback />}><PageTransition><Outlet /></PageTransition></Suspense>
       </AdminAccessGate>
     </DashboardShell>
   );

@@ -37,7 +37,7 @@ export default function BookPage() {
   useEffect(() => trackViewContent("Booking page"), []);
   const mode = user?.role === "customer" ? "customer" : "public";
   return (
-    <div className="min-h-screen bg-[#F6F8FC]">
+    <div className="min-h-dvh bg-[#F6F8FC]">
       <PageSeo path="/book" />
       <PublicNavbar />
       <main className="w-full">

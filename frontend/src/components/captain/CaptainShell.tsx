@@ -215,8 +215,8 @@ export function CaptainShell({ children }: { children: ReactNode }) {
   ];
 
   return (
-    <div className="min-h-screen bg-[#EEF3FA] text-[#0E1A33] [&_a]:cursor-pointer [&_button]:cursor-pointer" style={V2_VARS}>
-      <div className="mx-auto min-h-screen w-full max-w-[480px] bg-white md:border-x md:border-[#E4E9F1]">
+    <div className="min-h-dvh bg-[#EEF3FA] text-[#0E1A33] [&_a]:cursor-pointer [&_button]:cursor-pointer" style={V2_VARS}>
+      <div className="mx-auto min-h-dvh w-full max-w-[480px] bg-white md:border-x md:border-[#E4E9F1]">
         <main className={`px-4 ${onJobScreen ? "pb-32" : "pb-28"}`}>
           <MandatoryGates />
           {children}

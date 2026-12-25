@@ -12,7 +12,7 @@ export function ShopHero({ onPickCategory }: { onPickCategory: (slug: string) =>
   const track = useRef<HTMLDivElement>(null);
   const [active, setActive] = useState(0);
   const paused = useRef(false);
-  const { data: slides = [] } = useQuery({ queryKey: ["shop-home-banners"], queryFn: shopApi.homeBanners });
+  const { data: slides = [], isPending } = useQuery({ queryKey: ["shop-home-banners"], queryFn: shopApi.homeBanners });
 
   const go = useCallback((i: number) => {
     const el = track.current;
@@ -66,7 +66,8 @@ export function ShopHero({ onPickCategory }: { onPickCategory: (slug: string) =>
     paused.current = v;
   };
 
-  if (!slides.length) return null;
+  // Hold the banner's box while it loads (same aspect ratios as the slides) so the grid below doesn't jump.
+  if (!slides.length) return isPending ? <div aria-hidden="true" className="skeleton aspect-[2.7/1] w-full rounded-2xl md:aspect-[4.6/1]" /> : null;
 
   return (
     <section aria-roledescription="carousel" aria-label="Featured" className="relative" onPointerEnter={hold(true)} onPointerLeave={hold(false)} onFocus={hold(true)} onBlur={hold(false)}>
@@ -80,7 +81,7 @@ export function ShopHero({ onPickCategory }: { onPickCategory: (slug: string) =>
           // aspect-[2.7/1] / md:aspect-[4.6/1] must match BANNER_ASPECT_MOBILE / BANNER_ASPECT in ./tokens (Tailwind needs the literal class, not the constant)
           return (
             <div key={isClone ? `${s.id}__loop` : s.id} role="group" aria-roledescription="slide" aria-label={`${(i % slides.length) + 1} of ${slides.length}`} aria-hidden={isClone || undefined} className="relative aspect-[2.7/1] w-full shrink-0 snap-center overflow-hidden bg-[#0F1A3A] md:aspect-[4.6/1]">
-              <img src={s.image} alt="" className="absolute inset-0 h-full w-full object-cover" />
+              <img src={s.image} alt="" loading={i === 0 ? "eager" : "lazy"} fetchPriority={i === 0 ? "high" : "auto"} decoding="async" className="absolute inset-0 h-full w-full object-cover" />
               {hasText && <div className="absolute inset-0 bg-gradient-to-r from-black/60 via-black/25 to-transparent" aria-hidden="true" />}
               {hasText && (
                 <div className="relative z-10 flex h-full max-w-[70%] flex-col justify-center px-5 text-white sm:max-w-[60%] md:px-12">

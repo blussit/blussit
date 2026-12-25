@@ -2,7 +2,7 @@ import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { MapPin, Pencil, Plus, Trash2 } from "lucide-react";
 import { addressApi } from "../../api/profile";
-import { Badge, Button, Card, EmptyState, ErrorState, Input, Modal, PageLoader } from "../../components/ui";
+import { Badge, Button, Card, EmptyState, ErrorState, Input, Modal, Skeleton } from "../../components/ui";
 import { LocationPicker, type LocationValue } from "../../components/shared/LocationPicker";
 import { getErrorMessage } from "../../lib/api-client";
 import { useConfirm } from "../../context/ConfirmContext";
@@ -110,7 +110,9 @@ export default function AddressesPage() {
       {deleteError && <p className="text-sm text-[var(--color-error)]">{deleteError}</p>}
 
       {isLoading ? (
-        <PageLoader />
+        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3" aria-busy="true">
+          {[0, 1, 2].map((i) => <Skeleton key={i} className="h-32" />)}
+        </div>
       ) : isError && !addresses ? (
         <ErrorState message="Couldn't load your addresses." busy={isFetching} onRetry={() => void refetch()} />
       ) : !addresses?.length ? (

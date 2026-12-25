@@ -52,7 +52,7 @@ export function ProductPanel() {
   const term = q.trim().toLowerCase();
   const shown = term ? list.filter((p) => `${p.name} ${p.size_label} ${p.category?.name ?? ""}`.toLowerCase().includes(term)) : list;
   return (
-    <section aria-label="Add products" className="flex max-h-[calc(100vh-6.5rem)] flex-col overflow-hidden rounded-[20px] border bg-white" style={{ borderColor: RULE }}>
+    <section aria-label="Add products" className="flex max-h-[calc(100dvh-6.5rem)] flex-col overflow-hidden rounded-[20px] border bg-white" style={{ borderColor: RULE }}>
       <div className="border-b p-4" style={{ borderColor: RULE }}>
         <h2 className="text-[15px] font-bold">Add More Products</h2>
         <div className="relative mt-2.5">

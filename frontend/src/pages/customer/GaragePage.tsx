@@ -12,7 +12,7 @@ import { Link, useSearchParams } from "react-router-dom";
 import { Bike, CarFront, Pencil, Plus, Trash2 } from "lucide-react";
 import { vehicleTypeApi } from "../../api/catalog";
 import { vehicleApi, type GarageCar } from "../../api/profile";
-import { Input, Modal } from "../../components/ui";
+import { EmptyState, Input, Modal } from "../../components/ui";
 import { btn, card, PageHeader, Skeleton } from "../../components/customer/ui";
 import { GARAGE_QUERY_KEY, garageCta, garagePlate, garageRebookPath, garageTitle, garageTypeLine, garageWashLines, useGarageServices } from "../../components/customer/cars";
 import { titleCase } from "../../components/public/landing/shared";
@@ -160,13 +160,7 @@ export default function GaragePage() {
       ) : (
         <>
           {list.length === 0 && (
-            <div className="rounded-2xl border border-dashed border-[#CFDCF0] bg-[#F7FAFF] px-6 py-8 text-center">
-              <span className="mx-auto flex h-14 w-14 items-center justify-center rounded-2xl bg-white text-[#0A66F0] shadow-sm">
-                <CarFront className="h-7 w-7" />
-              </span>
-              <p className="mt-3 font-display text-base font-bold text-[#0E1A33]">Your Garage Is Empty</p>
-              <p className="mt-1 text-sm text-[#5F6878]">Every car you get washed shows up here. Add one now to book it in one tap.</p>
-            </div>
+            <EmptyState icon={CarFront} title="Your Garage Is Empty" description="Every car you get washed shows up here. Add one now to book it in one tap." />
           )}
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
             {list.map((c) => {

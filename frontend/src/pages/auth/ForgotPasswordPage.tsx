@@ -99,7 +99,7 @@ export default function ForgotPasswordPage() {
         <div className="w-full max-w-[420px] rounded-[20px] border border-[#DCEBFF] bg-white px-6 py-8 shadow-[0_16px_46px_rgba(20,92,160,0.10)] sm:px-8 sm:py-9">
           <div className="flex w-full flex-col">
             <Link to="/" aria-label="Blussit home" className="mb-6 flex w-full flex-col items-center">
-              <img src="/img/blussit-logo-480.webp" alt="BLUSSIT" className="h-auto w-[142px] object-contain" />
+              <img src="/img/blussit-logo-480.webp" alt="BLUSSIT" width={480} height={63} className="h-auto w-[142px] object-contain" />
               <span className="mt-1 text-center text-[11px] font-bold uppercase leading-tight tracking-[0.06em] text-[#0A66F0]">
                 Premium Car Wash At Your Doorstep.
               </span>

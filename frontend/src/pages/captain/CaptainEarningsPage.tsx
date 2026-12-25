@@ -15,6 +15,7 @@ import { todayIST, formatDay } from "../../lib/date";
 import { useCaptainTranslation } from "../../context/i18n/CaptainI18nContext";
 import { carService, clock, istDay, rupees, statusWord, useCarTypes, weekStartIST } from "../../components/captain/jobState";
 import { Btn, LoadError, Notice, PageTitle, Panel, Pill, Sheet } from "../../components/captain/ui";
+import { EmptyState } from "../../components/ui/EmptyState";
 import type { Booking } from "../../types";
 import { MyPay, MyPayLoadError, isManagedPay, useMyPay } from "../../components/captain/MyPay";
 
@@ -196,7 +197,7 @@ function LegacyEarnings() {
         {recent.isLoading ? (
           <Panel className="h-40 animate-pulse bg-[#EEF3FA]"><span /></Panel>
         ) : !jobs.length ? (
-          <Panel className="px-4 py-8 text-center text-sm font-semibold text-[#5F6878]">{t("captain.v2.noDone")}</Panel>
+          <EmptyState title={t("captain.v2.noDone")} />
         ) : (
           <Panel className="divide-y divide-[#E4E9F1]">
             {jobs.slice(0, 10).map((j) => {

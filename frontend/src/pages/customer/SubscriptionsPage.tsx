@@ -5,7 +5,7 @@ import { ArrowRight, Building2, CalendarClock, Gift, RefreshCw, RotateCcw, Sun }
 import { subscriptionApi } from "../../api/engagement";
 import { vehicleTypeApi, planServicesQuery } from "../../api/catalog";
 import { vehicleApi } from "../../api/profile";
-import { Badge, Button, Card, EmptyState, ErrorState, Modal, PageLoader } from "../../components/ui";
+import { Badge, Button, Card, EmptyState, ErrorState, Modal, Skeleton } from "../../components/ui";
 import { usePassPurchase } from "../../components/customer/usePassPurchase";
 import { PassStatusBadge } from "../../components/customer/PassStatusBadge";
 import { CustomPlanEnquiryModal } from "../../components/shared/CustomPlanEnquiryModal";
@@ -438,7 +438,7 @@ export default function SubscriptionsPage() {
       <div>
         <h2 className="mb-4 font-semibold text-[#0E1A33]">Your Passes</h2>
         {subsLoading ? (
-          <PageLoader />
+          <Skeleton className="h-36" />
         ) : subsFailed && !mySubs ? (
           <Card className="p-6 text-center">
             <p className="text-sm text-[#5F6878]">Couldn't load your passes.</p>
@@ -491,7 +491,10 @@ export default function SubscriptionsPage() {
       <div>
         <h2 className="mb-4 font-semibold text-[#0E1A33]">Get A Pass</h2>
         {plansLoading ? (
-          <PageLoader />
+          <div className="grid gap-4 sm:grid-cols-2" aria-busy="true">
+            <Skeleton className="h-56" />
+            <Skeleton className="h-56" />
+          </div>
         ) : plansFailed && !plans ? (
           <ErrorState message="Couldn't load the passes on sale." busy={plansFetching} onRetry={() => void refetchPlans()} />
         ) : (

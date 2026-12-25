@@ -173,12 +173,4 @@ export function Fact({ label, children, className }: { label: string; children: 
   );
 }
 
-export function SkeletonRows({ rows = 4 }: { rows?: number }) {
-  return (
-    <div className="space-y-2" aria-busy="true">
-      {Array.from({ length: rows }).map((_, i) => (
-        <div key={i} className="h-12 animate-pulse rounded-xl bg-[#EEF3FA]" />
-      ))}
-    </div>
-  );
-}
+export { SkeletonRows } from "../ui/Skeleton";

@@ -134,14 +134,14 @@ export default function CheckoutPage() {
   // A phone customer stays inside the app; everyone else gets a quiet page with only what checkout needs.
   const shell = (body: React.ReactNode) =>
     inApp ? (
-      <Suspense fallback={<div className="min-h-screen bg-white" />}>
+      <Suspense fallback={<div className="min-h-dvh bg-white" />}>
         <CustomerShell>
           {head}
           <div className="pb-24 md:pb-4" style={{ color: NAVY }}>{title}{body}</div>
         </CustomerShell>
       </Suspense>
     ) : (
-      <div className="min-h-screen" style={{ color: NAVY, backgroundColor: "#F5F6FA" }}>
+      <div className="min-h-dvh" style={{ color: NAVY, backgroundColor: "#F5F6FA" }}>
         {head}
         <header className="sticky top-0 z-30 border-b bg-white" style={{ borderColor: RULE }}>
           <div className="mx-auto flex h-16 max-w-[1320px] items-center gap-5 px-4 sm:px-6">

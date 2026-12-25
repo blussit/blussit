@@ -213,7 +213,7 @@ export default function ThankYouPage() {
       : when || "We'll message you when a captain is assigned.";
 
   return (
-    <main className="flex min-h-screen items-center justify-center bg-white p-4">
+    <main className="flex min-h-dvh items-center justify-center bg-white p-4">
       <motion.div
         initial={shouldReduceMotion ? false : { opacity: 0, y: 16, scale: 0.98 }}
         animate={{ opacity: 1, y: 0, scale: 1 }}
@@ -237,7 +237,7 @@ export default function ThankYouPage() {
               <motion.span
                 initial={shouldReduceMotion ? false : { scale: 0.4, opacity: 0 }}
                 animate={{ scale: 1, opacity: 1 }}
-                transition={shouldReduceMotion ? undefined : { type: "spring", stiffness: 260, damping: 16, delay: 0.05 }}
+                transition={shouldReduceMotion ? undefined : { duration: 0.25, ease: "easeOut", delay: 0.05 }}
                 className="relative flex h-16 w-16 items-center justify-center rounded-full bg-gray-100 text-black"
               >
                 {isSubscription ? <Gift className="h-9 w-9" /> : <CheckCircle2 className="h-9 w-9" />}

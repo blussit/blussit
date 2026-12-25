@@ -606,13 +606,13 @@ export function BookingDetailDrawer({
               {car.before_photo && (
                 <div>
                   <p className="mb-1 text-xs font-medium text-[var(--color-text-secondary)]">Before{car.before_photo_flagged ? " (Location Mismatch)" : ""}</p>
-                  <img src={car.before_photo.image_url} alt="Before service" className="aspect-square w-full rounded-lg object-cover" />
+                  <img src={car.before_photo.image_url} alt="Before service" loading="lazy" decoding="async" className="aspect-square w-full rounded-lg object-cover" />
                 </div>
               )}
               {car.after_photo && (
                 <div>
                   <p className="mb-1 text-xs font-medium text-[var(--color-text-secondary)]">After{car.after_photo_flagged ? " (Location Mismatch)" : ""}</p>
-                  <img src={car.after_photo.image_url} alt="After service" className="aspect-square w-full rounded-lg object-cover" />
+                  <img src={car.after_photo.image_url} alt="After service" loading="lazy" decoding="async" className="aspect-square w-full rounded-lg object-cover" />
                 </div>
               )}
             </div>

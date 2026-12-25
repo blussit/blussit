@@ -84,9 +84,7 @@ export function IconTile({ icon: Icon, className, iconClassName }: { icon: Lucid
   );
 }
 
-export function Skeleton({ className }: { className: string }) {
-  return <div aria-hidden="true" className={cn("animate-pulse rounded-2xl bg-[#EEF3FA]", className)} />;
-}
+export { Skeleton } from "../ui/Skeleton";
 
 /** A booking status as the customer reads it: tone + icon + words. */
 const STATUS_STYLE: Record<string, { cls: string; icon: LucideIcon }> = {

@@ -17,7 +17,7 @@ import { AlertTriangle, BarChart3, Sparkles } from "lucide-react";
 import { adminServiceCenterApi } from "../../api/admin";
 import { bookingApi } from "../../api/booking";
 import { DiscountsGivenPanel } from "../../components/shared/DiscountsGivenPanel";
-import { ErrorState, PageLoader } from "../../components/ui";
+import { ErrorState, Skeleton } from "../../components/ui";
 import { DeltaPill, formatINR } from "../../components/admin/kpi/charts";
 import { CaptainsTab, CustomersTab } from "../../components/admin/kpi/sections";
 import { KpiListModal } from "../../components/admin/kpi/KpiListModal";
@@ -96,7 +96,16 @@ export default function AdminDashboardPage() {
         : profit!.totals.margin_pct != null ? `${profit!.totals.margin_pct}% margin · completed-day basis` : "Completed-day basis";
   const bridge = d.bridge.data;
 
-  if (d.overview.isLoading && !cur) return <PageLoader />;
+  if (d.overview.isLoading && !cur)
+    return (
+      <div className="space-y-4" aria-busy="true">
+        <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+          {[0, 1, 2, 3].map((i) => <Skeleton key={i} className="h-28" />)}
+        </div>
+        <Skeleton className="h-64" />
+        <Skeleton className="h-48" />
+      </div>
+    );
   if (d.overview.isError && !cur) return <ErrorState message="Couldn't load the dashboard." onRetry={() => void d.overview.refetch()} busy={d.overview.isFetching} />;
 
   const scopeName = d.effectiveCenterId

@@ -4,10 +4,14 @@ import { useNavigate } from "react-router-dom";
 import { Bell, BellOff, ChevronRight } from "lucide-react";
 import { notificationApi } from "../../api/engagement";
 import { useAuth } from "../../context/AuthContext";
-import { Button, Card, EmptyState, ErrorState, PageLoader } from "../../components/ui";
+import { Button, Card, EmptyState, ErrorState, Skeleton } from "../../components/ui";
 import { formatDateTime } from "../../lib/date";
 import { notificationTargetPath } from "../../lib/notifications";
 import type { Notification } from "../../types";
+
+/** Every ["notifications", …] cache entry (this page, the bell, the customer shell) shares this shape. */
+type NotifList = { data: Notification[]; unread_count: number };
+type Snapshot = [readonly unknown[], NotifList | undefined][];
 
 export default function NotificationsPage() {
   const queryClient = useQueryClient();
@@ -28,9 +32,28 @@ export default function NotificationsPage() {
     refetchOnMount: "always",
   });
 
+  // Optimistic: the row and the unread badge flip at once; a failed call restores the snapshot.
+  const patchAll = async (patch: (l: NotifList) => NotifList) => {
+    await queryClient.cancelQueries({ queryKey: ["notifications"] });
+    const snapshot: Snapshot = queryClient.getQueriesData<NotifList>({ queryKey: ["notifications"] });
+    queryClient.setQueriesData<NotifList>({ queryKey: ["notifications"] }, (old) => (old && Array.isArray(old.data) ? patch(old) : old));
+    return { snapshot };
+  };
+  const rollback = (ctx?: { snapshot: Snapshot }) => ctx?.snapshot.forEach(([key, value]) => queryClient.setQueryData(key, value));
+
   const markReadMutation = useMutation({
     mutationFn: notificationApi.markRead,
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: ["notifications"] }),
+    onMutate: (id: string) =>
+      patchAll((l) => {
+        const wasUnread = l.data.some((n) => n.id === id && !n.is_read);
+        return {
+          ...l,
+          data: l.data.map((n) => (n.id === id ? { ...n, is_read: true } : n)),
+          unread_count: wasUnread ? Math.max(0, l.unread_count - 1) : l.unread_count,
+        };
+      }),
+    onError: (_e, _id, ctx) => rollback(ctx),
+    onSettled: () => queryClient.invalidateQueries({ queryKey: ["notifications"] }),
   });
 
   const openNotification = (n: Notification) => {
@@ -41,7 +64,9 @@ export default function NotificationsPage() {
 
   const markAllReadMutation = useMutation({
     mutationFn: notificationApi.markAllRead,
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: ["notifications"] }),
+    onMutate: () => patchAll((l) => ({ ...l, data: l.data.map((n) => ({ ...n, is_read: true })), unread_count: 0 })),
+    onError: (_e, _v, ctx) => rollback(ctx),
+    onSettled: () => queryClient.invalidateQueries({ queryKey: ["notifications"] }),
   });
 
   return (
@@ -63,7 +88,9 @@ export default function NotificationsPage() {
       </div>
 
       {isLoading ? (
-        <PageLoader />
+        <div className="space-y-2" aria-busy="true">
+          {[0, 1, 2, 3, 4].map((i) => <Skeleton key={i} className="h-16" />)}
+        </div>
       ) : isError && !data ? (
         <ErrorState message="Couldn't load your notifications." busy={isFetching} onRetry={() => void refetch()} />
       ) : !data?.data.length ? (

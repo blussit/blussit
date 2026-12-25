@@ -25,7 +25,17 @@ export default function AdminPlanEnquiriesPage() {
 
   const statusMutation = useMutation({
     mutationFn: ({ id, status }: { id: string; status: PlanEnquiry["status"] }) => adminPlanEnquiryApi.setStatus(id, status),
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: ["admin-plan-enquiries"] }),
+    // Optimistic: the row's status flips at once in every cached page; a failed call restores them.
+    onMutate: async ({ id, status }) => {
+      await queryClient.cancelQueries({ queryKey: ["admin-plan-enquiries"] });
+      const snapshot = queryClient.getQueriesData<{ data: PlanEnquiry[] }>({ queryKey: ["admin-plan-enquiries"] });
+      queryClient.setQueriesData<{ data: PlanEnquiry[] }>({ queryKey: ["admin-plan-enquiries"] }, (old) =>
+        old && Array.isArray(old.data) ? { ...old, data: old.data.map((e) => (e.id === id ? { ...e, status } : e)) } : old,
+      );
+      return { snapshot };
+    },
+    onError: (_e, _v, ctx) => ctx?.snapshot.forEach(([key, value]) => queryClient.setQueryData(key, value)),
+    onSettled: () => queryClient.invalidateQueries({ queryKey: ["admin-plan-enquiries"] }),
   });
 
   const seen = useInboxSeen("plan_enquiries", data?.data);

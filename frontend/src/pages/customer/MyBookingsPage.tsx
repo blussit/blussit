@@ -147,7 +147,7 @@ export default function MyBookingsPage() {
       <div key={slab.key} className={`${card} flex items-center gap-3 p-4`}>
         <Link to={`/app/bookings/${b.id}`} className="flex min-w-0 flex-1 items-center gap-3">
           {firstService ? (
-            <img src={serviceImage({ name: firstService }, i)} alt="" loading="lazy" className="h-12 w-12 shrink-0 rounded-[14px] object-cover" />
+            <img src={serviceImage({ name: firstService }, i)} alt="" loading="lazy" decoding="async" className="h-12 w-12 shrink-0 rounded-[14px] object-cover" />
           ) : (
             <span className="flex h-12 w-12 shrink-0 items-center justify-center rounded-[14px] bg-[#EEF3FA] text-[#0E1A33]">
               <Sparkles className="h-5 w-5" />

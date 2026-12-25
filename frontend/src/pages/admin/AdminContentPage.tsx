@@ -192,7 +192,7 @@ function TestimonialsTab() {
     setUploading(true);
     try {
       setForm((f) => ({ ...f, customer_image: "" }));
-      const url = await uploadApi.photo(file);
+      const url = await uploadApi.photo(file, { optimize: true });
       setForm((f) => ({ ...f, customer_image: url }));
     } catch (err) {
       setFormError(getErrorMessage(err));

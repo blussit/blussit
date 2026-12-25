@@ -1,6 +1,7 @@
 import { Suspense } from "react";
 import { Outlet } from "react-router-dom";
 import { RouteFallback } from "../../components/shared/RouteFallback";
+import { PageTransition } from "../../components/shared/PageTransition";
 import { useQuery } from "@tanstack/react-query";
 import { AlertTriangle, Banknote, Building, CalendarDays, CalendarPlus, CalendarX2, CheckCircle2, CreditCard, Gift, Layers, LayoutDashboard, ListChecks, Package, SlidersHorizontal, Star, User, Users } from "lucide-react";
 import { DashboardShell, type NavItem } from "../../components/layout/DashboardShell";
@@ -53,7 +54,7 @@ export default function ManagerLayout() {
     .map((i) => (i.to === "/manager/bookings" ? { ...i, badge: warned.data ?? 0 } : i));
   return (
     <DashboardShell navItems={franchisePays ? items.filter((i) => i.to !== "/manager/salary") : items} portalLabel="Manager" headerRight={<CustomerLookup />}>
-      <Suspense fallback={<RouteFallback />}><Outlet /></Suspense>
+      <Suspense fallback={<RouteFallback />}><PageTransition><Outlet /></PageTransition></Suspense>
     </DashboardShell>
   );
 }

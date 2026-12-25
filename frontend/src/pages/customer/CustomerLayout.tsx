@@ -1,6 +1,7 @@
 import { Suspense } from "react";
 import { Outlet } from "react-router-dom";
 import { RouteFallback } from "../../components/shared/RouteFallback";
+import { PageTransition } from "../../components/shared/PageTransition";
 import { CustomerShell } from "../../components/customer/CustomerShell";
 
 /**
@@ -10,7 +11,7 @@ import { CustomerShell } from "../../components/customer/CustomerShell";
 export default function CustomerLayout() {
   return (
     <CustomerShell>
-      <Suspense fallback={<RouteFallback />}><Outlet /></Suspense>
+      <Suspense fallback={<RouteFallback />}><PageTransition><Outlet /></PageTransition></Suspense>
     </CustomerShell>
   );
 }

@@ -162,7 +162,7 @@ export function CustomerShell({ children }: { children: ReactNode }) {
   };
 
   return (
-    <div className="min-h-screen bg-white text-[#0E1A33] [&_a]:cursor-pointer [&_button]:cursor-pointer">
+    <div className="min-h-dvh bg-white text-[#0E1A33] [&_a]:cursor-pointer [&_button]:cursor-pointer">
       <Helmet>
         <title>{pageTitle}</title>
       </Helmet>
@@ -224,7 +224,7 @@ export function CustomerShell({ children }: { children: ReactNode }) {
           </div>
         </header>
 
-        <main className="min-h-[calc(100vh-3.5rem)] px-4 pb-28 pt-5 sm:px-6 lg:min-h-[calc(100vh-4rem)] lg:px-10 lg:pb-12 lg:pt-8">
+        <main className="min-h-[calc(100dvh-3.5rem)] px-4 pb-28 pt-5 sm:px-6 lg:min-h-[calc(100dvh-4rem)] lg:px-10 lg:pb-12 lg:pt-8">
           <MandatoryGates />
           <div className="mx-auto w-full max-w-[1120px]">{children}</div>
         </main>

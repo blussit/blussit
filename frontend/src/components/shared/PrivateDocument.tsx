@@ -81,7 +81,7 @@ export function PrivateDocumentView({ url, label, className = "" }: { url: strin
   if (!file.src) return null;
   const isImage = !file.type || file.type.startsWith("image/");
   return isImage ? (
-    <img src={file.src} alt={label} className={className || "max-h-[60vh] w-full rounded-xl bg-[#F6F8FC] object-contain"} />
+    <img src={file.src} alt={label} loading="lazy" decoding="async" className={className || "max-h-[60vh] w-full rounded-xl bg-[#F6F8FC] object-contain"} />
   ) : (
     <a href={file.src} target="_blank" rel="noreferrer" download={label} className="text-sm font-semibold text-[#0A66F0] underline">
       Open {label}

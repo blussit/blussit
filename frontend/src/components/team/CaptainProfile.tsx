@@ -381,7 +381,7 @@ function Documents({ captain }: { captain: User }) {
       <div className="flex flex-wrap items-start gap-4">
         {kyc.photo_url && (
           <button type="button" onClick={() => setPreview(kyc.photo_url!)} className="shrink-0 rounded-xl focus:outline-none focus:ring-2 focus:ring-[var(--color-primary)]">
-            <img src={kyc.photo_url} alt={`View ${captain.full_name}`} className="h-20 w-20 rounded-xl object-cover" />
+            <img src={kyc.photo_url} alt={`View ${captain.full_name}`} loading="lazy" decoding="async" className="h-20 w-20 rounded-xl object-cover" />
           </button>
         )}
         <div className="min-w-0 space-y-1.5">
@@ -411,7 +411,7 @@ function Documents({ captain }: { captain: User }) {
         </Button>
       </div>
       <Modal open={!!preview} onClose={() => setPreview(null)} title={captain.full_name} maxWidth="max-w-xl">
-        {preview && <img src={preview} alt={captain.full_name} className="max-h-[70vh] w-full rounded-xl object-contain" />}
+        {preview && <img src={preview} alt={captain.full_name} decoding="async" className="max-h-[70vh] w-full rounded-xl object-contain" />}
       </Modal>
     </div>
   );

@@ -105,7 +105,7 @@ export function AddCaptainModal({ open, onClose, centerId, centers }: { open: bo
               if (!file) return;
               setUploading(true);
               try {
-                const url = await uploadApi.photo(file);
+                const url = await uploadApi.photo(file, { optimize: true });
                 setForm((f) => ({ ...f, photo_url: url }));
               } catch (err) {
                 setError(getErrorMessage(err));

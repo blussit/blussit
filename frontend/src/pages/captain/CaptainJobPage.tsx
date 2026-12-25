@@ -507,7 +507,7 @@ function JobScreen({ id }: { id: string }) {
               ].map((p) =>
                 p.photo ? (
                   <a key={p.label} href={p.photo.image_url} target="_blank" rel="noreferrer" className="block overflow-hidden rounded-[16px] border border-[#E4E9F1]">
-                    <img src={p.photo.image_url} alt={p.label} className="aspect-[4/3] w-full object-cover" />
+                    <img src={p.photo.image_url} alt={p.label} loading="lazy" decoding="async" className="aspect-[4/3] w-full object-cover" />
                     <p className="px-3 py-2 text-xs font-bold text-[#5F6878]">{p.label}</p>
                   </a>
                 ) : null,

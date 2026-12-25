@@ -82,6 +82,14 @@ export function useActiveOffers(): PromotedOffer[] {
     .map((s) => toOffer(s, vehicleTypes));
 }
 
+/** True while the catalogue/vehicle-type reads behind `useActiveOffers` are still in flight
+ *  (same query keys, so no extra requests) — lets the offer bar hold its space. */
+export function useOffersLoading(): boolean {
+  const services = useQuery({ queryKey: ["public-services"], queryFn: () => catalogApi.services({ page_size: 100 }) });
+  const types = useQuery({ queryKey: ["vehicle-types"], queryFn: () => vehicleTypeApi.list() });
+  return services.isPending || types.isPending;
+}
+
 export function LaunchOfferPopup({
   offer,
   onClaim,

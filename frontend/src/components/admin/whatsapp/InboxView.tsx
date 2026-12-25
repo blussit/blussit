@@ -6,7 +6,7 @@
  * can go out.
  */
 import { useEffect, useMemo, useRef, useState } from "react";
-import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useInfiniteQuery, useMutation, useQuery, useQueryClient, type InfiniteData, type QueryClient } from "@tanstack/react-query";
 import {
   ArrowLeft, Bot, Check, CheckCheck, ChevronDown, CircleAlert, FileText,
   Info, MapPin, MessageSquarePlus, Paperclip, Search, Send, User, X,
@@ -57,6 +57,27 @@ const MAX_POLLED_PAGES = 3;
 /** What a page of the list looks like — a change means "refresh it". */
 const conversationsSig = (rows: WaConversation[]) =>
   rows.map((c) => `${c.wa_id}:${c.last_message_at || ""}:${c.unread_count}:${c.crm_status}`).join("|");
+
+/** Optimistic patch of one conversation across every cached inbox list (infinite pages) and its open thread.
+ *  Returns what it replaced so a failed call can put it back. */
+type ThreadCache = { conversation: WaConversation; messages: WaMessage[] };
+async function patchConversation(qc: QueryClient, waId: string, patch: (c: WaConversation) => WaConversation) {
+  await Promise.all([qc.cancelQueries({ queryKey: ["wa-conversations"] }), qc.cancelQueries({ queryKey: ["wa-thread", waId] })]);
+  const lists = qc.getQueriesData<InfiniteData<WaConversation[]>>({ queryKey: ["wa-conversations"] });
+  const thread = qc.getQueryData<ThreadCache>(["wa-thread", waId]);
+  qc.setQueriesData<InfiniteData<WaConversation[]>>({ queryKey: ["wa-conversations"] }, (old) =>
+    old && Array.isArray(old.pages) ? { ...old, pages: old.pages.map((page) => page.map((c) => (c.wa_id === waId ? patch(c) : c))) } : old,
+  );
+  if (thread?.conversation) qc.setQueryData<ThreadCache>(["wa-thread", waId], { ...thread, conversation: patch(thread.conversation) });
+  const wasUnread = lists.some(([, d]) => d?.pages?.some((page) => page.some((c) => c.wa_id === waId && c.unread_count > 0)));
+  return {
+    wasUnread,
+    restore: () => {
+      lists.forEach(([key, value]) => qc.setQueryData(key, value));
+      qc.setQueryData(["wa-thread", waId], thread);
+    },
+  };
+}
 
 export function InboxView({ initialActive = null }: { initialActive?: string | null }) {
   const [filter, setFilter] = useState("all");
@@ -262,12 +283,19 @@ function ChatWindow({ waId, convo, onBack, onToggleProfile }: { waId: string; co
   const windowActive = conversation?.window?.active ?? false;
 
   useEffect(() => {
+    // Optimistic: the unread dot and the sidebar badge clear at once; a failed call puts them back.
+    const optimistic = patchConversation(qc, waId, (c) => (c.unread_count ? { ...c, unread_count: 0 } : c)).then((o) => {
+      if (o.wasUnread) qc.setQueryData<{ unread_conversations: number }>(["wa-badge"], (b) => (b ? { ...b, unread_conversations: Math.max(0, b.unread_conversations - 1) } : b));
+      return o;
+    });
     whatsappCrmApi.markRead(waId).then(() => {
       qc.invalidateQueries({ queryKey: ["wa-conversations"] });
       qc.invalidateQueries({ queryKey: ["wa-badge"] });
     }).catch(() => {
       // The conversation may be gone (404) — the list refetch below drops it.
+      void optimistic.then((o) => o.restore());
       qc.invalidateQueries({ queryKey: ["wa-conversations"] });
+      qc.invalidateQueries({ queryKey: ["wa-badge"] });
     });
   }, [waId, qc, data?.messages?.length]);
 
@@ -429,7 +457,13 @@ function HeaderActions({ waId, conversation, onToggleProfile }: { waId: string; 
     qc.invalidateQueries({ queryKey: ["wa-thread", waId] });
     qc.invalidateQueries({ queryKey: ["wa-conversations"] });
   };
-  const setStatus = useMutation({ mutationFn: (s: string) => whatsappCrmApi.setStatus(waId, s), onSuccess: invalidate });
+  // Optimistic: the status chip flips at once; a failed call restores the old one.
+  const setStatus = useMutation({
+    mutationFn: (s: string) => whatsappCrmApi.setStatus(waId, s),
+    onMutate: (s: string) => patchConversation(qc, waId, (c) => ({ ...c, crm_status: s as WaConversation["crm_status"] })),
+    onError: (_e, _s, ctx) => ctx?.restore(),
+    onSettled: invalidate,
+  });
   const assign = useMutation({ mutationFn: (uid: string | null) => whatsappCrmApi.assign(waId, uid), onSuccess: invalidate });
   const toggleBot = useMutation({ mutationFn: (p: boolean) => whatsappCrmApi.setBotPaused(waId, p), onSuccess: invalidate });
 
@@ -548,7 +582,7 @@ function MessageBody({ m }: { m: WaMessage }) {
     return (
       <a href={media.url || undefined} target="_blank" rel="noreferrer">
         {media.url ? (
-          <img src={media.url} alt="attachment" className="max-h-56 rounded-lg" />
+          <img src={media.url} alt="attachment" loading="lazy" decoding="async" className="max-h-56 min-h-24 min-w-32 rounded-lg bg-[#EEF2F7] object-contain" />
         ) : (
           <span className="block h-32 w-44 animate-pulse rounded-lg bg-black/5" aria-label="Loading photo" />
         )}

@@ -7,6 +7,7 @@ import { adminServiceCenterApi } from "../../api/admin";
 import { rupees, societyApi, type SocietyInput, type SocietyRow } from "../../api/society";
 import { SocietyFormModal } from "./SocietyFormModal";
 import { SocietyRequestsPanel } from "./SocietyRequestsPanel";
+import { useDebouncedValue } from "../shared/ListControls";
 
 /** Societies list: KPIs + one row per society. Manager = own center
  * (server-enforced); admin can filter by center. */
@@ -14,12 +15,13 @@ export function SocietyListView({ basePath, isAdmin = false }: { basePath: strin
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const [search, setSearch] = useState("");
+  const debouncedSearch = useDebouncedValue(search, 300);
   const [centerId, setCenterId] = useState("");
   const [open, setOpen] = useState(false);
   const [prefill, setPrefill] = useState<Partial<SocietyInput> | null>(null);
   const list = useQuery({
-    queryKey: ["societies", centerId, search],
-    queryFn: () => societyApi.list({ center_id: centerId || undefined, search: search.trim() || undefined }),
+    queryKey: ["societies", centerId, debouncedSearch],
+    queryFn: () => societyApi.list({ center_id: centerId || undefined, search: debouncedSearch.trim() || undefined }),
   });
   const centers = useQuery({ queryKey: ["admin-centers-all"], queryFn: () => adminServiceCenterApi.list({ page: 1, page_size: 100 }), enabled: isAdmin });
   const k = list.data?.kpis;

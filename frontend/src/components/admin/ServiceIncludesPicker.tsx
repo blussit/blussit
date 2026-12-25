@@ -50,7 +50,7 @@ function Tile({ item, state, blocked, onClick }: { item: ServiceIncludeItem; sta
         state === "in" ? "border-[#0A66F0] bg-[#EEF4FF]" : state === "out" ? "border-[#E5484D] bg-[#FFF1F1]" : "border-[#E4E9F1] bg-white hover:bg-[#F5F8FC]"
       }`}
     >
-      <img src={item.image} alt="" className="h-12 w-12 object-contain" loading="lazy" />
+      <img src={item.image} alt="" className="h-12 w-12 object-contain" loading="lazy" decoding="async" />
       <span>{item.name}</span>
       {on && (
         <span className={`absolute right-1 top-1 flex h-4 w-4 items-center justify-center rounded-full text-white ${state === "in" ? "bg-[#0A66F0]" : "bg-[#E5484D]"}`}>
@@ -140,7 +140,7 @@ export function ServiceIncludesPicker({
           {tiles.map((t) =>
             manage ? (
               <div key={t.id} className="flex flex-col items-center gap-1 rounded-xl border border-[#E4E9F1] bg-white p-2 text-center text-[12px] font-semibold leading-tight">
-                <img src={t.image} alt="" className="h-12 w-12 object-contain" loading="lazy" />
+                <img src={t.image} alt="" className="h-12 w-12 object-contain" loading="lazy" decoding="async" />
                 <span>{t.name}</span>
                 <span className="flex gap-1">
                   <button type="button" aria-label={`Rename ${t.name}`} className="rounded-md p-1.5 hover:bg-gray-100" onClick={() => { const n = window.prompt("New tag for this item", t.name); if (n && n.trim().length >= 2 && n.trim() !== t.name) rename.mutate({ id: t.id, name: n.trim() }); }}>

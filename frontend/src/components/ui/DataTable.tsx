@@ -1,5 +1,5 @@
 import type { ReactNode } from "react";
-import { PageLoader } from "./Spinner";
+import { CardListSkeleton, TableSkeleton } from "./Skeleton";
 import { EmptyState } from "./EmptyState";
 import { ErrorState } from "./ErrorState";
 
@@ -64,7 +64,18 @@ export function DataTable<T extends { id: string }>({
    *  buttons, the rest are label/value pairs. */
   mobileCard?: "auto" | ((row: T) => ReactNode);
 }) {
-  if (isLoading) return <PageLoader />;
+  if (isLoading) {
+    return (
+      <>
+        <div className="md:hidden">
+          <CardListSkeleton />
+        </div>
+        <div className="hidden md:block">
+          <TableSkeleton cols={Math.max(columns.length, 1)} />
+        </div>
+      </>
+    );
+  }
   if (error && !data.length) return <ErrorState message="Couldn't load this list." onRetry={onRetry} />;
   if (!data.length) return <EmptyState title={emptyTitle} description={emptyDescription} />;
 

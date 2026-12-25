@@ -250,7 +250,7 @@ export function DashboardShell({
 
   return (
     <div
-      className="min-h-screen bg-[var(--color-surface)] [&_a]:cursor-pointer [&_button]:cursor-pointer"
+      className="min-h-dvh bg-[var(--color-surface)] [&_a]:cursor-pointer [&_button]:cursor-pointer"
       style={staffVars}
     >
       <Helmet>
@@ -264,7 +264,7 @@ export function DashboardShell({
       >
         <div className="flex h-16 shrink-0 items-center justify-between border-b border-[#E4E9F1] px-5">
           <Link to="/" className="flex min-h-10 w-full flex-col items-start justify-center" aria-label="Blussit home">
-            <img src="/img/blussit-logo-480.webp" alt="BLUSSIT" className="h-auto w-[158px] object-contain object-left" />
+            <img src="/img/blussit-logo-480.webp" alt="BLUSSIT" width={480} height={63} className="h-auto w-[158px] object-contain object-left" />
           </Link>
           <button className="-m-2.5 rounded-lg p-2.5 hover:bg-gray-100 active:bg-gray-200 lg:hidden" aria-label="Close menu" onClick={() => setSidebarOpen(false)}>
             <X className="h-5 w-5" />
@@ -368,7 +368,7 @@ export function DashboardShell({
           </div>
         </header>
         <main
-          className="dashboard-shell-main min-h-[calc(100vh-4rem)] bg-white px-4 py-5 sm:p-6 md:p-8"
+          className="dashboard-shell-main min-h-[calc(100dvh-4rem)] bg-white px-4 py-5 sm:p-6 md:p-8"
         >
           <style>{`
             /* Portal form fields get the v2 field look — the same tokens

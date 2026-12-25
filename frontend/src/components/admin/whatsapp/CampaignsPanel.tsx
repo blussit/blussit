@@ -228,7 +228,7 @@ function CampaignList({ onNew, onOpen }: { onNew: () => void; onOpen: (c: Campai
               <li key={c.id} className="flex items-center gap-2">
                 <button type="button" onClick={() => onOpen(c)} className="flex w-full min-w-0 flex-col gap-2 py-3 text-left sm:flex-row sm:items-center sm:justify-between">
                   <span className="flex min-w-0 items-center gap-3">
-                    <img src={c.image_url} alt="" className="h-12 w-12 shrink-0 rounded-lg border border-[var(--color-card-border)] object-cover" />
+                    <img src={c.image_url} alt="" loading="lazy" decoding="async" className="h-12 w-12 shrink-0 rounded-lg border border-[var(--color-card-border)] object-cover" />
                     <span className="min-w-0">
                       <span className="block truncate font-semibold text-[var(--color-text-primary)]">{c.name}</span>
                       <span className="block text-xs text-[var(--color-text-secondary)]">{c.created_at ? formatDateTime(c.created_at) : ""}</span>
@@ -277,7 +277,7 @@ function PhonePreview({ image, text, footer }: { image?: string | null; text: st
     <div className="mx-auto w-full max-w-xs rounded-2xl border border-[var(--color-card-border)] bg-[#F3E5B5]/20 p-3">
       <div className="overflow-hidden rounded-xl border border-[var(--color-card-border)] bg-white shadow-sm">
         {image ? (
-          <img src={image} alt="Campaign" className="aspect-[4/3] w-full object-cover" />
+          <img src={image} alt="Campaign" loading="lazy" decoding="async" className="aspect-[4/3] w-full object-cover" />
         ) : (
           <div className="flex aspect-[4/3] w-full items-center justify-center bg-gray-100 text-xs text-[var(--color-text-secondary)]">Your Image</div>
         )}

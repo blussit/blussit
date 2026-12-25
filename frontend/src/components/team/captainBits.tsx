@@ -19,7 +19,7 @@ export function KycChip({ status }: { status?: string | null }) {
 
 export function CaptainAvatar({ photoUrl, name, className = "h-11 w-11" }: { photoUrl?: string | null; name: string; className?: string }) {
   return photoUrl ? (
-    <img src={photoUrl} alt={name} className={`${className} shrink-0 rounded-full border border-gray-200 object-cover`} />
+    <img src={photoUrl} alt={name} loading="lazy" decoding="async" className={`${className} shrink-0 rounded-full border border-gray-200 object-cover`} />
   ) : (
     <span className={`${className} flex shrink-0 items-center justify-center rounded-full bg-[var(--color-primary-light)] text-[var(--color-primary)]`}>
       <UserRound className="h-[45%] w-[45%]" />

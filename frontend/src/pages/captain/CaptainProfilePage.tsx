@@ -213,7 +213,7 @@ export default function CaptainProfilePage() {
           className={`relative flex h-16 w-16 shrink-0 items-center justify-center overflow-hidden rounded-full bg-[#E8F0FE] text-xl font-extrabold text-[#0A66F0] ${errs.photo ? "ring-2 ring-[#B91C1C] ring-offset-2" : ""}`}
           aria-label={t("captain.profile.addPhoto")}
         >
-          {form.photo_url ? <img src={form.photo_url} alt="" className="h-full w-full object-cover" /> : initial}
+          {form.photo_url ? <img src={form.photo_url} alt="" loading="lazy" decoding="async" className="h-full w-full object-cover" /> : initial}
           {!locked && (
             <span className="absolute inset-x-0 bottom-0 flex justify-center bg-[#0E1A33]/55 py-0.5">
               {photoUploading ? <Loader2 className="h-3 w-3 animate-spin text-white" /> : <Camera className="h-3 w-3 text-white" />}
@@ -231,7 +231,7 @@ export default function CaptainProfilePage() {
             if (!file) return;
             setPhotoUploading(true);
             try {
-              set({ photo_url: await uploadApi.photo(file) });
+              set({ photo_url: await uploadApi.photo(file, { optimize: true }) });
               setKycOpen(true);
             } catch (err) {
               setFormError(getErrorMessage(err));

@@ -116,13 +116,24 @@ export function ComplaintDetailDrawer({
     onError: (err) => setError(getErrorMessage(err)),
   });
 
+  // Optimistic: the priority badge flips at once in the drawer's cached ticket; a failed call restores it.
   const priorityMutation = useMutation({
     mutationFn: (vars: { id: string; priority: string }) => complaintApi.update(vars.id, { priority: vars.priority }),
+    onMutate: async (vars) => {
+      await queryClient.cancelQueries({ queryKey: ["complaint", vars.id] });
+      const prev = queryClient.getQueryData<Complaint>(["complaint", vars.id]);
+      if (prev) queryClient.setQueryData<Complaint>(["complaint", vars.id], { ...prev, priority: vars.priority as Complaint["priority"] });
+      return { prev };
+    },
     onSuccess: (saved) => {
       if (saved) applySaved(saved);
       setError("");
     },
-    onError: (err) => setError(getErrorMessage(err)),
+    onError: (err, vars, ctx) => {
+      if (ctx?.prev) queryClient.setQueryData(["complaint", vars.id], ctx.prev);
+      setError(getErrorMessage(err));
+    },
+    onSettled: (_d, _e, vars) => void queryClient.invalidateQueries({ queryKey: ["complaint", vars.id] }),
   });
 
   if (!ticket) return null;

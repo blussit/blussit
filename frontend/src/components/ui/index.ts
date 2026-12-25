@@ -13,3 +13,4 @@ export * from "./OtpInput";
 export * from "./Switch";
 export * from "./DiscountBadge";
 export * from "./SegmentedTabs";
+export * from "./Skeleton";

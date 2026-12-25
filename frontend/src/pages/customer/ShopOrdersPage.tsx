@@ -2,7 +2,7 @@ import { useState } from "react";
 import { Link } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { ChevronRight, Heart } from "lucide-react";
-import { ErrorState, Spinner } from "../../components/ui";
+import { ErrorState, Skeleton } from "../../components/ui";
 import { btn, card, PageHeader } from "../../components/customer/ui";
 import { ShopProductArt } from "../../components/shop/ShopProductArt";
 import { INR, orderGlance, whenIst } from "../../lib/shopOrder";
@@ -53,7 +53,7 @@ export default function ShopOrdersPage() {
   return (
     <div className="mx-auto max-w-3xl space-y-5">
       <PageHeader back="/app/profile" title="Shop Orders" right={<Link to="/app/shop/wishlist" className="inline-flex h-9 items-center gap-1.5 rounded-xl px-3 text-[13px] font-semibold text-[#0E1A33] hover:bg-gray-100"><Heart className="h-4 w-4" />Wishlist</Link>} />
-      {isLoading ? <Spinner /> : error ? <ErrorState message="Couldn't load your orders." onRetry={() => void refetch()} /> : !data?.length ? (
+      {isLoading ? <div className="space-y-3" aria-busy="true">{[0, 1, 2].map((i) => <Skeleton key={i} className="h-24" />)}</div> : error ? <ErrorState message="Couldn't load your orders." onRetry={() => void refetch()} /> : !data?.length ? (
         <div className="rounded-2xl border border-dashed border-[#CFDCF0] bg-[#F7FAFF] px-6 py-10 text-center">
           <p className="font-display text-base font-bold text-[#0E1A33]">No Orders Yet</p>
           <p className="mt-1 text-sm text-[#5F6878]">Products you buy will show here, with tracking and bills.</p>

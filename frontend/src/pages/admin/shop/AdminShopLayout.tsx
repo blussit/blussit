@@ -1,6 +1,7 @@
 import { Suspense } from "react";
 import { Outlet } from "react-router-dom";
 import { RouteFallback } from "../../../components/shared/RouteFallback";
+import { PageTransition } from "../../../components/shared/PageTransition";
 import { Boxes, FolderTree, Image, Layers, LayoutDashboard, Package, Percent, Receipt, Settings, ShoppingCart, Star, Tags, Ticket } from "lucide-react";
 import { DashboardShell, type NavEntry, type NavItem } from "../../../components/layout/DashboardShell";
 import { WorkspaceSwitch } from "../../../components/admin/WorkspaceSwitch";
@@ -34,7 +35,7 @@ export default function AdminShopLayout() {
     <DashboardShell navItems={visible} portalLabel={user?.role === "supervisor" ? "Supervisor · Shop" : "Super Admin · Shop"} workspaceSwitch={<WorkspaceSwitch current="shop" />}>
       <AdminAccessGate home={supervisorHome(user, "shop") ?? supervisorHome(user, "bookings") ?? "/admin/profile"} front="/admin/shop">
         <ShopLiveBar />
-      <Suspense fallback={<RouteFallback />}><Outlet /></Suspense>
+      <Suspense fallback={<RouteFallback />}><PageTransition><Outlet /></PageTransition></Suspense>
       </AdminAccessGate>
     </DashboardShell>
   );

@@ -3,7 +3,7 @@ import { streetLine } from "../../lib/shopAddress";
 import { Link, useParams, useSearchParams } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { CheckCircle2, Download, MapPin, RotateCcw, Star, Wallet } from "lucide-react";
-import { ErrorState, Spinner } from "../../components/ui";
+import { ErrorState, Skeleton } from "../../components/ui";
 import { btn, card, PageHeader } from "../../components/customer/ui";
 import { ShopProductArt } from "../../components/shop/ShopProductArt";
 import { CartDrawer } from "../../components/shop/CartDrawer";
@@ -61,7 +61,15 @@ export default function ShopOrderDetailPage() {
       setDownloading(false);
     }
   };
-  if (isLoading) return <Spinner />;
+  if (isLoading)
+    return (
+      <div className="mx-auto max-w-3xl space-y-4" aria-busy="true">
+        <Skeleton className="h-9 w-48 rounded-xl" />
+        <Skeleton className="h-32" />
+        <Skeleton className="h-48" />
+        <Skeleton className="h-28" />
+      </div>
+    );
   if (error || !o) return <ErrorState message="Couldn't load this order." onRetry={() => void refetch()} />;
 
   const head = orderHeadline(o);

@@ -186,7 +186,7 @@ function Shell({ society, children }: { society?: SocietyFormData["society"]; ch
       <header className="border-b border-[#E4E9F1] bg-white">
         <div className="mx-auto flex max-w-xl items-center justify-between px-4 py-3">
           <a href="/" aria-label="Blussit home">
-            <img src="/img/blussit-logo-480.webp" alt="Blussit" className="h-7 w-auto" />
+            <img src="/img/blussit-logo-480.webp" alt="Blussit" width={480} height={63} className="h-7 w-auto" />
           </a>
           <span className="rounded-full bg-[#EEF3FA] px-3 py-1 text-xs font-semibold text-[#0A66F0]">Society Plan</span>
         </div>

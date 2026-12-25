@@ -14,7 +14,7 @@ import { VideoReviews } from "../../components/public/landing/VideoReviews";
 import { ReviewsShowcase } from "../../components/public/landing/ReviewsShowcase";
 import { FaqSection } from "../../components/public/landing/FaqSection";
 import { AboutBlussit } from "../../components/public/landing/AboutBlussit";
-import { LaunchOfferPopup, useActiveOffers } from "../../components/public/LaunchOfferPopup";
+import { LaunchOfferPopup, useActiveOffers, useOffersLoading } from "../../components/public/LaunchOfferPopup";
 import { OfferBar } from "../../components/public/landing/OfferBar";
 import { PageSeo } from "../../components/shared/PageSeo";
 import { useAuth } from "../../context/AuthContext";
@@ -62,11 +62,12 @@ export default function LandingPage() {
   const bookPath = user?.role === "customer" ? "/app/book" : "/book";
   const bookService = (slug?: string) => navigate(slug ? `${bookPath}?service=${encodeURIComponent(slug)}` : bookPath);
   const offers = useActiveOffers();
+  const offersLoading = useOffersLoading();
   const offer = offers[0] ?? null;
   const claimOffer = () => offer && bookService(offer.service.slug);
 
   return (
-    <div className="min-h-screen bg-white text-[#0E1A33]">
+    <div className="min-h-dvh bg-white text-[#0E1A33]">
       <PageSeo path="/" />
       <PublicNavbar overlay />
       {/* Not over a visitor headed for a section (/#how-it-works from the
@@ -74,7 +75,7 @@ export default function LandingPage() {
       {offer && !location.hash && !askCity && <LaunchOfferPopup offer={offer} onClaim={claimOffer} />}
       {askCity && <CityPrompt onDone={() => setAskCity(false)} />}
       <main>
-      <LandingHero onBook={bookService} offer={<OfferBar offers={offers} onBook={bookService} />} />
+      <LandingHero onBook={bookService} offer={<OfferBar offers={offers} loading={offersLoading} onBook={bookService} />} />
       <ServicesShowcase row />
       <TrustedBrands />
       <ProductsBand />

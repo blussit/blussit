@@ -30,7 +30,7 @@ import { complaintApi, reviewApi } from "../../api/engagement";
 import { useAuth } from "../../context/AuthContext";
 import { useConfirm } from "../../context/ConfirmContext";
 import { useToast } from "../../context/ToastContext";
-import { Input, Modal, PageLoader } from "../../components/ui";
+import { Input, Modal, Skeleton } from "../../components/ui";
 import { btn, card, PageHeader, StatusChip, WhatsAppGlyph, whatsAppLink } from "../../components/customer/ui";
 import { useLiveChannel } from "../../lib/socket";
 import { bookingEventId, trackPurchase } from "../../lib/metaPixel";
@@ -479,7 +479,15 @@ export default function BookingDetailPage() {
       </div>
     );
   }
-  if (isLoading || !booking) return <PageLoader />;
+  if (isLoading || !booking)
+    return (
+      <div className="mx-auto max-w-3xl space-y-4" aria-busy="true">
+        <Skeleton className="h-9 w-48 rounded-xl" />
+        <Skeleton className="h-36" />
+        <Skeleton className="h-56" />
+        <Skeleton className="h-28" />
+      </div>
+    );
 
   const slotStartMs = (() => {
     const start = (booking.scheduled_slot || "00:00").split("-")[0].trim();
@@ -601,7 +609,7 @@ export default function BookingDetailPage() {
         return (
           <div key={i} className={`${card} flex items-center gap-4 p-4`}>
             {c.photo_url ? (
-              <img src={c.photo_url} alt={c.full_name || "Captain"} className="h-16 w-16 shrink-0 rounded-full object-cover ring-4 ring-[#EEF3FA]" />
+              <img src={c.photo_url} alt={c.full_name || "Captain"} loading="lazy" decoding="async" className="h-16 w-16 shrink-0 rounded-full object-cover ring-4 ring-[#EEF3FA]" />
             ) : (
               <span className="flex h-16 w-16 shrink-0 items-center justify-center rounded-full bg-[#E8F0FE] font-display text-xl font-bold text-[#0A66F0]">
                 {(c.full_name || "C").trim().charAt(0).toUpperCase()}
@@ -939,13 +947,13 @@ export default function BookingDetailPage() {
                 <div className="grid grid-cols-2 gap-3">
                   {car.before_photo && (
                     <figure>
-                      <img src={car.before_photo.image_url} alt="Before service" loading="lazy" className="aspect-[4/3] w-full rounded-xl object-cover" />
+                      <img src={car.before_photo.image_url} alt="Before service" loading="lazy" decoding="async" className="aspect-[4/3] w-full rounded-xl object-cover" />
                       <figcaption className="mt-1.5 text-xs text-[#5F6878]">Before · {stamp(car.before_photo.captured_at, car.scheduled_date.slice(0, 10))}</figcaption>
                     </figure>
                   )}
                   {car.after_photo && (
                     <figure>
-                      <img src={car.after_photo.image_url} alt="After service" loading="lazy" className="aspect-[4/3] w-full rounded-xl object-cover" />
+                      <img src={car.after_photo.image_url} alt="After service" loading="lazy" decoding="async" className="aspect-[4/3] w-full rounded-xl object-cover" />
                       <figcaption className="mt-1.5 text-xs text-[#5F6878]">After · {stamp(car.after_photo.captured_at, car.scheduled_date.slice(0, 10))}</figcaption>
                     </figure>
                   )}

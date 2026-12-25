@@ -42,7 +42,7 @@ export interface Crumb {
 
 export function SeoPage({ path, crumbs, children }: { path: string; crumbs?: Crumb[]; children: ReactNode }) {
   return (
-    <div className="min-h-screen bg-white" style={{ color: NAVY }}>
+    <div className="min-h-dvh bg-white" style={{ color: NAVY }}>
       <PageSeo path={path} />
       <PublicNavbar />
       <main>

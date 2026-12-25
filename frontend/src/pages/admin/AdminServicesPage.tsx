@@ -559,7 +559,7 @@ export default function AdminServicesPage() {
             <div className="space-y-1.5">
               {categories.map((c) => (
                 <div key={c.id} className="flex items-center justify-between gap-3 rounded-lg border border-gray-100 px-3 py-2 text-sm">
-                  <span className="flex items-center gap-2">{c.image ? <img src={c.image} alt="" className="h-8 w-8 rounded-md object-cover" /> : null}{toTitle(c.name)}</span>
+                  <span className="flex items-center gap-2">{c.image ? <img src={c.image} alt="" loading="lazy" decoding="async" className="h-8 w-8 rounded-md object-cover" /> : null}{toTitle(c.name)}</span>
                   <span className="flex gap-2">
                     <button type="button" className="text-xs font-medium text-[var(--color-primary)] hover:underline" onClick={() => { setEditingCatId(c.id); setCatName(c.name); setCatImage(c.image ?? null); }}>
                       Edit

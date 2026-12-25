@@ -100,7 +100,7 @@ export default function ProfilePage() {
             title="Change photo"
           >
             {user?.profile_image ? (
-              <img src={user.profile_image} alt={user.full_name} className="h-full w-full object-cover" />
+              <img src={user.profile_image} alt={user.full_name} loading="lazy" decoding="async" className="h-full w-full object-cover" />
             ) : (
               <span className="flex h-full w-full items-center justify-center bg-[var(--color-primary-light)] text-xl font-bold text-[var(--color-primary)]">
                 {initials}
@@ -121,7 +121,7 @@ export default function ProfilePage() {
               if (!file) return;
               setPhotoUploading(true);
               try {
-                const url = await uploadApi.photo(file);
+                const url = await uploadApi.photo(file, { optimize: true });
                 updateProfileMutation.mutate({ profile_image: url });
               } catch (err) {
                 setProfileError(getErrorMessage(err));

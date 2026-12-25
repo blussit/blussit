@@ -65,7 +65,7 @@ export default function CustomerProfilePage() {
 
       <Link to="/app/settings" className={`${card} flex items-center gap-4 p-4 max-[359px]:gap-3 max-[359px]:p-3 transition-shadow hover:shadow-[0_12px_32px_-16px_rgba(14,26,51,0.28)]`}>
         {user?.profile_image ? (
-          <img src={user.profile_image} alt="" className="h-16 w-16 max-[359px]:h-12 max-[359px]:w-12 shrink-0 rounded-full object-cover ring-4 ring-[#EEF3FA]" />
+          <img src={user.profile_image} alt="" loading="lazy" decoding="async" className="h-16 w-16 max-[359px]:h-12 max-[359px]:w-12 shrink-0 rounded-full object-cover ring-4 ring-[#EEF3FA]" />
         ) : (
           <span className="flex h-16 w-16 max-[359px]:h-12 max-[359px]:w-12 shrink-0 items-center justify-center rounded-full bg-[#E8F0FE] font-display text-2xl font-bold text-[#0A66F0] ring-4 ring-[#F5F8FD]">{initial}</span>
         )}

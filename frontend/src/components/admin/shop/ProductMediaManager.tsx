@@ -31,7 +31,7 @@ const move = <T,>(list: T[], from: number, to: number): T[] => {
 };
 
 function Thumb({ item }: { item: MediaItem }) {
-  if (item.type === "image") return <img src={item.url} alt="" draggable={false} className="absolute inset-0 h-full w-full object-cover" />;
+  if (item.type === "image") return <img src={item.url} alt="" loading="lazy" decoding="async" draggable={false} className="absolute inset-0 h-full w-full object-cover" />;
   if (item.type === "video") {
     return (
       <>
@@ -43,7 +43,7 @@ function Thumb({ item }: { item: MediaItem }) {
   const id = youtubeId(item.url);
   return (
     <>
-      {id ? <img src={`https://img.youtube.com/vi/${id}/hqdefault.jpg`} alt="" draggable={false} className="absolute inset-0 h-full w-full object-cover" /> : <span className="absolute inset-0 bg-gray-200" />}
+      {id ? <img src={`https://img.youtube.com/vi/${id}/hqdefault.jpg`} alt="" loading="lazy" decoding="async" draggable={false} className="absolute inset-0 h-full w-full object-cover" /> : <span className="absolute inset-0 bg-gray-200" />}
       <span className="absolute inset-0 flex items-center justify-center"><span className="flex h-9 w-9 items-center justify-center rounded-full bg-[#FF0033] text-white"><Play className="h-4 w-4 fill-current" /></span></span>
     </>
   );

@@ -51,7 +51,8 @@ export default function CancellationPolicyPage() {
           </span>
           <h2 className="font-display text-[18px] font-bold md:text-[19px]">When You Cancel And What It Costs</h2>
         </div>
-        <table className="mt-4 w-full text-left text-[15px]">
+        <div className="mt-4 overflow-x-auto">
+        <table className="w-full min-w-[300px] text-left text-[15px]">
           <thead>
             <tr className="border-y border-[#E4EBF5] bg-[#F7F9FC] text-[13px] font-bold uppercase tracking-[0.06em] text-[#5F6878]">
               <th scope="col" className="px-5 py-3 md:px-6">When You Cancel</th>
@@ -69,6 +70,7 @@ export default function CancellationPolicyPage() {
             ))}
           </tbody>
         </table>
+        </div>
       </section>
 
       <PolicyCard icon={IndianRupee} title="How It Works">

@@ -27,7 +27,7 @@ function YouTubeSlide({ url, name, active }: { url: string; name: string; active
     <iframe title={`${name} video`} src={`https://www.youtube-nocookie.com/embed/${id}?autoplay=1&rel=0&playsinline=1`} allow="autoplay; encrypted-media; picture-in-picture; fullscreen" allowFullScreen className="h-full w-full border-0 bg-black" />
   ) : (
     <button type="button" onClick={() => setOn(true)} aria-label={`Play the ${name} video`} className="relative block h-full w-full bg-black focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-[-3px] focus-visible:outline-[#23408E]">
-      <img src={ytThumb(url)} alt="" className="h-full w-full object-cover opacity-90" loading="lazy" />
+      <img src={ytThumb(url)} alt="" className="h-full w-full object-cover opacity-90" loading="lazy" decoding="async" />
       <PlayBadge />
     </button>
   );
@@ -145,7 +145,7 @@ export function ProductGallery({ media: all, name, fallback, overlay }: { media:
           {media.map((m, i) => (
             <li key={`${m.type}-${m.url}-t`} className="shrink-0">
               <button type="button" onClick={() => go(i)} aria-label={`Show ${m.type === "image" ? "photo" : "video"} ${i + 1}`} aria-current={i === idx} className="relative block h-14 w-14 overflow-hidden rounded-lg border-2 transition-colors" style={{ backgroundColor: IVORY, borderColor: i === idx ? NAVY : RULE, outlineColor: GOLD }}>
-                {m.type === "image" ? <img src={m.url} alt="" className="h-full w-full object-contain" loading="lazy" /> : m.type === "video" ? <><video src={`${m.url}#t=0.1`} preload="metadata" muted playsInline className="pointer-events-none h-full w-full bg-black object-cover" /><PlayBadge size="sm" /></> : <><img src={ytThumb(m.url)} alt="" className="h-full w-full object-cover" loading="lazy" /><PlayBadge size="sm" /></>}
+                {m.type === "image" ? <img src={m.url} alt="" className="h-full w-full object-contain" loading="lazy" decoding="async" /> : m.type === "video" ? <><video src={`${m.url}#t=0.1`} preload="metadata" muted playsInline className="pointer-events-none h-full w-full bg-black object-cover" /><PlayBadge size="sm" /></> : <><img src={ytThumb(m.url)} alt="" className="h-full w-full object-cover" loading="lazy" decoding="async" /><PlayBadge size="sm" /></>}
               </button>
             </li>
           ))}

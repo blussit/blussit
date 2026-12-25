@@ -205,7 +205,7 @@ export function ProductEditor({ product, onClose }: { product: ShopProductAdmin 
           {sharedContent && f.media.length === 0 ? (
             <SharedBanner sourceName={sharedFromName} onOverride={() => set("media", sharedContent.media.map((m) => ({ ...m })))}>
               <div className="flex flex-wrap gap-2">
-                {sharedContent.media.length ? sharedContent.media.filter((m) => m.type === "image").map((m) => <img key={m.url} src={m.url} alt="" className="h-16 w-16 rounded-lg border border-[#E4E9F1] object-cover" />) : <span>No photos yet.</span>}
+                {sharedContent.media.length ? sharedContent.media.filter((m) => m.type === "image").map((m) => <img key={m.url} src={m.url} alt="" loading="lazy" decoding="async" className="h-16 w-16 rounded-lg border border-[#E4E9F1] object-cover" />) : <span>No photos yet.</span>}
                 {sharedContent.media.some((m) => m.type !== "image") && <span className="flex items-center text-xs">+ {sharedContent.media.filter((m) => m.type !== "image").length} video(s)</span>}
               </div>
             </SharedBanner>

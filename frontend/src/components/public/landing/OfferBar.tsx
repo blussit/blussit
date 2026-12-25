@@ -19,9 +19,12 @@ const percentOff = (o: PromotedOffer) =>
 
 export function OfferBar({
   offers,
+  loading = false,
   onBook,
 }: {
   offers: PromotedOffer[];
+  /** Offers are still being fetched: hold the bar's height so the hero below doesn't jump when it appears. */
+  loading?: boolean;
   onBook: (slug?: string) => void;
 }) {
   const [index, setIndex] = useState(0);
@@ -44,6 +47,7 @@ export function OfferBar({
     return () => window.clearInterval(timer);
   }, [offers.length, paused]);
 
+  if (loading && !offers.length && !closed) return <div aria-hidden="true" className="h-[60px] w-full sm:h-[76px]" />;
   if (!offers.length || closed) return null;
 
   const offer = offers[index % offers.length];

@@ -1,4 +1,5 @@
 import { Filters } from "../../components/shared/Filters";
+import { useDebouncedValue } from "../../components/shared/ListControls";
 import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -44,6 +45,7 @@ export default function AdminUsersPage() {
   const [centerFilter, setCenterFilter] = useState("");
   const [cityFilter, setCityFilter] = useState("");
   const [pincodeFilter, setPincodeFilter] = useState("");
+  const debouncedPincode = useDebouncedValue(pincodeFilter, 300);
   const [sortKey, setSortKey] = useState("created_at");
   const [open, setOpen] = useState(false);
   const [form, setForm] = useState(emptyForm);
@@ -79,11 +81,11 @@ export default function AdminUsersPage() {
   }, [search]);
 
   const { data, isLoading, isFetching, error: usersError, refetch: refetchUsers } = useQuery({
-    queryKey: ["admin-users", role, debounced, page, centerFilter, cityFilter, pincodeFilter, sortKey],
+    queryKey: ["admin-users", role, debounced, page, centerFilter, cityFilter, debouncedPincode, sortKey],
     queryFn: () =>
       adminUserApi.list({
         role: role || undefined, search: debounced || undefined, page, page_size: 15,
-        center_id: centerFilter || undefined, city: cityFilter || undefined, pincode: pincodeFilter.trim() || undefined,
+        center_id: centerFilter || undefined, city: cityFilter || undefined, pincode: debouncedPincode.trim() || undefined,
         sort_by: sortKey, sort_order: sortKey === "created_at" || sortKey === "bookings_count" || sortKey === "last_booking_at" ? -1 : 1,
       }),
     placeholderData: keepPreviousData, // the old rows stay put while the new ones load — no flash
