@@ -98,7 +98,7 @@ export function validateOperation(f: OperationForm, original: ServiceCenterOpera
     }
     if (!f.paySalary && f.defaultCommissionPercent.trim()) {
       const c = Number(f.defaultCommissionPercent);
-      if (!PERCENT.test(f.defaultCommissionPercent.trim()) || c > 70) return "Default commission must be between 0 and 70 %.";
+      if (!PERCENT.test(f.defaultCommissionPercent.trim()) || c > 100) return "Default commission must be between 0 and 100 %.";
     }
   }
   if (editing && needsEffectiveFrom(original, f) && f.effectiveFrom && f.effectiveFrom < todayIST()) return "Effective From can't be in the past.";

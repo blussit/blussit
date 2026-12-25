@@ -100,7 +100,7 @@ export interface ManagerLogPayload {
   send_whatsapp: boolean;
   /** Who washed it (optional) — with none, nobody earns commission. */
   captain_id?: string;
-  /** The captain's cut in paise (the form takes rupees) — at most 70% of the job. */
+  /** The captain's cut in paise (the form takes rupees). */
   commission_amount_paise?: number;
   /** Admin only — he has no center of his own, so he must pick one. */
   service_center_id?: string;

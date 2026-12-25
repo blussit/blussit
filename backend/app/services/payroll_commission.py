@@ -38,10 +38,6 @@ def pct_of(base_paise: int, percent: float) -> int:
     return share_of_paise(base_paise, percent)
 
 
-def cap_of(base_paise: int, max_percent: float) -> int:
-    return int(base_paise * max_percent / 100 + 1e-9)
-
-
 class CommissionMixin(PayrollBase):
     # ---------- the sync (called from every money / status path) ----------
 
@@ -141,7 +137,7 @@ class CommissionMixin(PayrollBase):
                 target = 0
             else:
                 target = pct_of(base, float(rate or 0))
-            target = min(target, cap_of(base, cfg["max_commission_percent"]))
+            target = max(0, target)  # no upper limit — a commission may pass the booking value
             waiting = (plan_base > 0 and wash_eff is None) or (plan_base <= 0 and mode == "per_booking")
             state = "pending" if (waiting and not decided) else "accrued"
 
@@ -295,7 +291,6 @@ class CommissionMixin(PayrollBase):
             "plan_covered": plan_base > 0, "plan_base_paise": plan_base,
             "plan_wash_paise": wash if wash is not None else b.get("commission_plan_wash_default_paise"),
             "plan_wash_source": "hand" if wash is not None else ("rate" if b.get("commission_plan_wash_default_paise") is not None else None),
-            "max_paise": cap_of(base, cfg["max_commission_percent"]), "max_percent": cfg["max_commission_percent"],
             "reason": b.get("commission_override_reason"),
             "captain_id": b.get("commission_captain_id"),
         }
@@ -319,26 +314,12 @@ class CommissionMixin(PayrollBase):
             raise BadRequestException(f"{captain.get('full_name') or 'This captain'} isn't on commission — set their pay terms to commission first.")
         cfg = await self.settings()
         base = bm.commission_base_paise(b)
-        cap = cap_of(base, cfg["max_commission_percent"])
         plan_base = bm.plan_covered_base_paise(b)
-        extras_auto = 0
         if plan_base > 0:
             # The amount is for the plan-covered WASH; paid extras follow the captain's rule (§7.14).
-            mode_now, rate_now = b.get("commission_mode_snapshot"), b.get("commission_rate_snapshot")
-            if not mode_now:
-                mode_now, rate_now = pt.commission_percent_at(captain, ist_day(b.get("completed_at")) or today_ist())
-            extras_auto = pct_of(max(0, base - plan_base), float(rate_now or 0)) if mode_now == "percent" else 0
             target = int(amount_paise) if amount_paise is not None else pct_of(plan_base, float(percent))
-            cap_target = target + extras_auto
         else:
             target = int(amount_paise) if amount_paise is not None else pct_of(base, float(percent))
-            cap_target = target
-        adj = int((await self.ledger.aggregate([
-            {"$match": {"booking_id": booking_id, "kind": "commission_adjust", "captain_id": cid}},
-            {"$group": {"_id": None, "paise": {"$sum": "$amount_paise"}}},
-        ]).to_list(length=1) or [{"paise": 0}])[0]["paise"] or 0)
-        if cap_target + adj > cap:
-            raise BadRequestException(self.cap_message(cfg["max_commission_percent"], cap, base, "booking"))
         who = await self.actor_info(actor)
         before = {"posted_paise": int(b.get("commission_posted_paise") or 0), "override_paise": b.get("commission_override_paise"), "plan_wash_paise": b.get("commission_plan_wash_paise")}
 
@@ -424,10 +405,6 @@ class CommissionMixin(PayrollBase):
             raise BadRequestException(f"{captain.get('full_name')} isn't paid by commission — leave the commission empty.")
         return {"captain_id": str(cid), "captain": captain, "amount_paise": amount_paise, "cfg": cfg}
 
-    @staticmethod
-    def cap_message(max_percent: float, cap_paise: int, base_paise: int, what: str = "job") -> str:
-        return f"Commission can't be more than {max_percent:g}% ({rupees_text(cap_paise)}) of this {rupees_text(base_paise)} {what}."
-
     def done_job_fields(self, spec: dict, cars: list[dict]) -> dict[str, dict]:
         """{car id: booking fields} recording the named captain and the commission
         amount the manager typed (an override), split over the cars by value."""
@@ -435,11 +412,8 @@ class CommissionMixin(PayrollBase):
         bases = [bm.commission_base_paise(c) for c in cars]
         amounts: list[int] = [0] * len(cars)
         if spec["amount_paise"] is not None:
-            max_percent = spec["cfg"]["max_commission_percent"]
-            caps = [cap_of(base, max_percent) for base in bases]
-            if int(spec["amount_paise"]) > sum(caps):
-                raise BadRequestException(self.cap_message(max_percent, sum(caps), sum(bases)))
-            amounts = split_by_weight(int(spec["amount_paise"]), bases, caps)
+            # No cap: the typed amount is split over the cars by value and may exceed the jobs' value.
+            amounts = split_by_weight(int(spec["amount_paise"]), bases)
         for i, car in enumerate(cars):
             fields: dict = {"commission_captain_id": spec["captain_id"]}
             if spec["amount_paise"] is not None:

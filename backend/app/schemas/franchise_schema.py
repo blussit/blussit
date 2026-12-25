@@ -17,7 +17,7 @@ MAX_SALARY_PAISE = 10_00_000 * 100  # ₹10,00,000 a month
 MAX_FEE_PAISE = 10_00_00_000 * 100  # ₹10 crore
 MAX_SETTLEMENT_PAISE = 1_00_00_000 * 100  # ₹1 crore — same cap as a finance entry
 MAX_KITS = 1000
-MAX_COMMISSION_PERCENT = 70.0
+MAX_COMMISSION_PERCENT = 100.0
 _PHONE = re.compile(r"^\+?[0-9][0-9 \-]{6,18}$")
 _EMAIL = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
 _DAY = re.compile(r"^\d{4}-\d{2}-\d{2}$")
@@ -99,7 +99,7 @@ class DefaultCaptainPay(BaseModel):
                 raise ValueError("A salary default can't also carry a commission percent.")
         elif self.basis == "commission":
             if self.commission_percent is None:
-                raise ValueError("Enter the default commission percent (0 to 70).")
+                raise ValueError("Enter the default commission percent (0 to 100).")
             if self.salary_monthly_paise is not None:
                 raise ValueError("A commission default can't also carry a salary.")
         elif self.salary_monthly_paise is not None or self.commission_percent is not None:

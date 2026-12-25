@@ -38,7 +38,6 @@ logger = logging.getLogger(__name__)
 
 RATES_KEY = "captain_pay_rates"
 MAX_RATE_PAISE = 500_000  # ₹5,000 — a sane ceiling for one wash; the admin can never type a typo into the millions
-MAX_PLAN_WASH_PAY_RUPEES = 5_000
 
 
 # --------------------------------------------------------------------------------------------- rates (admin-owned data)
@@ -163,14 +162,11 @@ async def default_plan_wash_paise(db, booking: dict, session=None) -> int | None
     return plan_wash_default_paise(await get_rates(db, session), booking)
 
 
-def validate_plan_wash_pay(amount_rupees: float, plan_value_rupees: float) -> int:
-    """A manager's / admin's typed pay for a plan wash: whole rupees, ≥ 0 and never above the wash's plan value (or the ₹5,000 ceiling).
-    Returns paise."""
+def validate_plan_wash_pay(amount_rupees: float, plan_value_rupees: float = 0) -> int:
+    """A manager's / admin's typed pay for a plan wash: whole rupees, zero or more. No ceiling tied to the wash's value (the
+    founder's rule: a captain may be given any amount); `plan_value_rupees` is kept only so callers need not change. Returns paise."""
     if amount_rupees is None or amount_rupees < 0 or amount_rupees != int(amount_rupees):
         raise BadRequestException("The pay for a plan wash must be a whole number of rupees, zero or more.")
-    cap = min(MAX_PLAN_WASH_PAY_RUPEES, max(0, int(plan_value_rupees)))
-    if amount_rupees > cap:
-        raise BadRequestException(f"The pay for this plan wash can't be more than ₹{cap:,} (the wash's value).")
     return int(amount_rupees) * 100
 
 

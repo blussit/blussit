@@ -211,9 +211,14 @@ async def _captain_pay_accrued(db, center_id: str | None) -> dict:
     rows = await db.payroll_ledger.aggregate([
         {"$match": match}, {"$group": {"_id": "$captain_id", "paise": {"$sum": "$amount_paise"}}}, {"$limit": 5000},
     ], allowDiskUse=True).to_list(length=5000)
-    owed = sum(int(r["paise"]) for r in rows if int(r["paise"] or 0) > 0)
-    recoverable = -sum(int(r["paise"]) for r in rows if int(r["paise"] or 0) < 0)
-    return {"owed_paise": owed, "recoverable_paise": recoverable, "captains": sum(1 for r in rows if int(r["paise"] or 0) > 0)}
+    from app.services.payroll_owed import marked_not_owed
+
+    # Bookings marked "Already Paid" are not owed (founder rule 2026-12-26) — the same number the payroll screens subtract.
+    off = await marked_not_owed(db, {r["_id"]: int(r["paise"] or 0) for r in rows if r["_id"]})
+    paise = [int(r["paise"] or 0) - off.get(r["_id"], 0) for r in rows]
+    owed = sum(p for p in paise if p > 0)
+    recoverable = -sum(p for p in paise if p < 0)
+    return {"owed_paise": owed, "recoverable_paise": recoverable, "captains": sum(1 for p in paise if p > 0)}
 
 
 async def payable(db, center_id: str | None = None) -> dict:

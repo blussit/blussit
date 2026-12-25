@@ -118,12 +118,10 @@ async def test_per_booking_mode_waits_for_an_amount_then_edits_post_deltas(db):
         assert d["commission_override_paise"] == 7000 and d["commission_override_reason"] == "Extra dirty car"
         audit = await db.audit_logs.find_one({"action": "PAYROLL_COMMISSION_SET", "target_id": bid, "details.after.override_paise": 7000})
         assert audit and audit["details"]["after"]["override_paise"] == 7000
-        # the cap: 70 % of the base, hard
-        cap = int(base * 70 / 100)
-        r = await c.put(f"{API}/bookings/{bid}/commission", json={"amount_paise": cap + 1, "reason": "Too generous"}, headers=s["mgr"]["h"])
-        assert r.status_code == 400 and "70%" in r.json()["message"]
-        r = await c.put(f"{API}/bookings/{bid}/commission", json={"amount_paise": cap, "reason": "Maximum allowed"}, headers=s["mgr"]["h"])
-        assert r.status_code == 200
+        # no cap (2026-12-25): a fixed amount may pass the booking's value
+        r = await c.put(f"{API}/bookings/{bid}/commission", json={"amount_paise": base * 2 + 1, "reason": "Generous"}, headers=s["mgr"]["h"])
+        assert r.status_code == 200, r.text
+        assert await dues(db, s["cap"]["id"]) == base * 2 + 1
         # percent override
         r = await c.put(f"{API}/bookings/{bid}/commission", json={"percent": 25, "reason": "Back to normal"}, headers=s["mgr"]["h"])
         assert r.status_code == 200 and r.json()["data"]["amount_paise"] == pct(base, 25)
@@ -257,7 +255,7 @@ async def _thousand_rupee_job(db, s, slot: int) -> str:
     return b["id"]
 
 
-async def test_manager_done_commission_is_a_rupee_amount_capped_at_70_percent(db, monkeypatch):
+async def test_manager_done_commission_is_a_rupee_amount_with_no_cap(db, monkeypatch):
     s = await rig(db)
     monkeypatch.setattr("app.services.booking_service._ist_today", lambda: "2999-12-31")
     async with h.client() as c:
@@ -272,17 +270,15 @@ async def test_manager_done_commission_is_a_rupee_amount_capped_at_70_percent(db
         assert d["commission_captain_id"] == s["cap"]["id"] and d["commission_override_paise"] == 30000
         assert await dues(db, s["cap"]["id"]) == 30000
         assert d.get("captain_wallet_posted") in (None, 0) and await wallet(db, s["cap"]["id"]) == pytest.approx(500.0)
-        # ₹701 is refused with the cap in the message, ₹700 is the maximum accepted
+        # no cap: ₹1,500 on a ₹1,000 job is accepted and posted in full
         b2 = await _thousand_rupee_job(db, s, 1)
-        r = await c.post(f"/api/v1/bookings/{b2}/mark-done", json={"captain_id": s["cap"]["id"], "commission_amount_paise": 70100}, headers=s["mgr"]["h"])
-        assert r.status_code == 400 and "Commission can't be more than 70% (₹700) of this ₹1,000 job." in r.json()["message"]
-        assert (await fb.doc(db, b2))["status"] != "completed"
-        r = await c.post(f"/api/v1/bookings/{b2}/mark-done", json={"captain_id": s["cap"]["id"], "commission_amount_paise": 70000, "send_whatsapp": False}, headers=s["mgr"]["h"])
+        r = await c.post(f"/api/v1/bookings/{b2}/mark-done", json={"captain_id": s["cap"]["id"], "commission_amount_paise": 150000, "send_whatsapp": False}, headers=s["mgr"]["h"])
         assert r.status_code == 200, r.text
-        assert await dues(db, s["cap"]["id"]) == 100000
-        # the same cap applies to a later edit of that booking's commission
-        r = await c.put(f"{API}/bookings/{b2}/commission", json={"amount_paise": 70100, "reason": "More please"}, headers=s["mgr"]["h"])
-        assert r.status_code == 400 and "70% (₹700)" in r.json()["message"]
+        assert (await fb.doc(db, b2))["status"] == "completed"
+        assert await dues(db, s["cap"]["id"]) == 30000 + 150000
+        # a later edit may go higher still, or come back down
+        r = await c.put(f"{API}/bookings/{b2}/commission", json={"amount_paise": 250000, "reason": "More please"}, headers=s["mgr"]["h"])
+        assert r.status_code == 200 and await dues(db, s["cap"]["id"]) == 30000 + 250000
         r = await c.put(f"{API}/bookings/{b2}/commission", json={"amount_paise": 40000, "reason": "Reduced after review"}, headers=s["mgr"]["h"])
         assert r.status_code == 200 and await dues(db, s["cap"]["id"]) == 70000
 
@@ -355,11 +351,12 @@ async def test_logged_job_with_commission_amount_split_over_cars(db):
     # a repeat of the same sync posts nothing
     for i in ids:
         assert await PayrollService(db).sync_commission(i) is None
-    # an amount above the cap unwinds the whole job
+    # no cap: an amount far above the two cars' value is split over them and posted in full
     big = payload.model_copy(update={"commission_amount_paise": 10_000_000, "customer_phone": "9666601235", "service_time": "11:15"})
-    with pytest.raises(BadRequestException):
-        await BookingService(db).create_manager_logged_visit(big, manager_id=s["mgr"]["id"], manager_center_id=s["center_id"])
-    assert await db.bookings.count_documents({"customer_phone": "9666601235"}) == 0
+    res = await BookingService(db).create_manager_logged_visit(big, manager_id=s["mgr"]["id"], manager_center_id=s["center_id"])
+    big_ids = [b["id"] for b in res["bookings"]]
+    big_rows = [r for r in await cm_rows(db, s["cap"]["id"]) if r["booking_id"] in big_ids]
+    assert len(big_rows) == 2 and sum(r["amount_paise"] for r in big_rows) == 10_000_000
 
 
 async def make_payroll_direct(db, s, percent: float) -> None:
@@ -370,7 +367,7 @@ async def make_payroll_direct(db, s, percent: float) -> None:
     }}})
 
 
-async def test_commission_adjustments_extra_cut_cap_and_reversal(db):
+async def test_commission_adjustments_extra_cut_no_cap_and_reversal(db):
     s = await rig(db)
     async with h.client() as c:
         await make_payroll(c, s, "commission", commission={"mode": "percent", "percent": 40})
@@ -390,9 +387,13 @@ async def test_commission_adjustments_extra_cut_cap_and_reversal(db):
         r = await adj("commission_extra", 1000, k=k)
         assert r.status_code == 200 and r.json()["data"]["duplicate"] is True
         assert await dues(db, s["cap"]["id"]) == auto + 1000
-        cap = int(base * 70 / 100)
-        r = await adj("commission_extra", cap, k=key())
-        assert r.status_code == 400
+        # no cap: an extra may take the booking's commission past the booking's value (then it is cut back down)
+        r = await adj("commission_extra", base * 2, k=key())
+        assert r.status_code == 200
+        assert await dues(db, s["cap"]["id"]) == auto + 1000 + base * 2
+        r = await adj("commission_cut", base * 2)
+        assert r.status_code == 200
+        assert await dues(db, s["cap"]["id"]) == auto + 1000
         r = await adj("commission_cut", auto + 2000)
         assert r.status_code == 400 and "below" in r.json()["message"]
         r = await adj("commission_cut", 500)

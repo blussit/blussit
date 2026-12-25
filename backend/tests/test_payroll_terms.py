@@ -41,7 +41,7 @@ async def test_same_terms_again_is_a_no_op(db):
 @pytest.mark.parametrize("body", [
     {"basis": "salary", "salary_monthly_paise": -1},
     {"basis": "salary", "salary_monthly_paise": 100_000_001},
-    {"basis": "commission", "commission": {"mode": "percent", "percent": 71}},
+    {"basis": "commission", "commission": {"mode": "percent", "percent": 101}},
     {"basis": "commission", "commission": {"mode": "percent", "percent": -1}},
     {"basis": "commission", "commission": {"mode": "weird", "percent": 10}},
     {"basis": "salary", "weekly_off": 7},
@@ -62,15 +62,20 @@ async def test_terms_validation(db, body):
         assert r.status_code in (400, 422), r.text
 
 
-async def test_commission_cap_follows_the_business_setting(db):
+async def test_commission_percent_is_0_to_100_and_the_old_setting_is_ignored(db):
     s = await rig(db)
+    # the retired `max_commission_percent` setting no longer limits anything
     await db.business_settings.update_one({"_id": "singleton"}, {"$set": {"max_commission_percent": 50}}, upsert=True)
     try:
         async with h.client() as c:
-            r = await set_pay(c, s["mgr"]["h"], s["cap"]["id"], basis="commission", commission={"mode": "percent", "percent": 55})
-            assert r.status_code == 400 and "50" in r.json()["message"]
-            r = await set_pay(c, s["mgr"]["h"], s["cap"]["id"], basis="commission", commission={"mode": "percent", "percent": 50})
+            for pct in (55, 70, 71, 100):
+                r = await set_pay(c, s["mgr"]["h"], s["cap"]["id"], basis="commission", commission={"mode": "percent", "percent": pct})
+                assert r.status_code == 200, (pct, r.text)
+                assert r.json()["data"]["pay"]["commission"]["percent"] == pct
+            r = await set_pay(c, s["admin"]["h"], s["cap"]["id"], basis="commission", commission={"mode": "per_booking", "percent": 0})
             assert r.status_code == 200
+            r = await set_pay(c, s["mgr"]["h"], s["cap"]["id"], basis="commission", commission={"mode": "percent", "percent": 100.5})
+            assert r.status_code == 422
     finally:
         await db.business_settings.update_one({"_id": "singleton"}, {"$unset": {"max_commission_percent": ""}})
 
@@ -175,12 +180,16 @@ async def test_create_staff_with_pay_defaults_and_requirements(db):
         pay = r.json()["data"]["pay"]
         assert pay["basis"] == "commission" and pay["commission"]["percent"] == 35 and pay["deposit_expected_paise"] == 500000
         assert pay["kit"]["items"][0]["name"] == "Vacuum"
-        # over the cap is refused, nothing created
+        # 90 % is fine now; over 100 % is refused, nothing created
         base3 = {**base2, "email": f"newcap3.{n}@example.com", "phone": phone(),
                  "pay": {"basis": "commission", "commission": {"mode": "percent", "percent": 90}}}
         r = await c.post("/api/v1/auth/staff", json=base3, headers=s["mgr"]["h"])
-        assert r.status_code == 400
-        assert await db.users.count_documents({"email": base3["email"]}) == 0
+        assert r.status_code == 200, r.text
+        base4 = {**base2, "email": f"newcap4.{n}@example.com", "phone": phone(),
+                 "pay": {"basis": "commission", "commission": {"mode": "percent", "percent": 120}}}
+        r = await c.post("/api/v1/auth/staff", json=base4, headers=s["mgr"]["h"])
+        assert r.status_code in (400, 422)
+        assert await db.users.count_documents({"email": base4["email"]}) == 0
     # without a default and without pay the HTTP route insists on a choice
     cid2, _ = await h.center(db)
     mgr2 = await h.manager(db, cid2)

@@ -41,6 +41,8 @@ _background_tasks: set[asyncio.Task] = set()
 # on when missing) turns off.
 MANAGER_WHATSAPP_EVENTS = frozenset({"manager_new_booking", "manager_new_booking_v2"})
 NEW_BOOKING_ALERTS_FIELD = "whatsapp_new_booking_alerts"
+# Queue rows for a service center's registered number (not a user) carry user_id "center:<center id>".
+CENTER_RECIPIENT_PREFIX = "center:"
 
 # Events that go out ONLY through their own approved template — never the
 # generic utility fallback (a review ask or an offer through the update
@@ -290,6 +292,30 @@ class NotificationService:
         else:
             await asyncio.wait({_fire_and_forget(coro)}, timeout=INLINE_SEND_WAIT_SECONDS)
 
+    async def notify_center_phone(
+        self, center_id: str, phone: str, title: str, message: str, reference_id: str | None = None,
+        wa_event: str | None = None, wa_params: list[str] | None = None, background: bool | None = None,
+    ) -> None:
+        """WhatsApp only (no bell, no account) to a service center's own registered number — the same durable
+        queue, retry and delivery-health counting as a person's alert. Callers decide whether the number is worth
+        sending to (not already a manager's, not the business's own)."""
+        if not phone or is_business_whatsapp_number(phone):
+            return
+        user_id = f"{CENTER_RECIPIENT_PREFIX}{center_id}"
+        row = await self._enqueue(user_id, phone, title, message, "booking", reference_id, wa_event, wa_params, False)
+        if row is None:
+            return  # the same alert is already queued or was just sent
+        coro = self._send_whatsapp(
+            user_id, phone, title, message, wa_event, wa_params, False, reference_id,
+            queue_row=row, user={"role": "center", "phone": phone},
+        )
+        if background is False:
+            await coro
+        elif background:
+            _fire_and_forget(coro)
+        else:
+            await asyncio.wait({_fire_and_forget(coro)}, timeout=INLINE_SEND_WAIT_SECONDS)
+
     async def _enqueue(
         self, user_id: str, phone: str | None, title: str, message: str, kind: str | None, reference_id: str | None,
         wa_event: str | None, wa_params: list | None, wa_marketing: bool,
@@ -397,6 +423,10 @@ class NotificationService:
         # failure (Meta unreachable) is retried later instead: the generic
         # send would only block on the same dead API a second time.
         retry_attempt = user is None
+        if retry_attempt and str(row.get("user_id") or "").startswith(CENTER_RECIPIENT_PREFIX):
+            # A service center's own number (no account behind it): nothing to look up, nothing to opt out of.
+            user = {"role": "center", "phone": row.get("phone")}
+            retry_attempt = False
         if retry_attempt:
             user = await self.user_repo.find_by_id(row["user_id"])
             if not user or user.get("is_deleted") or not user.get("phone"):

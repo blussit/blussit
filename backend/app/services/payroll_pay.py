@@ -14,7 +14,6 @@ from app.core.exceptions import BadRequestException, ConflictException, NotFound
 from app.services import payroll_terms as pt
 from app.services.customer_wallet_service import in_transaction
 from app.services.payroll_base import PayrollBase, rupees_text, today_ist
-from app.services.payroll_commission import cap_of
 from app.services.payroll_invoice_core import InvoiceCore, MAX_BACKDATE_DAYS, METHOD_LABEL as _METHOD_LABEL, PAYMENT_KINDS as _PAYMENT_KINDS, check_day as _check_day, check_paid_on
 
 logger = logging.getLogger(__name__)
@@ -59,8 +58,8 @@ class PayMixin(InvoiceCore):
         if pay.get("basis") not in ("salary", "commission", "legacy"):
             raise BadRequestException("Pay basis must be salary or commission.")
         c = pay.get("commission") or {}
-        if float(c.get("percent") or 0) > cfg["max_commission_percent"]:
-            raise BadRequestException(f"Commission can't be more than {cfg['max_commission_percent']:g}% of a booking.")
+        if not 0 <= float(c.get("percent") or 0) <= 100:
+            raise BadRequestException("Commission percent must be between 0 and 100.")
         if pay["basis"] == "commission" and c.get("mode") not in ("percent", "per_booking"):
             raise BadRequestException("Commission is either a fixed percent or an amount set per booking.")
         kit = pay.get("kit") or {}
@@ -198,7 +197,7 @@ class PayMixin(InvoiceCore):
             captain, kind=payload.kind, method=payload.method, paid_on=paid_on, note=payload.note, idempotency_key=payload.idempotency_key,
             cash_offset_paise=int(payload.cash_offset_paise), amount_paise=amount, reason=None, who=who, prepare=prepare,
         )
-        dues = await self.repo.dues(captain_id)
+        dues = await self._owed(captain_id)
         view = await self.entry_view(row)
         return {**view, "duplicate": duplicate, "dues_paise": dues["dues_paise"], "invoice_id": str(invoice.get("_id")) if invoice else None,
                 "invoice_number": (invoice or {}).get("number")}
@@ -290,19 +289,11 @@ class PayMixin(InvoiceCore):
                 fresh = await self.bookings.find_one({"_id": booking["_id"]}, session=s)
                 if fresh.get("commission_captain_id") != captain_id or fresh.get("status") != "completed":
                     raise BadRequestException("This booking has no commission for this captain — set the captain's commission first.")
-                from app.services import booking_money as bm
-
-                base = bm.commission_base_paise(fresh)
-                cap = cap_of(base, cfg["max_commission_percent"])
                 adj = await self.ledger.aggregate([
                     {"$match": {"booking_id": payload.booking_id, "kind": "commission_adjust", "captain_id": captain_id}},
                     {"$group": {"_id": None, "paise": {"$sum": "$amount_paise"}}},
                 ], session=s).to_list(length=1)
                 total = int(fresh.get("commission_posted_paise") or 0) + int((adj or [{"paise": 0}])[0]["paise"] or 0) + amount
-                if total > cap:
-                    raise BadRequestException(
-                        f"A booking's commission can't be more than {cfg['max_commission_percent']:g}% of its value ({rupees_text(cap)}). Use a bonus for the rest."
-                    )
                 if total < 0:
                     raise BadRequestException("That cut would take this booking's commission below ₹0.")
             return await self.post({
@@ -417,7 +408,7 @@ class PayMixin(InvoiceCore):
             if not has_rows:
                 return []
         out: list[str] = []
-        figures = await self.repo.dues(cid, session=session)
+        figures = await self._owed(cid, session)
         if figures["dues_paise"] != 0:
             kind = "owed to them" if figures["dues_paise"] > 0 else "to recover from them"
             out.append(f"pay of {rupees_text(abs(figures['dues_paise']))} {kind} — settle it on the Salary page")

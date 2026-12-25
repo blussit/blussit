@@ -301,9 +301,9 @@ async def test_a_plan_covered_wash_is_never_auto_computed_but_paid_extras_are(db
         pv = (await preview(c, s, kind="commission", **{"from": today(), "to": today()})).json()["data"]
         # the paid extras already accrued, so only those are payable; the booking itself is flagged Not Set in the Commissions tab
         assert pv["gross_paise"] == 8000 and pv["not_set"] == []
-        # ... the manager sets the wash amount (cap: 70 % of 1,200 = 840)
-        too_much = await c.put(f"{API}/bookings/{b['id']}/commission", json={"amount_paise": 83000, "reason": "Too much"}, headers=s["mgr"]["h"])
-        assert too_much.status_code == 400 and "70%" in too_much.json()["message"]
+        # ... the manager sets the wash amount (no cap: ₹830 and even more than the ₹1,200 value is accepted, then corrected)
+        generous = await c.put(f"{API}/bookings/{b['id']}/commission", json={"amount_paise": 150000, "reason": "Generous"}, headers=s["mgr"]["h"])
+        assert generous.status_code == 200 and generous.json()["data"]["amount_paise"] == 158000
         ok = await c.put(f"{API}/bookings/{b['id']}/commission", json={"amount_paise": 30000, "reason": "Plan wash, agreed"}, headers=s["mgr"]["h"])
         assert ok.status_code == 200, ok.text
         assert ok.json()["data"]["amount_paise"] == 38000 and ok.json()["data"]["not_set"] is False and ok.json()["data"]["edited"] is True

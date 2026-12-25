@@ -2,7 +2,7 @@
  * Admin dashboard — the business in one screen, and the same numbers as Finance.
  *
  *   filters  Period · City · Center (one set, drives everything below)
- *   hero     Earned · Money Received · Outstanding Dues · Profit
+ *   hero     Earned · Kept After Captain Pay · Owed To Captains · Profit
  *   next     Bookings · Washes Completed · Avg Per Wash · Completion & Cancellation
  *   then     New Customers · Repeat (60 Days) · Discount Rate · Website Visitors
  *   below    only-if-needed actions, ONE chart (earned + washes by day) beside Bookings By Source, the Centers table
@@ -35,7 +35,7 @@ import { useDashboardData } from "../../hooks/useDashboardData";
 import { useAuth } from "../../context/AuthContext";
 import { canAccess } from "../../lib/adminAccess";
 import { format, formatSlot } from "../../lib/date";
-import { EARNED_DEFINITION, RECEIVED_DEFINITION } from "../../lib/moneyDefinitions";
+import { EARNED_DEFINITION, KEPT_DEFINITION } from "../../lib/moneyDefinitions";
 import { bookingCarAndService, toTitle } from "../../lib/titleCase";
 import type { Booking } from "../../types";
 
@@ -109,8 +109,13 @@ export default function AdminDashboardPage() {
   // Money tiles. One center or the company: the reconciliation (identical to Finance and the bridge). A whole city: the KPI overview
   // for Earned and the profit totals for money received (bookings only) — said in the hint, never mixed silently.
   const earnedValue = bridge ? bridge.earned_total : cur?.combined_revenue;
-  const receivedValue = bridge ? bridge.received_total : d.cityWide && profitLive ? profit!.totals.received : undefined;
-  const receivedHint = bridge ? "Cash + online + plan sales" : d.cityWide ? (profitLive ? "Bookings only — pick a center for the full figure" : "Pick a center to see it") : "Cash + online + plan sales";
+  // What we kept: money received in the period minus the captain pay actually paid out in it (the one reader, same as Finance).
+  const pic = d.picture.data;
+  const keptValue = pic?.captain_pay ? pic.received.total - pic.captain_pay.paid : undefined;
+  const keptHint = pic?.captain_pay
+    ? `Received ${formatINR(pic.received.total)} − paid to captains ${formatINR(pic.captain_pay.paid)}`
+    : d.cityWide ? "Pick a center to see it" : d.picture.isError ? "Couldn't load" : undefined;
+  const owedToCaptains = pic?.captain_pay?.payable_now;
   const dues = k?.outstanding_dues;
   const refunds = k?.refunds_due;
 
@@ -162,20 +167,29 @@ export default function AdminDashboardPage() {
         />
         <KpiTile
           size="hero"
-          label="Money Received"
-          tip={RECEIVED_DEFINITION}
-          value={receivedValue == null ? "—" : formatINR(receivedValue)}
-          tone={receivedValue == null ? "muted" : "default"}
-          hint={receivedHint}
+          label="Kept After Captain Pay"
+          tip={KEPT_DEFINITION}
+          value={keptValue == null ? "—" : formatINR(keptValue)}
+          tone={keptValue == null ? "muted" : keptValue < 0 ? "error" : "default"}
+          hint={keptHint}
         />
         <KpiTile
           size="hero"
-          label="Outstanding Dues"
-          tip="Completed washes still unpaid, as of now. The captain's cash not yet handed in is in Collections."
-          value={dues ? formatINR(dues.amount) : "—"}
-          tone={dues && dues.amount > 0 ? "warning" : "default"}
-          hint={dues ? `${dues.count} booking${dues.count === 1 ? "" : "s"} · as of now` : undefined}
-          onClick={dues && dues.count > 0 ? () => setList("dues") : undefined}
+          label="Owed To Captains"
+          tip="Captain pay earned and not yet paid, as of now. Bookings marked Already Paid are not counted. What customers still owe us is in the line below."
+          value={owedToCaptains == null ? "—" : formatINR(owedToCaptains)}
+          tone={owedToCaptains != null && owedToCaptains > 0 ? "warning" : owedToCaptains == null ? "muted" : "default"}
+          hint={
+            <span>
+              {dues && dues.count > 0 ? (
+                <button type="button" onClick={() => setList("dues")} className="font-semibold underline decoration-dotted underline-offset-2">
+                  Customers owe {formatINR(dues.amount)} · {dues.count} wash{dues.count === 1 ? "" : "es"}
+                </button>
+              ) : (
+                "No unpaid customer bills"
+              )}
+            </span>
+          }
         />
         <KpiTile
           size="hero"

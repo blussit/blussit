@@ -68,7 +68,7 @@ async def test_validation_matrix(db, clean):
         ({"default_captain_pay": {"basis": "salary", "salary_monthly_paise": 10_00_000 * 100 + 1}}, 422),
         ({"default_captain_pay": {"basis": "salary", "salary_monthly_paise": 1500000, "commission_percent": 10}}, 422),
         ({"default_captain_pay": {"basis": "commission"}}, 422),
-        ({"default_captain_pay": {"basis": "commission", "commission_percent": 70.5}}, 422),
+        ({"default_captain_pay": {"basis": "commission", "commission_percent": 100.5}}, 422),
         ({"default_captain_pay": {"basis": "commission", "commission_percent": -1}}, 422),
         ({"default_captain_pay": {"basis": "commission", "commission_percent": 20, "salary_monthly_paise": 5}}, 422),
         ({"default_captain_pay": {"salary_monthly_paise": 5}}, 422),

@@ -4,7 +4,6 @@ import { Input, Select } from "../ui";
 import { payrollApi, type PayrollCaptainRow } from "../../api/payroll";
 import { useAuth } from "../../context/AuthContext";
 import { cleanAmountInput, rupeesText, toPaise } from "../../lib/paise";
-import { MAX_COMMISSION_PERCENT } from "./PayFields";
 import { currentMonth } from "./payrollUi";
 
 /** Who washed it and what they earn — on a manager-done job (Log A Done Job, Mark As Done). */
@@ -49,8 +48,6 @@ export function useCenterPayCaptains(enabled = true, centerId?: string) {
 const rateLabel = (r: PayrollCaptainRow) =>
   r.pay.basis === "commission" ? (r.pay.commission.mode === "per_booking" ? "Set Per Booking" : `${r.pay.commission.percent}%`) : r.pay.basis === "salary" ? "Salary" : "Per-Job Fee";
 
-const capOf = (baseRupees: number) => Math.floor((baseRupees * MAX_COMMISSION_PERCENT) / 100);
-
 /** What the form must send (rupees go as paise here, at the edge). Never a commission with no captain. */
 export function commissionPayload(d: CommissionDraft, captains: PayrollCaptainRow[] | undefined) {
   if (!d.captainId) return {};
@@ -63,15 +60,12 @@ export function commissionPayload(d: CommissionDraft, captains: PayrollCaptainRo
 }
 
 /** The first thing wrong with the captain/commission choice ("" = fine). The server's check wins. */
-export function commissionError(d: CommissionDraft, captains: PayrollCaptainRow[] | undefined, baseRupees: number): string {
+export function commissionError(d: CommissionDraft, captains: PayrollCaptainRow[] | undefined, _baseRupees: number): string {
   if (!d.captainId) return "";
   const cap = captains?.find((c) => c.id === d.captainId);
   if (cap?.pay.basis !== "commission") return "";
   const paise = toPaise(d.amount);
   if (cap.pay.commission.mode === "per_booking" && (paise === null || paise <= 0)) return "Enter this captain's commission for the job in rupees.";
-  if (paise !== null && baseRupees > 0 && paise > capOf(baseRupees) * 100) {
-    return `Can't be more than ${MAX_COMMISSION_PERCENT}% (${rupeesText(capOf(baseRupees) * 100)}) of this job`;
-  }
   return "";
 }
 
@@ -107,7 +101,6 @@ export function CommissionFields({
   const noCommission = !!cap && cap.pay.basis !== "commission";
   const perBooking = cap?.pay.basis === "commission" && cap.pay.commission.mode === "per_booking";
   const percentMode = cap?.pay.basis === "commission" && cap.pay.commission.mode === "percent";
-  const maxRupees = capOf(baseRupees);
   const paise = toPaise(value.amount);
   const typedPct = paise !== null && baseRupees > 0 ? Math.round((paise / 100 / baseRupees) * 1000) / 10 : null;
   // The captain's usual rate as a rupee suggestion (the placeholder; empty = the server uses it).
@@ -147,7 +140,7 @@ export function CommissionFields({
                 ? `Leave empty for the usual ${rupeesText(planWashDefaultRupees * 100)} for this wash.`
                 : "No usual pay is set for this service — enter what the captain earns for this wash."
               : baseRupees > 0
-              ? `Max ${rupeesText(maxRupees * 100)} — ${MAX_COMMISSION_PERCENT}% of this ${rupeesText(baseRupees * 100)} job.${typedPct !== null ? ` That is ${typedPct}%.` : ""}${
+              ? `This job is ${rupeesText(baseRupees * 100)}.${typedPct !== null ? ` That is ${typedPct}% of it.` : ""}${
                   percentMode && suggested !== null && !value.amount ? ` Leave empty for ${cap!.full_name}'s usual ${cap!.pay.commission.percent}% (${rupeesText(suggested * 100)}).` : ""
                 }${perBooking ? " Required — this captain's commission is set on each job." : ""}`
               : undefined

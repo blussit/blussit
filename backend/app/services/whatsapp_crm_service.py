@@ -79,7 +79,9 @@ EVENT_TEMPLATES = {
     # wa_params=[services, reference, date, slot, vehicle, service code].
     "captain_arrived": "blussit_captain_arrived_v3",
     "service_started": "blussit_service_started_v5",
-    "service_completed": "blussit_service_completed_v5",
+    # v6 (2026-12-23): the Rate Now button opens the Google review page (a fixed link), not the booking. v5 (booking link)
+    # keeps carrying the event until v6 is approved — see EVENT_TEMPLATE_FALLBACKS.
+    "service_completed": "blussit_service_completed_v6",
     "review_request": "blussit_review_request",
     "booking_reminder": "blussit_booking_reminder_v5",
     "reschedule_confirmation": "blussit_reschedule_confirmation_v5",
@@ -153,6 +155,7 @@ EVENT_TEMPLATE_FALLBACKS: dict[str, tuple[str, ...]] = {
     "captain_on_the_way": ("blussit_captain_on_the_way_v6",),
     "captain_arrived": ("blussit_captain_arrived_v1",),
     "captain_released": ("blussit_captain_released_v5",),
+    "service_completed": ("blussit_service_completed_v5",),
     "manager_new_booking": ("blussit_manager_new_booking_v1",),
     "manager_new_booking_v2": ("blussit_manager_new_booking_v1",),
     "subscription_expiring": ("blussit_subscription_expiring",),
@@ -1216,6 +1219,8 @@ class WhatsAppCrmService:
 # ----------------------------------------------------------------------
 SITE = "https://blussit.com"
 BOOKING_LINK = f"{SITE}/app/bookings/{{{{1}}}}"  # "…/app/bookings/{{1}}", filled with the booking id
+# Blussit's Google Business review page — the "Rate Now" button of the service-done message.
+GOOGLE_REVIEW_PAGE = "https://g.page/r/CaBw1H7n5WBaEBM/review"
 ORDER_LINK = f"{SITE}/app/shop/orders/{{{{1}}}}"  # "…/app/shop/orders/{{1}}", filled with the order id
 
 _BOOKING_EXAMPLE = ["Star Wash", "BK-1042", "12 Oct 2026", "9:00 AM – 12:00 PM", "Hatchback"]
@@ -1269,9 +1274,12 @@ CURRENT_TEMPLATE_DEFS: list[dict] = [
     _def("blussit_service_started_v5", "UTILITY",
          "🧽 Service started\n🚗 {{1}} ({{2}})\n📅 {{3}} · {{4}}\n🚙 {{5}}\nCall us for any query.",
          _BOOKING_EXAMPLE, "Track Booking", BOOKING_LINK),
-    _def("blussit_service_completed_v5", "UTILITY",
+    # Same words and 5 parameters as v5; only the button changed: "Rate Now" opens the Google review page (a fixed
+    # URL with no variable, so the sender passes no button parameter).
+    _def("blussit_service_completed_v6", "UTILITY",
          "✅ Service done\n🚗 {{1}} ({{2}})\n📅 {{3}} · {{4}}\n🚙 {{5}}\nCall us for any query.",
-         _BOOKING_EXAMPLE, "Rate Now", BOOKING_LINK),
+         _BOOKING_EXAMPLE, "Rate Now", GOOGLE_REVIEW_PAGE,
+         "v5 (button opens the booking) keeps sending until v6 is approved"),
     _def("blussit_booking_reminder_v5", "UTILITY",
          "⏰ Booking reminder\n🚗 {{1}} ({{2}})\n📅 {{3}} · {{4}}\n🚙 {{5}}\nCall us for any query.",
          _BOOKING_EXAMPLE, "View Booking", BOOKING_LINK, "Pre-slot reminder (NotificationService.send_slot_reminders)"),
@@ -1396,6 +1404,7 @@ SUPERSEDED_TEMPLATE_NAMES = (
     "blussit_captain_assigned",
     "blussit_captain_on_the_way",
     "blussit_service_completed",
+    "blussit_service_completed_v5",
     "blussit_review_request",
     "blussit_booking_reminder",
     "blussit_reschedule_confirmation",

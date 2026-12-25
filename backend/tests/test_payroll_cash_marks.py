@@ -294,11 +294,57 @@ async def test_owed_breakdown_lists_unsettled_bookings_and_the_rest_so_it_always
         assert {x["booking_number"] for x in o["bookings"]} == {b1["booking_number"], b2["booking_number"]}
         assert o["dues_paise"] == await dues(db, s["cap"]["id"]) and o["unsettled_paise"] + o["other_paise"] == o["dues_paise"]
         assert o["other_paise"] == 3000 - 1000  # the bonus and the advance are "the rest"
-        # Mark them paid: the list empties, dues don't move (no money moved).
+        # Mark them paid: the list empties and they are no longer owed (founder rule 2026-12-26) — the ledger itself does not
+        # move (no money moved), but what is OWED drops by exactly their commission; the bonus and advance stay.
         await c.post(f"{API}/captains/{s['cap']['id']}/commissions/mark-paid", json={"month": today()[:7]}, headers=s["mgr"]["h"])
         o2 = (await c.get(f"{API}/captains/{s['cap']['id']}/owed", headers=s["mgr"]["h"])).json()["data"]
-        assert o2["bookings"] == [] and o2["dues_paise"] == o["dues_paise"] and o2["other_paise"] == o2["dues_paise"]
+        assert await dues(db, s["cap"]["id"]) == o["dues_paise"]  # the raw ledger is untouched
+        assert o2["bookings"] == [] and o2["dues_paise"] == o["dues_paise"] - o["unsettled_paise"] and o2["other_paise"] == o2["dues_paise"] == 2000
         assert (await c.get(f"{API}/captains/{s['cap']['id']}/owed", headers=s["cu"]["h"])).status_code == 403
+
+
+async def test_bookings_marked_paid_are_not_owed_anywhere_and_come_back_when_marked_unpaid(db):
+    """CAP-001 (2026-12-25/26): five bookings marked "Already Paid" with no payment recorded still showed as owed on the
+    dashboard while every invoice left them out. Founder rule: marked paid = paid = not owed; unmark and they are owed again."""
+    s = await rig(db)
+    async with h.client() as c:
+        await make_payroll(c, s, "commission", commission={"mode": "percent", "percent": 40})
+        b1, b2 = await jobs(db, s, 2)
+        total = await dues(db, s["cap"]["id"])
+        assert total > 0
+        cid = s["cap"]["id"]
+        await c.post(f"{API}/captains/{cid}/commissions/mark-paid", json={"month": today()[:7]}, headers=s["mgr"]["h"])
+        assert await dues(db, cid) == total  # the ledger is untouched: no money moved
+        o = (await c.get(f"{API}/captains/{cid}/owed", headers=s["mgr"]["h"])).json()["data"]
+        assert o["dues_paise"] == 0 and o["marked_without_payment_paise"] == total and len(o["marked_bookings"]) == 2
+        detail = (await c.get(f"{API}/captains/{cid}", headers=s["mgr"]["h"])).json()["data"]
+        assert detail["dues_paise"] == 0  # the dashboard's hero figure
+        listed = (await c.get(f"{API}/captains", headers=s["mgr"]["h"])).json()["data"]
+        assert [r["dues_paise"] for r in listed["rows"] if r["id"] == cid] == [0]
+        r = await c.get(f"{API}/captains/{cid}/pay-preview", params={"kind": "commission", "from": today(), "to": today()}, headers=s["mgr"]["h"])
+        assert r.status_code == 200, r.text
+        assert r.json()["data"]["owed_paise"] == 0
+        from app.services.finance_picture import payable
+        assert (await payable(db, s["center_id"]))["lines"][0]["amount"] == 0
+        # Unmark one: only that booking is owed again, everywhere.
+        un = await c.post(f"{API}/captains/{cid}/commissions/mark-unpaid", json={"booking_ids": [str(b1["_id"])], "reason": "Not actually paid"}, headers=s["mgr"]["h"])
+        assert un.status_code == 200, un.text
+        o2 = (await c.get(f"{API}/captains/{cid}/owed", headers=s["mgr"]["h"])).json()["data"]
+        assert 0 < o2["dues_paise"] < total and o2["unsettled_paise"] == o2["dues_paise"]
+
+
+async def test_an_advance_that_was_recorded_is_not_taken_off_twice_when_the_bookings_are_marked(db):
+    s = await rig(db)
+    async with h.client() as c:
+        await make_payroll(c, s, "commission", commission={"mode": "percent", "percent": 40})
+        await jobs(db, s, 2)
+        cid = s["cap"]["id"]
+        total = await dues(db, cid)
+        pay = await c.post(f"{API}/captains/{cid}/payments", json={"kind": "advance", "method": "cash", "amount_paise": total, "idempotency_key": key()}, headers=s["mgr"]["h"])
+        assert pay.status_code == 200
+        await c.post(f"{API}/captains/{cid}/commissions/mark-paid", json={"month": today()[:7]}, headers=s["mgr"]["h"])
+        o = (await c.get(f"{API}/captains/{cid}/owed", headers=s["mgr"]["h"])).json()["data"]
+        assert o["dues_paise"] == 0 and o["marked_without_payment_paise"] == 0  # the advance already covers them
 
 
 async def test_a_commission_edited_after_it_posted_says_so_in_its_note(db):

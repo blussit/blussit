@@ -1828,6 +1828,31 @@ class BookingService:
             area = f"{area}, {city}" if area else city
         return (area or "—")[:90]
 
+    async def _alert_center_phone(
+        self, booking: dict, recipient_ids: list[str], title: str, message: str, params: list[str], background: bool,
+    ) -> None:
+        """The number registered on the service center (contact_phone) gets the same new-booking message as the
+        managers — unless it IS one of their numbers (they already got it), or is not a usable mobile / is the
+        business's own WhatsApp number. WhatsApp only: that number has no portal account. Never raises."""
+        from app.utils.phone import is_business_whatsapp_number, validate_indian_mobile
+
+        try:
+            center_id = booking.get("service_center_id")
+            center = await self.center_repo.find_by_id(center_id) if center_id else None
+            number = validate_indian_mobile(str((center or {}).get("contact_phone") or ""))
+            if not number or is_business_whatsapp_number(number):
+                return
+            for uid in recipient_ids:
+                user = await self.user_repo.find_by_id(uid) or {}
+                if validate_indian_mobile(str(user.get("phone") or "")) == number:
+                    return  # same person — one message is enough
+            await self.notifications.notify_center_phone(
+                str(center_id), number, title, message, str(booking["_id"]),
+                wa_event="manager_new_booking", wa_params=params, background=background,
+            )
+        except Exception:  # noqa: BLE001
+            logger.exception("Could not alert the center's own number about new booking %s", booking.get("booking_number"))
+
     async def _notify_managers_of_new_booking(
         self, booking: dict, cars: list[dict], primary_manager_id: str | None, reference: str,
         wa_services: str, wa_date: str, wa_slot: str, background: bool,
@@ -1877,6 +1902,10 @@ class BookingService:
                         "New-booking alert for %s to manager %s failed: %r",
                         booking.get("booking_number"), user_id, result, exc_info=result,
                     )
+            await self._alert_center_phone(
+                booking, recipients, f"New booking — {wa_services}", f"{line} — needs a captain. ({reference})",
+                [name, phone, vehicles, wa_services, when, area], background,
+            )
         except Exception:  # noqa: BLE001
             logger.exception("Could not alert managers about new booking %s", booking.get("booking_number"))
 

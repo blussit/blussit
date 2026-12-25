@@ -16,6 +16,7 @@ from app.core.exceptions import BadRequestException, ConflictException, Forbidde
 from app.repositories.payroll_repository import DUE_KINDS, EARN_KINDS, PAID_KINDS
 from app.services import payroll_terms as pt
 from app.services.payroll_base import ist_day, rupees_text, today_ist
+from app.services.payroll_owed import marked_not_owed, owed_figures, standing_marks, unsettled_commission
 from app.services.payroll_invoice_core import PAYMENT_KINDS, check_day, check_paid_on
 from app.services.payroll_months import MonthsMixin, _utc_bounds, check_month, month_label
 from app.services.payroll_salary import month_bounds, previous_month
@@ -48,7 +49,7 @@ class InvoiceMixin(MonthsMixin):
         over more than is owed overall, so this much comes off it. `not_yet_posted` = earnings these items add when paid."""
         if items_due <= 0:
             return 0
-        owed = (await self.repo.dues(captain_id, session=session))["dues_paise"] + not_yet_posted
+        owed = (await self._owed(captain_id, session))["dues_paise"] + not_yet_posted
         return items_due - max(0, min(items_due, owed))
 
     async def _salary_plan(self, captain: dict, month: str, *, session=None, accrue_who: dict | None = None, net: bool = False) -> dict:
@@ -144,6 +145,21 @@ class InvoiceMixin(MonthsMixin):
             return {}
         rows = await self.db.services.find({"_id": {"$in": list(ids)}}, {"name": 1}).to_list(length=len(ids))
         return {str(r["_id"]): r.get("name") for r in rows}
+
+    async def _unsettled_commission(self, cid: str, session=None) -> tuple[list[dict], int]:
+        return await unsettled_commission(self.db, cid, session)
+
+    async def _owed(self, captain_id: str, session=None) -> dict:
+        """repo.dues with bookings marked "Already Paid" taken off — what is owed (see payroll_owed)."""
+        return await owed_figures(self.db, self.repo, captain_id, session)
+
+    async def _marked_without_payment(self, cid: str, other_paise: int, session=None) -> dict:
+        """The standing "Already Paid" marks and how much of them the ledger still counted as owed (`other_paise` = raw dues
+        minus the unsettled bookings). Shown as "not counted" lines; the owed figure already leaves them out."""
+        stand = await standing_marks(self.db, cid, session)
+        total = sum(r["amount_paise"] for r in stand)
+        flagged = max(0, min(total, int(other_paise)))
+        return {"marked_paid_paise": total, "marked_without_payment_paise": flagged, "marked_bookings": stand[:30] if flagged else []}
 
     async def _commission_plan(
         self, captain: dict, first: str, last: str, booking_ids: list[str] | None = None, *, session=None, with_candidates: bool = False,
@@ -249,6 +265,10 @@ class InvoiceMixin(MonthsMixin):
         if kind == "commission":
             first, last = self._commission_period(from_date, to_date)
             plan = await self._commission_plan(captain, first, last, None, with_candidates=True, net=True)
+            ledger_dues = (await self.repo.dues(captain_id))["dues_paise"]
+            _unsettled_rows, unsettled_sum = await self._unsettled_commission(captain_id)
+            marked = await self._marked_without_payment(captain_id, ledger_dues - unsettled_sum)
+            owed_now = ledger_dues - marked["marked_without_payment_paise"]
             warnings = []
             if plan["not_set"]:
                 warnings.append(f"{len(plan['not_set'])} booking(s) have no commission amount yet — set it in the Commissions tab to include them.")
@@ -260,7 +280,7 @@ class InvoiceMixin(MonthsMixin):
                 warnings.append(f"Only the first {MAX_COMMISSION_LINES} bookings of this period are shown — pick a shorter period.")
             return {
                 **base, "period_from": first, "period_to": last, "lines": plan["lines"], "candidates": plan["candidates"], "not_set": plan["not_set"],
-                "recovered_paise": plan["recovered_paise"], "owed_paise": (await self.repo.dues(captain_id))["dues_paise"],
+                "recovered_paise": plan["recovered_paise"], "owed_paise": owed_now, **marked,
                 "gross_paise": plan["gross_paise"], "due_paise": plan["due_paise"], "can_pay": plan["gross_paise"] > 0,
                 "default_amount_paise": max(0, plan["gross_paise"]), "warnings": warnings,
             }
@@ -333,7 +353,7 @@ class InvoiceMixin(MonthsMixin):
             captain, kind=kind, method=payload.method, paid_on=paid_on, note=payload.note, idempotency_key=payload.idempotency_key,
             cash_offset_paise=int(payload.cash_offset_paise), amount_paise=payload.amount_paise, reason=payload.reason, who=who, prepare=prepare,
         )
-        dues = await self.repo.dues(captain_id)
+        dues = await self._owed(captain_id)
         return {**self.invoice_view(invoice), "duplicate": duplicate, "dues_paise": dues["dues_paise"]}
 
     # ================= reads =================

@@ -14,7 +14,7 @@ export function TermsTab({ detail }: { detail: PayrollCaptainDetail }) {
   const write = usePayrollWrite();
   const p = detail.pay;
   const wasLegacy = p.basis === "legacy";
-  const maxPct = detail.max_commission_percent || MAX_COMMISSION_PERCENT;
+  const maxPct = MAX_COMMISSION_PERCENT;
   const [basis, setBasis] = useState<"" | "salary" | "commission">(p.basis === "legacy" ? "" : p.basis);
   const [salary, setSalary] = useState(rupeesInput(p.salary_monthly_paise));
   const [weeklyOff, setWeeklyOff] = useState<number[]>(p.weekly_off_days ?? [5, 6]);
@@ -108,7 +108,7 @@ export function TermsTab({ detail }: { detail: PayrollCaptainDetail }) {
             />
             {mode === "percent" ? (
               <Input
-                label={`Commission Percent (0–${maxPct})`}
+                label="Commission Percent (0–100)"
                 inputMode="decimal"
                 value={percent}
                 onChange={(e) => setPercent(e.target.value.replace(/[^\d.]/g, "").slice(0, 5))}

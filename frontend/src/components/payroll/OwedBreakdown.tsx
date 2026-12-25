@@ -10,7 +10,7 @@ import { format } from "../../lib/date";
 export function OwedBreakdownCard({ captainId }: { captainId: string }) {
   const query = useQuery({ queryKey: ["payroll-owed", captainId], queryFn: () => payrollApi.owed(captainId) });
   const o = query.data;
-  if (!o || (o.bookings.length === 0 && o.other_paise === 0)) return null;
+  if (!o || (o.bookings.length === 0 && o.other_paise === 0 && !o.marked_without_payment_paise)) return null;
   return (
     <details className="group rounded-2xl border border-gray-100 p-4" data-testid="owed-breakdown">
       <summary className="flex cursor-pointer list-none items-center justify-between gap-3 text-sm font-semibold text-[var(--color-text-primary)]">
@@ -41,6 +41,11 @@ export function OwedBreakdownCard({ captainId }: { captainId: string }) {
         </li>
       </ul>
       {o.other_paise < 0 && <p className="mt-2 text-xs text-[var(--color-text-secondary)]">The negative line is money already paid ahead or deducted. It comes off the next payment.</p>}
+      {!!o.marked_without_payment_paise && (
+        <p className="mt-2 text-xs text-[var(--color-text-secondary)]" data-testid="owed-marked">
+          Not counted: {(o.marked_bookings || []).map((b) => b.booking_number).join(", ")} ({rupeesText(o.marked_without_payment_paise)}) are marked Already Paid. Mark them unpaid in the Commissions tab to owe them again.
+        </p>
+      )}
     </details>
   );
 }

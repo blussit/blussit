@@ -17,6 +17,7 @@ from bson import ObjectId
 from app.core.authz import manager_center_or_raise
 from app.core.exceptions import NotFoundException
 from app.repositories.payroll_repository import DEPOSIT_KINDS, EARN_KINDS, PAID_KINDS
+from app.services.payroll_owed import marked_not_owed
 from app.services import payroll_terms as pt
 from app.services.payroll_base import iso, ist_day, today_ist
 from app.services.payroll_cash import CashMixin
@@ -125,12 +126,14 @@ class PayrollService(CashMixin):
             captains = [c for c in captains if pt.basis_of(c) == basis]
         ids = [str(c["_id"]) for c in captains]
         everything, in_month, pending = await self._figures(ids, month)
+        not_owed = await marked_not_owed(self.db, {i: self._totals(everything.get(i, {}))["dues_paise"] for i in ids})
         names = await self._center_names({c.get("service_center_id") for c in captains if c.get("service_center_id")})
         impact_cache: dict = {}
         rows = []
         for c in captains:
             cid = str(c["_id"])
             total, mon = self._totals(everything.get(cid, {})), self._totals(in_month.get(cid, {}))
+            total["dues_paise"] -= not_owed.get(cid, 0)  # marked "Already Paid" = not owed (payroll_owed)
             center_of = c.get("service_center_id")
             if center_of not in impact_cache:
                 impact_cache[center_of] = await self.finance_impact_for(center_of)
@@ -189,6 +192,7 @@ class PayrollService(CashMixin):
         month = today_ist()[:7]
         everything, in_month, pending = await self._figures([cid], month)
         total, mon = self._totals(everything.get(cid, {})), self._totals(in_month.get(cid, {}))
+        total["dues_paise"] -= (await marked_not_owed(self.db, {cid: total["dues_paise"]})).get(cid, 0)
         names = await self._center_names({captain.get("service_center_id")})
         cfg = await self.settings()
         summary = self.pay_summary(captain, day)
@@ -210,7 +214,7 @@ class PayrollService(CashMixin):
             "deposit_held_paise": total["deposit_held_paise"], "kit_provided": bool(summary["kit"].get("provided")),
             "kit_returned": bool(summary["kit"].get("returned_on")), "pending_commissions": pending.get(cid, 0),
             "finance_impact": await self.finance_impact_for(captain.get("service_center_id")), "pay_history": history,
-            "cash_held_paise": await self._owed_cash_paise(cid), "max_commission_percent": cfg["max_commission_percent"],
+            "cash_held_paise": await self._owed_cash_paise(cid),
             "alert_payment_paise": cfg["payroll_alert_paise"],
         }
 
@@ -226,6 +230,7 @@ class PayrollService(CashMixin):
         first, last = month_bounds(month)
         everything, in_month, _ = await self._figures([cid], month)
         total, mon = self._totals(everything.get(cid, {})), self._totals(in_month.get(cid, {}))
+        total["dues_paise"] -= (await marked_not_owed(self.db, {cid: total["dues_paise"]})).get(cid, 0)
         kinds = in_month.get(cid, {})
         rows = await self.ledger.find({"captain_id": cid, "entry_date": {"$gte": first, "$lte": last}}).sort([("created_at", 1), ("_id", 1)]).to_list(length=500)
         salary = await self.salary_month(captain, month)
@@ -374,7 +379,7 @@ class PayrollService(CashMixin):
         captain = await self._own_captain(actor)
         month = check_month(month)
         statement = await self.statement(captain, month)
-        figures = await self.repo.dues(str(captain["_id"]))
+        figures = await self._owed(str(captain["_id"]))
         summary = self.pay_summary(captain)
         return {
             "basis": summary["basis"], "month": month, "pay": summary,

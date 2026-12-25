@@ -216,8 +216,6 @@ export interface PayrollCaptainDetail extends PayrollCaptainRow {
   pay_history: PayHistorySegment[];
   /** Cash the captain currently owes the business (the wallet), for the cash-settle offset. */
   cash_held_paise: number;
-  /** Highest commission share allowed on a booking, percent of base. */
-  max_commission_percent: number;
   alert_payment_paise: number;
 }
 
@@ -243,8 +241,6 @@ export interface CommissionRow {
   plan_covered?: boolean;
   plan_base_paise?: number;
   plan_wash_paise?: number | null;
-  max_paise: number;
-  max_percent: number;
   reason?: string | null;
   /** Paid / unpaid state against invoices (§7.14). */
   payment_state?: "paid" | "part_paid" | "unpaid" | "not_set" | "none";
@@ -263,6 +259,10 @@ export interface OwedBreakdown {
   other_paise: number;
   bookings: { booking_id: string; booking_number: string; day?: string | null; commission_paise: number; unsettled_paise: number }[];
   truncated?: boolean;
+  /** Marked "Already Paid" by hand while the ledger still owes it — no payment was recorded for them. */
+  marked_paid_paise?: number;
+  marked_without_payment_paise?: number;
+  marked_bookings?: { booking_number: string; amount_paise: number }[];
 }
 
 export interface CashBooking {
@@ -556,6 +556,9 @@ export interface PayPreview {
   recovered_paise?: number;
   /** commission: everything owed to the captain right now. */
   owed_paise?: number;
+  /** commission: part of owed_paise that sits on bookings marked "Already Paid" (so it is not on any invoice). */
+  marked_without_payment_paise?: number;
+  marked_bookings?: { booking_number: string; amount_paise: number }[];
   can_pay: boolean;
   default_amount_paise: number;
   warnings: string[];

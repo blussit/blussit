@@ -150,7 +150,6 @@ export function CommissionEditForm({ row, onClose }: { row: CommissionRow; onClo
   const [error, setError] = useState("");
 
   const amountPaise = by === "amount" ? toPaise(amount) : Math.round(((Number(percent) || 0) / 100) * (plan ? row.plan_base_paise || row.base_paise : row.base_paise));
-  const maxPct = row.max_percent;
   const preview = amountPaise !== null && amountPaise >= 0 ? amountPaise : null;
 
   const mutation = useMutation({
@@ -170,10 +169,9 @@ export function CommissionEditForm({ row, onClose }: { row: CommissionRow; onClo
         setError("");
         if (by === "amount") {
           if (amountPaise === null) return setError("Enter the commission in whole rupees.");
-        } else if (percent.trim() === "" || !Number.isFinite(Number(percent)) || Number(percent) < 0) {
-          return setError("Enter a percent between 0 and the limit.");
+        } else if (percent.trim() === "" || !Number.isFinite(Number(percent)) || Number(percent) < 0 || Number(percent) > 100) {
+          return setError("Enter a percent from 0 to 100.");
         }
-        if (preview !== null && preview + extras > row.max_paise) return setError(`That is above the limit — at most ${maxPct}% of the booking, ${rupeesText(row.max_paise)}.`);
         if (reason.trim().length < 3) return setError("A reason is required for every change.");
         if (!mutation.isPending) mutation.mutate();
       }}
@@ -186,10 +184,6 @@ export function CommissionEditForm({ row, onClose }: { row: CommissionRow; onClo
       )}
       <p className="text-sm text-[var(--color-text-secondary)]">
         Booking value <span className="font-mono-num font-semibold text-[var(--color-text-primary)]">{rupeesText(row.base_paise)}</span>
-        {" · "}
-        <span className="font-semibold text-[var(--color-text-primary)]">
-          Max {maxPct}% = {rupeesText(row.max_paise)}
-        </span>
       </p>
       <div role="radiogroup" aria-label="Set commission by" className="flex gap-2">
         {(["amount", "percent"] as const).map((k) => (
@@ -208,7 +202,7 @@ export function CommissionEditForm({ row, onClose }: { row: CommissionRow; onClo
       {by === "amount" ? (
         <Input label={plan ? "Commission For The Wash (₹)" : "Commission (₹)"} inputMode="numeric" value={amount} onChange={(e) => setAmount(cleanAmountInput(e.target.value))} autoFocus />
       ) : (
-        <Input label={`Commission Percent (Max ${maxPct})`} inputMode="decimal" value={percent} onChange={(e) => setPercent(e.target.value.replace(/[^\d.]/g, "").slice(0, 5))} autoFocus />
+        <Input label="Commission Percent (0–100)" inputMode="decimal" value={percent} onChange={(e) => setPercent(e.target.value.replace(/[^\d.]/g, "").slice(0, 5))} autoFocus />
       )}
       {preview !== null && (
         <p className="-mt-2 text-xs text-[var(--color-text-secondary)]">

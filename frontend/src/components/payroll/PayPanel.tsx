@@ -85,6 +85,8 @@ function SummaryTab({ detail, month, statement, onGo }: { detail: PayrollCaptain
   const s = statement.data;
   const cash = useQuery({ queryKey: ["payroll-cash", detail.id], queryFn: () => payrollApi.cash(detail.id) }).data;
   const held = cash?.held_paise || 0;
+  const owedBreakdown = useQuery({ queryKey: ["payroll-owed", detail.id], queryFn: () => payrollApi.owed(detail.id) }).data;
+  const markedUnpaid = owedBreakdown?.marked_without_payment_paise || 0;
   const basis = detail.pay.basis;
   // Salary is added to what is owed when the month is paid, so say it is waiting.
   const salaryWaiting = basis === "salary" && s?.salary && !s.salary.finalized ? s.salary.computed_paise : 0;
@@ -98,6 +100,11 @@ function SummaryTab({ detail, month, statement, onGo }: { detail: PayrollCaptain
         <p className="mt-0.5 text-xs text-[var(--color-text-secondary)]">
           {detail.dues_paise < 0 ? "Comes off the next payment." : salaryWaiting > 0 ? `Plus ${rupeesText(salaryWaiting)} salary for ${monthLabel(month)}, added when you pay it.` : detail.dues_paise ? "After deductions and money already paid." : "Nothing is owed right now."}
         </p>
+        {markedUnpaid > 0 && (
+          <p className="mt-2 text-xs text-[var(--color-text-secondary)]" data-testid="owed-marked-note">
+            Not counted: {rupeesText(markedUnpaid)} on bookings marked Already Paid. Mark them unpaid in the Commissions tab to owe them again.
+          </p>
+        )}
         <Button className="mt-3 w-full" onClick={() => (basis === "legacy" ? onGo("terms") : setPaying(true))}>
           <HandCoins className="h-4 w-4" /> {basis === "legacy" ? "Set Pay Terms" : basis === "commission" ? "Pay Commission" : "Pay Salary"}
         </Button>

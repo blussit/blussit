@@ -43,7 +43,6 @@ def normalize_off(pay: dict) -> dict:
 def weekday_labels(days: list[int]) -> str:
     return ", ".join(WEEKDAY_NAMES[d] for d in days) or "None"
 DEFAULT_COMMISSION = {"mode": "percent", "percent": 0.0}
-DEFAULT_MAX_COMMISSION_PERCENT = 70.0
 DEFAULT_COMMISSION_ALERT_PERCENT = 40.0
 DEFAULT_PAYROLL_ALERT_PAISE = 5_000_000  # ₹50,000
 

@@ -133,7 +133,6 @@ class PayrollBase:
             return value if isinstance(value, (int, float)) and not isinstance(value, bool) else default
 
         return {
-            "max_commission_percent": float(num("max_commission_percent", pt.DEFAULT_MAX_COMMISSION_PERCENT)),
             "payroll_alert_paise": int(num("payroll_alert_paise", pt.DEFAULT_PAYROLL_ALERT_PAISE)),
             "commission_alert_percent": float(num("commission_alert_percent", pt.DEFAULT_COMMISSION_ALERT_PERCENT)),
         }

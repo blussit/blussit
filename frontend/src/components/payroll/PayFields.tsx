@@ -39,7 +39,8 @@ export function WeekdayChips({ value, onChange }: { value: number[]; onChange: (
   );
 }
 
-export const MAX_COMMISSION_PERCENT = 70;
+/** A commission percent is 0–100; there is no per-booking cap (a fixed amount may even pass the booking value). */
+export const MAX_COMMISSION_PERCENT = 100;
 
 export const KIT_QUICK_ADD = ["Vacuum", "Jet Pressure Washer", "Polisher", "Cloths Set"] as const;
 
@@ -260,7 +261,7 @@ export function PayFields({ value, onChange, prefilled }: { value: PayDraft; onC
           />
           {value.mode === "percent" ? (
             <Input
-              label={`Commission Percent (0–${MAX_COMMISSION_PERCENT})`}
+              label="Commission Percent (0–100)"
               inputMode="decimal"
               value={value.percent}
               onChange={(e) => set({ percent: e.target.value.replace(/[^\d.]/g, "").slice(0, 5) })}

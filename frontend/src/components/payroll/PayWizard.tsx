@@ -100,7 +100,8 @@ function WizardBody({ captain, onClose }: { captain: CaptainLite; onClose: () =>
   const previewQuery = useQuery({
     queryKey: ["payroll-pay-preview", captain.id, kind, kind === "salary" ? chosenMonth : `${range.from}_${range.to}`],
     queryFn: () => payrollApi.payPreview(captain.id, kind === "salary" ? { kind, month: chosenMonth } : { kind, from: range.from, to: range.to }),
-    enabled: step >= 2 && (kind === "salary" ? !!chosenMonth : rangeOk),
+    // Commission: the bookings of the chosen period show on step 1 already, so the admin sees what he is about to pay.
+    enabled: kind === "salary" ? step >= 2 && !!chosenMonth : rangeOk,
     staleTime: 0,
     gcTime: 0,
   });
@@ -286,6 +287,7 @@ function WizardBody({ captain, onClose }: { captain: CaptainLite; onClose: () =>
                 </p>
               )}
               <p className="text-xs text-[var(--color-text-secondary)]">Bookings already on an earlier invoice are left out, so nothing is paid twice.</p>
+              <PeriodBookings query={previewQuery} />
             </div>
           )}
           {error && (
@@ -422,6 +424,53 @@ function WizardBody({ captain, onClose }: { captain: CaptainLite; onClose: () =>
             </Button>
           </div>
         </form>
+      )}
+    </div>
+  );
+}
+
+/** Step 1 (commission): the bookings done in the chosen period that are still unpaid, and what they come to. */
+function PeriodBookings({ query }: { query: ReturnType<typeof useQuery<PayPreview>> }) {
+  const preview = query.data;
+  if (query.isLoading) return <SkeletonRows rows={3} />;
+  if (query.isError || !preview) return null;
+  const rows = (preview.candidates || []).filter((c) => c.selectable);
+  const total = rows.reduce((s, c) => s + c.amount_paise, 0);
+  const markedUnpaid = preview.marked_without_payment_paise || 0;
+  return (
+    <div className="space-y-2" data-testid="period-bookings">
+      {!rows.length ? (
+        <Banner>No unpaid bookings in this period.</Banner>
+      ) : (
+        <>
+          <p className="text-sm font-semibold text-[var(--color-text-primary)]">
+            {rows.length} Unpaid {rows.length === 1 ? "Booking" : "Bookings"} · <span className="font-mono-num">{rupeesExact(total)}</span>
+          </p>
+          <ul className="max-h-56 divide-y divide-gray-100 overflow-y-auto rounded-xl border border-gray-100 text-sm">
+            {rows.map((c) => (
+              <li key={c.booking_id} className="flex items-start justify-between gap-3 px-3 py-2">
+                <span className="min-w-0">
+                  <span className="flex flex-wrap items-center gap-1.5 font-medium text-[var(--color-text-primary)]">
+                    <span className="font-mono-num">{c.booking_number}</span>
+                    {c.kind === "revised" && <Badge tone="warning">Revised</Badge>}
+                  </span>
+                  <span className="block text-xs text-[var(--color-text-secondary)]">
+                    {[c.date ? format(c.date) : null, [c.vehicle_type, c.service_name].filter(Boolean).join(" · ")].filter(Boolean).join(" · ")}
+                  </span>
+                </span>
+                <span className={cn("font-mono-num font-semibold", c.amount_paise < 0 && "text-[var(--color-error)]")}>{rupeesExact(c.amount_paise)}</span>
+              </li>
+            ))}
+          </ul>
+        </>
+      )}
+      {!!preview.not_set?.length && (
+        <p className="text-xs text-amber-800">{preview.not_set.length} booking(s) have no commission amount yet and are left off — set them in the Commissions tab.</p>
+      )}
+      {markedUnpaid > 0 && (
+        <p className="text-xs text-[var(--color-text-secondary)]">
+          Not counted: {preview.marked_bookings?.length ? preview.marked_bookings.map((b) => b.booking_number).join(", ") : "bookings"} ({rupeesExact(markedUnpaid)}) are marked Already Paid.
+        </p>
       )}
     </div>
   );

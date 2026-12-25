@@ -29,8 +29,9 @@ const REFRESH = { staleTime: 30_000, retry: 1 } as const;
  * The admin dashboard's ONE data set. Every tile, chart and table below reads from these queries — nothing is fetched or computed
  * per tile — and each money figure comes from the same reader Finance uses:
  *
- *   Earned / Money Received  → GET /admin/finance/reconciliation  (same call as the Earned vs Money Received bridge and Finance)
- *   Outstanding Dues, Washes, Avg Ticket, Completion, On-Time, Repeat 60d, Slot Use, Discount Rate, Rating, Refunds Due
+ *   Earned                   → GET /admin/finance/reconciliation  (same call as the Earned vs Money Received bridge and Finance)
+ *   Kept After Captain Pay, Owed To Captains → GET /admin/finance/picture (received − captain pay paid; captain pay payable now)
+ *   Customers' unpaid bills, Washes, Avg Ticket, Completion, On-Time, Repeat 60d, Slot Use, Discount Rate, Rating, Refunds Due
  *                            → GET /analytics/kpis/overview  (current.kpis, previous.kpis)
  *   Profit, Centers table    → GET /analytics/center-profit  (null while the server does not have it yet)
  *
@@ -68,6 +69,15 @@ export function useDashboardData(filter: DashboardFilter, opts: { centerIdsOfCit
     ...REFRESH,
     retry: false,
   });
+  // The one reader's picture (same as Finance): what we kept after paying captains, and what we still owe them.
+  const picture = useQuery({
+    queryKey: ["dash", "picture", days.from, days.to, effectiveCenterId],
+    queryFn: () => financeApi.picture(days.from, days.to, effectiveCenterId || undefined),
+    enabled: opts.canSeeFinance && !cityWide,
+    placeholderData: keepPreviousData,
+    ...REFRESH,
+    retry: false,
+  });
   const profit = useQuery({
     queryKey: ["dash", "profit", kpiParams],
     queryFn: () => centerProfitApi.get(kpiParams),
@@ -94,5 +104,5 @@ export function useDashboardData(filter: DashboardFilter, opts: { centerIdsOfCit
     retry: false,
   });
 
-  return { kpiParams, days, effectiveCenterId, cityWide, customReady, overview, bridge, profit, explorer, visitors };
+  return { kpiParams, days, effectiveCenterId, cityWide, customReady, overview, bridge, picture, profit, explorer, visitors };
 }

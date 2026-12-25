@@ -464,15 +464,11 @@ class CashMixin(InvoiceMixin):
             await self._ensure_entry_not_paid(orig, 0 if delete else new_amount, s)
             if orig["kind"] == "commission_adjust" and not delete and orig.get("booking_id"):
                 fresh = await self.bookings.find_one({"_id": ObjectId(orig["booking_id"])}, session=s)
-                base = bm.commission_base_paise(fresh or {})
-                cap = int(base * cfg["max_commission_percent"] / 100 + 1e-9)
                 adj = await self.ledger.aggregate([
                     {"$match": {"booking_id": orig["booking_id"], "kind": "commission_adjust", "captain_id": cid}},
                     {"$group": {"_id": None, "paise": {"$sum": "$amount_paise"}}},
                 ], session=s).to_list(length=1)
                 total = int((fresh or {}).get("commission_posted_paise") or 0) + int((adj or [{"paise": 0}])[0]["paise"] or 0) - int(orig["amount_paise"]) + new_amount
-                if total > cap:
-                    raise BadRequestException(f"A booking's commission can't be more than {cfg['max_commission_percent']:g}% of its value ({rupees_text(cap)}).")
                 if total < 0:
                     raise BadRequestException("That would take this booking's commission below ₹0.")
             common = {
@@ -501,7 +497,7 @@ class CashMixin(InvoiceMixin):
             orig["captain_id"], "An entry on your account was corrected",
             f"{who['name']} {'removed' if delete else 'changed'} the {what}" + ("" if delete else f" to {rupees_text(abs(new_amount))}") + f": {reason}", ledger_id, whatsapp=False,
         )
-        dues = (await self.repo.dues(orig["captain_id"]))["dues_paise"]
+        dues = (await self._owed(orig["captain_id"]))["dues_paise"]
         return {"deleted": delete, "dues_paise": dues, "entry": await self.entry_view(new_row) if new_row else None}
 
     # ================= what makes up the amount owed =================
@@ -511,27 +507,13 @@ class CashMixin(InvoiceMixin):
         bookings whose commission is not settled yet, and what is left (advances, deductions, salary)."""
         captain = await self.captain_or_404(captain_id, actor.role, actor.service_center_id)
         cid = str(captain["_id"])
-        dues = (await self.repo.dues(cid))["dues_paise"]
-        totals = {
-            r["_id"]: int(r["p"] or 0) for r in await self.ledger.aggregate([
-                {"$match": {"captain_id": cid, "kind": {"$in": ["commission", "commission_adjust"]}, "booking_id": {"$type": "string"}}},
-                {"$group": {"_id": "$booking_id", "p": {"$sum": "$amount_paise"}}},
-            ]).to_list(length=None)
-        }
-        ids = [ObjectId(b) for b in totals if ObjectId.is_valid(b)]
-        rows, unsettled_sum = [], 0
-        if ids:
-            for b in await self.bookings.find({"_id": {"$in": ids}}, {"booking_number": 1, "completed_at": 1, "commission_settled_by": 1}).to_list(length=len(ids)):
-                bid = str(b["_id"])
-                settled = int(((b.get("commission_settled_by") or {}).get(cid)) or 0)
-                left = totals.get(bid, 0) - settled
-                if left == 0:
-                    continue
-                unsettled_sum += left
-                rows.append({"booking_id": bid, "booking_number": b.get("booking_number"), "day": ist_day(b.get("completed_at")),
-                             "commission_paise": totals.get(bid, 0), "unsettled_paise": left})
+        ledger_dues = (await self.repo.dues(cid))["dues_paise"]
+        rows, unsettled_sum = await self._unsettled_commission(cid)
         rows.sort(key=lambda r: r["day"] or "", reverse=True)
+        marked = await self._marked_without_payment(cid, ledger_dues - unsettled_sum)
+        dues = ledger_dues - marked["marked_without_payment_paise"]  # marked paid = not owed
+        other = dues - unsettled_sum
         return {
-            "dues_paise": dues, "unsettled_paise": unsettled_sum, "other_paise": dues - unsettled_sum, "bookings": rows[:60],
-            "truncated": len(rows) > 60,
+            "dues_paise": dues, "unsettled_paise": unsettled_sum, "other_paise": other, "bookings": rows[:60],
+            "truncated": len(rows) > 60, **marked,
         }

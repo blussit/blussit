@@ -51,8 +51,8 @@ _DEFAULT_SETTINGS = {
     # [{"date": "YYYY-MM-DD", "source": "instagram|facebook|organic|referral|offline|society|other",
     #   "campaign": str, "spend": float, "leads": int, "customers": int, "revenue": float}]
     "marketing_entries": [],
-    # Captain pay (§7.13): the most a booking's commission may be (percent of its value),
-    # a single payment that alerts the admins (paise), a commission that alerts them (percent).
+    # Captain pay (§7.13): a single payment that alerts the admins (paise), a commission that alerts them (percent).
+    # `max_commission_percent` is a retired key — stored values are kept but nothing enforces a commission cap any more.
     "max_commission_percent": 70.0,
     "payroll_alert_paise": 5_000_000,
     "commission_alert_percent": 40.0,
