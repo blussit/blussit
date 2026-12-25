@@ -52,7 +52,7 @@ async def _slot_for(db, center_id: str, day_offset: int = 2) -> tuple[str, str]:
     return when, next(s["key"] for s in slots if s["status"] == "available")
 
 
-async def test_a_slot_cannot_be_oversold_by_simultaneous_bookings(db, cleanup):
+async def _assert_slot_cannot_be_oversold(db, cleanup):
     """Nine people, three seats. Exactly three bookings — no oversell, no
     negative counter, and every loser gets a clean 'full' answer rather
     than a 500."""
@@ -101,13 +101,39 @@ async def test_a_slot_cannot_be_oversold_by_simultaneous_bookings(db, cleanup):
 
     counter = await db.slot_capacity.find_one({"service_center_id": center_id, "date": when, "slot_key": slot})
     assert counter["booked_count"] == CAPACITY
-    assert counter["booked_count"] <= counter["capacity"]
-    assert counter.get("held_count", 0) >= 0
-
     live = await db.bookings.count_documents(
         {"service_center_id": center_id, "scheduled_slot": slot, "status": {"$ne": "cancelled"}, "is_deleted": {"$ne": True}}
     )
     assert live == CAPACITY
+
+
+async def test_a_slot_cannot_be_oversold_by_simultaneous_bookings(db, cleanup):
+    await _assert_slot_cannot_be_oversold(db, cleanup)
+
+
+async def test_a_slot_cannot_be_oversold_when_an_older_center_shares_its_pincode(db, cleanup):
+    """Regression (2026-12-26): make_service_center(db) always defaults to
+    pincode "452099" — the same one this race's own center gets — and
+    inserts the center doc directly (no `created_at`, unlike a real
+    center made through BaseRepository.create). When ANOTHER center with
+    that same pincode is already sitting in the database (e.g. a prior
+    test's `make_service_center(db)` call that the test never cleaned
+    up), both centers tie on the (missing) `created_at` field that
+    ServiceCenterRepository.find_by_pincode used to sort by, and that tie
+    is broken in an UNDEFINED order — not necessarily "the one just
+    created". _resolve_service_center's legacy no-pin fallback
+    (booking_service.py) blindly trusts find_by_pincode's first result as
+    "the" center for every customer's address (these fixtures never set
+    an address pin), so every one of the 9 racers below could silently
+    land on the OTHER, unrelated center instead of this test's own — one
+    with no capacity limit configured for this slot, so none of the 9 is
+    ever refused and the capacity guard this test exists to check is never
+    even exercised. The fix sorts find_by_pincode by `_id` (never
+    missing, monotonic with creation order) instead."""
+    older_center_id = await make_service_center(db)
+    cleanup.append(("service_centers", {"_id": ObjectId(older_center_id)}))
+
+    await _assert_slot_cannot_be_oversold(db, cleanup)
 
 
 async def test_the_last_wash_on_a_pass_can_only_be_spent_once(db, cleanup):

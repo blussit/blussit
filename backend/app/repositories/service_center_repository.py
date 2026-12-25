@@ -72,7 +72,13 @@ class ServiceCenterRepository(BaseRepository):
         return await self.collection.find({"_id": {"$in": valid}}).to_list(length=None)
 
     async def find_by_pincode(self, pincode: str) -> list[dict]:
-        return await self.find_all_no_paginate({"location.service_pincodes": pincode, **ACTIVE_CENTER})
+        # Sorted by _id, not the default created_at: _id is never missing and is
+        # monotonic with creation order, while created_at can be absent (centers
+        # created before that field was stamped on insert, or by a raw/legacy
+        # insert) — ties on a missing created_at make "most recently created
+        # wins" (booking_service._resolve_service_center picks centers[0])
+        # undefined instead of correct whenever two active centers share a pincode.
+        return await self.find_all_no_paginate({"location.service_pincodes": pincode, **ACTIVE_CENTER}, sort_by="_id")
 
     async def find_nearest(self, latitude: float, longitude: float) -> tuple[dict, float] | None:
         """
