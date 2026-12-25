@@ -49,7 +49,9 @@ rsync -az --delete -e "$RSYNC_SSH" \
   --exclude='.env*' --exclude='.venv/' --exclude='venv/' --exclude='tests/' --exclude='__pycache__/' \
   --exclude='*.pyc' --exclude='uploads/' --exclude='private_uploads/' --exclude='.pytest_cache/' --exclude='*.log' \
   backend/ "$HOST:$REMOTE/backend/"
-rsync -az -e "$RSYNC_SSH" deploy/lightsail/docker-compose.yml deploy/lightsail/Caddyfile "$HOST:$REMOTE/"
+# --inplace keeps the Caddyfile's inode: it is bind-mounted as a single file, and a replaced file (rsync's default
+# temp-file + rename) would leave the running Caddy looking at the OLD content.
+rsync -az --inplace -e "$RSYNC_SSH" deploy/lightsail/docker-compose.yml deploy/lightsail/Caddyfile "$HOST:$REMOTE/"
 "${SSH[@]}" "test -f $REMOTE/.env || echo 'API_HOSTS=api-new.blussit.com' > $REMOTE/.env"
 
 # 2. Live settings: copied only when they changed (the file must be readable by the container user)
@@ -79,6 +81,10 @@ done
   if docker image inspect blussit-backend:current >/dev/null 2>&1; then docker tag blussit-backend:current blussit-backend:previous; fi
   docker tag blussit-backend:$TAG blussit-backend:current
   docker compose up -d --remove-orphans"
+
+# Apply a changed Caddyfile without dropping connections (a failed reload keeps the old config running)
+"${SSH[@]}" "cd $REMOTE && docker compose exec -T caddy caddy reload --config /etc/caddy/Caddyfile >/dev/null 2>&1" \
+  || printf 'NOTE: Caddy reload did not apply — the old front-door config is still running.\n' >&2
 
 printf 'Waiting for the API and worker to be healthy (up to %ss)...\n' "$WAIT_SECONDS"
 ok=false
