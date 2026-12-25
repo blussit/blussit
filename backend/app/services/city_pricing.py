@@ -20,6 +20,9 @@ from typing import Any, Iterable, Optional
 
 from motor.motor_asyncio import AsyncIOMotorDatabase
 
+from app.core import cache
+from app.core.cache_namespaces import NS_CENTERS, bump_catalogue
+from app.core.config import settings
 from app.core.exceptions import BadRequestException
 
 PRICE_FIELDS = ("price", "discounted_price", "original_price", "vehicle_type_prices", "vehicle_type_discounted_prices", "vehicle_type_original_prices")
@@ -203,11 +206,14 @@ async def _active_centers(db: AsyncIOMotorDatabase) -> list[dict]:
 async def public_cities(db: AsyncIOMotorDatabase) -> list[str]:
     """The cities customers can pick: every working center's display cities (its covered cities, else its own city),
     each spelt as the first center spells it, sorted."""
-    names: dict[str, str] = {}
-    for center in await _active_centers(db):
-        for name in display_cities(center):
-            names.setdefault(city_key(name), name)
-    return sorted(names.values())
+    async def compute():
+        names: dict[str, str] = {}
+        for center in await _active_centers(db):
+            for name in display_cities(center):
+                names.setdefault(city_key(name), name)
+        return sorted(names.values())
+
+    return await cache.cached(NS_CENTERS, "public_cities", settings.CACHE_TTL_CENTERS_SECONDS, compute)
 
 
 # ---------------------------------------------------------------------------
@@ -431,6 +437,8 @@ async def copy_city(db: AsyncIOMotorDatabase, source: str, target: str) -> dict:
                 update["$push"] = {f"city_pricing_backup.{to}": {"$each": [{"at": datetime.now(timezone.utc), "replaced_by_copy_of": source_name or "primary", "sheet": existing}], "$slice": -BACKUP_KEEP}}
             await db[collection].update_one({"_id": item["_id"]}, update)
             changed += 1
+    if changed:
+        await bump_catalogue()
     return {"city": target_name, "source": source_name, "changed": changed}
 
 

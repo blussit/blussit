@@ -1,5 +1,8 @@
 from motor.motor_asyncio import AsyncIOMotorDatabase
 
+from app.core import cache
+from app.core.cache_namespaces import NS_CATALOGUE
+from app.core.config import settings
 from app.core.dependencies import CurrentUser, PaginationParams
 from app.core.responses import paginated, success
 from app.schemas.catalog_schema import (
@@ -27,7 +30,11 @@ class CategoryController:
         self.audit = AuditService(db)
 
     async def list(self, active_only: bool):
-        return success(await self.service.list_all(active_only))
+        # Only the common "active catalogue" shape is cached; an admin asking to see
+        # switched-off rows (active_only=False) always reads live.
+        if not active_only:
+            return success(await self.service.list_all(active_only))
+        return success(await cache.cached(NS_CATALOGUE, ("category", True), settings.CACHE_TTL_CATALOGUE_SECONDS, lambda: self.service.list_all(True)))
 
     async def create(self, current_user: CurrentUser, payload: CategoryCreateRequest):
         result = await self.service.create(payload)
@@ -56,10 +63,19 @@ class ServiceController:
         self.audit = AuditService(db)
 
     async def list(self, pagination: PaginationParams, category_id: str | None, vehicle_type: str | None, active_only: bool = True, public: bool = False, city: str | None = None):
-        items, total = await self.service.list_services(pagination.page, pagination.page_size, pagination.search, category_id, vehicle_type, active_only)
-        if public:
-            items = public_for_city(items, await price_city_of(self.db, city))
-        return paginated(items, pagination.page, pagination.page_size, total)
+        # Cache ONLY the non-editor (public) view — an editor's active_only=False / captain_fee view
+        # must always be live (docs/CACHING_PLAN.md section 8).
+        if not public:
+            items, total = await self.service.list_services(pagination.page, pagination.page_size, pagination.search, category_id, vehicle_type, active_only)
+            return paginated(items, pagination.page, pagination.page_size, total)
+
+        async def compute():
+            items, total = await self.service.list_services(pagination.page, pagination.page_size, pagination.search, category_id, vehicle_type, active_only)
+            return {"items": public_for_city(items, await price_city_of(self.db, city)), "total": total}
+
+        params = (active_only, category_id, vehicle_type, pagination.page, pagination.page_size, pagination.search, city)
+        result = await cache.cached(NS_CATALOGUE, params, settings.CACHE_TTL_CATALOGUE_SECONDS, compute)
+        return paginated(result["items"], pagination.page, pagination.page_size, result["total"])
 
     async def get(self, service_id: str, public: bool = False, city: str | None = None):
         service = await self.service.get(service_id)
@@ -112,8 +128,14 @@ class ComboOfferController:
         self.audit = AuditService(db)
 
     async def list(self, active_only: bool, public: bool = False, city: str | None = None):
-        items = await self.service.list_all(active_only)
-        return success(public_for_city(items, await price_city_of(self.db, city)) if public else items)
+        if not public:
+            return success(await self.service.list_all(active_only))
+
+        async def compute():
+            items = await self.service.list_all(active_only)
+            return public_for_city(items, await price_city_of(self.db, city))
+
+        return success(await cache.cached(NS_CATALOGUE, ("combo", active_only, city), settings.CACHE_TTL_CATALOGUE_SECONDS, compute))
 
     async def get(self, combo_id: str, public: bool = False, city: str | None = None):
         combo = await self.service.get(combo_id)
@@ -159,7 +181,9 @@ class IncludeItemController:
         self.audit = AuditService(db)
 
     async def list(self, active_only: bool):
-        return success(await self.service.list_all(active_only))
+        if not active_only:
+            return success(await self.service.list_all(active_only))
+        return success(await cache.cached(NS_CATALOGUE, ("include", True), settings.CACHE_TTL_CATALOGUE_SECONDS, lambda: self.service.list_all(True)))
 
     async def create(self, current_user: CurrentUser, payload: IncludeItemCreateRequest):
         result = await self.service.create(payload)

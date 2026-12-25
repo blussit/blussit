@@ -11,6 +11,8 @@ from bson import ObjectId
 from motor.motor_asyncio import AsyncIOMotorClientSession, AsyncIOMotorCollection, AsyncIOMotorDatabase
 from pymongo import ReturnDocument
 
+from app.core.cache_namespaces import bump_for_collection
+
 
 # find_many() reports at most this many matches (pagination still works past it).
 COUNT_CAP = 200_000
@@ -27,12 +29,27 @@ class BaseRepository:
     def _oid(value: str) -> ObjectId:
         return ObjectId(value)
 
+    async def _bump(self, session: Optional[AsyncIOMotorClientSession] = None) -> None:
+        """Cache invalidation for this collection (app/core/cache_namespaces.py) — a no-op for
+        collections no cache reads from. Skipped when `session` is set: that write is one step of a
+        multi-statement transaction the CALLER manages, so it is not yet durable here — bumping now
+        could let a reader cache a pre-write value under the post-bump generation, which would then
+        look "current" even after the transaction commits. The caller bumps once, after its own
+        commit, instead (this mirrors every raw/transactional writer in docs/CACHING_PLAN.md
+        section 7, which already bump explicitly)."""
+        if session is None:
+            await bump_for_collection(self.collection_name)
+
     async def create(self, data: dict, session: Optional[AsyncIOMotorClientSession] = None) -> dict:
         now = datetime.now(timezone.utc)
         data.setdefault("created_at", now)
         data.setdefault("updated_at", now)
         data.setdefault("is_deleted", False)
         result = await self.collection.insert_one(data, session=session)
+        # Inside a transaction (session is not None) this fires before the commit — acceptable here:
+        # a reader racing the still-uncommitted write recomputes from the pre-write state regardless
+        # (MongoDB snapshot isolation), so the cache is merely invalidated a moment early, never late.
+        await self._bump(session)
         return await self.collection.find_one({"_id": result.inserted_id}, session=session)
 
     async def find_by_id(
@@ -107,6 +124,7 @@ class BaseRepository:
         # already excludes them; a write slipping through returned a
         # "successful" update on a document no list would ever show again.
         await self.collection.update_one({"_id": self._oid(id), "is_deleted": {"$ne": True}}, {"$set": data}, session=session)
+        await self._bump(session)
         return await self.find_by_id(id, session=session)
 
     async def update_if(self, id: str, guard_filter: dict, data: dict, session: Optional[AsyncIOMotorClientSession] = None) -> Optional[dict]:
@@ -121,7 +139,10 @@ class BaseRepository:
             return None
         data["updated_at"] = datetime.now(timezone.utc)
         query = {"_id": self._oid(id), "is_deleted": {"$ne": True}, **guard_filter}
-        return await self.collection.find_one_and_update(query, {"$set": data}, return_document=ReturnDocument.AFTER, session=session)
+        result = await self.collection.find_one_and_update(query, {"$set": data}, return_document=ReturnDocument.AFTER, session=session)
+        if result is not None:
+            await self._bump(session)
+        return result
 
     async def get_or_init(self, filter: dict, defaults: dict, session: Optional[AsyncIOMotorClientSession] = None) -> dict:
         """Idempotent get-or-create: if no document matches `filter`, inserts
@@ -143,6 +164,10 @@ class BaseRepository:
             upsert=True,
             session=session,
         )
+        # Harmless even when `filter` already existed (an "init" that changed nothing still bumps) —
+        # get_or_init is for slot/capacity-style docs, not a listed cached collection today, so this
+        # is a no-op in practice until one is added to _COLLECTION_NAMESPACES.
+        await self._bump(session)
         return await self.collection.find_one(filter, session=session)
 
     async def increment_if(
@@ -166,12 +191,15 @@ class BaseRepository:
         query = dict(filter)
         if expr_guard:
             query["$expr"] = {expr_guard[0]: [expr_guard[1], expr_guard[2]]}
-        return await self.collection.find_one_and_update(
+        result = await self.collection.find_one_and_update(
             query,
             {"$inc": inc, "$set": {"updated_at": datetime.now(timezone.utc)}},
             return_document=ReturnDocument.AFTER,
             session=session,
         )
+        if result is not None:
+            await self._bump(session)
+        return result
 
     async def push_to_array(self, id: str, field: str, item: dict, session: Optional[AsyncIOMotorClientSession] = None) -> Optional[dict]:
         """Appends one item to an array field in a single round trip (e.g. a
@@ -186,6 +214,7 @@ class BaseRepository:
             {"$push": {field: item}, "$set": {"updated_at": datetime.now(timezone.utc)}},
             session=session,
         )
+        await self._bump(session)
         return await self.find_by_id(id, session=session)
 
     async def soft_delete(self, id: str, deleted_by: Optional[str] = None) -> bool:
@@ -201,6 +230,8 @@ class BaseRepository:
                 }
             },
         )
+        if result.modified_count > 0:
+            await self._bump()
         return result.modified_count > 0
 
     async def restore(self, id: str) -> bool:
@@ -214,12 +245,16 @@ class BaseRepository:
             {"_id": self._oid(id), "is_deleted": True},
             {"$set": {"is_deleted": False, "updated_at": datetime.now(timezone.utc)}, "$unset": {"deleted_at": ""}},
         )
+        if result.modified_count > 0:
+            await self._bump()
         return result.modified_count > 0
 
     async def hard_delete(self, id: str) -> bool:
         if not ObjectId.is_valid(id):
             return False
         result = await self.collection.delete_one({"_id": self._oid(id)})
+        if result.deleted_count > 0:
+            await self._bump()
         return result.deleted_count > 0
 
     async def count(self, filters: Optional[dict] = None, include_deleted: bool = False) -> int:

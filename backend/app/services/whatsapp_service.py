@@ -28,6 +28,7 @@ from datetime import datetime, timedelta, timezone
 import httpx
 from motor.motor_asyncio import AsyncIOMotorDatabase
 
+from app.core.cache_namespaces import bump_settings
 from app.core.circuit_breaker import CircuitBreaker
 from app.core.config import settings
 from app.core.exceptions import BadRequestException
@@ -888,6 +889,7 @@ async def record_complete_template_sync(db: AsyncIOMotorDatabase, count: int) ->
          "$setOnInsert": {"created_at": now}},
         upsert=True,
     )
+    await bump_settings()
 
 
 def get_whatsapp_provider(db: AsyncIOMotorDatabase) -> WhatsAppProvider:

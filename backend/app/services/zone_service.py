@@ -15,6 +15,7 @@ from bson import ObjectId
 from motor.motor_asyncio import AsyncIOMotorDatabase
 from pymongo.errors import WriteError
 
+from app.core.cache_namespaces import bump_centers
 from app.core.exceptions import BadRequestException, NotFoundException
 from app.utils.serializers import serialize_doc, serialize_list
 
@@ -89,6 +90,7 @@ class ZoneService:
         except WriteError:
             raise BadRequestException(_CROSSING_MSG)
         doc["_id"] = result.inserted_id
+        await bump_centers()
         return serialize_doc(doc)
 
     async def update_zone(self, zone_id: str, *, name: str | None = None, ring: list | None = None, is_active: bool | None = None) -> dict:
@@ -111,6 +113,7 @@ class ZoneService:
             raise BadRequestException(_CROSSING_MSG)
         if not result:
             raise NotFoundException("Zone not found")
+        await bump_centers()
         return serialize_doc(result)
 
     async def delete_zone(self, zone_id: str) -> None:
@@ -119,6 +122,7 @@ class ZoneService:
         result = await self.db.service_zones.update_one({"_id": ObjectId(zone_id)}, {"$set": {"is_deleted": True, "is_active": False}})
         if not result.matched_count:
             raise NotFoundException("Zone not found")
+        await bump_centers()
 
     # ------------------------------------------------------------------
 

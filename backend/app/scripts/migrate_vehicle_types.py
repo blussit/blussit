@@ -11,6 +11,7 @@ Run from backend/: python -m app.scripts.migrate_vehicle_types
 """
 import asyncio
 
+from app.core.cache_namespaces import bump_catalogue
 from app.core.config import settings
 from motor.motor_asyncio import AsyncIOMotorClient
 
@@ -146,6 +147,7 @@ async def main() -> None:
         await db.user_subscriptions.update_one({"_id": sub["_id"]}, {"$set": {"vehicle_id": str(vehicle["_id"])}})
         print(f"  subscription {sub['_id']}: attached to vehicle {vehicle['_id']} (customer {sub['customer_id']}'s default/first vehicle)")
 
+    await bump_catalogue()
     print("\nDone.")
 
 

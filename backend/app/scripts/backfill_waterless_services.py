@@ -14,6 +14,7 @@ import argparse
 import asyncio
 import re
 
+from app.core.cache_namespaces import bump_catalogue
 from app.core.database import connect_to_mongo, get_database
 
 WATERLESS = re.compile(r"water\s*-?\s*less|waterless|dry\s+wash", re.I)
@@ -34,6 +35,8 @@ async def run(dry_run: bool) -> None:
         print(f"  {name}: is_waterless -> {value}")
         if not dry_run:
             await db.services.update_one({"_id": _id}, {"$set": {"is_waterless": value}})
+    if changes and not dry_run:
+        await bump_catalogue()
     print(f"{len(changes)} service(s) {'would change' if dry_run else 'updated'}")
 
 

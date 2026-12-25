@@ -20,6 +20,8 @@ from typing import Iterable, Optional
 from bson import ObjectId
 from motor.motor_asyncio import AsyncIOMotorDatabase
 
+from app.core.cache_namespaces import bump_catalogue
+
 REMOVED_LABEL = "Removed Car Type"
 _TTL_SECONDS = 60.0
 _UNKNOWN_REFRESH_SECONDS = 2.0
@@ -181,4 +183,6 @@ async def backfill_vehicle_type_tombstones(db: AsyncIOMotorDatabase) -> dict:
             )
             upgraded += 1
     VehicleTypeNames.invalidate(db)
+    if created or upgraded:
+        await bump_catalogue()
     return {"created": created, "upgraded": upgraded}

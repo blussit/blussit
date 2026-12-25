@@ -1,5 +1,6 @@
 from motor.motor_asyncio import AsyncIOMotorDatabase
 
+from app.core.cache_namespaces import bump_catalogue
 from app.core.exceptions import ConflictException, NotFoundException
 from app.repositories.vehicle_type_repository import VehicleTypeRepository
 from app.schemas.vehicle_type_schema import VehicleTypeCreateRequest, VehicleTypeUpdateRequest
@@ -86,4 +87,7 @@ class VehicleTypeService:
             # The slug is unique: free it so the same name can be created again.
             {"$set": {"deleted_by": deleted_by, "slug": f"{current.get('slug') or 'type'}--removed-{vehicle_type_id}"}},
         )
+        # soft_delete's own hook already bumped once; this is a second, separate raw write
+        # (the slug rewrite) — bump again rather than assume the earlier bump still covers it.
+        await bump_catalogue()
         VehicleTypeNames.invalidate(self.repo.db)

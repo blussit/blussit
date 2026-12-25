@@ -28,6 +28,7 @@ from bson import ObjectId
 from motor.motor_asyncio import AsyncIOMotorDatabase
 from pymongo.errors import DuplicateKeyError
 
+from app.core.cache_namespaces import bump_settings
 from app.services import money_events
 from app.services.booking_money import r2
 
@@ -68,6 +69,7 @@ class MoneyBackfillService:
             },
             upsert=True,
         )
+        await bump_settings()
 
     @staticmethod
     def _fresh_state(center_id: str | None) -> dict:

@@ -71,6 +71,7 @@ from datetime import datetime, timezone
 
 from motor.motor_asyncio import AsyncIOMotorDatabase
 
+from app.core.cache_namespaces import bump_settings
 from app.core.config import settings
 from app.core.exceptions import BadRequestException
 from app.models.service_center import DEFAULT_WORKING_HOURS_END, DEFAULT_WORKING_HOURS_START
@@ -297,5 +298,6 @@ async def migrate_geofence_radius_to_200(db: AsyncIOMotorDatabase) -> dict:
             "changes": {"photo_geofence_radius_m": {"from": current, "to": GEOFENCE_RADIUS_NEW_DEFAULT}},
             "changed_by": "system:geofence-200", "changed_at": datetime.now(timezone.utc),
         })
+        await bump_settings()
     _POLICY_CACHE["value"] = None
     return {"migrated": bool(won.modified_count)}

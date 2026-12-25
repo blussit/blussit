@@ -35,6 +35,7 @@ from decimal import ROUND_HALF_UP, Decimal
 from bson import ObjectId
 from pymongo.errors import DuplicateKeyError
 
+from app.core.cache_namespaces import bump_centers
 from app.core.exceptions import BadRequestException, ConflictException, NotFoundException
 from app.models.base import utcnow
 from app.repositories.service_center_repository import STATUS_LABEL, center_status
@@ -903,6 +904,8 @@ async def backfill_center_operation(db) -> int:
             {"$set": {"operation": {**DEFAULT_OPERATION, "effective_from": since}, "operation_history": []}},
         )
         n += res.modified_count
+    if n:
+        await bump_centers()
     return n
 
 

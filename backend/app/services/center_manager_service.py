@@ -11,6 +11,7 @@ import secrets
 from bson import ObjectId
 from motor.motor_asyncio import AsyncIOMotorDatabase
 
+from app.core.cache_namespaces import bump_centers
 from app.core.exceptions import AppException, BadRequestException, NotFoundException
 from app.models.enums import UserRole
 from app.schemas.service_center_schema import CenterManagerInput
@@ -88,6 +89,7 @@ class CenterManagerService:
         created = await AuthService(self.db).create_staff_account(payload, created_by=actor.id, creator_role="admin")
         if not center.get("manager_id"):
             await self.db.service_centers.update_one({"_id": center["_id"]}, {"$set": {"manager_id": created["id"]}})
+            await bump_centers()
         await AuditService(self.db).log_action(
             actor.id, actor.role, "CREATE_STAFF", "users", created["id"],
             {"role": "manager", "service_center_id": center_id, "email": manager.email, "phone": manager.phone, "via": "center"},

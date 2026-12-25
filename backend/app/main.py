@@ -25,6 +25,7 @@ from app.models.enums import NotificationType
 from app.routes.v1 import (
     admin_booking_routes,
     admin_inbox_routes,
+    cache_admin_routes,
     feature_routes,
     analytics_routes,
     audit_log_routes,
@@ -1698,6 +1699,9 @@ async def on_shutdown() -> None:
     if _db_watchdog_task is not None:
         _db_watchdog_task.cancel()
     await http_client.close_shared_clients()
+    from app.core import cache as _cache
+
+    await _cache.close()
     await close_mongo_connection()
 
 
@@ -1947,6 +1951,7 @@ def include_business_routers(target: FastAPI) -> None:
     target.include_router(booking_routes.charge_router, prefix=api_prefix)
     target.include_router(admin_booking_routes.router, prefix=api_prefix)
     target.include_router(admin_booking_routes.booking_history_section_router, prefix=api_prefix)
+    target.include_router(cache_admin_routes.router, prefix=api_prefix)
     target.include_router(admin_inbox_routes.router, prefix=api_prefix)
     target.include_router(feature_routes.router, prefix=api_prefix)
     target.include_router(subscription_routes.plan_router, prefix=api_prefix)

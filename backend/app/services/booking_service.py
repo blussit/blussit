@@ -11,6 +11,7 @@ from motor.motor_asyncio import AsyncIOMotorDatabase
 from pymongo.errors import DuplicateKeyError
 
 from app.core.authz import account_switched_off, ensure_own_center
+from app.core.config import settings
 from app.core.exceptions import BadRequestException, ConflictException, ForbiddenException, NotFoundException
 from app.core.ws_manager import ADMIN_CHANNEL, manager as ws_manager
 from app.models.enums import BookingStatus, NotificationType, PaymentMethod, PaymentStatus, UserStatus
@@ -4512,7 +4513,24 @@ class BookingService:
         A center-wide daily cap counts too (audit SLOT-05): once the day is
         full every slot reads "full" — it used to show "available" and then
         refuse the booking. A slot whose capacity was never configured reads
-        "full" (fail closed, see _slot_capacity_defaults)."""
+        "full" (fail closed, see _slot_capacity_defaults).
+
+        Cached a few seconds (docs/CACHING_PLAN.md section 6): this is a public, heavily-polled
+        GET that also does a WRITE (_sweep_holds, below) and depends on the wall clock (the
+        booking cutoff) — so it gets a short TTL rather than event-only invalidation. Release
+        events (cancel, reschedule-out, capacity edits) bump the whole center's namespace via
+        _broadcast_slots_changed, which is what keeps a cache hit from quoting a slot as "full"
+        for longer than the TTL after a seat frees up — the asymmetry that matters, since a
+        stale "available" is caught for free by create's own atomic re-check."""
+        from app.core import cache
+        from app.core.cache_namespaces import slot_namespace
+
+        return await cache.cached(
+            slot_namespace(service_center_id), date_str, settings.CACHE_TTL_SLOTS_SECONDS,
+            lambda: self._available_slots_uncached(service_center_id, date_str),
+        )
+
+    async def _available_slots_uncached(self, service_center_id: str, date_str: str) -> list[dict]:
         center = await self.center_repo.find_by_id(service_center_id)
         if not center:
             raise NotFoundException("Service center not found")
@@ -11025,6 +11043,12 @@ class BookingService:
         capacity, or is_closed state — customer/manager slot pickers
         subscribed to this exact (center, date) refetch immediately instead
         of waiting out their polling interval."""
+        from app.core.cache_namespaces import bump_slots
+
+        # Whole center, not just this date: a slot-length/hours change (SlotChangeService) and a
+        # capacity-policy resync touch many dates at once, and this is the one choke point every
+        # seat-count-changing write already calls.
+        await bump_slots(service_center_id)
         await ws_manager.broadcast(
             f"slots:{service_center_id}:{date_str}",
             {"type": "changed", "channel": f"slots:{service_center_id}:{date_str}", "service_center_id": service_center_id, "date": date_str},
@@ -11439,10 +11463,12 @@ class BookingService:
 
         repaired = 0
         if repair:
+            touched_centers: set[str] = set()
             for row in drift:
                 if await self._repair_counter(row):
                     row["repaired"] = True
                     repaired += 1
+                    touched_centers.add(row["service_center_id"])
                     logger.warning("Slot counter repaired: %s", row)
                     from app.services.audit_service import AuditService
 
@@ -11451,6 +11477,12 @@ class BookingService:
                         {k: row[k] for k in ("date", "slot_key", "kind", "stored", "expected")},
                         service_center_id=row["service_center_id"],
                     )
+            if touched_centers:
+                # _repair_counter writes raw inside its own transaction, bypassing the usual
+                # _broadcast_slots_changed choke point — bump once per center actually repaired.
+                from app.core.cache_namespaces import bump_slots
+
+                await bump_slots(*touched_centers)
         elif drift:
             logger.warning("Slot counter drift (report only): %s rows, e.g. %s", len(drift), drift[:3])
         return {

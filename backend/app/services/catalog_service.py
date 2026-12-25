@@ -5,6 +5,7 @@ from datetime import datetime, timezone
 
 from app.services.addon_rules import clean_addon_rules
 from app.services.city_pricing import LIST_FIELDS, PRICE_FIELDS, city_key, clean_city_pricing, for_city, offered_in, primary_listed, require_city
+from app.core.cache_namespaces import bump_catalogue
 from app.core.exceptions import BadRequestException, ConflictException, NotFoundException
 from app.models.enums import BookingStatus
 from app.repositories.catalog_repository import CategoryRepository, ComboOfferRepository, ServiceRepository
@@ -131,6 +132,7 @@ async def _set_city_sheet(db, repo, item_id: str, city: str, sheet, lists: bool 
     change = {"$set": {f"city_pricing.{key}": stored}} if stored is not None else {"$unset": {f"city_pricing.{key}": ""}}
     change.setdefault("$set", {})["updated_at"] = datetime.now(timezone.utc)
     await repo.collection.update_one({"_id": item["_id"]}, change)
+    await bump_catalogue()
     return await repo.find_by_id(item_id)
 
 

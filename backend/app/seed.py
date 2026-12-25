@@ -19,6 +19,7 @@ from datetime import datetime, timedelta, timezone
 
 from bson import ObjectId
 
+from app.core.cache_namespaces import bump_catalogue, bump_centers, bump_settings
 from app.core.config import settings
 from app.core.database import close_mongo_connection, connect_to_mongo, mongodb
 from app.core.security import hash_password
@@ -358,6 +359,7 @@ async def seed() -> None:
                 "is_deleted": False,
             }
         )
+        await bump_settings()
         print("Pricing configuration seeded (₹5/km + ₹40 default captain fee).")
 
     # --- Subscription Plans ----------------------------------------------
@@ -434,6 +436,11 @@ async def seed() -> None:
             continue
         await db.faqs.insert_one({"question": q, "answer": a, "display_order": i, "is_active": True, "is_deleted": False})
     print("FAQs seeded.")
+
+    # Boot-time writes above went straight to vehicle_types/categories/services/service_centers
+    # (no repository, so no hook) — bump once, here, rather than at each call site.
+    await bump_catalogue()
+    await bump_centers()
 
     print("\nSeeding complete.")
     await close_mongo_connection()

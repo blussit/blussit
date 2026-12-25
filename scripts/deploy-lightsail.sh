@@ -53,6 +53,10 @@ rsync -az --delete -e "$RSYNC_SSH" \
 # temp-file + rename) would leave the running Caddy looking at the OLD content.
 rsync -az --inplace -e "$RSYNC_SSH" deploy/lightsail/docker-compose.yml deploy/lightsail/Caddyfile "$HOST:$REMOTE/"
 "${SSH[@]}" "test -f $REMOTE/.env || echo 'API_HOSTS=api-new.blussit.com' > $REMOTE/.env"
+# Redis read cache's password (docker-compose.yml REDIS_URL): generated once, kept on the server
+# only — it is never the same value as any Atlas/Razorpay/JWT secret and protects nothing but a
+# disposable in-memory cache, so there is no need to round-trip it through backend/.env.production.
+"${SSH[@]}" "grep -q '^REDIS_PASSWORD=' $REMOTE/.env || echo \"REDIS_PASSWORD=\$(openssl rand -hex 24)\" >> $REMOTE/.env"
 
 # 2. Live settings: copied only when they changed (the file must be readable by the container user)
 local_sum="$(sha256sum "$ENV_FILE" | cut -d' ' -f1)"

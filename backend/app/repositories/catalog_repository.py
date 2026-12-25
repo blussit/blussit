@@ -1,3 +1,4 @@
+from app.core.cache_namespaces import bump_catalogue
 from app.repositories.base_repository import BaseRepository, build_search_filter
 
 
@@ -45,6 +46,7 @@ class ServiceRepository(BaseRepository):
         await self.collection.bulk_write(
             [UpdateOne({"_id": ObjectId(sid)}, {"$set": {"display_order": i, "updated_at": now}}) for i, sid in enumerate(ids, start=1)]
         )
+        await bump_catalogue()
 
 
 class ServiceIncludeItemRepository(BaseRepository):

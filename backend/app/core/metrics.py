@@ -129,10 +129,12 @@ def summary(min_count: int = 1) -> dict[str, Any]:
     rows.sort(key=lambda r: r["p95_ms"], reverse=True)
     from app.core.db_monitor import ops_snapshot  # local import: keeps this module dependency-free
 
+    from app.core import cache as _cache
     from app.core.circuit_breaker import snapshots as breaker_snapshots
 
     return {
         "db": ops_snapshot(),
+        "cache": dict(_cache.stats),
         "circuit_breakers": breaker_snapshots(),
         "uptime_seconds": int(time.time() - _started),
         "requests": totals.n,

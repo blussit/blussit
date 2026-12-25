@@ -29,6 +29,7 @@ from datetime import datetime, timezone
 from motor.motor_asyncio import AsyncIOMotorClient
 
 from app.core import storage
+from app.core.cache_namespaces import bump_catalogue
 from app.core.config import settings
 
 COLLECTIONS = [
@@ -132,6 +133,8 @@ async def main(apply: bool, allow_remote: bool, limit: int | None, only: list[st
         print("\nOriginals now unreferenced (NOT deleted — remove by hand once the site is checked):")
         for u in replaced:
             print("  " + u)
+    if apply and replaced:
+        await bump_catalogue()
     client.close()
 
 

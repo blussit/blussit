@@ -111,6 +111,12 @@ class CapacityPolicyService:
                  "is_override": {"$ne": True}, "capacity": {"$ne": max_bookings_per_day}},
                 {"$set": {"capacity": max_bookings_per_day, "updated_at": now}},
             )
+        # Raw writes above bypass BookingService._broadcast_slots_changed (the usual choke point) —
+        # a capacity-policy change can silently retarget many future dates at once, so bump the
+        # whole center's slot cache explicitly rather than trying to enumerate which dates moved.
+        from app.core.cache_namespaces import bump_slots
+
+        await bump_slots(service_center_id)
 
     async def get_effective_policy(self, service_center_id: str, date_str: str) -> dict:
         """What SHOULD a not-yet-touched date+slot for this center start

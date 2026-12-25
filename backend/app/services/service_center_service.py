@@ -3,6 +3,7 @@ from datetime import datetime, timezone
 from bson import ObjectId
 from motor.motor_asyncio import AsyncIOMotorDatabase
 
+from app.core.cache_namespaces import bump_centers
 from app.core.exceptions import BadRequestException, ForbiddenException, NotFoundException
 from app.repositories.service_center_repository import STATUS_LABEL, ServiceCenterRepository, center_status
 from app.schemas.service_center_schema import ServiceCenterCreateRequest, ServiceCenterUpdateRequest, ensure_opens_before_closes
@@ -131,6 +132,9 @@ class ServiceCenterService:
             return created
 
         created = await in_transaction(self.db, _do, None)
+        # repo.create ran inside the transaction above (session set), so BaseRepository's own hook
+        # skipped the bump — do it here, now that the transaction has actually committed.
+        await bump_centers()
         if operation["type"] == "franchise" and actor is not None:
             await AuditService(self.db).log_action(
                 actor_id, actor_role, "FRANCHISE_CENTER_CREATED", "franchise", str(created["_id"]),
@@ -243,6 +247,11 @@ class ServiceCenterService:
             updated = await _write()
         if not updated:
             raise NotFoundException("Service center not found")
+        # The write above may have gone through a raw update_one (the history_entry branch) or a
+        # session (the rename transaction, or the slot-change service's own transaction) — either
+        # way BaseRepository's hook could have skipped it. Bump unconditionally: an extra bump on
+        # the plain update_by_id path (already hooked) only costs one harmless recompute.
+        await bump_centers()
         if rename_plan and rename_plan["changes"]:
             done = await renamer.finish(rename_center, rename_plan, data["location.city"])
             await AuditService(self.db).log_action(
@@ -334,6 +343,7 @@ class ServiceCenterService:
         )
         if not res.modified_count:
             raise NotFoundException("Service center not found")
+        await bump_centers()
 
     async def restore(self, center_id: str, actor=None) -> dict:
         """Un-archive. The center comes back PAUSED — switching it on again
@@ -348,4 +358,5 @@ class ServiceCenterService:
         )
         if not res.matched_count:
             raise NotFoundException("This center isn't archived")
+        await bump_centers()
         return await self.get(center_id)

@@ -70,6 +70,15 @@ class Settings(BaseSettings):
     # Encrypts the nightly database backup (python -m app.scripts.backup_mongo). Fernet key; KEEP A COPY
     # OFF THE SERVER — a backup cannot be opened without it.
     BACKUP_ENCRYPTION_KEY: str = ""
+    # Redis read cache (app/core/cache.py). Empty REDIS_URL or CACHE_ENABLED=false runs with
+    # no cache at all (every request recomputes) — never a correctness difference, only speed.
+    REDIS_URL: str = ""
+    CACHE_ENABLED: bool = True
+    CACHE_TTL_CATALOGUE_SECONDS: float = 20.0
+    CACHE_TTL_CENTERS_SECONDS: float = 20.0
+    CACHE_TTL_SETTINGS_SECONDS: float = 15.0
+    CACHE_TTL_HOLIDAYS_SECONDS: float = 30.0
+    CACHE_TTL_SLOTS_SECONDS: float = 6.0
     # OpenTelemetry tracing (app/core/telemetry.py) — off unless explicitly enabled AND the packages are installed.
     OTEL_ENABLED: bool = False
     OTEL_TRACES_SAMPLE_RATIO: float = 0.05

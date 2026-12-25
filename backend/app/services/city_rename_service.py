@@ -29,6 +29,7 @@ from typing import Any
 from bson import ObjectId
 from motor.motor_asyncio import AsyncIOMotorDatabase
 
+from app.core.cache_namespaces import bump_centers
 from app.core.exceptions import BadRequestException
 from app.services.city_pricing import BACKUP_KEEP, center_city, city_key
 
@@ -204,6 +205,11 @@ class CityRenameService:
                 done["lists_removed"] = True
         except Exception:  # noqa: BLE001 — the rename itself is committed; the leftovers are only tidying
             logger.exception("City rename %r -> %r: re-labelling did not finish (both names stay filed — harmless)", plan["old_city"], new)
+        finally:
+            # The center's lists (copy_phase, mid-transaction) and the raw writes above are both
+            # already durable by now (committed, or logged-and-swallowed) — bump once here, on
+            # every path, so a half-done rename never leaves a stale cached price list.
+            await bump_centers()
         return done
 
     async def _remove_old_lists(self, old_key: str) -> None:

@@ -1,5 +1,9 @@
 from motor.motor_asyncio import AsyncIOMotorDatabase
 
+from app.core import cache
+from app.core.cache_namespaces import NS_CATALOGUE
+from app.core.config import settings
+
 from app.core.dependencies import CurrentUser
 from app.core.responses import success
 from app.schemas.vehicle_type_schema import VehicleTypeCreateRequest, VehicleTypeUpdateRequest
@@ -13,7 +17,9 @@ class VehicleTypeController:
         self.audit = AuditService(db)
 
     async def list(self, active_only: bool):
-        return success(await self.service.list_all(active_only))
+        if not active_only:
+            return success(await self.service.list_all(active_only))
+        return success(await cache.cached(NS_CATALOGUE, ("vehicle_type", True), settings.CACHE_TTL_CATALOGUE_SECONDS, lambda: self.service.list_all(True)))
 
     async def lookup(self):
         return success(await self.service.lookup())
