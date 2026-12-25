@@ -542,10 +542,10 @@ async def _r2_upload(
     return f"{public_base}/{encoded_key}"
 
 
-async def _r2_delete(key: str) -> bool:
-    """Signed DELETE of one public-bucket object. True = gone (or it was never there); raises StorageUnavailableException for an
-    outage so a retention pass keeps the record and tries again on the next pass."""
-    endpoint, bucket, _, access_key, secret_key = _r2_config(None)
+async def _r2_delete(key: str, bucket_name: str | None = None) -> bool:
+    """Signed DELETE of one object (public bucket unless `bucket_name` names another, e.g. the private one). True = gone (or it was
+    never there); raises StorageUnavailableException for an outage so a retention pass keeps the record and tries again on the next pass."""
+    endpoint, bucket, _, access_key, secret_key = _r2_config(bucket_name)
     parsed = urlparse(endpoint)
     encoded_bucket = quote(bucket, safe="")
     encoded_key = "/".join(quote(part, safe="") for part in key.split("/"))

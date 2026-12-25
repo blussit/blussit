@@ -2,10 +2,11 @@
 Separate from the bookings catalogue; the admin panel shows it as its own "Shop" workspace."""
 from typing import Optional
 
-from fastapi import APIRouter, Depends, File, Path, Query, Response, UploadFile
+from fastapi import APIRouter, Depends, File, Path, Query, Request, Response, UploadFile
 from motor.motor_asyncio import AsyncIOMotorDatabase
 
 from app.core.dependencies import CurrentUser, get_current_user, get_db, get_optional_user, require_admin
+from app.core.idempotency import run_idempotent
 from app.core.permissions import allow_section
 from app.core.exceptions import ForbiddenException
 from app.core.responses import paginated, success
@@ -178,8 +179,20 @@ async def public_offers(open_: bool = Depends(shop_open_flag), db: AsyncIOMotorD
 
 
 @router.post("/orders", dependencies=[Depends(require_shop_open)])
-async def create_order(payload: OrderCreate, current_user: CurrentUser = Depends(get_current_user), db: AsyncIOMotorDatabase = Depends(get_db)):
-    return success(await ShopOrderService(db).create(await _customer(db, current_user), payload), "Order placed")
+async def create_order(
+    request: Request,
+    payload: OrderCreate,
+    current_user: CurrentUser = Depends(get_current_user),
+    db: AsyncIOMotorDatabase = Depends(get_db),
+):
+    # A double-click / retry must not take stock and a coupon twice or open two Razorpay orders.
+    async def _create():
+        return success(await ShopOrderService(db).create(await _customer(db, current_user), payload), "Order placed")
+
+    return await run_idempotent(
+        db, header_key=request.headers.get("idempotency-key"), scope=current_user.id, route="shop.orders.create",
+        body=payload.model_dump(mode="json"), fn=_create,
+    )
 
 
 @router.get("/orders")

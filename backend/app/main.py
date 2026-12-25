@@ -17,6 +17,7 @@ from pymongo.errors import DuplicateKeyError
 
 from app.core.config import RUN_MODES, ensure_valid_settings, settings
 from app.core.database import close_mongo_connection, connect_to_mongo, mongodb
+from app.core.metrics import MetricsMiddleware
 from app.core.exceptions import AppException, BadRequestException
 from app.core.logging_setup import RedactingFilter, RequestIdMiddleware, configure_logging, init_error_tracking
 from app.core.storage import MAX_UPLOAD_BYTES as STORAGE_MAX_UPLOAD_BYTES, upload_root
@@ -113,7 +114,7 @@ def _serves_public_routes() -> bool:
 
 
 # The only paths a worker answers (Cloud Run's startup/liveness probes).
-WORKER_PATHS = frozenset({"/api/health", "/api/ready"})
+WORKER_PATHS = frozenset({"/api/health", "/api/ready", "/api/metrics", "/api/metrics/summary"})
 
 
 app = FastAPI(
@@ -339,15 +340,18 @@ app.add_middleware(
     CORSMiddleware,
     allow_origins=settings.cors_origins_list,
     allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
+    # Exactly what the apps use (the SPA sends Authorization, Content-Type, X-Device-Id; Idempotency-Key is
+    # for safe retries of money/booking POSTs) — not a blanket "*" on a credentialed API.
+    allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"],
+    allow_headers=["Authorization", "Content-Type", "Accept", "X-Device-Id", "X-Request-ID", "Idempotency-Key"],
     expose_headers=["Content-Disposition"],  # so the browser can read the bill's file name
 )
 # JSON compresses ~5x; on a phone connection that is the difference between
 # one packet and several for the catalogue responses.
 # Level 5: level 9 (the default) costs several times the CPU per response
 # for a percent or two less on the wire.
-app.add_middleware(GZipMiddleware, minimum_size=1024, compresslevel=5)
+if settings.APP_GZIP:
+    app.add_middleware(GZipMiddleware, minimum_size=1024, compresslevel=5)
 
 
 class WorkerRouteGuard:
@@ -377,6 +381,7 @@ app.add_middleware(WorkerRouteGuard)
 # Added last = outermost: the request id is set before anything else runs
 # (so every log line of the request carries it) and every response —
 # 413s, CORS preflights, 500s — returns it in X-Request-ID.
+app.add_middleware(MetricsMiddleware)  # inside the request id, so access-log lines carry it
 app.add_middleware(RequestIdMiddleware)
 
 # Serves whatever app.core.storage's "local" provider writes (captain
@@ -1628,6 +1633,9 @@ async def on_startup() -> None:
         if settings.WHATSAPP_PROVIDER == "meta_cloud" and not settings.WHATSAPP_APP_SECRET:
             logger.warning("WHATSAPP_APP_SECRET is empty — webhook signature checking is fail-closed, inbound WhatsApp will be rejected until it is set.")
     init_error_tracking(settings.SENTRY_DSN, settings.APP_ENV, settings.SENTRY_TRACES_SAMPLE_RATE)
+    from app.core.telemetry import init_telemetry
+
+    init_telemetry(app)
     _stop_event = asyncio.Event()
     _loop_tasks.clear()
     await connect_to_mongo(build_indexes=False)
@@ -1844,6 +1852,24 @@ async def _missing_critical_indexes(db) -> list[str] | None:
     if inspect.isawaitable(result):
         result = await result
     return [str(name) for name in (result or [])]
+
+
+@app.get("/api/metrics", include_in_schema=False)
+async def metrics_text():
+    """Prometheus text (per-route latency histograms). Internal only: Caddy answers 404 for /api/metrics*."""
+    from fastapi.responses import PlainTextResponse
+
+    from app.core import metrics
+
+    return PlainTextResponse(metrics.prometheus_text(), media_type="text/plain; version=0.0.4")
+
+
+@app.get("/api/metrics/summary", include_in_schema=False)
+async def metrics_summary(min_count: int = 1):
+    """p50/p95/p99 overall and per route, error rate and database ops/s. Internal only."""
+    from app.core import metrics
+
+    return metrics.summary(max(1, min_count))
 
 
 @app.api_route("/api/ready", methods=["GET", "HEAD"], tags=["Health"])

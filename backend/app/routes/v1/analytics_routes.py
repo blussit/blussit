@@ -97,7 +97,12 @@ async def manager_dashboard(
 
     ensure_own_center(current_user.role, current_user.service_center_id, service_center_id)
     s, e, ps, pe = resolve_period(period, start, end)
-    return success(await ManagerDashboardService(db).dashboard(service_center_id, s, e, ps, pe))
+    # ~20-30 aggregates per load: shared single-flight cache like the sibling manager-summary route
+    # (the center is authorised above, so the entry can never leak to another center).
+    return success(await report_cache.cached(
+        ("analytics", "manager-dashboard", service_center_id, str(s), str(e), str(ps), str(pe)), _REPORT_TTL,
+        lambda: ManagerDashboardService(db).dashboard(service_center_id, s, e, ps, pe),
+    ))
 
 
 _DAY = r"^\d{4}-\d{2}-\d{2}$"

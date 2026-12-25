@@ -5268,12 +5268,31 @@ class BookingService:
             else:
                 service_ids.update(b.get("service_ids") or [])
 
-        customers = {str(u["_id"]): u for u in await self.user_repo.find_by_ids(list(customer_ids))}
-        captains = {str(u["_id"]): u for u in await self.user_repo.find_by_ids(list(captain_ids | staff_ids))} if captain_ids or staff_ids else {}
-        vehicles = {str(v["_id"]): v for v in await self.vehicle_repo.find_by_ids(list(vehicle_ids))} if vehicle_ids else {}
-        addresses = {str(a["_id"]): a for a in await self.address_repo.find_by_ids(list(address_ids))} if address_ids else {}
-        services = {str(s["_id"]): s for s in await self.service_repo.find_by_ids(list(service_ids))} if service_ids else {}
-        combos = {str(c["_id"]): c for c in await self.combo_repo.find_by_ids(list(combo_ids))} if combo_ids else {}
+        # The independent lookups run CONCURRENTLY (they used to be 6 serial round trips) and the
+        # customers + captains/staff share ONE users $in. The vehicle-type lookup needs the
+        # vehicles, so it follows.
+        from app.services.society_service import society_names_for_subscriptions, society_plan_label
+        from app.services.money_check_service import flags_for
+
+        async def _none():
+            return []
+
+        user_ids = list({i for i in (customer_ids | captain_ids | staff_ids) if i})
+        users_rows, vehicle_rows, address_rows, service_rows, combo_rows, society_of = await asyncio.gather(
+            self.user_repo.find_by_ids(user_ids) if user_ids else _none(),
+            self.vehicle_repo.find_by_ids(list(vehicle_ids)) if vehicle_ids else _none(),
+            self.address_repo.find_by_ids(list(address_ids)) if address_ids else _none(),
+            self.service_repo.find_by_ids(list(service_ids)) if service_ids else _none(),
+            self.combo_repo.find_by_ids(list(combo_ids)) if combo_ids else _none(),
+            society_names_for_subscriptions(self.repo.db, [b.get("subscription_id") for b in bookings if b.get("subscription_id")]),
+        )
+        users_by_id = {str(u["_id"]): u for u in users_rows}
+        customers = {i: users_by_id[i] for i in customer_ids if i in users_by_id}
+        captains = {i: users_by_id[i] for i in (captain_ids | staff_ids) if i in users_by_id}
+        vehicles = {str(v["_id"]): v for v in vehicle_rows}
+        addresses = {str(a["_id"]): a for a in address_rows}
+        services = {str(s["_id"]): s for s in service_rows}
+        combos = {str(c["_id"]): c for c in combo_rows}
         # The car TYPE name ("Sedan") on every row — staff lists show it
         # even for an older saved-vehicle booking whose label is "Brand
         # Model". One batched lookup; a retired type still resolves.
@@ -5288,12 +5307,8 @@ class BookingService:
             if type_oids
             else {}
         )
-        # A wash on a society pass reads "Star Wash · Society plan (Green
-        # Acres)" everywhere a booking is listed (docs/SOCIETY_PLANS.md).
-        from app.services.society_service import society_names_for_subscriptions, society_plan_label
-        from app.services.money_check_service import flags_for
-
-        society_of = await society_names_for_subscriptions(self.repo.db, [b.get("subscription_id") for b in bookings if b.get("subscription_id")])
+        # (society_of, fetched above, makes a society-pass wash read "Star Wash · Society
+        # plan (Green Acres)" everywhere a booking is listed — docs/SOCIETY_PLANS.md.)
 
         results = []
         for booking in bookings:

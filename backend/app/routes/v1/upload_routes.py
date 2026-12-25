@@ -1,6 +1,6 @@
 from bson import ObjectId
 from bson.errors import InvalidId
-from fastapi import APIRouter, Depends, File, Request, UploadFile
+from fastapi import APIRouter, Query, Depends, File, Request, UploadFile
 from fastapi.responses import Response
 from motor.motor_asyncio import AsyncIOMotorDatabase
 from pymongo import ReturnDocument
@@ -21,12 +21,14 @@ router = APIRouter(prefix="/uploads", tags=["Uploads"])
 # endpoint was free hosting on our bucket for any signed-up phone number.
 @router.post("/photo", dependencies=[Depends(require_staff)])
 async def upload_photo(
-    file: UploadFile = File(...), current_user: CurrentUser = Depends(get_current_user), db: AsyncIOMotorDatabase = Depends(get_db),
+    file: UploadFile = File(...),
+    optimize: bool = Query(False, description="Re-encode to a resized WebP (avatars, testimonials). Proof photos keep the original bytes."),
+    current_user: CurrentUser = Depends(get_current_user), db: AsyncIOMotorDatabase = Depends(get_db),
 ):
     """Captains use this for before/after service proof. Returns a URL to
     store on the record instead of ever embedding image bytes in a MongoDB
     document (see app.core.storage for why that matters)."""
-    return await UploadController(db).upload_photo(file, current_user)
+    return await UploadController(db).upload_photo(file, current_user, optimize=optimize)
 
 
 @router.post("/document", dependencies=[Depends(require_staff)])

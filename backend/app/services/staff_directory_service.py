@@ -1,3 +1,4 @@
+import asyncio
 from datetime import datetime, timedelta
 
 from motor.motor_asyncio import AsyncIOMotorDatabase
@@ -330,15 +331,14 @@ class StaffDirectoryService:
         from app.services.route_service import road_distance_eta
 
         if address and address.get("latitude") is not None:
-            budget = 5
-            for row in results:
-                if budget <= 0:
-                    break
-                if row["latitude"] is None:
-                    continue
-                leg = await road_distance_eta(row["latitude"], row["longitude"], address["latitude"], address["longitude"], db=self.db, live=True)
-                budget -= 1
-                if leg:
+            located = [row for row in results if row["latitude"] is not None][:5]
+            # The (at most 5) Routes calls run TOGETHER — serially a Maps slowdown cost up to 5 x 6 s.
+            legs = await asyncio.gather(*[
+                road_distance_eta(row["latitude"], row["longitude"], address["latitude"], address["longitude"], db=self.db, live=True)
+                for row in located
+            ], return_exceptions=True)
+            for row, leg in zip(located, legs):
+                if leg and not isinstance(leg, BaseException):
                     row["road_km"] = leg["km"]
                     row["eta_minutes"] = leg["minutes"]
                     row["eta_source"] = leg["source"]

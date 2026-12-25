@@ -2,6 +2,7 @@
 Reusable FastAPI dependencies: database access, current-user resolution
 from JWT, role-based access guards, and common pagination/query params.
 """
+import re
 from typing import Optional
 
 from fastapi import Depends, Query, Request
@@ -13,7 +14,8 @@ from bson.errors import InvalidId
 from app.core.authz import account_switched_off
 from app.core.config import settings
 from app.core.database import get_database
-from app.core.exceptions import ForbiddenException, UnauthorizedException
+from app.core.exceptions import ForbiddenException, UnauthorizedException, ValidationException
+from app.core.metrics import note_actor
 from app.core.security import decode_token
 from app.models.enums import UserRole
 
@@ -49,6 +51,12 @@ class CurrentUser:
         self.center_scope = center_scope
 
 
+_AUTH_PROJECTION = {
+    "role": 1, "email": 1, "phone": 1, "status": 1, "is_deleted": 1, "token_version": 1,
+    "service_center_id": 1, "permissions": 1, "center_scope": 1,
+}
+
+
 async def get_current_user(
     credentials: HTTPAuthorizationCredentials | None = Depends(bearer_scheme),
 ) -> CurrentUser:
@@ -77,7 +85,9 @@ async def resolve_access_token(token: str) -> CurrentUser:
     if not isinstance(user_id, str):
         raise UnauthorizedException("Invalid token subject")
     try:
-        user = await get_database().users.find_one({"_id": ObjectId(user_id)})
+        # Only the fields this function and CurrentUser use — the full user row carries
+        # KYC, location and wallet-adjacent fields that are dead weight on EVERY request.
+        user = await get_database().users.find_one({"_id": ObjectId(user_id)}, _AUTH_PROJECTION)
     except (InvalidId, TypeError):
         raise UnauthorizedException("Invalid token subject") from None
     if not user or user.get("is_deleted") or account_switched_off(user):
@@ -89,6 +99,7 @@ async def resolve_access_token(token: str) -> CurrentUser:
     if payload.get("service_center_id") != user.get("service_center_id"):
         raise UnauthorizedException("Session scope changed — please log in again.")
 
+    note_actor(user_id, user["role"])
     return CurrentUser(
         id=user_id,
         role=user["role"],
@@ -187,6 +198,10 @@ require_staff = require_roles(UserRole.CAPTAIN, UserRole.MANAGER, UserRole.ADMIN
 require_any = require_roles(UserRole.CUSTOMER, UserRole.CAPTAIN, UserRole.MANAGER, UserRole.ADMIN)
 
 
+MAX_SKIP_ROWS = 200_000  # a 100,000-code coupon bundle is paged to its last page; a 1,000,000-row skip is refused
+_SORT_FIELD = re.compile(r"^[A-Za-z_][A-Za-z0-9_.]{0,63}$")
+
+
 class PaginationParams:
     def __init__(
         self,
@@ -199,6 +214,12 @@ class PaginationParams:
         sort_by: str = Query("created_at"),
         sort_order: int = Query(-1, description="1 for ascending, -1 for descending"),
     ):
+        # A deep skip is a collection scan: no screen is browsed 200,000 rows down — narrow the filters instead.
+        if isinstance(page, int) and isinstance(page_size, int) and page * page_size > MAX_SKIP_ROWS:
+            raise ValidationException("That page is too far down the list — narrow the filters or search instead.")
+        # A field NAME, never an operator/expression ("$where", "a.$[x]"): it ends up as a Mongo sort key.
+        if isinstance(sort_by, str) and not _SORT_FIELD.match(sort_by):
+            raise ValidationException("Invalid sort field.")
         self.page = page
         self.page_size = page_size
         self.search = search

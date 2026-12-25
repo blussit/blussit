@@ -87,6 +87,17 @@ class CouponUsageRepository(BaseRepository):
     async def count_for_user(self, coupon_id: str, user_id: str) -> int:
         return await self.collection.count_documents({"coupon_id": coupon_id, "user_id": user_id})
 
+    async def counts_for_user(self, coupon_ids: list[str], user_id: str) -> dict[str, int]:
+        """How many times this user redeemed EACH of the coupons, in one grouped query (the
+        per-coupon count_for_user loop was one round trip per live coupon)."""
+        if not coupon_ids:
+            return {}
+        rows = await self.collection.aggregate([
+            {"$match": {"coupon_id": {"$in": coupon_ids}, "user_id": user_id}},
+            {"$group": {"_id": "$coupon_id", "n": {"$sum": 1}}},
+        ]).to_list(length=len(coupon_ids))
+        return {r["_id"]: int(r["n"]) for r in rows}
+
 
 class CouponUserCounterRepository(BaseRepository):
     """One counter doc per (coupon, customer) — `used` is how many of the

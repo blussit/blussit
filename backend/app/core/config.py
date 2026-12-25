@@ -67,6 +67,17 @@ class Settings(BaseSettings):
     # Restarts a process whose long-lived MongoDB client is wedged while a fresh
     # connection works (incident 2026-12-25). Only ever active with APP_ENV=production.
     DB_WATCHDOG_ENABLED: bool = True
+    # Encrypts the nightly database backup (python -m app.scripts.backup_mongo). Fernet key; KEEP A COPY
+    # OFF THE SERVER — a backup cannot be opened without it.
+    BACKUP_ENCRYPTION_KEY: str = ""
+    # OpenTelemetry tracing (app/core/telemetry.py) — off unless explicitly enabled AND the packages are installed.
+    OTEL_ENABLED: bool = False
+    OTEL_TRACES_SAMPLE_RATIO: float = 0.05
+    # Seconds an IDENTICAL booking/order POST from the same user is treated as a double-click and replays the first
+    # result (app/core/idempotency.py). 0 turns the implicit mode off (an Idempotency-Key header still works).
+    IDEMPOTENCY_IMPLICIT_SECONDS: int = 8
+    # In-app gzip. Turn OFF behind Caddy (it compresses with zstd/gzip off the Python event loop).
+    APP_GZIP: bool = True
     # Set true when the app sits behind proxies that APPEND the address they
     # saw to X-Forwarded-For (Cloud Run's Google front end does). When false
     # (default), rate limiting keys off the socket peer address — which on

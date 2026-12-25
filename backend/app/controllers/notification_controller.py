@@ -9,6 +9,7 @@ from app.services.notification_service import NotificationService
 logger = logging.getLogger(__name__)
 
 
+
 class NotificationController:
     def __init__(self, db: AsyncIOMotorDatabase):
         self.service = NotificationService(db)

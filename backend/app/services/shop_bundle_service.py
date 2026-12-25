@@ -75,14 +75,19 @@ class ShopBundleService:
         if not res.matched_count:
             raise NotFoundException("Group not found")
 
-    async def _collection_view(self, c: dict, with_products: bool = True) -> dict:
+    async def _collection_view(self, c: dict, with_products: bool = True, *, preloaded: dict | None = None, offers=None) -> dict:
         doc = {"id": str(c["_id"]), "title": c["title"], "slug": c["slug"], "description": c.get("description", ""), "image": c.get("image"), "show_on_home": bool(c.get("show_on_home"))}
         if with_products:
-            ids = [ObjectId(i) for i in c.get("product_ids") or [] if ObjectId.is_valid(i)]
-            rows = await self.db.shop_products.find({"_id": {"$in": ids}, "is_deleted": {"$ne": True}, "is_active": True}).to_list(60) if ids else []
             order = {str(i): n for n, i in enumerate(c.get("product_ids") or [])}
+            if preloaded is not None:
+                # Storefront list: every product (and the live offers) was fetched ONCE for all groups.
+                rows = [preloaded[i] for i in order if i in preloaded][:60]
+            else:
+                ids = [ObjectId(i) for i in c.get("product_ids") or [] if ObjectId.is_valid(i)]
+                rows = await self.db.shop_products.find({"_id": {"$in": ids}, "is_deleted": {"$ne": True}, "is_active": True}).to_list(60) if ids else []
             rows.sort(key=lambda r: order.get(str(r["_id"]), 0))
-            offers = await self.catalog._live_offers()
+            if offers is None:
+                offers = await self.catalog._live_offers()
             doc["products"] = [public_product(r, offers) for r in rows]
         return doc
 
@@ -91,7 +96,12 @@ class ShopBundleService:
         if home_only:
             f["show_on_home"] = True
         rows = await self.db.shop_collections.find(f).sort([("display_order", 1), ("created_at", -1)]).to_list(50)
-        out = [await self._collection_view(r) for r in rows]
+        # One products query + one offers query for ALL groups (was two queries per group, up to ~100).
+        all_ids = list({ObjectId(i) for r in rows for i in r.get("product_ids") or [] if ObjectId.is_valid(i)})
+        found = await self.db.shop_products.find({"_id": {"$in": all_ids}, "is_deleted": {"$ne": True}, "is_active": True}).to_list(length=len(all_ids)) if all_ids else []
+        preloaded = {str(p["_id"]): p for p in found}
+        offers = await self.catalog._live_offers() if rows else None
+        out = [await self._collection_view(r, preloaded=preloaded, offers=offers) for r in rows]
         return [c for c in out if c["products"]]  # an empty group is not shown
 
     async def storefront_collection(self, slug: str) -> dict:

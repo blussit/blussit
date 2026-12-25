@@ -12,6 +12,10 @@ from motor.motor_asyncio import AsyncIOMotorClientSession, AsyncIOMotorCollectio
 from pymongo import ReturnDocument
 
 
+# find_many() reports at most this many matches (pagination still works past it).
+COUNT_CAP = 200_000
+
+
 class BaseRepository:
     collection_name: str = ""
 
@@ -60,7 +64,9 @@ class BaseRepository:
         if not include_deleted:
             query["is_deleted"] = {"$ne": True}
 
-        total = await self.collection.count_documents(query)
+        # Counting is bounded: past COUNT_CAP the UI only needs "a lot", and an uncapped count over a
+        # big collection is a full index scan on every page load.
+        total = await self.collection.count_documents(query, limit=COUNT_CAP)
         skip = max(page - 1, 0) * page_size
         cursor = self.collection.find(query).sort(sort_by, sort_order).skip(skip).limit(page_size)
         items = await cursor.to_list(length=page_size)

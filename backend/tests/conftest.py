@@ -18,6 +18,9 @@ import os
 
 os.environ["MONGO_DB_NAME"] = os.environ.get("TEST_MONGO_DB_NAME", "doorstep_vehicle_care_test")
 os.environ["RATE_LIMIT_ENABLED"] = "false"
+# Many tests place the same order/booking twice in a row on purpose; the double-click guard has its own
+# tests (tests/test_idempotency.py) that switch it on.
+os.environ["IDEMPOTENCY_IMPLICIT_SECONDS"] = "0"
 # Legacy job-flow tests complete a wash seconds after starting it; the
 # minimum-wash-time floor has its own tests (tests/test_gps_integrity.py).
 os.environ["GEOFENCE_MIN_SERVICE_SECONDS"] = "0"

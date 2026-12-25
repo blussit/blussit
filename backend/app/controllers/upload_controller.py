@@ -38,9 +38,9 @@ class UploadController:
         if counter["count"] > DAILY_UPLOAD_LIMIT:
             raise TooManyRequestsException("Upload limit reached for today — please try again tomorrow.")
 
-    async def upload_photo(self, file: UploadFile, current_user: CurrentUser):
+    async def upload_photo(self, file: UploadFile, current_user: CurrentUser, optimize: bool = False):
         await self._count_upload(current_user.id)
-        url = await save_photo_upload(file)
+        url = await save_photo_upload(file, optimize=optimize)
         # Who uploaded which photo, when (CAP-02) — the captain's job steps
         # claim their before/after photo from this record, once.
         await record_photo_upload(self.db, url, current_user.id, current_user.role, current_user.service_center_id)

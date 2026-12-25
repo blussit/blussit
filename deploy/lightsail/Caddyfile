@@ -6,11 +6,27 @@
 # X-Forwarded-For with the real client address — the app runs with TRUSTED_PROXY_COUNT=1.
 {$API_HOSTS} {
 	encode zstd gzip
+
+	# Internal only: per-route latency metrics are read inside the compose network
+	# (scripts/check-latency.sh), never from the internet.
+	@internal path /api/metrics /api/metrics/*
+	respond @internal 404
+
 	reverse_proxy api:8080 {
 		# WebSockets and streamed responses pass straight through.
 		flush_interval -1
-		health_uri /api/health
-		health_interval 30s
+		health_uri /api/ready
+		health_interval 15s
+		health_timeout 4s
+		lb_policy least_conn
+		# Ride out an API restart (deploy, self-heal) for a few seconds instead of
+		# answering 502 straight away.
+		lb_try_duration 8s
+		lb_try_interval 500ms
+		transport http {
+			dial_timeout 5s
+			response_header_timeout 60s
+		}
 	}
 	header {
 		-Server

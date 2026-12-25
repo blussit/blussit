@@ -1,0 +1,40 @@
+name: Backend tests
+
+# Runs the whole backend suite against a throwaway MongoDB replica set (transactions need one).
+# NEVER point MONGO_URI at the production Atlas cluster: the suite drops and reseeds its test database.
+on:
+  push:
+    branches: [main]
+    paths: ["backend/**", ".github/workflows/backend-tests.yml"]
+  pull_request:
+    paths: ["backend/**", ".github/workflows/backend-tests.yml"]
+
+jobs:
+  tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: backend/requirements.txt
+
+      - name: Start a MongoDB replica set
+        run: |
+          docker run -d --name mongo --ulimit nofile=65536:65536 -p 27017:27017 mongo:7 --replSet rs0 --bind_ip_all
+          for i in $(seq 1 30); do docker exec mongo mongosh --quiet --eval "db.runCommand({ping:1})" >/dev/null 2>&1 && break; sleep 2; done
+          docker exec mongo mongosh --quiet --eval 'rs.initiate({_id:"rs0",members:[{_id:0,host:"127.0.0.1:27017"}]})'
+          for i in $(seq 1 30); do docker exec mongo mongosh --quiet --eval 'rs.status().myState' 2>/dev/null | grep -q '^1$' && break; sleep 2; done
+
+      - name: Install dependencies
+        run: pip install -r backend/requirements.txt
+
+      - name: Run the tests
+        working-directory: backend
+        env:
+          MONGO_URI: mongodb://127.0.0.1:27017/?replicaSet=rs0&directConnection=true
+          TEST_MONGO_DB_NAME: ci_tests
+        run: python -m pytest -q -p no:warnings --maxfail=20

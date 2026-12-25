@@ -8,6 +8,8 @@ import re
 
 from motor.motor_asyncio import AsyncIOMotorClient, AsyncIOMotorDatabase
 
+from app.core.db_monitor import CommandMonitor
+
 from app.core.config import settings
 
 logger = logging.getLogger(__name__)
@@ -32,6 +34,9 @@ _CLIENT_DEFAULTS = {
     "serverSelectionTimeoutMS": 5000,
     "connectTimeoutMS": 10000,
     "socketTimeoutMS": 60000,
+    # A request waits at most 5 s for a free pooled connection, then fails fast
+    # instead of queueing forever behind a stuck query.
+    "waitQueueTimeoutMS": 5000,
 }
 
 
@@ -58,7 +63,9 @@ async def connect_to_mongo(build_indexes: bool = True) -> None:
     container mid-index-build was a real deployment failure mode. Tests and
     scripts keep the synchronous default."""
     logger.info("Connecting to MongoDB at %s", _redact_uri(settings.MONGO_URI))
-    mongodb.client = AsyncIOMotorClient(settings.MONGO_URI, **_client_options(settings.MONGO_URI))
+    mongodb.client = AsyncIOMotorClient(
+        settings.MONGO_URI, event_listeners=[CommandMonitor()], **_client_options(settings.MONGO_URI),
+    )
     mongodb.db = mongodb.client[settings.MONGO_DB_NAME]
     if build_indexes:
         await create_indexes()
@@ -622,6 +629,8 @@ async def create_indexes() -> None:
     # Razorpay webhook dedupe (keyed on the event id) — 30 days is far past
     # Razorpay's retry window.
     await _ensure_ttl(db.razorpay_webhook_events, "received_at", 30 * 24 * 3600)
+    # Idempotent POST claims + replayable responses (app/core/idempotency.py): gone after 24 h.
+    await _ensure_ttl(db.idempotency_keys, "created_at", 24 * 3600)
     # Auto-pay: one Razorpay plan per (our plan, vehicle tier, price) — the
     # unique key is what keeps _ensure_razorpay_plan from minting a new
     # gateway plan on every purchase.

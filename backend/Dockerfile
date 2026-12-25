@@ -17,6 +17,11 @@ RUN addgroup --system app && adduser --system --ingroup app app
 COPY requirements-runtime.txt .
 RUN pip install --upgrade pip && pip install -r requirements-runtime.txt
 
+# Optional tracing packages (off by default): docker build --build-arg INSTALL_OTEL=1
+ARG INSTALL_OTEL=0
+COPY requirements-otel.txt .
+RUN if [ "$INSTALL_OTEL" = "1" ]; then pip install -r requirements-otel.txt; fi
+
 COPY app ./app
 
 RUN mkdir -p /tmp/blussit-uploads/photos && chown -R app:app /app /tmp/blussit-uploads
@@ -40,4 +45,6 @@ HEALTHCHECK --interval=30s --timeout=5s --start-period=30s --retries=3 \
 # shutdown (up to 5 s: finish background WhatsApp sends, stop the reminder
 # loop cleanly — app/main.py on_shutdown) still runs before the kill. The
 # same command serves both services; RUN_MODE decides what starts.
-CMD ["sh", "-c", "uvicorn app.main:app --host 0.0.0.0 --port ${PORT:-8080} --no-access-log --ws-per-message-deflate false --ws-max-size 65536 --timeout-graceful-shutdown 4"]
+# WEB_CONCURRENCY = uvicorn worker processes (default 1; the Lightsail compose can raise it to use both CPUs —
+# per-process limits then multiply, see docs/ARCHITECTURE.md "Horizontal scaling").
+CMD ["sh", "-c", "uvicorn app.main:app --host 0.0.0.0 --port ${PORT:-8080} --workers ${WEB_CONCURRENCY:-1} --no-access-log --ws-per-message-deflate false --ws-max-size 65536 --timeout-graceful-shutdown 4"]

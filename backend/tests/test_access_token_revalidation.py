@@ -11,7 +11,7 @@ class _Users:
     def __init__(self, user):
         self.user = user
 
-    async def find_one(self, query):
+    async def find_one(self, query, projection=None):
         return self.user
 
 

@@ -202,6 +202,12 @@ class JsonFormatter(logging.Formatter):
         request_id = getattr(record, "request_id", None) or request_id_var.get()
         if request_id:
             entry["request_id"] = request_id
+        http = getattr(record, "http", None)  # set by app.core.metrics for the access log
+        if http:
+            entry["http"] = http
+        run_mode = os.environ.get("RUN_MODE")
+        if run_mode:
+            entry["run_mode"] = run_mode
         trace_id = trace_id_var.get()
         project = os.environ.get("GOOGLE_CLOUD_PROJECT")
         if trace_id and project:

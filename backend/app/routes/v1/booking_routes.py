@@ -5,6 +5,7 @@ from fastapi import APIRouter, Body, Depends, Path, Query, Request
 from motor.motor_asyncio import AsyncIOMotorDatabase
 from pydantic import BaseModel, Field
 
+from app.core.idempotency import run_idempotent
 from app.core.responses import success
 from app.models.enums import BookingStatus
 
@@ -98,8 +99,11 @@ def _apply_period_filters(filters: dict, period: Optional[str], start: Optional[
 
 
 @router.post("", dependencies=[Depends(require_customer)])
-async def create_booking(payload: BookingCreateRequest, current_user: CurrentUser = Depends(get_current_user), db: AsyncIOMotorDatabase = Depends(get_db)):
-    return await BookingController(db).create(current_user, payload)
+async def create_booking(request: Request, payload: BookingCreateRequest, current_user: CurrentUser = Depends(get_current_user), db: AsyncIOMotorDatabase = Depends(get_db)):
+    return await run_idempotent(
+        db, header_key=request.headers.get("idempotency-key"), scope=current_user.id, route="bookings.create",
+        body=payload.model_dump(mode="json"), fn=lambda: BookingController(db).create(current_user, payload),
+    )
 
 
 @router.post("/verify-phone/request")
@@ -112,6 +116,7 @@ async def request_booking_phone_otp(payload: BookingPhoneOtpRequest, db: AsyncIO
 
 @router.post("/quick")
 async def quick_create_booking(
+    request: Request,
     payload: QuickBookingRequest,
     current_user: CurrentUser | None = Depends(get_optional_user),
     db: AsyncIOMotorDatabase = Depends(get_db),
@@ -119,7 +124,12 @@ async def quick_create_booking(
     """Public: name + phone + what/where/when. Anonymous callers must carry
     phone_otp or phone_access_token (same proofs as OTP login); signed-in
     customers are already verified. Rate-limited (core/rate_limit.py)."""
-    return await BookingController(db).quick_create(current_user, payload)
+    # Anonymous callers are scoped by the phone in the body (it is part of the fingerprint too), so a
+    # double-tap on "Confirm Booking" returns the first booking instead of a second customer/booking.
+    return await run_idempotent(
+        db, header_key=request.headers.get("idempotency-key"), scope=current_user.id if current_user else "anon", route="bookings.quick",
+        body=payload.model_dump(mode="json"), fn=lambda: BookingController(db).quick_create(current_user, payload),
+    )
 
 
 @router.post("/quote")
@@ -152,12 +162,15 @@ async def manager_log_completed_booking(
 
 @router.post("/manager-create", dependencies=[Depends(require_manager_or_admin)])
 async def manager_create_booking(
-    payload: ManagerBookingCreateRequest, current_user: CurrentUser = Depends(get_current_user), db: AsyncIOMotorDatabase = Depends(get_db)
+    request: Request, payload: ManagerBookingCreateRequest, current_user: CurrentUser = Depends(get_current_user), db: AsyncIOMotorDatabase = Depends(get_db)
 ):
     """Manager/admin books on behalf of a customer (new or existing) —
     reuses the exact same pricing/fraud/scheduling logic as self-service
     booking, see BookingService.create_booking_for_customer."""
-    return await BookingController(db).manager_create(current_user, payload)
+    return await run_idempotent(
+        db, header_key=request.headers.get("idempotency-key"), scope=current_user.id, route="bookings.manager_create",
+        body=payload.model_dump(mode="json"), fn=lambda: BookingController(db).manager_create(current_user, payload),
+    )
 
 
 @router.get("/my")
@@ -558,11 +571,14 @@ async def assign_captain_to_group(booking_group_id: str, payload: BookingAssignC
 
 
 @router.post("/group", dependencies=[Depends(require_customer)])
-async def create_booking_group(payload: BookingGroupCreateRequest, current_user: CurrentUser = Depends(get_current_user), db: AsyncIOMotorDatabase = Depends(get_db)):
+async def create_booking_group(request: Request, payload: BookingGroupCreateRequest, current_user: CurrentUser = Depends(get_current_user), db: AsyncIOMotorDatabase = Depends(get_db)):
     """Several of the caller's own vehicles wash on ONE visit — one
     address, one slot, one captain, one payment. Takes a single slot seat
     however many cars are on it, because it's a single trip."""
-    return await BookingController(db).create_group(current_user, payload)
+    return await run_idempotent(
+        db, header_key=request.headers.get("idempotency-key"), scope=current_user.id, route="bookings.group",
+        body=payload.model_dump(mode="json"), fn=lambda: BookingController(db).create_group(current_user, payload),
+    )
 
 
 @router.post("/{booking_id}/switch-to-cash", dependencies=[Depends(require_customer)])

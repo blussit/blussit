@@ -1,0 +1,9 @@
+# Optional OpenTelemetry tracing — NOT in the default image. Build with `INSTALL_OTEL=1 scripts/deploy-lightsail.sh`
+# and set OTEL_ENABLED=true + OTEL_EXPORTER_OTLP_ENDPOINT (+ OTEL_EXPORTER_OTLP_HEADERS) in the production env.
+# Resolved together against fastapi==0.120.4 / pymongo==4.19.0 on 2026-12-26.
+opentelemetry-api==1.46.2
+opentelemetry-sdk==1.46.2
+opentelemetry-exporter-otlp-proto-http==1.46.2
+opentelemetry-instrumentation-fastapi==0.67b2
+opentelemetry-instrumentation-pymongo==0.67b2
+opentelemetry-instrumentation-httpx==0.67b2

@@ -5,6 +5,7 @@ Once a GSTIN is saved in Shop Settings, NEW invoices become TAX INVOICES: the pr
 (CGST + SGST inside the seller's state, IGST outside). An invoice's seller details and tax mode are frozen at the moment its number is
 issued, so changing settings later never rewrites a bill a customer already has.
 """
+import asyncio
 import io
 from datetime import timedelta
 from pathlib import Path
@@ -128,7 +129,8 @@ class ShopInvoiceService:
             raise NotFoundException("Order not found")
         inv = await self.ensure(order)
         data = build_invoice_data(order, inv)
-        return render_pdf(order, inv, data), f"Blussit-Invoice-{inv['number']}.pdf"
+        # ReportLab is CPU-bound and synchronous: off the event loop so one invoice never stalls every other request.
+        return await asyncio.to_thread(render_pdf, order, inv, data), f"Blussit-Invoice-{inv['number']}.pdf"
 
 
 def render_pdf(order: dict, inv: dict, data: dict) -> bytes:

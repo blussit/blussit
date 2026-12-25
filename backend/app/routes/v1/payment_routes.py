@@ -1,3 +1,4 @@
+import html
 import json
 
 from fastapi import APIRouter, Depends, Query, Request
@@ -31,6 +32,12 @@ _RESULT_PAGE = """<!doctype html><html><head><meta charset="utf-8">
 <p style="margin:0;color:#666;font-size:14px">{detail}</p>
 <p style="margin-top:18px;color:#999;font-size:12px">You can close this tab and return to WhatsApp.</p>
 </div></body></html>"""
+
+
+def _render_result(*, pixel: str, icon: str, title: str, detail: str) -> str:
+    """The result page. `pixel` is our own tracking markup; title/detail can carry error text and booking
+    numbers, so they are HTML-escaped (nothing a caller sent may become markup)."""
+    return _RESULT_PAGE.format(pixel=pixel, icon=icon, title=html.escape(title), detail=html.escape(detail))
 
 # Meta's standard pixel snippet + the Purchase, for a website booking whose
 # payment link just confirmed it (PaymentService.link_purchase_event).
@@ -126,23 +133,23 @@ async def payment_link_callback(request: Request, db: AsyncIOMotorDatabase = Dep
     try:
         result = await PaymentService(db).verify_link_callback(dict(request.query_params))
         if result.get("status") == "needs_attention":
-            return HTMLResponse(_RESULT_PAGE.format(
+            return HTMLResponse(_render_result(
                 pixel="", icon="🕒", title="Payment received — under review",
                 detail="We got your payment but couldn't apply it automatically. Our team will fix or refund it — no need to pay again.",
             ))
         if result.get("purpose") == "custom_plan":
-            return HTMLResponse(_RESULT_PAGE.format(
+            return HTMLResponse(_render_result(
                 pixel=await _purchase_pixel(db, request.query_params.get("razorpay_payment_link_id")),
                 icon="✅", title="Plan active!",
                 detail="Your plan is paid and ready. Log in with your mobile number to book your washes.",
             ))
-        return HTMLResponse(_RESULT_PAGE.format(
+        return HTMLResponse(_render_result(
             pixel=await _purchase_pixel(db, request.query_params.get("razorpay_payment_link_id")),
             icon="✅", title="Payment received!",
             detail=f"Booking {result.get('booking_number') or ''} is paid. We've noted it — see you at your doorstep!",
         ))
     except AppException as exc:
-        return HTMLResponse(_RESULT_PAGE.format(
+        return HTMLResponse(_render_result(
             pixel="", icon="⚠️", title="Payment not confirmed",
             detail=exc.message + " If money left your account, it will reflect shortly or auto-refund.",
         ), status_code=400)

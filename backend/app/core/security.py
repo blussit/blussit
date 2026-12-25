@@ -18,7 +18,9 @@ from passlib.context import CryptContext
 
 from app.core.config import settings
 
-pwd_context = CryptContext(schemes=["bcrypt"], deprecated="auto")
+# Rounds are explicit so raising them later transparently upgrades each user's hash at their next login.
+BCRYPT_ROUNDS = 12
+pwd_context = CryptContext(schemes=["bcrypt"], deprecated="auto", bcrypt__rounds=BCRYPT_ROUNDS)
 
 
 class TokenType(str, Enum):
@@ -37,6 +39,16 @@ def verify_password(plain_password: str, hashed_password: str | None) -> bool:
         return False
     try:
         return pwd_context.verify(plain_password, hashed_password)
+    except ValueError:
+        return False
+
+
+def needs_rehash(hashed_password: str | None) -> bool:
+    """True when this stored hash uses an older scheme/cost than the current policy."""
+    if not hashed_password:
+        return False
+    try:
+        return pwd_context.needs_update(hashed_password)
     except ValueError:
         return False
 

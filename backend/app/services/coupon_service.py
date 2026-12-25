@@ -562,8 +562,7 @@ class CouponService:
         mine: dict[str, int] = {}
         has_history = False
         if user_id:
-            for c in live:
-                mine[str(c["_id"])] = await self.usage_repo.count_for_user(str(c["_id"]), user_id)
+            mine = await self.usage_repo.counts_for_user([str(c["_id"]) for c in live], user_id)
             user = await self.db.users.find_one({"_id": ObjectId(user_id)}, {"phone": 1}) if ObjectId.is_valid(user_id) else None
             who = [{"customer_id": user_id}] + ([{"customer_phone": user["phone"]}] if user and user.get("phone") else [])
             has_history = bool(await self.db.bookings.find_one({"$or": who, "is_deleted": {"$ne": True}}, {"_id": 1}))

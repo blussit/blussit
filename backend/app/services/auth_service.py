@@ -31,7 +31,7 @@ from app.core.exceptions import (
 )
 from app.core.rate_limit import current_client, current_device, current_requester
 from app.services import auth_guard as guard
-from app.core.security import create_access_token, create_refresh_token, decode_token, hash_password_async, verify_password_async, verify_password_or_dummy_async
+from app.core.security import create_access_token, create_refresh_token, decode_token, hash_password_async, needs_rehash, verify_password_async, verify_password_or_dummy_async
 from app.models.enums import UserRole, UserStatus
 from app.repositories.user_repository import UserRepository
 from app.schemas.user_schema import RegisterRequest, StaffCreateRequest, UserPublic
@@ -505,9 +505,13 @@ class AuthService:
             raise UnauthorizedException(standing)
 
         now = datetime.now(timezone.utc)
+        login_set = {"last_login_at": now, "updated_at": now}
+        if needs_rehash(user.get("password_hash")):
+            # The password is in hand and just verified: move an old-cost/old-scheme hash to the current policy.
+            login_set["password_hash"] = await hash_password_async(password)
         await self.users.collection.update_one(
             {"_id": user["_id"]},
-            {"$set": {"last_login_at": now, "updated_at": now}, "$unset": {"login_locked_until": "", "failed_login_attempts": ""}},
+            {"$set": login_set, "$unset": {"login_locked_until": "", "failed_login_attempts": ""}},
         )
         await guard.login_succeeded(self.db, account, device, ip)
         await self._remember_device(user)

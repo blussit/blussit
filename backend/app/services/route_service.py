@@ -13,6 +13,7 @@ from datetime import datetime, timedelta, timezone
 
 import httpx
 
+from app.core.circuit_breaker import CircuitBreaker
 from app.core.config import settings
 from app.core.http_client import shared_client
 from app.utils.geo import haversine_km
@@ -65,7 +66,14 @@ async def road_distance_eta(origin_lat, origin_lng, dest_lat, dest_lng, *, db=No
     return result or fallback
 
 
+# Google Routes down/slow -> answer from the straight-line fallback instantly instead of making every
+# booking / dispatch screen wait out the 6 s timeout on each new origin-destination pair.
+routes_breaker = CircuitBreaker("google_routes", failure_threshold=4, window_seconds=30, open_seconds=45)
+
+
 async def _google_eta(origin_lat, origin_lng, dest_lat, dest_lng, live: bool) -> dict | None:
+    if not routes_breaker.allow():
+        return None
     try:
         response = await shared_client("google_routes", 6).post(
             ROUTES_URL,
@@ -81,6 +89,11 @@ async def _google_eta(origin_lat, origin_lng, dest_lat, dest_lng, live: bool) ->
                 "routingPreference": "TRAFFIC_AWARE" if live else "TRAFFIC_UNAWARE",
             },
         )
+        if response.status_code >= 500 or response.status_code == 429:
+            routes_breaker.record_failure()
+            logger.info("Routes API unavailable (%s): %s", response.status_code, response.text[:200])
+            return None
+        routes_breaker.record_success()  # it answered (a 4xx is about OUR request/key, not an outage)
         if response.status_code >= 300:
             logger.info("Routes API declined (%s): %s", response.status_code, response.text[:200])
             return None
@@ -94,6 +107,8 @@ async def _google_eta(origin_lat, origin_lng, dest_lat, dest_lng, live: bool) ->
             return None
         return {"km": round(meters / 1000, 1), "minutes": max(round(seconds / 60), 1), "source": "google"}
     except (httpx.HTTPError, ValueError, KeyError) as exc:
+        if isinstance(exc, httpx.HTTPError):
+            routes_breaker.record_failure()
         logger.warning("Routes API raised %s — falling back to haversine", exc)
         return None
 

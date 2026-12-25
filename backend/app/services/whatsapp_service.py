@@ -28,6 +28,7 @@ from datetime import datetime, timedelta, timezone
 import httpx
 from motor.motor_asyncio import AsyncIOMotorDatabase
 
+from app.core.circuit_breaker import CircuitBreaker
 from app.core.config import settings
 from app.core.exceptions import BadRequestException
 from app.core.http_client import shared_client
@@ -756,10 +757,19 @@ class MetaCloudWhatsAppProvider(WhatsAppProvider):
             outbox_doc.update({"ok": False, "error": "recipient is the business's own WhatsApp number", "failure": "business_number"})
             await self.db.whatsapp_outbox.insert_one(outbox_doc)
             return SendOutcome(False, reason="business_number")
+        if not meta_breaker.allow():
+            # Meta is clearly down: don't hold a pooled connection for the 10 s timeout per message and
+            # don't write an outbox row per attempt — report a transport failure so the delivery queue
+            # retries later (its backoff already spaces the retries out).
+            return SendOutcome(False, transport_failure=True, reason="circuit_open")
         try:
             response = await _meta_http().post(url, json=body, headers=headers)
             ok = response.status_code < 300
             transport = response.status_code >= 500 or response.status_code == 429
+            if transport:
+                meta_breaker.record_failure()
+            else:
+                meta_breaker.record_success()
             auth = not ok and not transport and _is_auth_failure(response)
             outbox_doc.update({"status_code": response.status_code, "ok": ok, "response_body": response.text[:2000]})
             if not ok:
@@ -806,6 +816,7 @@ class MetaCloudWhatsAppProvider(WhatsAppProvider):
         except httpx.HTTPError as exc:
             # Pool timeouts included (httpx.PoolTimeout is an HTTPError):
             # transient, retried by the delivery queue.
+            meta_breaker.record_failure()
             logger.error("WhatsApp send raised %r for %s", exc, mask_phone(phone))
             outbox_doc.update({"ok": False, "error": str(exc), "failure": "transport"})
             await self.db.whatsapp_outbox.insert_one(outbox_doc)
@@ -821,6 +832,10 @@ class MetaCloudWhatsAppProvider(WhatsAppProvider):
             return
         if code == MARKETING_OPT_OUT_ERROR:
             await set_marketing_opt_out(self.db, phone, True, "meta_131050")
+
+
+# Meta Cloud API outage guard (see app/core/circuit_breaker.py).
+meta_breaker = CircuitBreaker("meta_whatsapp", failure_threshold=6, window_seconds=30, open_seconds=30)
 
 
 def _meta_http() -> httpx.AsyncClient:
