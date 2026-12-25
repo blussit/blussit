@@ -27,7 +27,8 @@ services:
       CORS_ORIGINS: ${CORS_ORIGINS:-https://blussit.com,https://www.blussit.com}
     mem_limit: 1000m
     healthcheck:
-      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/api/ready', timeout=4).read()"]
+      # Also self-heals: after ~5 min of failures it kills the app so Docker restarts it.
+      test: ["CMD", "python", "-m", "app.scripts.docker_healthcheck", "ready"]
       interval: 30s
       timeout: 6s
       retries: 3
@@ -40,9 +41,9 @@ services:
       ENV_FILE: /run/blussit/.env.production
       PORT: "8080"
     mem_limit: 500m
-    # 503 from /api/health means a background loop died: restart the container.
+    # 503 from /api/health means a background loop died; ~10 min of that kills the app so Docker restarts it.
     healthcheck:
-      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/api/health', timeout=4).read()"]
+      test: ["CMD", "python", "-m", "app.scripts.docker_healthcheck", "health"]
       interval: 60s
       timeout: 6s
       retries: 3

@@ -64,6 +64,9 @@ class Settings(BaseSettings):
     # the production start-up checks.
     DEBUG: bool = False
     RATE_LIMIT_ENABLED: bool = True
+    # Restarts a process whose long-lived MongoDB client is wedged while a fresh
+    # connection works (incident 2026-12-25). Only ever active with APP_ENV=production.
+    DB_WATCHDOG_ENABLED: bool = True
     # Set true when the app sits behind proxies that APPEND the address they
     # saw to X-Forwarded-For (Cloud Run's Google front end does). When false
     # (default), rate limiting keys off the socket peer address — which on
@@ -369,6 +372,10 @@ class Settings(BaseSettings):
             return False
         names = [h.strip().rsplit(":", 1)[0].strip("[]") for h in hosts.split(",") if h.strip()]
         return bool(names) and all(n in _LOCAL_HOSTS for n in names)
+
+    @property
+    def db_watchdog_active(self) -> bool:
+        return bool(self.DB_WATCHDOG_ENABLED) and self.APP_ENV == "production"
 
     @property
     def dev_tools_active(self) -> bool:

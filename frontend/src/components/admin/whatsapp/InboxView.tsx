@@ -80,6 +80,9 @@ export function InboxView({ initialActive = null }: { initialActive?: string | n
     initialPageParam: null as string | null,
     getNextPageParam: (last) => (last.length < PAGE_SIZE ? undefined : last[last.length - 1]?.last_message_at || undefined),
     refetchInterval: (query) => ((query.state.data?.pages.length ?? 0) > MAX_POLLED_PAGES ? false : 10000),
+    // Phones pause timers in the background: catch up the moment the app is shown again.
+    refetchOnWindowFocus: true,
+    refetchOnReconnect: true,
   });
   const conversations = useMemo(() => data?.pages.flat() || [], [data]);
   const deep = (data?.pages.length ?? 0) > MAX_POLLED_PAGES;
@@ -99,7 +102,7 @@ export function InboxView({ initialActive = null }: { initialActive?: string | n
   const activeConvo = useMemo(() => conversations.find((c) => c.wa_id === active) || null, [conversations, active]);
 
   return (
-    <div className="flex h-[calc(100vh-11rem)] min-h-[480px] overflow-hidden rounded-2xl border border-gray-100 bg-white shadow-[var(--shadow-soft)]">
+    <div className="flex h-[calc(100dvh-11rem)] min-h-[480px] overflow-hidden rounded-2xl border border-gray-100 bg-white shadow-[var(--shadow-soft)]">
       {/* LEFT: conversation list */}
       <div className={`flex w-full shrink-0 flex-col border-r border-gray-100 md:w-80 ${active ? "hidden md:flex" : "flex"}`}>
         <div className="space-y-2 border-b border-gray-100 p-3">
@@ -141,7 +144,7 @@ export function InboxView({ initialActive = null }: { initialActive?: string | n
             </Select>
           </div>
         </div>
-        <div className="min-h-0 flex-1 overflow-y-auto">
+        <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain">
           {isLoading && <div className="flex justify-center py-10"><Spinner /></div>}
           {!isLoading && listFailed && !data && (
             <ErrorState className="m-3 p-4" message="Couldn't load conversations." busy={listFetching} onRetry={() => void refetchList()} />
@@ -244,12 +247,16 @@ function ChatWindow({ waId, convo, onBack, onToggleProfile }: { waId: string; co
   const [templateOpen, setTemplateOpen] = useState(false);
   const [pendingFile, setPendingFile] = useState<File | null>(null);
   const fileRef = useRef<HTMLInputElement>(null);
-  const bottomRef = useRef<HTMLDivElement>(null);
+  const messagesRef = useRef<HTMLDivElement>(null);
+  const stickToBottom = useRef(true);
+  const shownChat = useRef<string | null>(null);
 
   const { data, isLoading, isError: threadFailed, isFetching: threadFetching, refetch: refetchThread } = useQuery({
     queryKey: ["wa-thread", waId],
     queryFn: () => whatsappCrmApi.thread(waId),
     refetchInterval: 5000,
+    refetchOnWindowFocus: true,
+    refetchOnReconnect: true,
   });
   const conversation = data?.conversation || convo;
   const windowActive = conversation?.window?.active ?? false;
@@ -264,8 +271,17 @@ function ChatWindow({ waId, convo, onBack, onToggleProfile }: { waId: string; co
     });
   }, [waId, qc, data?.messages?.length]);
 
+  // Move ONLY the chat panel (scrollIntoView also scrolled the page, which on Android
+  // jumped the whole screen), and never yank a reader who scrolled up through history.
   useEffect(() => {
-    bottomRef.current?.scrollIntoView({ behavior: "auto" });
+    const el = messagesRef.current;
+    if (!el) return;
+    const opened = shownChat.current !== waId;
+    shownChat.current = waId;
+    if (opened || stickToBottom.current) {
+      el.scrollTop = el.scrollHeight;
+      stickToBottom.current = true;
+    }
   }, [data?.messages?.length, waId]);
 
   const invalidate = () => {
@@ -333,7 +349,14 @@ function ChatWindow({ waId, convo, onBack, onToggleProfile }: { waId: string; co
       </div>
 
       {/* Messages */}
-      <div className="min-h-0 flex-1 space-y-1 overflow-y-auto bg-[#f6f4ef] px-3 py-3">
+      <div
+        ref={messagesRef}
+        onScroll={(e) => {
+          const el = e.currentTarget;
+          stickToBottom.current = el.scrollHeight - el.scrollTop - el.clientHeight < 96;
+        }}
+        className="min-h-0 flex-1 space-y-1 overflow-y-auto overscroll-contain bg-[#f6f4ef] px-3 py-3"
+      >
         {isLoading && <div className="flex justify-center py-10"><Spinner /></div>}
         {!isLoading && threadFailed && !data && (
           <ErrorState className="mx-auto max-w-sm p-4" message="Couldn't load this conversation." busy={threadFetching} onRetry={() => void refetchThread()} />
@@ -346,7 +369,6 @@ function ChatWindow({ waId, convo, onBack, onToggleProfile }: { waId: string; co
             {g.messages.map((m) => <Bubble key={m.id} m={m} />)}
           </div>
         ))}
-        <div ref={bottomRef} />
       </div>
 
       {/* Composer */}
@@ -598,7 +620,7 @@ function CustomerPanel({ waId, onClose }: { waId: string; onClose: () => void })
   const tags = data.conversation.tags;
 
   return (
-    <div className="min-h-0 flex-1 overflow-y-auto">
+    <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain">
       <div className="flex items-center justify-between border-b border-gray-100 px-4 py-3">
         <p className="text-xs font-bold uppercase tracking-wide text-[var(--color-text-secondary)]">Customer</p>
         <button type="button" onClick={onClose} aria-label="Close Customer Panel" className="rounded-lg p-1 hover:bg-gray-100 xl:hidden"><X className="h-4 w-4" /></button>

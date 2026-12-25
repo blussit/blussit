@@ -169,6 +169,67 @@
   }
 }
 
+/* Scrollbars — thin, rounded, quiet. One treatment for every page and panel:
+   no track, no arrow buttons; the thumb is the theme's muted slate (#5F6878)
+   at low opacity so it reads on white cards and on the dark navy bands alike,
+   firms up on hover, and turns the brand blue while it is being dragged.
+   Chrome/Edge/Safari use the ::-webkit-scrollbar rules (a 3px transparent
+   border makes the visible thumb a slim 4px pill inside a 10px hit area);
+   Firefox uses the standard scrollbar-width / scrollbar-color pair. Phones
+   keep their own overlay scrollbars. */
+@layer base {
+  :root {
+    --scrollbar-thumb: rgba(95, 104, 120, 0.36);
+    --scrollbar-thumb-hover: rgba(95, 104, 120, 0.62);
+    --scrollbar-thumb-active: var(--color-primary);
+  }
+  * {
+    scrollbar-width: thin;
+    scrollbar-color: var(--scrollbar-thumb) transparent;
+  }
+  @supports selector(::-webkit-scrollbar) {
+    * {
+      scrollbar-width: auto;
+      scrollbar-color: auto;
+    }
+    *::-webkit-scrollbar {
+      width: 10px;
+      height: 10px;
+    }
+    *::-webkit-scrollbar-track,
+    *::-webkit-scrollbar-corner {
+      background: transparent;
+    }
+    *::-webkit-scrollbar-button {
+      display: none;
+      width: 0;
+      height: 0;
+    }
+    *::-webkit-scrollbar-thumb {
+      min-height: 36px;
+      min-width: 36px;
+      background-color: var(--scrollbar-thumb);
+      background-clip: padding-box;
+      border: 3px solid transparent;
+      border-radius: 999px;
+    }
+    *::-webkit-scrollbar-thumb:hover {
+      background-color: var(--scrollbar-thumb-hover);
+    }
+    *::-webkit-scrollbar-thumb:active {
+      background-color: var(--scrollbar-thumb-active);
+    }
+  }
+  /* Staff portals (admin / manager / captain) update themselves live, so a
+     downward swipe at the top of a page must never trigger Android Chrome's
+     pull-to-refresh and reload the screen mid-task. iPhones have no such
+     gesture, which is why only Android showed it. */
+  html:has(body.staff-v2),
+  body.staff-v2 {
+    overscroll-behavior-y: contain;
+  }
+}
+
 /* Landing sections are navbar/footer jump targets: keep their titles clear
    of the sticky header. */
 section[id] {

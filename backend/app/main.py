@@ -410,6 +410,7 @@ _startup_tasks: set[asyncio.Task] = set()
 # Set on shutdown: the reminder loop ends at its next checkpoint or sleep
 # instead of being cancelled in the middle of a customer message.
 _stop_event: asyncio.Event | None = None
+_db_watchdog_task: asyncio.Task | None = None
 # Cloud Run allows 10 s between SIGTERM and SIGKILL; uvicorn spends part of
 # it draining requests. In-flight background work gets this long, then is
 # cancelled so the clients can still be closed cleanly.
@@ -1588,7 +1589,7 @@ def _dead_loops() -> list[str]:
 
 @app.on_event("startup")
 async def on_startup() -> None:
-    global _reminder_task, _stop_event
+    global _reminder_task, _stop_event, _db_watchdog_task
     # Production misconfiguration must fail LOUDLY at boot, not quietly at
     # exploit time (P0-3 / DEP-06): Razorpay test keys in production "take"
     # test-card payments, the default JWT secret lets anyone forge an admin
@@ -1630,6 +1631,10 @@ async def on_startup() -> None:
     _stop_event = asyncio.Event()
     _loop_tasks.clear()
     await connect_to_mongo(build_indexes=False)
+    if settings.db_watchdog_active:
+        from app.core.db_watchdog import run_db_watchdog
+
+        _db_watchdog_task = asyncio.create_task(run_db_watchdog(_stop_event))
 
     if _runs_background_jobs():
         _track_startup_task(asyncio.create_task(_deferred_init()))
@@ -1682,6 +1687,8 @@ async def on_shutdown() -> None:
     await _drain(loops, deadline, "background loop(s)")
     background = set(getattr(notification_service, "_background_tasks", ()) or ())
     await _drain(set(_startup_tasks) | background, deadline, "background task(s)")
+    if _db_watchdog_task is not None:
+        _db_watchdog_task.cancel()
     await http_client.close_shared_clients()
     await close_mongo_connection()
 
