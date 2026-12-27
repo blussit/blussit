@@ -11,7 +11,7 @@ import {
   ArrowLeft, Bot, Check, CheckCheck, ChevronDown, CircleAlert, FileText,
   Info, MapPin, MessageSquarePlus, Paperclip, Search, Send, User, X,
 } from "lucide-react";
-import { Badge, Button, ErrorState, Select, Spinner } from "../../ui";
+import { Badge, Button, ErrorState, Select, Skeleton, Spinner } from "../../ui";
 import { MENU_ITEM, MENU_ITEM_IDLE, MENU_PANEL } from "../../ui/fieldStyles";
 import { whatsappCrmApi, type WaConversation, type WaMessage } from "../../../api/admin";
 import { serviceCenterApi } from "../../../api/catalog";
@@ -54,6 +54,8 @@ function StatusTicks({ status }: { status: WaMessage["status"] }) {
 const PAGE_SIZE = 40;
 // Beyond this many loaded pages the list stops re-reading itself on a timer.
 const MAX_POLLED_PAGES = 3;
+/** How many of the newest chats are loaded ahead of a tap. */
+const WARM_THREADS = 4;
 /** What a page of the list looks like — a change means "refresh it". */
 const conversationsSig = (rows: WaConversation[]) =>
   rows.map((c) => `${c.wa_id}:${c.last_message_at || ""}:${c.unread_count}:${c.crm_status}`).join("|");
@@ -122,6 +124,18 @@ export function InboxView({ initialActive = null }: { initialActive?: string | n
 
   const activeConvo = useMemo(() => conversations.find((c) => c.wa_id === active) || null, [conversations, active]);
 
+  // Every chat has its own URL, so on mobile data a first open costs a CORS preflight plus the request. Start that
+  // while the finger is still going down on the row, and warm the first few chats as soon as the list arrives.
+  const warmThread = (waId: string) => {
+    if (qc.getQueryData(["wa-thread", waId])) return;
+    void qc.prefetchQuery({ queryKey: ["wa-thread", waId], queryFn: () => whatsappCrmApi.thread(waId), staleTime: 10000 });
+  };
+  const firstIds = conversations.slice(0, WARM_THREADS).map((c) => c.wa_id).join(",");
+  useEffect(() => {
+    if (firstIds) firstIds.split(",").forEach(warmThread);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [firstIds]);
+
   return (
     <div className="flex h-[calc(100dvh-11rem)] min-h-[480px] overflow-hidden rounded-2xl border border-gray-100 bg-white shadow-[var(--shadow-soft)]">
       {/* LEFT: conversation list */}
@@ -177,6 +191,7 @@ export function InboxView({ initialActive = null }: { initialActive?: string | n
             <button
               key={c.wa_id}
               type="button"
+              onPointerDown={() => warmThread(c.wa_id)}
               onClick={() => setActive(c.wa_id)}
               className={`block w-full border-b border-gray-50 px-3 py-2.5 text-left transition-colors hover:bg-gray-50 ${active === c.wa_id ? "bg-[var(--color-primary-light)]/40" : ""}`}
             >
@@ -385,7 +400,15 @@ function ChatWindow({ waId, convo, onBack, onToggleProfile }: { waId: string; co
         }}
         className="min-h-0 flex-1 space-y-1 overflow-y-auto overscroll-contain bg-[#f6f4ef] px-3 py-3"
       >
-        {isLoading && <div className="flex justify-center py-10"><Spinner /></div>}
+        {isLoading && (
+          <div className="space-y-2.5 pt-2" aria-busy="true" aria-label="Loading messages">
+            <Skeleton className="h-10 w-3/5 rounded-2xl" />
+            <Skeleton className="ml-auto h-8 w-2/5 rounded-2xl" />
+            <Skeleton className="h-14 w-2/3 rounded-2xl" />
+            <Skeleton className="ml-auto h-10 w-1/2 rounded-2xl" />
+            <Skeleton className="h-8 w-1/3 rounded-2xl" />
+          </div>
+        )}
         {!isLoading && threadFailed && !data && (
           <ErrorState className="mx-auto max-w-sm p-4" message="Couldn't load this conversation." busy={threadFetching} onRetry={() => void refetchThread()} />
         )}
