@@ -11,7 +11,7 @@ import {
   ArrowLeft, Bot, Check, CheckCheck, ChevronDown, CircleAlert, FileText,
   Info, MapPin, MessageSquarePlus, Paperclip, Search, Send, User, X,
 } from "lucide-react";
-import { Badge, Button, ErrorState, Select, Skeleton, Spinner } from "../../ui";
+import { Badge, Button, ErrorState, Select, Spinner } from "../../ui";
 import { MENU_ITEM, MENU_ITEM_IDLE, MENU_PANEL } from "../../ui/fieldStyles";
 import { whatsappCrmApi, type WaConversation, type WaMessage } from "../../../api/admin";
 import { serviceCenterApi } from "../../../api/catalog";
@@ -55,7 +55,19 @@ const PAGE_SIZE = 40;
 // Beyond this many loaded pages the list stops re-reading itself on a timer.
 const MAX_POLLED_PAGES = 3;
 /** How many of the newest chats are loaded ahead of a tap. */
-const WARM_THREADS = 4;
+const WARM_THREADS = 8;
+function useMediaQuery(query: string) {
+  const [matches, setMatches] = useState(() => (typeof window !== "undefined" ? window.matchMedia(query).matches : false));
+  useEffect(() => {
+    const mq = window.matchMedia(query);
+    const on = () => setMatches(mq.matches);
+    on();
+    mq.addEventListener("change", on);
+    return () => mq.removeEventListener("change", on);
+  }, [query]);
+  return matches;
+}
+
 /** What a page of the list looks like — a change means "refresh it". */
 const conversationsSig = (rows: WaConversation[]) =>
   rows.map((c) => `${c.wa_id}:${c.last_message_at || ""}:${c.unread_count}:${c.crm_status}`).join("|");
@@ -123,6 +135,9 @@ export function InboxView({ initialActive = null }: { initialActive?: string | n
   }, [deep, headSig]);
 
   const activeConvo = useMemo(() => conversations.find((c) => c.wa_id === active) || null, [conversations, active]);
+  // The customer panel is only visible inline on wide screens; below that it is a drawer opened on demand, so it
+  // must not fetch (profile, tags, agents) while a phone is still loading the messages.
+  const wide = useMediaQuery("(min-width: 1280px)");
 
   // Every chat has its own URL, so on mobile data a first open costs a CORS preflight plus the request. Start that
   // while the finger is still going down on the row, and warm the first few chats as soon as the list arrives.
@@ -253,7 +268,7 @@ export function InboxView({ initialActive = null }: { initialActive?: string | n
       </div>
 
       {/* RIGHT: customer context (xl inline; below xl a drawer) */}
-      {active && (
+      {active && (showProfile || wide) && (
         <div className={`${showProfile ? "flex" : "hidden xl:flex"} w-full max-w-xs shrink-0 flex-col border-l border-gray-100 bg-white max-xl:absolute max-xl:inset-y-0 max-xl:right-0 max-xl:z-20 max-xl:shadow-2xl`}>
           <CustomerPanel waId={active} onClose={() => setShowProfile(false)} />
         </div>
@@ -298,6 +313,8 @@ function ChatWindow({ waId, convo, onBack, onToggleProfile }: { waId: string; co
   const windowActive = conversation?.window?.active ?? false;
 
   useEffect(() => {
+    // The messages go first: this call (and the profile panel's) used to compete with them on a slow connection.
+    if (!data) return;
     // Optimistic: the unread dot and the sidebar badge clear at once; a failed call puts them back.
     const optimistic = patchConversation(qc, waId, (c) => (c.unread_count ? { ...c, unread_count: 0 } : c)).then((o) => {
       if (o.wasUnread) qc.setQueryData<{ unread_conversations: number }>(["wa-badge"], (b) => (b ? { ...b, unread_conversations: Math.max(0, b.unread_conversations - 1) } : b));
@@ -312,7 +329,7 @@ function ChatWindow({ waId, convo, onBack, onToggleProfile }: { waId: string; co
       qc.invalidateQueries({ queryKey: ["wa-conversations"] });
       qc.invalidateQueries({ queryKey: ["wa-badge"] });
     });
-  }, [waId, qc, data?.messages?.length]);
+  }, [waId, qc, !!data, data?.messages?.length]);
 
   // Move ONLY the chat panel (scrollIntoView also scrolled the page, which on Android
   // jumped the whole screen), and never yank a reader who scrolled up through history.
@@ -401,12 +418,9 @@ function ChatWindow({ waId, convo, onBack, onToggleProfile }: { waId: string; co
         className="min-h-0 flex-1 space-y-1 overflow-y-auto overscroll-contain bg-[#f6f4ef] px-3 py-3"
       >
         {isLoading && (
-          <div className="space-y-2.5 pt-2" aria-busy="true" aria-label="Loading messages">
-            <Skeleton className="h-10 w-3/5 rounded-2xl" />
-            <Skeleton className="ml-auto h-8 w-2/5 rounded-2xl" />
-            <Skeleton className="h-14 w-2/3 rounded-2xl" />
-            <Skeleton className="ml-auto h-10 w-1/2 rounded-2xl" />
-            <Skeleton className="h-8 w-1/3 rounded-2xl" />
+          <div className="flex h-full min-h-40 flex-col items-center justify-center gap-2 text-[var(--color-text-secondary)]" role="status" aria-live="polite">
+            <Spinner className="h-7 w-7" />
+            <p className="text-xs font-medium">Loading Messages…</p>
           </div>
         )}
         {!isLoading && threadFailed && !data && (
