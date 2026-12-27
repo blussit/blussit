@@ -1,4 +1,4 @@
-import { useEffect } from "react";
+import { useLayoutEffect } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { useAuth } from "../../../context/AuthContext";
 import { getPriceCity, setPriceCity } from "../../../lib/city";
@@ -13,13 +13,15 @@ export function CityPriceSync() {
   const { city, served, ready, same } = useCity();
   const client = useQueryClient();
   const staff = !!user && user.role !== "customer";
-  useEffect(() => {
+  // Before paint, so the screen never shows one city's prices under another city's name.
+  useLayoutEffect(() => {
     if (!ready) return;
     const chosen = served.find((s) => same(s, city));
     const next = staff ? "" : chosen ?? (!city && served.length === 1 ? served[0] : "");
     if (next === getPriceCity()) return;
     setPriceCity(next);
-    void client.invalidateQueries({ predicate: (q) => /service|combo/i.test(String(q.queryKey[0])) });
+    // The catalogue queries carry the city in their key, so they fetch on their own; only others need a nudge.
+    void client.invalidateQueries({ predicate: (q) => !["public-services", "service"].includes(String(q.queryKey[0])) && /service|combo/i.test(String(q.queryKey[0])) });
   }, [ready, served, city, staff, same, client]);
   return null;
 }

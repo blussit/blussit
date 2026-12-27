@@ -16,7 +16,8 @@ import { useEffect, useMemo, useState } from "react";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { CarFront, Gift } from "lucide-react";
 import { bookingEditApi, type AddExtrasResult, type BookingCarEdit, type BookingEditPayload, type BookingEditPreview, type BookingEditResult } from "../../api/bookingEdit";
-import { catalogApi } from "../../api/catalog";
+import { publicServicesQuery } from "../../api/catalog";
+import { usePriceCity } from "../../hooks/usePublicServices";
 import { addressApi } from "../../api/profile";
 import { Input, Modal, Select } from "../ui";
 import { SlotPicker } from "../shared/SlotPicker";
@@ -96,10 +97,10 @@ export function EditBookingSheet({
 }) {
   const lead = cars[0];
   // The booking's own city: what it sells and at what price (the server prices a change by it).
-  const city = lead?.service_city || "";
+  const shownCity = usePriceCity();
+  const city = lead?.service_city || shownCity;
   const { data: servicesPage } = useQuery({
-    queryKey: city ? ["public-services", city] : ["public-services"],
-    queryFn: () => catalogApi.services({ page_size: 100, ...(city ? { city } : {}) }),
+    ...publicServicesQuery(city),
     staleTime: 60_000,
     enabled: open,
   });

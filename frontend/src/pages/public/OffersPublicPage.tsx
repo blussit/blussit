@@ -1,19 +1,18 @@
 import { Link } from "react-router-dom";
-import { useQuery } from "@tanstack/react-query";
 import { ArrowRight, Tag } from "lucide-react";
-import { catalogApi } from "../../api/catalog";
 import { usePublicCoupons } from "../../api/coupons";
 import { COUPON_HOW_TO, CouponCard } from "../../components/shared/CouponCard";
 import { useActiveOffers } from "../../components/public/LaunchOfferPopup";
 import { serviceImage, titleCase } from "../../components/public/landing/shared";
 import { BookButtons, MUTED, NAVY, PageHero, Section, SeoPage, useBookHref } from "./seo/SeoKit";
+import { usePublicServices } from "../../hooks/usePublicServices";
 
 /** /offers - every live offer and coupon code, for visitors with no login. */
 export default function OffersPublicPage() {
   const bookHref = useBookHref();
   const coupons = usePublicCoupons();
   const offers = useActiveOffers();
-  const services = useQuery({ queryKey: ["public-services"], queryFn: () => catalogApi.services({ page_size: 100 }) });
+  const services = usePublicServices();
   const loading = (coupons.isLoading || services.isLoading) && !coupons.data;
   const nothing = !loading && !coupons.data?.length && !offers.length;
 

@@ -5,7 +5,7 @@ import { useToast } from "../../../context/ToastContext";
 import { serviceCenterApi } from "../../../api/catalog";
 import { userApi } from "../../../api/profile";
 import { getErrorMessage } from "../../../lib/api-client";
-import { getLocalCity, setLocalCity, subscribeCity } from "../../../lib/city";
+import { getLocalCity, markCityPicked, setLocalCity, subscribeCity } from "../../../lib/city";
 
 const same = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase();
 
@@ -18,6 +18,7 @@ export function useCity() {
   const local = useSyncExternalStore(subscribeCity, getLocalCity, () => "");
   const save = useMutation({
     mutationFn: async (city: string) => {
+      markCityPicked();
       if (!customer) return setLocalCity(city);
       await userApi.updateProfile({ preferred_city: city });
       await refreshUser();
@@ -26,7 +27,8 @@ export function useCity() {
   });
   const list = served.data ?? [];
   return {
-    city: (customer ? user?.preferred_city?.trim() : local) ?? "",
+    // A customer's pick shows at once, even while it saves on a slow connection; a failed save puts the old city back.
+    city: (customer ? (save.isPending ? save.variables : user?.preferred_city?.trim()) : local) ?? "",
     served: list,
     /** The list has arrived (or failed): decide only then, so the booking form never flashes before "coming soon". */
     ready: served.isFetched,

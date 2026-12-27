@@ -13,7 +13,7 @@ export const catalogApi = {
     return apiClient.get<ApiPaginated<Service>>("/services", { params: { ...params, city: city || undefined } }).then((r) => r.data);
   },
 
-  service: (id: string) => apiClient.get<ApiSuccess<Service>>(`/services/${id}`, { params: { city: getPriceCity() || undefined } }).then((r) => r.data.data),
+  service: (id: string, city: string = getPriceCity()) => apiClient.get<ApiSuccess<Service>>(`/services/${id}`, { params: { city: city || undefined } }).then((r) => r.data.data),
 
   /** What an existing booking can still take: its city's services at its prices, add-on rules applied. */
   addableServices: (bookingId: string) =>
@@ -23,6 +23,13 @@ export const catalogApi = {
   includeItems: (activeOnly = true) =>
     apiClient.get<ApiSuccess<ServiceIncludeItem[]>>("/service-includes", { params: { active_only: activeOnly } }).then((r) => r.data.data),
 };
+
+/** The public catalogue, cached PER city: a price list is never shown under another city's name. */
+export const publicServicesKey = (city: string) => (city ? (["public-services", city] as const) : (["public-services"] as const));
+export const publicServicesQuery = (city: string) => ({
+  queryKey: publicServicesKey(city),
+  queryFn: () => catalogApi.services({ page_size: 100, city }),
+});
 
 /**
  * The services a PLAN is built from. A plan costs the same in every city, so its menu reads the primary prices and

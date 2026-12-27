@@ -22,7 +22,7 @@ import {
   Trash2,
   UserRound,
 } from "lucide-react";
-import { bookingPolicyApi, catalogApi, coverageApi, serviceCenterApi, vehicleTypeApi, getSlotHolderKey } from "../../api/catalog";
+import { bookingPolicyApi, publicServicesQuery, coverageApi, serviceCenterApi, vehicleTypeApi, getSlotHolderKey } from "../../api/catalog";
 import { bookingApi, type BookingQuotePayload, type ManagerLogPayload, type PhoneProof, type QuickBookingLine, type QuickBookingPayload } from "../../api/booking";
 import { TIP_METHOD_LABELS, type TipMethod } from "../../api/staffBookings";
 import { addressApi } from "../../api/profile";
@@ -66,6 +66,7 @@ import { subscriptionApi } from "../../api/engagement";
 import { CommissionFields, commissionError, commissionPayload, emptyCommissionDraft, useCenterPayCaptains, useCommissionEnabled, type CommissionDraft } from "../payroll/CommissionFields";
 import type { WalletQuoteLines, WalletResultLines } from "../customer/money";
 import type { Address, Service, TravelQuote, UserSubscription, VehicleTypeOption } from "../../types";
+import { usePriceCity } from "../../hooks/usePublicServices";
 
 /**
  * THE booking flow (2026-09 quick-booking model) — two steps, no account;
@@ -284,26 +285,32 @@ export function QuickBookFlow({ mode, layout }: { mode: Mode; layout?: "page" | 
   const centerOptions = centerPage?.data || [];
   const picked = centerOptions.find((c) => c.id === staffCenter);
   // A manager books at their own center, so its city's catalogue shows before any address is entered.
-  const { data: ownCenter } = useQuery({
+  const { data: ownCenter, isPending: ownCenterPending, fetchStatus: ownCenterFetch } = useQuery({
     queryKey: ["own-center-city", user?.service_center_id],
     queryFn: () => adminServiceCenterApi.get(user!.service_center_id!),
-    enabled: mode === "manager" && !isAdmin && !!user?.service_center_id,
+    enabled: isManager && !isAdmin && !!user?.service_center_id,
     staleTime: 5 * 60 * 1000,
   });
   // Prices follow the city of the center doing the job; until it is known, the app-wide chosen city.
-  const flowCity = picked ? picked.location.city : coverage === "covered" ? centerCity : ownCenter?.location.city || "";
+  // A logged job is priced by the center logging it — never by whichever center the customer's saved address falls under.
+  const flowCity = picked ? picked.location.city : isLog ? ownCenter?.location.city || "" : coverage === "covered" ? centerCity : ownCenter?.location.city || "";
+  const priceCity = usePriceCity();
+  const askCity = flowCity || priceCity;
+  // (a failed read lets it fall back to the list rather than wait forever)
+  const waitingForCenter = isManager && !isAdmin && !!user?.service_center_id && ownCenterPending && ownCenterFetch !== "idle";
   const {
     data: catalogue,
-    isLoading: servicesLoading,
+    isLoading: servicesAsking,
     isError: servicesFailed,
     isFetching: servicesFetching,
     refetch: refetchServices,
   } = useQuery({
-    queryKey: flowCity ? ["public-services", flowCity] : ["public-services"],
-    queryFn: () => catalogApi.services({ page_size: 100, ...(flowCity ? { city: flowCity } : {}) }),
+    ...publicServicesQuery(askCity),
+    // A manager's own center is known first, so the primary list is never fetched (and shown) in its place.
+    enabled: !waitingForCenter,
     staleTime: 5 * 60 * 1000,
-    placeholderData: (prev) => prev,
   });
+  const servicesLoading = servicesAsking || waitingForCenter;
   // With no city to ask for, staff get the editor's list, which carries city-only services: they wait for the center.
   const unscoped = !flowCity && !getPriceCity() && (user?.role === "admin" || user?.role === "manager");
   const services = useMemo(() => (catalogue?.data || []).filter((s) => s.is_active !== false && (!unscoped || s.primary_listed !== false)), [catalogue, unscoped]);

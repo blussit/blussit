@@ -3,7 +3,8 @@ import { OFFER_POPUP_SEEN_KEY, useHolidayGate } from "../../lib/holidayGate";
 import { ArrowRight, Check, X, Zap } from "lucide-react";
 import { AnimatePresence, motion } from "framer-motion";
 import { useQuery } from "@tanstack/react-query";
-import { catalogApi, vehicleTypeApi } from "../../api/catalog";
+import { vehicleTypeApi } from "../../api/catalog";
+import { usePublicServices } from "../../hooks/usePublicServices";
 import { useBodyScrollLock } from "../../hooks/useBodyScrollLock";
 import { bikeTypeIds } from "../../lib/serviceMix";
 import type { Service, VehicleTypeOption } from "../../types";
@@ -68,10 +69,7 @@ function toOffer(service: Service, vehicleTypes: VehicleTypeOption[] | undefined
 /** Every active main service the admin has given an offer tag, in catalogue
  * order — the landing offer bar lists them all. */
 export function useActiveOffers(): PromotedOffer[] {
-  const { data } = useQuery({
-    queryKey: ["public-services"],
-    queryFn: () => catalogApi.services({ page_size: 100 }),
-  });
+  const { data } = usePublicServices();
   const { data: vehicleTypes, isPending: typesPending } = useQuery({
     queryKey: ["vehicle-types"],
     queryFn: () => vehicleTypeApi.list(),
@@ -85,7 +83,7 @@ export function useActiveOffers(): PromotedOffer[] {
 /** True while the catalogue/vehicle-type reads behind `useActiveOffers` are still in flight
  *  (same query keys, so no extra requests) — lets the offer bar hold its space. */
 export function useOffersLoading(): boolean {
-  const services = useQuery({ queryKey: ["public-services"], queryFn: () => catalogApi.services({ page_size: 100 }) });
+  const services = usePublicServices();
   const types = useQuery({ queryKey: ["vehicle-types"], queryFn: () => vehicleTypeApi.list() });
   return services.isPending || types.isPending;
 }

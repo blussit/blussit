@@ -1,9 +1,8 @@
-import { useQuery } from "@tanstack/react-query";
 import { Ban, Camera, CheckCircle2, ClipboardCheck, Wrench } from "lucide-react";
-import { catalogApi } from "../../api/catalog";
 import { parseIncludes, titleCase } from "../../components/public/landing/shared";
 import { addonWashNames } from "../../lib/serviceMix";
 import { PolicyCard, PolicyPage, Points } from "./PolicyKit";
+import { usePublicServices } from "../../hooks/usePublicServices";
 
 /**
  * What our wash does, what it doesn't, and what the customer keeps ready —
@@ -15,7 +14,7 @@ export default function ServicePolicyPage() {
   // The live catalogue, so this page never drifts from what admin sells:
   // one entry per main service (bike-count variants collapse to one) and
   // the add-ons underneath. No prices — this is the "what", not "how much".
-  const { data: catalogue } = useQuery({ queryKey: ["public-services"], queryFn: () => catalogApi.services({ page_size: 100 }) });
+  const { data: catalogue } = usePublicServices();
   const services = (catalogue?.data || []).filter((s) => s.is_active !== false);
   const seenGroups = new Set<string>();
   const mains = services.filter((s) => {

@@ -4,8 +4,6 @@
  * plus the monthly plans.
  */
 import { Link } from "react-router-dom";
-import { useQuery } from "@tanstack/react-query";
-import { catalogApi } from "../../api/catalog";
 import { ErrorState } from "../../components/ui";
 import { ArrowRight, Gift, Tag } from "lucide-react";
 import { useActiveOffers } from "../../components/public/LaunchOfferPopup";
@@ -13,12 +11,13 @@ import { serviceImage, titleCase } from "../../components/public/landing/shared"
 import { btn, card, PageHeader } from "../../components/customer/ui";
 import { usePublicCoupons } from "../../api/coupons";
 import { COUPON_HOW_TO, CouponCard } from "../../components/shared/CouponCard";
+import { usePublicServices } from "../../hooks/usePublicServices";
 
 export default function OffersPage() {
   const offers = useActiveOffers();
   // Same cached catalogue the offers come from — a failed read is said, not
   // shown as "No offers right now".
-  const services = useQuery({ queryKey: ["public-services"], queryFn: () => catalogApi.services({ page_size: 100 }) });
+  const services = usePublicServices();
 
   const coupons = usePublicCoupons();
 

@@ -17,7 +17,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "react-router-dom";
 import { ShieldCheck } from "lucide-react";
 import { bookingApi, type QuickBookingLine } from "../../api/booking";
-import { catalogApi, getSlotHolderKey, vehicleTypeApi } from "../../api/catalog";
+import { getSlotHolderKey, vehicleTypeApi } from "../../api/catalog";
 import { addressApi } from "../../api/profile";
 import type { CustomPlanCar, CustomPlanCart } from "../../api/customPlansMe";
 import { MY_CUSTOM_PLANS_QUERY_KEY } from "../../api/customPlansMe";
@@ -37,6 +37,7 @@ import type { WalletQuoteLines } from "./money";
 import { QtyStepper } from "../shared/QtyStepper";
 import { lastBookingDay } from "./passDates";
 import { CoverageNote, NewAddressPicker, useAddressCoverage, type NewAddress } from "./NewAddressPicker";
+import { usePublicServices } from "../../hooks/usePublicServices";
 
 /** The address select's "Add New Address" choice. */
 const NEW_ADDRESS = "__new__";
@@ -129,7 +130,7 @@ export function PlanWashSheet({
   const [error, setError] = useState("");
   const [confirmTotal, setConfirmTotal] = useState<number | null>(null);
 
-  const { data: servicesPage } = useQuery({ queryKey: ["public-services"], queryFn: () => catalogApi.services({ page_size: 100 }), staleTime: 60_000, enabled: open });
+  const { data: servicesPage } = usePublicServices({ staleTime: 60_000, enabled: open });
   const services = useMemo(() => (servicesPage?.data || []).filter((s) => s.is_active !== false), [servicesPage]);
   const { data: vehicleTypes } = useQuery({ queryKey: ["vehicle-types"], queryFn: () => vehicleTypeApi.list(), staleTime: 30 * 60_000, enabled: open });
   const bikeIds = useMemo(() => bikeTypeIds(vehicleTypes), [vehicleTypes]);

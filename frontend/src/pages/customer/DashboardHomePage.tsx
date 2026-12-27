@@ -14,7 +14,7 @@ import { useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useNavigate } from "react-router-dom";
 import { ArrowRight, Bike, CarFront, ChevronRight, Droplets, Gift, Plus, RefreshCw, RotateCcw, Sparkles, SprayCan, Star, UserRound, Wallet, Wind, type LucideIcon } from "lucide-react";
 import { bookingApi } from "../../api/booking";
-import { catalogApi, vehicleTypeApi } from "../../api/catalog";
+import { catalogApi, publicServicesKey, publicServicesQuery, vehicleTypeApi } from "../../api/catalog";
 import { addressApi, vehicleApi } from "../../api/profile";
 import { subscriptionApi } from "../../api/engagement";
 import { customerWalletMeApi, MY_WALLET_QUERY_KEY } from "../../api/customerWalletMe";
@@ -37,6 +37,7 @@ import { buyAgainCandidates, isCustomPlanPass, isLivePass, isSocietyPass, passSt
 import type { ApiPaginated } from "../../lib/api-client";
 import type { GarageCar } from "../../api/profile";
 import type { Service, UserSubscription } from "../../types";
+import { usePriceCity, usePublicServices } from "../../hooks/usePublicServices";
 
 const BOOKINGS_FETCHED = 15;
 const UPCOMING_SHOWN = 2;
@@ -134,7 +135,8 @@ export default function CustomerDashboardPage() {
   const { data: vehicleTypes } = useQuery({ queryKey: ["vehicle-types"], queryFn: () => vehicleTypeApi.list() });
   // The same cached catalogue the booking flow uses — opening a quick
   // service lands on a ready booking screen.
-  const servicesQuery = useQuery({ queryKey: ["public-services"], queryFn: () => catalogApi.services({ page_size: 100 }), staleTime: 60_000 });
+  const priceCity = usePriceCity();
+  const servicesQuery = usePublicServices({ staleTime: 60_000 });
   const services = servicesQuery.data?.data || [];
 
   // ---- passes ---------------------------------------------------------------
@@ -153,10 +155,10 @@ export default function CustomerDashboardPage() {
   const serviceIds = Array.from(new Set(shownPasses.map((s) => s.service_id).filter(Boolean))) as string[];
   const serviceQueries = useQueries({
     queries: serviceIds.map((id) => ({
-      queryKey: ["service", id],
-      queryFn: () => catalogApi.service(id),
+      queryKey: ["service", id, priceCity],
+      queryFn: () => catalogApi.service(id, priceCity),
       staleTime: 10 * 60 * 1000,
-      initialData: () => queryClient.getQueryData<ApiPaginated<Service>>(["public-services"])?.data.find((s) => s.id === id),
+      initialData: () => queryClient.getQueryData<ApiPaginated<Service>>(publicServicesKey(priceCity))?.data.find((s) => s.id === id),
     })),
   });
   const coversOf = (sub: UserSubscription): ReactNode => {
@@ -172,7 +174,7 @@ export default function CustomerDashboardPage() {
 
   // Booking data on the way to the button, so the flow opens ready.
   const warmBooking = () => {
-    void queryClient.prefetchQuery({ queryKey: ["public-services"], queryFn: () => catalogApi.services({ page_size: 100 }), staleTime: 60_000 });
+    void queryClient.prefetchQuery({ ...publicServicesQuery(priceCity), staleTime: 60_000 });
     void queryClient.prefetchQuery({ queryKey: ["addresses"], queryFn: addressApi.list, staleTime: 60_000 });
   };
   // A society pass books (a day ahead) and renews on its society page.

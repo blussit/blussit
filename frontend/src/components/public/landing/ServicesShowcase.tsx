@@ -10,6 +10,7 @@ import { IncludeBadge } from "../../ui/IncludeBadge";
 import { useBodyScrollLock } from "../../../hooks/useBodyScrollLock";
 import type { Service, ServiceIncludeItem } from "../../../types";
 import { INR, groupServices, parseIncludes, priceView, serviceImage, serviceImageSrcSet, titleCase, type ServiceGroup } from "./shared";
+import { usePublicServices } from "../../../hooks/usePublicServices";
 
 const NAVY = "#0E1A33";
 const MUTED = "#5F6878";
@@ -95,10 +96,7 @@ export function formatDuration(mins: number): string {
  */
 export function ServicesShowcase({ id, title, subtitle }: { row?: boolean; id?: string; title?: string; subtitle?: string }) {
   const [open, setOpen] = useState<ServiceGroup<Service> | null>(null);
-  const { data, isLoading } = useQuery({
-    queryKey: ["public-services"],
-    queryFn: () => catalogApi.services({ page_size: 100 }),
-  });
+  const { data, isLoading } = usePublicServices();
   const { data: library } = useQuery({ queryKey: ["include-items"], queryFn: () => catalogApi.includeItems(), staleTime: 5 * 60_000 });
   const active = (data?.data ?? []).filter((s) => s.is_active !== false);
   const groups = groupServices(active)
