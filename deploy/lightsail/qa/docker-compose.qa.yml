@@ -1,0 +1,71 @@
+# TEMPORARY, ISOLATED test stack — NOT part of the production deploy (deploy/lightsail/docker-compose.yml
+# never references this file, and scripts/deploy-lightsail.sh never runs it).
+#
+# Purpose: end-to-end / load / security testing (2026-12) against the SAME application code and the SAME
+# EXTERNAL services (WhatsApp, SMS, Maps, Delhivery) as production, but against an ISOLATED local MongoDB
+# — never the shared production Atlas cluster — so load/security testing can never slow down the real site
+# (Atlas Flex is shared compute with a 500 ops/s ceiling) or touch real customer data.
+#
+# Brought up with:
+#   docker compose -p blussit-qa -f deploy/lightsail/qa/docker-compose.qa.yml up -d
+# Torn down with:
+#   docker compose -p blussit-qa -f deploy/lightsail/qa/docker-compose.qa.yml down -v
+#
+# Joins the EXISTING `blussit_internal` network (external: true) so the real Caddy container can reach it
+# for the duration of testing; see deploy/lightsail/qa/README.md for the Caddyfile swap + revert steps.
+name: blussit-qa
+
+services:
+  qa-mongo:
+    image: mongo:7
+    restart: unless-stopped
+    command: ["--replSet", "rs0", "--bind_ip_all"]
+    # No ulimit/cache tuning needed at this data size; a single-node replica set only exists because the
+    # app's booking/payment code uses multi-document transactions, which require one.
+    volumes:
+      - qa_mongo_data:/data/db
+    networks: [blussit_internal]
+
+  qa-api:
+    image: blussit-backend:current
+    restart: unless-stopped
+    init: true
+    environment:
+      RUN_MODE: api
+      ENV_FILE: /run/blussit/.env.qa
+      PORT: "8080"
+      APP_GZIP: "false"
+    volumes:
+      - ./.env.qa:/run/blussit/.env.qa:ro
+    networks: [blussit_internal]
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/api/ready', timeout=4).read()"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 60s
+
+  qa-worker:
+    image: blussit-backend:current
+    restart: unless-stopped
+    init: true
+    environment:
+      RUN_MODE: worker
+      ENV_FILE: /run/blussit/.env.qa
+      PORT: "8080"
+    volumes:
+      - ./.env.qa:/run/blussit/.env.qa:ro
+    networks: [blussit_internal]
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/api/health', timeout=4).read()"]
+      interval: 30s
+      timeout: 5s
+      retries: 5
+      start_period: 60s
+
+networks:
+  blussit_internal:
+    external: true
+
+volumes:
+  qa_mongo_data: {}

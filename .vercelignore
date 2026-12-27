@@ -1,0 +1,15 @@
+/google-cloud-sdk/
+/venv/
+/backend/
+/docs/
+/scripts/
+/deploy/
+/newimage/
+/assets/
+/__pycache__/
+/.github/
+/.claude/
+/.dev/
+/blussit-prelaunch/
+frontend/node_modules/
+frontend/dist/
