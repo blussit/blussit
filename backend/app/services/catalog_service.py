@@ -4,7 +4,7 @@ from motor.motor_asyncio import AsyncIOMotorDatabase
 from datetime import datetime, timezone
 
 from app.services.addon_rules import clean_addon_rules
-from app.services.city_pricing import LIST_FIELDS, PRICE_FIELDS, city_key, clean_city_pricing, for_city, offered_in, primary_listed, require_city
+from app.services.city_pricing import LIST_FIELDS, PRICE_FIELDS, city_key, clean_city_pricing, for_city, offered_in, primary_listed, require_city, resolve_city
 from app.core.cache_namespaces import bump_catalogue
 from app.core.exceptions import BadRequestException, ConflictException, NotFoundException
 from app.models.enums import BookingStatus
@@ -107,8 +107,11 @@ async def _set_city_sheet(db, repo, item_id: str, city: str, sheet, lists: bool 
     item = await repo.find_by_id(item_id)
     if not item:
         raise NotFoundException("Not found")
-    key = city_key(city)
-    if key not in (item.get("city_pricing") or {}):
+    # A sheet is always filed under the center's OWN (management) city. A customer-facing name a center covers
+    # ("Delhi" under a Noida center) means that center's sheet, so no stray list is ever started under it.
+    found = await resolve_city(db, city)
+    key = city_key(found["pricing_city"]) if found else city_key(city)
+    if not found and key not in (item.get("city_pricing") or {}):
         key = city_key(await require_city(db, city))
     data = sheet.model_dump()
     prior = (item.get("city_pricing") or {}).get(key) or {}

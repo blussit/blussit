@@ -71,9 +71,10 @@ export function citiesSelling(item: CityItem, cities: string[]): string[] {
 }
 
 /** The city picked at the top of the catalogue pages ("" = Primary), kept in the address bar so Services and Combos share it. */
+// Own query key: the customer city picker caches a DIFFERENT list ("served-cities", the names customers pick) and sharing a key made this tab bar flip between the two.
 export function useAdminCity() {
   const [params, setParams] = useSearchParams();
-  const { data: cities = [] } = useQuery({ queryKey: ["served-cities"], queryFn: serviceCenterApi.cities, staleTime: 60_000 });
+  const { data: cities = [] } = useQuery({ queryKey: ["admin-management-cities"], queryFn: serviceCenterApi.cities, staleTime: 60_000 });
   const asked = params.get("city") ?? "";
   const city = cities.find((c) => cityKey(c) === cityKey(asked)) ?? "";
   const setCity = (next: string) => {

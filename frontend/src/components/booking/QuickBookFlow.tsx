@@ -32,7 +32,6 @@ import { Img } from "../ui/Img";
 import { DiscountField, discountValue } from "../shared/DiscountField";
 import { PaymentOutcomeField, emptyPaymentChoice, paymentChoiceProblem, type PaymentChoice } from "../shared/PaymentOutcomeField";
 import { LocationPicker, INDORE_CENTER, type LocationValue } from "../shared/LocationPicker";
-import { getPriceCity } from "../../lib/city";
 import { nextSlotCenter, previewSlotCenter } from "../../lib/slotCenter";
 import { useCity } from "../customer/city/useCity";
 import { useCityFromLink } from "../customer/city/useCityFromLink";
@@ -66,7 +65,7 @@ import { subscriptionApi } from "../../api/engagement";
 import { CommissionFields, commissionError, commissionPayload, emptyCommissionDraft, useCenterPayCaptains, useCommissionEnabled, type CommissionDraft } from "../payroll/CommissionFields";
 import type { WalletQuoteLines, WalletResultLines } from "../customer/money";
 import type { Address, Service, TravelQuote, UserSubscription, VehicleTypeOption } from "../../types";
-import { usePriceCity } from "../../hooks/usePublicServices";
+import { useDisplayCity, usePriceCity } from "../../hooks/usePublicServices";
 
 /**
  * THE booking flow (2026-09 quick-booking model) — two steps, no account;
@@ -294,8 +293,14 @@ export function QuickBookFlow({ mode, layout }: { mode: Mode; layout?: "page" | 
   // Prices follow the city of the center doing the job; until it is known, the app-wide chosen city.
   // A logged job is priced by the center logging it — never by whichever center the customer's saved address falls under.
   const flowCity = picked ? picked.location.city : isLog ? ownCenter?.location.city || "" : coverage === "covered" ? centerCity : ownCenter?.location.city || "";
-  const priceCity = usePriceCity();
-  const askCity = flowCity || priceCity;
+  const appliedCity = usePriceCity();
+  const previewCity = useDisplayCity();
+  // Staff booking for a customer price by the center (appliedCity stays empty for them); anyone else, including an
+  // admin previewing the public booking page, by the city picked in the header.
+  const priceCity = isManager ? appliedCity : previewCity;
+  // A customer's prices follow the city they CHOSE (the header picker) the moment they change it — never the center of a
+  // saved address from before. Staff price by the center doing the job. With no city chosen the address decides.
+  const askCity = isManager ? flowCity || priceCity : priceCity || flowCity;
   // (a failed read lets it fall back to the list rather than wait forever)
   const waitingForCenter = isManager && !isAdmin && !!user?.service_center_id && ownCenterPending && ownCenterFetch !== "idle";
   const {
@@ -312,7 +317,7 @@ export function QuickBookFlow({ mode, layout }: { mode: Mode; layout?: "page" | 
   });
   const servicesLoading = servicesAsking || waitingForCenter;
   // With no city to ask for, staff get the editor's list, which carries city-only services: they wait for the center.
-  const unscoped = !flowCity && !getPriceCity() && (user?.role === "admin" || user?.role === "manager");
+  const unscoped = !flowCity && !priceCity && (user?.role === "admin" || user?.role === "manager");
   const services = useMemo(() => (catalogue?.data || []).filter((s) => s.is_active !== false && (!unscoped || s.primary_listed !== false)), [catalogue, unscoped]);
   // Distance quote from the coverage check that resolved the current address.
   const [travel, setTravel] = useState<TravelQuote | null>(null);
@@ -982,7 +987,7 @@ export function QuickBookFlow({ mode, layout }: { mode: Mode; layout?: "page" | 
         customer_phone: quotePhone,
         ...quoteAddress,
         ...(staffCenter ? { service_center_id: staffCenter } : {}),
-        ...(coverage !== "covered" && (ownCenter?.location.city || getPriceCity()) ? { city: ownCenter?.location.city || getPriceCity() } : {}),
+        ...(coverage !== "covered" && (ownCenter?.location.city || priceCity) ? { city: ownCenter?.location.city || priceCity } : {}),
         coupon_code: !isLog && couponCode.trim() ? couponCode.trim().toUpperCase() : undefined,
         ...(isManager && !isLog && extraNum > 0 ? { extra_charge: extraNum } : {}),
         ...(isLog ? { mode: "log" as const, scheduled_date: date, service_time: logTime || undefined } : {}),
@@ -1172,7 +1177,7 @@ export function QuickBookFlow({ mode, layout }: { mode: Mode; layout?: "page" | 
     clearSlotForAddress();
     setTravel(null);
     try {
-      const result = await coverageApi.check({ latitude: a.latitude ?? undefined, longitude: a.longitude ?? undefined, pincode: a.pincode, ...(getPriceCity() ? { city: getPriceCity() } : {}), address_city: a.city || undefined });
+      const result = await coverageApi.check({ latitude: a.latitude ?? undefined, longitude: a.longitude ?? undefined, pincode: a.pincode, ...(priceCity ? { city: priceCity } : {}), address_city: a.city || undefined });
       if (seq !== addressSeq.current) return;
       if (result.covered && result.center) {
         setCenterId(result.center.id);
@@ -1202,7 +1207,7 @@ export function QuickBookFlow({ mode, layout }: { mode: Mode; layout?: "page" | 
     clearSlotForAddress();
     setTravel(null);
     try {
-      const result = await coverageApi.check({ latitude: v.latitude, longitude: v.longitude, pincode: v.pincode, ...(getPriceCity() ? { city: getPriceCity() } : {}), address_city: v.city || undefined });
+      const result = await coverageApi.check({ latitude: v.latitude, longitude: v.longitude, pincode: v.pincode, ...(priceCity ? { city: priceCity } : {}), address_city: v.city || undefined });
       if (seq !== addressSeq.current) return;
       if (result.covered && result.center) {
         setCenterId(result.center.id);
@@ -1236,7 +1241,7 @@ export function QuickBookFlow({ mode, layout }: { mode: Mode; layout?: "page" | 
     setTravel(null);
     if (!isManager) {
       try {
-        const result = (await coverageApi.check({ pincode: pin, ...(getPriceCity() ? { city: getPriceCity() } : {}) })) as Awaited<ReturnType<typeof coverageApi.check>> & { pin_required?: boolean };
+        const result = (await coverageApi.check({ pincode: pin, ...(priceCity ? { city: priceCity } : {}) })) as Awaited<ReturnType<typeof coverageApi.check>> & { pin_required?: boolean };
         if (latestPincode.current !== pin || seq !== addressSeq.current) return;
         if (result.covered && result.center) {
           setCenterId(result.center.id);
@@ -1530,7 +1535,7 @@ export function QuickBookFlow({ mode, layout }: { mode: Mode; layout?: "page" | 
         expected_total: expectedTotal,
         ...(needsAck && utilitiesAck ? { utilities_ack: true } : {}),
         // The city they picked: names the city in confirmation messages (a pin in another city is corrected by the server).
-        ...(!isManager && getPriceCity() ? { city: getPriceCity() } : {}),
+        ...(!isManager && priceCity ? { city: priceCity } : {}),
         ...(extraNum > 0 ? { extra_charge: extraNum, extra_charge_note: extraNote.trim() || undefined } : {}),
         ...(staffDiscountNum > 0 ? { discount_amount: staffDiscountNum, discount_reason: staffDiscountReason.trim() || undefined } : {}),
       };

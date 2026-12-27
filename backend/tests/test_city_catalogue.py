@@ -297,3 +297,18 @@ async def test_admin_saves_rules_for_add_ons_only(rig, cleanup, db):
     assert "offered only with it" in err.value.message
     cleared = await catalogue.update(made["id"], ServiceUpdateRequest(is_addon=False))
     assert cleared["addon_rules"] == []
+
+
+async def test_a_price_sheet_is_always_filed_under_the_centers_own_city_even_when_a_covered_name_is_sent(rig, cleanup, db):
+    """Admin picked "Covered Town" (a name the center only COVERS): the prices land on the center's own sheet, and no
+    stray list is started under the covered name (which customers' prices would never read)."""
+    await _city(rig)
+    await db.service_centers.update_one(
+        {"_id": ObjectId(rig["center_id"])}, {"$set": {"location.covered_cities": ["Zt Covered Town"]}},
+    )
+    sid = await _service(db, cleanup, "Zt Covered Sheet Wash", 100)
+    catalogue = ServiceCatalogService(db)
+    await catalogue.set_city(sid, "Zt Covered Town", CityPrice(price=555))
+    row = await db.services.find_one({"_id": ObjectId(sid)})
+    assert set(row["city_pricing"]) == {"ztcity"}
+    assert row["city_pricing"]["ztcity"]["price"] == 555
