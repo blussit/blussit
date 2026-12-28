@@ -179,6 +179,18 @@ export function moneyOf(b: StaffBooking): { total: number; wallet: number; paid:
   return { total, wallet, paid, due, carried: Number(b.wallet_due_carried || 0) };
 }
 
+/** What a captain's commission is a cut of — the server's own formula (`commission_base_paise` in booking_money.py),
+ *  worked from the booking's CURRENT total so services added on site, extras and every discount are in it:
+ *  the total minus the tip, a carried balance, the distance charge, a cancellation charge and tax; a plan wash
+ *  also adds back what the plan waived. Whole rupees. (Not `subtotal` — that is the price it was booked at and
+ *  never includes what was added later.) */
+export function commissionBaseOf(b: StaffBooking): number {
+  const n = (v: unknown) => Number(v || 0);
+  let base = n(b.total_amount) - n(b.tip_amount) - n(b.wallet_due_carried) - n(b.travel_charge) - n(b.cancellation_charge) - n(b.tax_amount);
+  if (b.subscription_id) base += Math.max(0, n(b.discount_amount) - n(b.manager_discount));
+  return Math.max(0, Math.round(base));
+}
+
 export const TIP_METHOD_LABELS: Record<TipMethod, string> = { cash: "Cash", online: "Online" };
 
 // -- Discounts and admin edits (founder 2026-10-28) -----------------------

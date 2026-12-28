@@ -74,6 +74,10 @@ RULES: list[tuple[str, int, int, str | None]] = [
     # either costs us something, while a real customer books once. Generous
     # enough that a retry storm on a flaky connection still gets through.
     ("/api/v1/payments/create-order", 20, 60, "POST"),
+    # The same order/cash actions for a booking ticket (no login): same budgets as the logged-in ones.
+    ("/api/v1/pay-ticket/create-order", 20, 60, "POST"),
+    ("/api/v1/pay-ticket/switch-to-cash", 20, 60, "POST"),
+    ("/api/v1/pay-ticket", 60, 60, "POST"),
     # The no-login quick booking: creates a customer profile AND reserves
     # capacity from a bare phone number, so it gets the tightest bucket of
     # the booking family (still roomy enough for a shared carrier IP). Above

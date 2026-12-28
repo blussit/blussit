@@ -266,3 +266,45 @@ async def test_late_start_sweep_excludes_self_assigned_bookings(rig):
 
     due = await bs.find_bookings_late_to_start()
     assert booking["id"] not in {str(b["_id"]) for b in due}
+
+
+@pytest.mark.asyncio
+async def test_heading_opens_ninety_minutes_before_the_visit(rig):
+    """Long distances: the Start Heading button opens 90 minutes ahead (was 30). 80 minutes out is allowed and
+    is an "early" start with no penalty; 100 minutes out is still too early."""
+    from app.utils.timezone import now_ist
+
+    bs = BookingService(rig["db"])
+    target_date, slot_key = _find_slot_far_in_future(datetime.now(timezone.utc))
+    booking = await bs.create_booking(rig["customer_id"], BookingCreateRequest(vehicle_id=rig["vehicle_id"], address_id=rig["address_id"], service_ids=[rig["foam"]], scheduled_date=target_date, scheduled_slot=slot_key))
+    await bs.assign_captain(booking["id"], BookingAssignCaptainRequest(captain_id=rig["captain_id"]), "system", "admin", None)
+
+    await rig["db"].bookings.update_one({"_id": ObjectId(booking["id"])}, {"$set": {"estimated_start_at": now_ist() + timedelta(minutes=100)}})
+    with pytest.raises(BadRequestException, match="90 minutes"):
+        await bs.start_heading(booking["id"], HeadingRequest(latitude=22.7, longitude=75.8, equipment_used=[]), rig["captain_id"])
+
+    await rig["db"].bookings.update_one({"_id": ObjectId(booking["id"])}, {"$set": {"estimated_start_at": now_ist() + timedelta(minutes=80)}})
+    result = await bs.start_heading(booking["id"], HeadingRequest(latitude=22.7, longitude=75.8, equipment_used=[]), rig["captain_id"])
+    assert result["status"] == "captain_on_the_way"
+    assert result["captain_start_stage"] == "early" and result["late_penalty_pct"] == 0
+
+
+@pytest.mark.asyncio
+async def test_an_early_departure_is_not_flagged_as_taking_too_long(rig):
+    """Left 100 minutes ago but the job only starts in 30: not "unusually long on the way". Left 100 minutes ago
+    for a job that started 100 minutes ago: it is."""
+    from app.utils.timezone import now_ist
+
+    bs = BookingService(rig["db"])
+    target_date, slot_key = _find_slot_far_in_future(datetime.now(timezone.utc))
+    booking = await bs.create_booking(rig["customer_id"], BookingCreateRequest(vehicle_id=rig["vehicle_id"], address_id=rig["address_id"], service_ids=[rig["foam"]], scheduled_date=target_date, scheduled_slot=slot_key))
+    await bs.assign_captain(booking["id"], BookingAssignCaptainRequest(captain_id=rig["captain_id"]), "system", "admin", None)
+    now = now_ist()
+    await rig["db"].bookings.update_one(
+        {"_id": ObjectId(booking["id"])},
+        {"$set": {"status": "captain_on_the_way", "heading_at": now - timedelta(minutes=100), "estimated_start_at": now + timedelta(minutes=30), "issue_flag": None,
+                  "scheduled_date": datetime(now.year, now.month, now.day)}},
+    )
+    assert booking["id"] not in [str(b["_id"]) for b in await bs.find_bookings_stuck_on_the_way()]
+    await rig["db"].bookings.update_one({"_id": ObjectId(booking["id"])}, {"$set": {"estimated_start_at": now - timedelta(minutes=100)}})
+    assert booking["id"] in [str(b["_id"]) for b in await bs.find_bookings_stuck_on_the_way()]

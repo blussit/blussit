@@ -282,9 +282,9 @@ export default function ThankYouPage() {
                 variants={contentVariants}
                 initial={shouldReduceMotion ? false : "hidden"}
                 animate="show"
-                className="mx-auto mt-3 max-w-xs text-left"
+                className="mt-3"
               >
-                <WaterPowerNotice />
+                <WaterPowerNotice compact />
               </motion.div>
             )}
             {isSubscription && autoPayFellBack && (

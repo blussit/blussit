@@ -1,4 +1,4 @@
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Query
 from motor.motor_asyncio import AsyncIOMotorDatabase
 from pydantic import BaseModel, Field, model_validator
 
@@ -38,8 +38,8 @@ async def capture_lead(payload: CoverageLeadCreateRequest, db: AsyncIOMotorDatab
 
 
 @router.get("", dependencies=[Depends(allow_section("customer_care", "view"))])
-async def list_leads(pagination: PaginationParams = Depends(), db: AsyncIOMotorDatabase = Depends(get_db)):
-    items, total = await CoverageLeadService(db).list_for_admin(pagination.page, pagination.page_size)
+async def list_leads(pagination: PaginationParams = Depends(), city: str | None = Query(None, max_length=100), db: AsyncIOMotorDatabase = Depends(get_db)):
+    items, total = await CoverageLeadService(db).list_for_admin(pagination.page, pagination.page_size, city)
     return paginated(items, pagination.page, pagination.page_size, total)
 
 

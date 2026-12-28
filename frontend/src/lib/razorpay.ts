@@ -1,5 +1,5 @@
 import axios from "axios";
-import { paymentApi, type PaymentStatusResult, type RazorpayOrder, type VerifyPaymentResult } from "../api/payment";
+import { paymentApi, ticketPayApi, type PaymentStatusResult, type PaymentTransport, type RazorpayOrder, type VerifyPaymentResult } from "../api/payment";
 import { getErrorCode, getErrorMessage } from "./api-client";
 
 /**
@@ -135,18 +135,18 @@ type VerifyPayload = Parameters<typeof paymentApi.verify>[0];
 /** After a successful payment whose verify didn't get an answer: retry the
  *  (idempotent) verify, and ask the server — which asks Razorpay — for the
  *  order's state, until one of them confirms or the window runs out. */
-async function confirmPayment(payload: VerifyPayload, ref: Reference): Promise<VerifyPaymentResult> {
+async function confirmPayment(payload: VerifyPayload, ref: Reference, api: PaymentTransport = paymentApi): Promise<VerifyPaymentResult> {
   const deadline = Date.now() + CONFIRM_WINDOW_MS;
   let delay = 2000;
   while (Date.now() < deadline) {
     await sleep(delay);
     try {
-      return await paymentApi.verify(payload);
+      return await api.verify(payload);
     } catch (err) {
       if (!isTransient(err)) throw err;
     }
     try {
-      const s = await paymentApi.status(ref);
+      const s = await api.status(ref);
       if (s.status === "paid") return asVerifyResult(s);
       if (s.status === "needs_attention") throw new PaymentNeedsAttention();
     } catch (err) {
@@ -159,9 +159,9 @@ async function confirmPayment(payload: VerifyPayload, ref: Reference): Promise<V
 
 /** One look when the modal closes: a UPI app or bank page can finish the
  *  payment after the customer has given up waiting in the checkout. */
-async function paidAnyway(ref: Reference): Promise<PaymentStatusResult | null> {
+async function paidAnyway(ref: Reference, api: PaymentTransport = paymentApi): Promise<PaymentStatusResult | null> {
   try {
-    const s = await Promise.race([paymentApi.status(ref), sleep(DISMISS_CHECK_MS).then(() => null)]);
+    const s = await Promise.race([api.status(ref), sleep(DISMISS_CHECK_MS).then(() => null)]);
     return s && (s.status === "paid" || s.status === "needs_attention") ? s : null;
   } catch {
     return null;
@@ -196,7 +196,9 @@ export async function payWithCreatedOrder(
   created: RazorpayOrder,
   prefill?: { name?: string | null; email?: string | null; contact?: string | null },
   onCreated?: (created: { auto_pay?: boolean; auto_pay_unavailable?: boolean; amount: number }) => void,
-  hooks?: PaymentHooks
+  hooks?: PaymentHooks,
+  /** Who the verify / status / failure calls go through — the login's, or a booking ticket's (payWithTicket). */
+  api: PaymentTransport = paymentApi
 ): Promise<VerifyPaymentResult> {
   await loadCheckout();
   onCreated?.(created);
@@ -238,7 +240,7 @@ export async function payWithCreatedOrder(
           razorpay_signature: resp.razorpay_signature,
         };
         try {
-          resolve(await paymentApi.verify(payload));
+          resolve(await api.verify(payload));
         } catch (err) {
           if (!isTransient(err)) {
             reject(err);
@@ -247,13 +249,13 @@ export async function payWithCreatedOrder(
           // The money moved; only our answer got lost. Never report that
           // as a failure.
           hooks?.onConfirming?.();
-          confirmPayment(payload, ref).then(resolve, reject);
+          confirmPayment(payload, ref, api).then(resolve, reject);
         }
       },
       modal: {
         ondismiss: () => {
           if (paid) return;
-          paidAnyway(ref).then((s) => {
+          paidAnyway(ref, api).then((s) => {
             if (s?.status === "paid") resolve(asVerifyResult(s));
             else if (s?.status === "needs_attention") reject(new PaymentNeedsAttention());
             else reject(lastFailure ? new PaymentFailed(lastFailure) : new PaymentCancelled());
@@ -270,7 +272,7 @@ export async function payWithCreatedOrder(
       };
       lastFailure = sentence(error.description || "The payment didn't go through");
       hooks?.onFailed?.(lastFailure);
-      paymentApi
+      api
         .reportFailure({
           ...(created.subscription_id ? { razorpay_subscription_id: created.subscription_id } : { razorpay_order_id: created.order_id }),
           razorpay_payment_id: error.metadata?.payment_id,
@@ -284,4 +286,30 @@ export async function payWithCreatedOrder(
     });
     rzp.open();
   });
+}
+
+/** Loads Razorpay's checkout script ahead of time, so the window opens the moment the booking exists. */
+export function preloadCheckout(): void {
+  void loadCheckout().catch(() => undefined);
+}
+
+/** Opens the checkout for the booking a confirmation ticket belongs to — no login needed (a website visitor
+ *  who booked with an OTP has none). Same outcomes and errors as payWithRazorpay. */
+export async function payWithTicket(
+  ticket: string,
+  prefill?: { name?: string | null; email?: string | null; contact?: string | null },
+  hooks?: PaymentHooks,
+  /** The order exists and the window is about to open. */
+  onOpening?: () => void
+): Promise<VerifyPaymentResult> {
+  const api = ticketPayApi(ticket);
+  await loadCheckout();
+  let created: RazorpayOrder;
+  try {
+    created = await api.createOrder();
+  } catch (err) {
+    if (getErrorCode(err) === "PAYMENT_CONFIRMING") throw new PaymentPendingConfirmation();
+    throw err;
+  }
+  return payWithCreatedOrder(created, prefill, onOpening, hooks, api);
 }

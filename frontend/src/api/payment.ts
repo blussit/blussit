@@ -76,6 +76,39 @@ export interface PaymentFailureReport {
   source?: string;
 }
 
+/** The state of the booking a confirmation ticket belongs to — what the pay-or-cash choice needs. */
+export interface TicketPayState {
+  awaiting_payment: boolean;
+  payment_status?: string | null;
+  status?: string | null;
+  payment_method?: string | null;
+  /** Why it can't be paid on delivery (prepaid offer, plan extras, a no-cash item) — null when it can. */
+  cash_refusal: string | null;
+  /** When the held slot is released (ISO), the admin's payment window in minutes, and the server's clock now. */
+  hold_until: string | null;
+  hold_minutes: number;
+  now: string;
+}
+
+/** The same payment calls as `paymentApi`, authorised by the booking's confirmation ticket instead of a login —
+ *  a website visitor who just booked with an OTP has no session. A ticket can only pay for (or switch to cash)
+ *  ITS OWN booking. */
+export function ticketPayApi(ticket: string) {
+  return {
+    createOrder: () => apiClient.post<ApiSuccess<RazorpayOrder>>("/pay-ticket/create-order", { ticket }).then((r) => r.data.data),
+    verify: (payload: { razorpay_order_id?: string; razorpay_subscription_id?: string; razorpay_payment_id: string; razorpay_signature: string }) =>
+      apiClient.post<ApiSuccess<VerifyPaymentResult>>("/pay-ticket/verify", { ticket, ...payload }).then((r) => r.data.data),
+    reportFailure: (payload: PaymentFailureReport) =>
+      apiClient.post<ApiSuccess<{ recorded: boolean }>>("/pay-ticket/failure", { ticket, ...payload }).then((r) => r.data.data),
+    status: (params: { order_id?: string; subscription_id?: string }) =>
+      apiClient.post<ApiSuccess<PaymentStatusResult>>("/pay-ticket/status", { ticket, order_id: params.order_id }).then((r) => r.data.data),
+    state: () => apiClient.post<ApiSuccess<TicketPayState>>("/pay-ticket/state", { ticket }).then((r) => r.data.data),
+    switchToCash: () => apiClient.post<ApiSuccess<unknown>>("/pay-ticket/switch-to-cash", { ticket }).then((r) => r.data.data),
+  };
+}
+
+export type PaymentTransport = Pick<typeof paymentApi, "verify" | "reportFailure" | "status">;
+
 export const paymentApi = {
   createOrder: (payload: { purpose: "booking" | "booking_group" | "subscription" | "society"; booking_id?: string; booking_group_id?: string; plan_id?: string; vehicle_id?: string; service_id?: string; vehicle_type?: string; auto_pay?: boolean; society_enrollment_id?: string; society_renewal?: boolean; society_coupon_code?: string }) =>
     apiClient.post<ApiSuccess<RazorpayOrder>>("/payments/create-order", payload).then((r) => r.data.data),

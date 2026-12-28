@@ -181,8 +181,8 @@ export function istHour(): number {
   return Number(new Intl.DateTimeFormat("en-GB", { timeZone: "Asia/Kolkata", hour: "2-digit", hourCycle: "h23" }).format(new Date()));
 }
 
-/** The earliest moment the backend lets him head out: 30 min before the
- * visit's own start (estimated_start_at, else the slot start). */
+/** The earliest moment the backend lets him head out: 90 min before the
+ * visit's own start (HEADING_OPENS_MINUTES in booking_service.py) (estimated_start_at, else the slot start). */
 export function headOutOpensAt(cars: Booking[]): number | null {
   const times = cars
     .map((c) => {
@@ -192,7 +192,7 @@ export function headOutOpensAt(cars: Booking[]): number | null {
     })
     .filter((n) => !Number.isNaN(n));
   if (!times.length) return null;
-  return Math.min(...times) - 30 * 60_000;
+  return Math.min(...times) - 90 * 60_000;
 }
 
 /** On a visit, the car he works next: a picked one if still open, else the

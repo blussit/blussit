@@ -461,7 +461,10 @@ export interface CoverageLead {
   name: string;
   phone: string;
   pincode: string;
+  /** What the visitor typed: their city (no pincode) or a locality (with one). */
   city_area?: string | null;
+  /** The city this request is about — typed, or looked up from its pincode. null = none known. */
+  city?: string | null;
   service_interest?: string | null;
   requests_count: number;
   last_requested_at: string;
@@ -470,12 +473,19 @@ export interface CoverageLead {
   seen_at?: string | null;
 }
 
+export interface CoverageCityRow {
+  /** null = requests that name no city. */
+  city: string | null;
+  people: number;
+  requests: number;
+}
+
 export const coverageLeadApi = {
-  list: (params?: { page?: number; page_size?: number }) =>
-    apiClient.get<ApiPaginated<CoverageLead>>("/coverage-leads", { params }).then((r) => r.data),
+  list: (params?: { page?: number; page_size?: number; city?: string }) =>
+    apiClient.get<ApiPaginated<CoverageLead>>("/coverage-leads", { params: { ...params, city: params?.city || undefined } }).then((r) => r.data),
   summary: () =>
     apiClient
-      .get<ApiSuccess<{ total_people: number; top_pincodes: { pincode: string; people: number; requests: number }[] }>>("/coverage-leads/summary")
+      .get<ApiSuccess<{ total_people: number; top_pincodes: { pincode: string; people: number; requests: number }[]; cities: CoverageCityRow[] }>>("/coverage-leads/summary")
       .then((r) => r.data.data),
 };
 

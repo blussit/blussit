@@ -25,7 +25,8 @@ import { addedByLine, paymentStatusLabel, visitDue, visitMoney, type BookingMone
 import { toTitle } from "../../lib/titleCase";
 import { freeCancelText } from "../../lib/cancelCopy";
 import { planSplitTotals } from "../../lib/planSplit";
-import { paymentApi } from "../../api/payment";
+import { paymentApi, type TicketPayState } from "../../api/payment";
+import { PayOrCashDialog } from "../../components/booking/PayOrCashDialog";
 import { complaintApi, reviewApi } from "../../api/engagement";
 import { useAuth } from "../../context/AuthContext";
 import { useConfirm } from "../../context/ConfirmContext";
@@ -359,6 +360,9 @@ export default function BookingDetailPage() {
     });
   };
 
+  // A payment that was closed or failed on a held booking: the same two ways forward as in the booking flow.
+  const [payChoice, setPayChoice] = useState<{ reason?: string | null; info?: string | null } | null>(null);
+
   const payMutation = useMutation({
     mutationFn: () => {
       setPayNote(null);
@@ -387,12 +391,17 @@ export default function BookingDetailPage() {
     },
     onError: (err) => {
       if (err instanceof PaymentFailed) {
-        setPayNote({ tone: "error", text: `Payment failed — ${err.reason} Try again${cashAllowed ? ", or pay cash instead" : ""}.` });
+        // A held booking: offer Try Again / Pay On Delivery right here. Otherwise (an extra on a booked job) just say why.
+        if (booking?.status === "awaiting_payment") {
+          setPayNote(null);
+          setPayChoice({ reason: err.reason });
+        } else setPayNote({ tone: "error", text: `Payment failed — ${err.reason} Try again${cashAllowed ? ", or pay cash instead" : ""}.` });
       } else if (err instanceof PaymentPendingConfirmation || err instanceof PaymentNeedsAttention) {
         setPaymentPendingAt(Date.now());
         setPayNote({ tone: "info", text: err.message });
       } else if (err instanceof PaymentCancelled) {
-        setPayNote(null); // closed the modal without paying — nothing to report
+        setPayNote(null); // closed the modal without paying
+        if (booking?.status === "awaiting_payment") setPayChoice({});
       } else {
         setError(paymentErrorMessage(err));
       }
@@ -645,6 +654,52 @@ export default function BookingDetailPage() {
     </section>
   );
 
+  const payChoiceDialog = payChoice && booking ? (
+    <PayOrCashDialog
+      api={{
+        key: `booking:${groupId || id}`,
+        state: async (): Promise<TicketPayState> => {
+          const window = policy?.payment_window_minutes ?? 30;
+          const created = booking.created_at ? new Date(booking.created_at).getTime() : null;
+          return {
+            awaiting_payment: booking.status === "awaiting_payment",
+            cash_refusal: cashAllowed ? null : "This booking can only be paid online.",
+            hold_until: created ? new Date(created + window * 60_000).toISOString() : null,
+            hold_minutes: window,
+            now: new Date().toISOString(),
+          };
+        },
+        switchToCash: async () => {
+          confirmsBooking.current = booking.status === "awaiting_payment";
+          confirmedAmount.current = dueAmount;
+          if (groupId) await bookingApi.switchGroupToCash(groupId);
+          else await bookingApi.switchToCash(id as string);
+        },
+      }}
+      reason={payChoice.reason}
+      info={payChoice.info}
+      slotLabel={`${formatDay(booking.scheduled_date)} · ${formatSlot(booking.scheduled_slot)}`}
+      onRetry={() => {
+        setPayChoice(null);
+        payMutation.mutate();
+      }}
+      onCashDone={() => {
+        setPayChoice(null);
+        trackConfirmed();
+        setError("");
+        queryClient.invalidateQueries({ queryKey: bookingQueryKey });
+        queryClient.invalidateQueries({ queryKey: ["booking-group", groupId] });
+        queryClient.invalidateQueries({ queryKey: ["my-bookings"] });
+      }}
+      onAlreadySettled={() => {
+        setPayChoice(null);
+        queryClient.invalidateQueries({ queryKey: bookingQueryKey });
+        queryClient.invalidateQueries({ queryKey: ["booking-group", groupId] });
+      }}
+      onClose={() => setPayChoice(null)}
+    />
+  ) : null;
+
   const actionsCard = (
     <section className={`${card} order-3 space-y-3 p-4`}>
       {awaitingPayment ? (
@@ -667,7 +722,7 @@ export default function BookingDetailPage() {
             )}
             {cashAllowed && !paymentHeld && (
               <button type="button" className={btn("outline", "md", "w-full")} disabled={payBusy} onClick={() => switchToCashMutation.mutate()}>
-                {switchToCashMutation.isPending ? "Switching To Cash…" : "Pay Cash Instead"}
+                {switchToCashMutation.isPending ? "Switching To Cash…" : "Pay On Delivery"}
               </button>
             )}
             {canCancel && (
@@ -997,6 +1052,7 @@ export default function BookingDetailPage() {
 
   return (
     <div className="mx-auto max-w-5xl space-y-5">
+      {payChoiceDialog}
       <PageHeader
         back="/app/bookings"
         title="Booking Details"

@@ -111,3 +111,37 @@ async def test_manager_logged_job_and_a_cut_below_the_booking_value_work_with_an
             r = await c.put(f"{API}/bookings/{b['id']}/commission", json={"amount_paise": amount, "reason": "Fixed after review"}, headers=s["mgr"]["h"])
             assert r.status_code == 200, r.text
             assert await dues(db, s["cap"]["id"]) == amount
+
+
+async def test_commission_follows_the_new_price_after_services_are_added_and_a_discount_given(db):
+    """A booking that grew (a service added on site) and then got a discount: the captain's percent commission is a cut of
+    the CURRENT total — not the price it was booked at (founder 2026-12-29)."""
+    from app.services.booking_adjust_service import BookingAdjustService
+    from app.services.booking_service import BookingService
+    from tests import test_feat_booking_helpers as fb
+    from tests.payroll_helpers import dues
+
+    s = await rig(db)
+    async with h.client() as c:
+        await make_payroll(c, s, "commission", commission={"mode": "percent", "percent": 10})
+    b = await fb.book(db, s["cu"], s["when"], s["keys"][0])
+    booked_total = float((await db.bookings.find_one({"_id": ObjectId(b["id"])}))["total_amount"])
+    await db.bookings.update_one({"_id": ObjectId(b["id"])}, {"$set": {
+        "captain_id": s["cap"]["id"], "status": "service_started", "vehicle_verified": True,
+    }})
+    polish = await db.services.find_one({"slug": "exterior-polish"})
+    out = await BookingService(db).add_services_on_site(b["id"], [str(polish["_id"])], {}, s["mgr"]["id"], "manager", s["center_id"])
+    assert out["added_total"] > 0
+    await BookingAdjustService(db).add_discount(
+        b["id"], 20, "Loyal customer", {"id": s["mgr"]["id"], "role": "manager", "center": s["center_id"]}, scope="visit", default_reason="Test",
+    )
+    after = await db.bookings.find_one({"_id": ObjectId(b["id"])})
+    new_total = float(after["total_amount"])
+    assert new_total == pytest.approx(booked_total + out["added_total"] - 20)
+
+    await BookingService(db).capture_after_photo_and_complete(b["id"], await fb.hb.snap(db, s["cap"]["id"], "after"), s["cap"]["id"])
+    done = await db.bookings.find_one({"_id": ObjectId(b["id"])})
+    base = bm.commission_base_paise(done)
+    assert base == round(new_total * 100)  # no tip / travel / tax on this job: the base IS the new total
+    assert done["commission_base_paise"] == base
+    assert await dues(db, s["cap"]["id"]) == round(base * 0.10)

@@ -178,7 +178,7 @@ export const hi = {
 
   // Captain action modals
   "captain.modal.headingTitle": "ग्राहक के पास निकलें",
-  "captain.modal.headingNote": "समय से 30 मिनट पहले निकल सकते हो। आपकी लोकेशन सेव हो जाएगी।",
+  "captain.modal.headingNote": "समय से 90 मिनट पहले निकल सकते हो। आपकी लोकेशन सेव हो जाएगी।",
   "captain.modal.verifyTitle": "पहुँच गया — गाड़ी जाँचें",
   "captain.modal.plateLabel": "गाड़ी का नंबर",
   "captain.modal.plateHint": "गाड़ी पर जो नंबर दिख रहा है वही टाइप करें। अगर मैच नहीं होता तो आगे न बढ़ें — जॉब रिलीज़ करें।",

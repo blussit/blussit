@@ -178,7 +178,7 @@ export const en = {
 
   // Captain action modals
   "captain.modal.headingTitle": "Start Heading To Customer",
-  "captain.modal.headingNote": "You can start heading out within 30 minutes of the slot. Your location is recorded.",
+  "captain.modal.headingNote": "You can start heading out up to 90 minutes before the slot. Your location is recorded.",
   "captain.modal.verifyTitle": "I've Reached — Verify The Vehicle",
   "captain.modal.plateLabel": "Registration Number On The Vehicle",
   "captain.modal.plateHint": "Type the plate you actually see on the car. If it doesn't match, do not proceed — release the job instead.",

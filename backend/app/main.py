@@ -54,6 +54,7 @@ from app.routes.v1 import (
     society_schedule_routes,
     society_support_routes,
     payment_routes,
+    ticket_pay_routes,
     staff_directory_routes,
     staff_ops_routes,
     subscription_routes,
@@ -1976,6 +1977,7 @@ def include_business_routers(target: FastAPI) -> None:
     target.include_router(wallet_routes.router, prefix=api_prefix)
     target.include_router(customer_wallet_routes.router, prefix=api_prefix)
     target.include_router(payment_routes.router, prefix=api_prefix)
+    target.include_router(ticket_pay_routes.router, prefix=api_prefix)
     target.include_router(upload_routes.router, prefix=api_prefix)
     target.include_router(vehicle_type_routes.router, prefix=api_prefix)
     target.include_router(pricing_routes.router, prefix=api_prefix)

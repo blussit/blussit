@@ -76,6 +76,10 @@ from app.utils.timezone import from_stored, now_ist, to_ist
 logger = logging.getLogger(__name__)
 
 START_WINDOW_MINUTES = 30
+# How early a captain may tap "Start Heading": in some regions the distance to the customer is long, so the
+# button opens 90 minutes before the visit (founder 2026-12-29). Only this gate — the starting-soon reminder and
+# the lateness stages still run on START_WINDOW_MINUTES / the slot itself.
+HEADING_OPENS_MINUTES = 90
 ACTIVE_CAPTAIN_STATUSES = {BookingStatus.ASSIGNED.value, BookingStatus.CAPTAIN_ON_THE_WAY.value, BookingStatus.SERVICE_STARTED.value}
 FRAUD_CHECK_EXCLUDED_STATUSES = [BookingStatus.CANCELLED.value]
 # Founder rules 2026-10-07 (docs/FEATURE_PLAN_WALLET_EDITS_PLANS_2026-10-07.md
@@ -1990,6 +1994,19 @@ class BookingService:
                 promoted.append(done)
         return promoted
 
+    async def cash_refusal_reason(self, booking: dict) -> str | None:
+        """Why this booking can't be paid on delivery (prepaid offer, a plan's
+        paid extras, an item that doesn't allow cash) — None when it can.
+        One answer for the switch itself and for screens that offer the choice."""
+        if await self.visit_is_prepaid(booking):
+            return PREPAID_CASH_REFUSAL
+        if self._plan_extras_online_only(self._plan_rows(await self._visit_cars(booking))):
+            return PLAN_EXTRAS_CASH_REFUSAL
+        no_cash = await self.no_cash_items(booking)
+        if no_cash:
+            return f"{no_cash} doesn't allow cash on service — pay online."
+        return None
+
     async def switch_to_cash(self, booking_id: str, customer_id: str, notify_background: bool = True) -> dict:
         """"I couldn't finish the online payment — just let me pay the
         captain." Turns an unpaid online booking into a normal cash booking
@@ -2000,13 +2017,9 @@ class BookingService:
             raise NotFoundException("Booking not found")
         if booking.get("payment_status") == PaymentStatus.PAID.value:
             raise BadRequestException("This booking is already paid — there's nothing left to collect.")
-        if await self.visit_is_prepaid(booking):
-            raise BadRequestException(PREPAID_CASH_REFUSAL)
-        if self._plan_extras_online_only(self._plan_rows(await self._visit_cars(booking))):
-            raise BadRequestException(PLAN_EXTRAS_CASH_REFUSAL)
-        no_cash = await self.no_cash_items(booking)
-        if no_cash:
-            raise BadRequestException(f"{no_cash} doesn't allow cash on service — pay online.")
+        refusal = await self.cash_refusal_reason(booking)
+        if refusal:
+            raise BadRequestException(refusal)
         if booking.get("status") != BookingStatus.AWAITING_PAYMENT.value:
             raise BadRequestException("This booking is already confirmed.")
         result = await self.confirm_awaiting_payment_booking(
@@ -6434,7 +6447,7 @@ class BookingService:
         # of the real slot is unaffected by when assignment happened.
         slot_start = _effective_start_anchor(anchor, raw_start, policy)
         slot_end = slot_start + timedelta(minutes=duration)
-        window_start = raw_start - timedelta(minutes=START_WINDOW_MINUTES)
+        window_start = raw_start - timedelta(minutes=HEADING_OPENS_MINUTES)
         late_grace_minutes = policy.get("late_start_grace_minutes", 30)
         window_end = slot_end + timedelta(minutes=late_grace_minutes)
         now = now_ist()
@@ -6442,7 +6455,7 @@ class BookingService:
         if now < window_start:
             minutes_to_wait = int((window_start - now).total_seconds() // 60)
             raise BadRequestException(
-                f"Too early to start this booking. You can begin heading out {START_WINDOW_MINUTES} minutes before "
+                f"Too early to start this booking. You can begin heading out {HEADING_OPENS_MINUTES} minutes before "
                 f"the scheduled time (in about {minutes_to_wait} more minutes)."
             )
 
@@ -10652,7 +10665,18 @@ class BookingService:
                 cars = await self._visit_cars(booking)
                 if any(c.get("vehicle_verified") or c.get("service_started_at") or c.get("status") == BookingStatus.COMPLETED.value for c in cars):
                     continue
-            if now - from_stored(heading_at) > timedelta(minutes=STUCK_ON_THE_WAY_MINUTES):
+            # A captain may now head out up to HEADING_OPENS_MINUTES early (long distances): "taking unusually long"
+            # counts from the later of leaving and the job's own start, so an early departure never raises it.
+            clock_from = from_stored(heading_at)
+            try:
+                job_start = (
+                    from_stored(booking["estimated_start_at"]) if booking.get("estimated_start_at")
+                    else _slot_start_datetime(booking["scheduled_date"], booking["scheduled_slot"])
+                )
+                clock_from = max(clock_from, job_start)
+            except Exception:  # noqa: BLE001 — an odd slot string must not stop the sweep
+                pass
+            if now - clock_from > timedelta(minutes=STUCK_ON_THE_WAY_MINUTES):
                 stuck.append(booking)
         return self._one_per_visit(stuck)
 

@@ -8,7 +8,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ClipboardCheck } from "lucide-react";
 import { bookingApi } from "../../api/booking";
 import { staffDirectoryApi } from "../../api/admin";
-import { moneyOf, type StaffBooking } from "../../api/staffBookings";
+import { commissionBaseOf, moneyOf, type StaffBooking } from "../../api/staffBookings";
 import { useAuth } from "../../context/AuthContext";
 import { useConfirm } from "../../context/ConfirmContext";
 import { useToast } from "../../context/ToastContext";
@@ -152,7 +152,10 @@ function MarkDoneForm({ booking, onClose }: { booking: Booking; onClose: () => v
     enabled: !!booking.booking_group_id,
   });
   const visit = booking.booking_group_id ? (group || [booking]).filter((x) => x.status !== "cancelled") : [booking];
-  const base = visit.reduce((sum, x) => sum + Math.max(0, (x.subtotal || 0) - (x.discount_amount || 0)), 0);
+  // The commission base is the visit's CURRENT value — services added on site, extras and discounts already in it
+  // (the server works it out the same way when the visit closes).
+  const closing = visit.filter((x) => x.status !== "completed");
+  const base = (closing.length ? closing : visit).reduce((sum, x) => sum + commissionBaseOf(x as StaffBooking), 0);
   // The admin's usual pay for a plan wash of this one service (Admin → Settings & Pricing → Captain Pay Rates), shown as a hint.
   const { data: payRates } = useQuery({ queryKey: ["captain-pay-rates"], queryFn: payrollApi.captainPayRates, staleTime: 60_000, enabled: visit.some((x) => !!x.subscription_id) });
   const planWashDefault = (() => {

@@ -57,7 +57,10 @@ import { scrollToTopNow } from "../../lib/scroll";
 import { stashThankYouToken } from "../../lib/thankYou";
 import { bookingEventId, trackInitiateCheckout, trackPurchase } from "../../lib/metaPixel";
 import { ensureGoogleMaps } from "../../lib/googleMaps";
-import { daysAgoIST, formatSlot, formatTime12, nowTimeIST, todayIST } from "../../lib/date";
+import { daysAgoIST, format as formatDay, formatSlot, formatTime12, nowTimeIST, todayIST } from "../../lib/date";
+import { PaymentCancelled, PaymentFailed, PaymentNeedsAttention, PaymentPendingConfirmation, paymentErrorMessage, payWithTicket, preloadCheckout } from "../../lib/razorpay";
+import { PayOrCashDialog } from "./PayOrCashDialog";
+import { ticketPayApi } from "../../api/payment";
 import { validateIndianMobile, cleanMobileInput } from "../../lib/validators";
 import { addonAllowed, addonKit, baseGroups, bikeTypeIds, eligibleFor, offeredAddons, variantCount, type BaseGroup } from "../../lib/serviceMix";
 import { INR, parseIncludes, priceForType, priceView, titleCase } from "../public/landing/shared";
@@ -191,6 +194,20 @@ function LoadFailed({ what, busy, onRetry, className = "" }: { what: string; bus
       </button>
     </p>
   );
+}
+
+/** What the pay-right-after-booking step needs to carry between attempts. */
+interface PayContext {
+  ticket: string;
+  name: string;
+  phone: string;
+  total: number;
+  eventId: string;
+  label: string;
+  cars: number;
+  slotLabel: string;
+  /** The /thank-you router state for this booking, as booked (awaiting payment). */
+  base: Record<string, unknown>;
 }
 
 export function QuickBookFlow({ mode, layout }: { mode: Mode; layout?: "page" | "app" }) {
@@ -352,6 +369,10 @@ export function QuickBookFlow({ mode, layout }: { mode: Mode; layout?: "page" | 
     });
   }, [phone]);
   const [otpOpen, setOtpOpen] = useState(false);
+  // Online payment right after booking: the checkout opens at once; if it isn't completed the customer is offered
+  // "Try Again" or "Pay On Delivery" (PayOrCashDialog) — never a dead end, never a page of its own.
+  const [opening, setOpening] = useState(false);
+  const [payFlow, setPayFlow] = useState<{ ctx: PayContext; reason?: string | null; info?: string | null } | null>(null);
   // Kept for a retry on the same number: a widget token stays reusable, and
   // the server only spends a classic code once the booking has passed its
   // checks (a spent one comes back "Invalid or expired code" → the popup).
@@ -1427,6 +1448,11 @@ export function QuickBookFlow({ mode, layout }: { mode: Mode; layout?: "page" | 
   // they type too — the server refuses to attach an unproven number.
   const needsOtp = !isManager && (!user || user.role !== "customer" || !user.phone || forceOtp);
 
+  // Razorpay's script is fetched while the customer is still filling the form, so the window opens the moment the booking exists.
+  useEffect(() => {
+    if (!isManager && payMethod === "online") preloadCheckout();
+  }, [isManager, payMethod]);
+
   const submitLog = async () => {
     setError("");
     const commissionProblem = commissionOn ? commissionError(commission, payCaptains.data, afterDiscount) : "";
@@ -1600,28 +1626,41 @@ export function QuickBookFlow({ mode, layout }: { mode: Mode; layout?: "page" | 
         });
       }
       if (result.confirmation_token) stashThankYouToken(result.confirmation_token);
+      const thankYouState = {
+        token: result.confirmation_token,
+        type: "booking",
+        booking_number: result.booking_numbers.join(" + "),
+        scheduled_date: date,
+        scheduled_slot: slot,
+        service_label: lines.map(lineLabel).join(" + "),
+        service_code: result.service_code,
+        payment_link: result.payment_link,
+        awaiting_payment: result.awaiting_payment,
+        total_amount: result.total_amount,
+        payment_method: result.total_amount > 0 ? payload.payment_method : undefined,
+        cancellation_charge: result.cancellation_charge || 0,
+        wallet_applied: (result as typeof result & WalletResultLines).wallet_applied || 0,
+        wallet_due_carried: (result as typeof result & WalletResultLines).wallet_due_carried || 0,
+        amount_due: (result as typeof result & WalletResultLines).amount_due,
+      };
+      // Pay online: straight into the payment window (no page in between). Without a ticket the old route still works.
+      if (result.awaiting_payment && result.confirmation_token && result.bookings[0]) {
+        void runPayment({
+          ticket: result.confirmation_token,
+          name: name.trim(),
+          phone: canonicalPhone,
+          total: result.total_amount,
+          eventId: bookingEventId(result.booking_group_id, result.bookings[0].id),
+          label: lines.map(lineLabel).join(" + "),
+          cars: result.vehicle_count,
+          slotLabel: `${formatDay(date)} · ${formatSlot(slot)}`,
+          base: thankYouState,
+        });
+        return;
+      }
       // Replaces the confirm step: Back from the confirmation must not land
       // on a booking form (with a stale #confirm) that was already used.
-      navigate("/thank-you", {
-        replace: true,
-        state: {
-          token: result.confirmation_token,
-          type: "booking",
-          booking_number: result.booking_numbers.join(" + "),
-          scheduled_date: date,
-          scheduled_slot: slot,
-          service_label: lines.map(lineLabel).join(" + "),
-          service_code: result.service_code,
-          payment_link: result.payment_link,
-          awaiting_payment: result.awaiting_payment,
-          total_amount: result.total_amount,
-          payment_method: result.total_amount > 0 ? payload.payment_method : undefined,
-          cancellation_charge: result.cancellation_charge || 0,
-          wallet_applied: (result as typeof result & WalletResultLines).wallet_applied || 0,
-          wallet_due_carried: (result as typeof result & WalletResultLines).wallet_due_carried || 0,
-          amount_due: (result as typeof result & WalletResultLines).amount_due,
-        },
-      });
+      navigate("/thank-you", { replace: true, state: thankYouState });
     } catch (err) {
       const message = getErrorMessage(err);
       if (getErrorCode(err) === "PRICE_CHANGED") {
@@ -1685,6 +1724,26 @@ export function QuickBookFlow({ mode, layout }: { mode: Mode; layout?: "page" | 
       }
     } finally {
       setSubmitting(false);
+    }
+  };
+
+  const toThankYou = (ctx: PayContext, over: Record<string, unknown> = {}) =>
+    navigate("/thank-you", { replace: true, state: { ...ctx.base, ...over } });
+
+  const runPayment = async (ctx: PayContext) => {
+    setPayFlow(null);
+    setOpening(true);
+    try {
+      await payWithTicket(ctx.ticket, { name: ctx.name, contact: ctx.phone }, undefined, () => setOpening(false));
+      // Paid — this is the booking's Purchase (an online booking isn't counted before this).
+      if (ctx.total > 0) trackPurchase({ value: ctx.total, eventId: ctx.eventId, contentType: "booking", contentName: ctx.label, numItems: ctx.cars });
+      toThankYou(ctx, { awaiting_payment: false, payment_method: "online", payment_link: null });
+    } catch (err) {
+      setOpening(false);
+      if (err instanceof PaymentPendingConfirmation || err instanceof PaymentNeedsAttention) setPayFlow({ ctx, info: err.message });
+      else if (err instanceof PaymentFailed) setPayFlow({ ctx, reason: err.reason });
+      else if (err instanceof PaymentCancelled) setPayFlow({ ctx });
+      else setPayFlow({ ctx, reason: paymentErrorMessage(err) });
     }
   };
 
@@ -3380,6 +3439,25 @@ export function QuickBookFlow({ mode, layout }: { mode: Mode; layout?: "page" | 
             setOtpOpen(false);
             void submit(proof);
           }}
+        />
+      )}
+
+      {opening && (
+        <div role="status" aria-live="polite" className="fixed inset-0 z-[70] flex flex-col items-center justify-center gap-3 bg-white/90">
+          <Spinner className="h-8 w-8" />
+          <p className="text-sm font-medium text-[#0E1A33]">Opening Payment…</p>
+        </div>
+      )}
+      {payFlow && (
+        <PayOrCashDialog
+          api={{ key: payFlow.ctx.ticket, state: () => ticketPayApi(payFlow.ctx.ticket).state(), switchToCash: () => ticketPayApi(payFlow.ctx.ticket).switchToCash() }}
+          reason={payFlow.reason}
+          info={payFlow.info}
+          slotLabel={payFlow.ctx.slotLabel}
+          onRetry={() => void runPayment(payFlow.ctx)}
+          onCashDone={() => toThankYou(payFlow.ctx, { awaiting_payment: false, payment_method: "cash", payment_link: null })}
+          onAlreadySettled={() => toThankYou(payFlow.ctx, { awaiting_payment: false, payment_link: null })}
+          onClose={() => toThankYou(payFlow.ctx)}
         />
       )}
 

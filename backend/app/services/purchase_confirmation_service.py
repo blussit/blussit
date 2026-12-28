@@ -11,7 +11,8 @@ from motor.motor_asyncio import AsyncIOMotorDatabase
 from app.repositories.purchase_confirmation_repository import PurchaseConfirmationRepository
 from app.utils.serializers import serialize_doc
 
-_TICKET_LIFETIME_MINUTES = 30
+# Longer than any booking payment window: the same ticket pays for the held booking (routes/v1/ticket_pay_routes.py).
+_TICKET_LIFETIME_MINUTES = 120
 
 
 class PurchaseConfirmationService:
